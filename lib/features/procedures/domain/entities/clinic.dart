@@ -64,27 +64,51 @@ class Clinic {
   }
 
   factory Clinic.fromJson(Map<String, dynamic> json) {
-    String idValue = json['id']?.toString() ?? '';
-    if (idValue.isEmpty && json['_id'] != null) idValue = json['_id'].toString();
+    dynamic readKey(List<String> keys) {
+      for (final key in keys) {
+        if (json.containsKey(key) && json[key] != null) return json[key];
+      }
+      return null;
+    }
 
-    int intValue(String key, int fallback) {
-      final value = json[key];
+    String strValue(List<String> keys, [String fallback = '']) {
+      final value = readKey(keys);
+      return value == null ? fallback : value.toString();
+    }
+
+    int intValue(List<String> keys, int fallback) {
+      final value = readKey(keys);
       if (value is int) return value;
       if (value is num) return value.toInt();
+      if (value is String) return int.tryParse(value.trim()) ?? fallback;
       return fallback;
     }
 
+    bool boolValue(List<String> keys, bool fallback) {
+      final value = readKey(keys);
+      if (value is bool) return value;
+      if (value is num) return value != 0;
+      if (value is String) {
+        final s = value.trim().toLowerCase();
+        if (s == 'true' || s == '1') return true;
+        if (s == 'false' || s == '0') return false;
+      }
+      return fallback;
+    }
+
+    final metaRaw = readKey(['metadata', 'Metadata']);
+
     return Clinic(
-      id: idValue,
-      name: json['name'] as String? ?? '',
-      description: json['description'] as String? ?? '',
-      location: json['location'] as String? ?? '',
-      capacity: intValue('capacity', intValue('maxCapacity', 1)),
-      isActive: json['isActive'] as bool? ?? true,
-      startHour: intValue('startHour', 8),
-      endHour: intValue('endHour', 18),
-      slotDurationMinutes: intValue('slotDurationMinutes', 60),
-      metadata: json['metadata'] is Map ? Map<String, dynamic>.from(json['metadata']) : null,
+      id: strValue(['id', 'Id', '_id']),
+      name: strValue(['name', 'Name', 'nome']),
+      description: strValue(['description', 'Description', 'descricao']),
+      location: strValue(['location', 'Location', 'localizacao']),
+      capacity: intValue(['capacity', 'Capacity', 'maxCapacity', 'MaxCapacity', 'capacidade'], 1),
+      isActive: boolValue(['isActive', 'IsActive', 'ativo'], true),
+      startHour: intValue(['startHour', 'StartHour'], 8),
+      endHour: intValue(['endHour', 'EndHour'], 18),
+      slotDurationMinutes: intValue(['slotDurationMinutes', 'SlotDurationMinutes'], 60),
+      metadata: metaRaw is Map ? Map<String, dynamic>.from(metaRaw) : null,
     );
   }
 

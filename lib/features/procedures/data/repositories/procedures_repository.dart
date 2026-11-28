@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:promt/core/network/api_client.dart';
@@ -10,6 +11,9 @@ import 'package:promt/features/procedures/domain/repositories/i_procedures_repos
 class ProceduresRepository implements IProceduresRepository {
   final ApiClient _apiClient;
   final drift_db.AppDatabase _localDb;
+
+  /// Último erro retornado pela API ao carregar clínicas (usado para diagnóstico na UI).
+  static String? lastClinicsError;
 
   ProceduresRepository(this._apiClient, this._localDb);
 
@@ -32,6 +36,7 @@ class ProceduresRepository implements IProceduresRepository {
       if (data == null) {
         throw const FormatException('Resposta inválida ao listar clínicas.');
       }
+      lastClinicsError = null;
       final clinics = Clinic.sortBySequence(
         data
             .whereType<Map>()
@@ -79,7 +84,16 @@ class ProceduresRepository implements IProceduresRepository {
 
       return onlyActive ? clinics.where((c) => c.isActive).toList() : clinics;
     } catch (e) {
-      debugPrint('Erro ao carregar clínicas da API (usando cache local): $e');
+      if (e is DioException) {
+        final status = e.response?.statusCode;
+        final body = e.response?.data;
+        lastClinicsError = status != null
+            ? 'HTTP $status${body != null ? ': $body' : ''}'
+            : '${e.type.name}: ${e.message ?? e.error ?? ''}';
+      } else {
+        lastClinicsError = e.toString();
+      }
+      debugPrint('Erro ao carregar clínicas da API (usando cache local): $lastClinicsError');
       final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
       final mapped = Clinic.sortBySequence(
         localClinics.map(

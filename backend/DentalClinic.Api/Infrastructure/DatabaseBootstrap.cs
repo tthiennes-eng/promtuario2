@@ -35,80 +35,87 @@ public static class DatabaseBootstrap
             logger.LogWarning(ensureEx, "Aviso ao executar EnsureCreated(); prosseguindo com DDL idempotente.");
         }
 
-        context.Database.ExecuteSqlRaw(@"
-            CREATE TABLE IF NOT EXISTS ""__EFMigrationsHistory"" (
-                ""MigrationId"" character varying(150) NOT NULL PRIMARY KEY,
-                ""ProductVersion"" character varying(32) NOT NULL
-            );
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                CREATE TABLE IF NOT EXISTS ""__EFMigrationsHistory"" (
+                    ""MigrationId"" character varying(150) NOT NULL PRIMARY KEY,
+                    ""ProductVersion"" character varying(32) NOT NULL
+                );
 
-            ALTER TABLE IF EXISTS pacientes
-                ADD COLUMN IF NOT EXISTS ultima_modificacao timestamp with time zone,
-                ADD COLUMN IF NOT EXISTS nome_social character varying(255),
-                ADD COLUMN IF NOT EXISTS numero_sus character varying(15),
-                ADD COLUMN IF NOT EXISTS endereco_rua character varying(255),
-                ADD COLUMN IF NOT EXISTS endereco_numero character varying(20),
-                ADD COLUMN IF NOT EXISTS endereco_complemento text,
-                ADD COLUMN IF NOT EXISTS endereco_bairro character varying(100),
-                ADD COLUMN IF NOT EXISTS endereco_cidade character varying(100),
-                ADD COLUMN IF NOT EXISTS endereco_estado character varying(2),
-                ADD COLUMN IF NOT EXISTS endereco_cep character varying(10),
-                ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true;
-            ALTER TABLE IF EXISTS pacientes
-                ALTER COLUMN ultima_modificacao SET DEFAULT now();
-            DO $$
-            BEGIN
-                IF to_regclass('public.pacientes') IS NOT NULL THEN
-                    UPDATE pacientes SET ultima_modificacao = COALESCE(ultima_modificacao, now())
-                        WHERE ultima_modificacao IS NULL;
-                END IF;
-            END $$;
+                ALTER TABLE IF EXISTS pacientes
+                    ADD COLUMN IF NOT EXISTS ultima_modificacao timestamp with time zone,
+                    ADD COLUMN IF NOT EXISTS nome_social character varying(255),
+                    ADD COLUMN IF NOT EXISTS numero_sus character varying(15),
+                    ADD COLUMN IF NOT EXISTS endereco_rua character varying(255),
+                    ADD COLUMN IF NOT EXISTS endereco_numero character varying(20),
+                    ADD COLUMN IF NOT EXISTS endereco_complemento text,
+                    ADD COLUMN IF NOT EXISTS endereco_bairro character varying(100),
+                    ADD COLUMN IF NOT EXISTS endereco_cidade character varying(100),
+                    ADD COLUMN IF NOT EXISTS endereco_estado character varying(2),
+                    ADD COLUMN IF NOT EXISTS endereco_cep character varying(10),
+                    ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true;
+                ALTER TABLE IF EXISTS pacientes
+                    ALTER COLUMN ultima_modificacao SET DEFAULT now();
+                DO $$
+                BEGIN
+                    IF to_regclass('public.pacientes') IS NOT NULL THEN
+                        UPDATE pacientes SET ultima_modificacao = COALESCE(ultima_modificacao, now())
+                            WHERE ultima_modificacao IS NULL;
+                    END IF;
+                END $$;
 
-            -- CORREÇÃO: remove restrições NOT NULL legadas de colunas que hoje
-            -- são opcionais na entidade Patient (email/telefone). Sem isso, o
-            -- INSERT de um paciente vindo do app sem e-mail falhava no banco,
-            -- o paciente ficava só no SQLite local e o agendamento retornava
-            -- paciente selecionado inexistente no servidor
-            ALTER TABLE IF EXISTS pacientes
-                ALTER COLUMN email DROP NOT NULL,
-                ALTER COLUMN telefone DROP NOT NULL,
-                ALTER COLUMN sexo DROP NOT NULL,
-                ALTER COLUMN nome_social DROP NOT NULL,
-                ALTER COLUMN numero_sus DROP NOT NULL,
-                ALTER COLUMN endereco_rua DROP NOT NULL,
-                ALTER COLUMN endereco_numero DROP NOT NULL,
-                ALTER COLUMN endereco_complemento DROP NOT NULL,
-                ALTER COLUMN endereco_bairro DROP NOT NULL,
-                ALTER COLUMN endereco_cidade DROP NOT NULL,
-                ALTER COLUMN endereco_estado DROP NOT NULL,
-                ALTER COLUMN endereco_cep DROP NOT NULL;
+                -- CORREÇÃO: remove restrições NOT NULL legadas de colunas que hoje
+                -- são opcionais na entidade Patient (email/telefone). Sem isso, o
+                -- INSERT de um paciente vindo do app sem e-mail falhava no banco,
+                -- o paciente ficava só no SQLite local e o agendamento retornava
+                -- paciente selecionado inexistente no servidor
+                ALTER TABLE IF EXISTS pacientes
+                    ALTER COLUMN email DROP NOT NULL,
+                    ALTER COLUMN telefone DROP NOT NULL,
+                    ALTER COLUMN sexo DROP NOT NULL,
+                    ALTER COLUMN nome_social DROP NOT NULL,
+                    ALTER COLUMN numero_sus DROP NOT NULL,
+                    ALTER COLUMN endereco_rua DROP NOT NULL,
+                    ALTER COLUMN endereco_numero DROP NOT NULL,
+                    ALTER COLUMN endereco_complemento DROP NOT NULL,
+                    ALTER COLUMN endereco_bairro DROP NOT NULL,
+                    ALTER COLUMN endereco_cidade DROP NOT NULL,
+                    ALTER COLUMN endereco_estado DROP NOT NULL,
+                    ALTER COLUMN endereco_cep DROP NOT NULL;
 
-            INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
-            SELECT migration_id, '9.0.0'
-            FROM (VALUES
-                ('20260720024143_FixForeignKeysAndTypes'),
-                ('20260720025121_InitialCreate'),
-                ('20260720065402_FixRelations_v2')
-            ) AS applied(migration_id)
-            WHERE to_regclass('public.clinicas') IS NOT NULL
-              AND to_regclass('public.pacientes') IS NOT NULL
-              AND to_regclass('public.agendamentos') IS NOT NULL
-            ON CONFLICT (""MigrationId"") DO NOTHING;
+                INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+                SELECT migration_id, '9.0.0'
+                FROM (VALUES
+                    ('20260720024143_FixForeignKeysAndTypes'),
+                    ('20260720025121_InitialCreate'),
+                    ('20260720065402_FixRelations_v2')
+                ) AS applied(migration_id)
+                WHERE to_regclass('public.clinicas') IS NOT NULL
+                  AND to_regclass('public.pacientes') IS NOT NULL
+                  AND to_regclass('public.agendamentos') IS NOT NULL
+                ON CONFLICT (""MigrationId"") DO NOTHING;
 
-            INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
-            SELECT '20261121060519_AddPatientSocialNameAndSusNumber', '9.0.0'
-            WHERE to_regclass('public.pacientes') IS NOT NULL
-              AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pacientes' AND column_name = 'nome_social')
-              AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pacientes' AND column_name = 'numero_sus')
-            ON CONFLICT (""MigrationId"") DO NOTHING;
+                INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+                SELECT '20261121060519_AddPatientSocialNameAndSusNumber', '9.0.0'
+                WHERE to_regclass('public.pacientes') IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pacientes' AND column_name = 'nome_social')
+                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pacientes' AND column_name = 'numero_sus')
+                ON CONFLICT (""MigrationId"") DO NOTHING;
 
-            INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
-            SELECT '20261121082236_AddAppointmentResponsiblesAndTimes', '9.0.0'
-            WHERE to_regclass('public.agendamentos') IS NOT NULL
-              AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'StudentId')
-              AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'ProfessorId')
-              AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'ArrivalTime')
-            ON CONFLICT (""MigrationId"") DO NOTHING;
-        ");
+                INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+                SELECT '20261121082236_AddAppointmentResponsiblesAndTimes', '9.0.0'
+                WHERE to_regclass('public.agendamentos') IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'StudentId')
+                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'ProfessorId')
+                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'ArrivalTime')
+                ON CONFLICT (""MigrationId"") DO NOTHING;
+            ");
+        }
+        catch (Exception pacientesDdlEx)
+        {
+            logger.LogWarning(pacientesDdlEx, "Aviso ao ajustar schema legado de pacientes/migrations; prosseguindo.");
+        }
 
         try
         {
@@ -120,6 +127,8 @@ public static class DatabaseBootstrap
         }
 
         // Garante que todas as tabelas e colunas do Prontuário, Notificações, Procedimentos e Auditoria existam mesmo em bancos legados
+        try
+        {
         context.Database.ExecuteSqlRaw(@"
             CREATE TABLE IF NOT EXISTS public.prontuario_fichas (
                 id uuid PRIMARY KEY,
@@ -238,8 +247,13 @@ public static class DatabaseBootstrap
             CREATE INDEX IF NOT EXISTS ix_procedimentos_codigo
                 ON public.procedimentos (codigo);
         ");
+        }
+        catch (Exception coreDdlEx)
+        {
+            logger.LogWarning(coreDdlEx, "Aviso ao garantir tabelas auxiliares; prosseguindo.");
+        }
 
-        // Bloco isolado: garante schema completo e sem valores NULL em public.clinicas
+        // Bloco isolado: garante schema completo, tipos compatíveis e sem valores NULL em public.clinicas
         try
         {
             context.Database.ExecuteSqlRaw(@"
@@ -271,8 +285,43 @@ public static class DatabaseBootstrap
                     ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;
 
                 DO $$
+                DECLARE
+                    v_esp_type text;
+                    v_open_type text;
+                    v_close_type text;
                 BEGIN
                     IF to_regclass('public.clinicas') IS NOT NULL THEN
+                        SELECT data_type INTO v_esp_type
+                          FROM information_schema.columns
+                         WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'especialidade';
+                        IF v_esp_type IS NOT NULL AND v_esp_type <> 'integer' THEN
+                            ALTER TABLE public.clinicas
+                                ALTER COLUMN especialidade DROP DEFAULT;
+                            ALTER TABLE public.clinicas
+                                ALTER COLUMN especialidade TYPE integer
+                                USING (CASE WHEN trim(COALESCE(especialidade::text, '')) ~ '^[0-9]+$' THEN trim(especialidade::text)::integer ELSE 0 END);
+                            ALTER TABLE public.clinicas
+                                ALTER COLUMN especialidade SET DEFAULT 0;
+                        END IF;
+
+                        SELECT data_type INTO v_open_type
+                          FROM information_schema.columns
+                         WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'horario_abertura';
+                        IF v_open_type IS NOT NULL AND v_open_type NOT IN ('character varying', 'text') THEN
+                            ALTER TABLE public.clinicas
+                                ALTER COLUMN horario_abertura TYPE character varying(10)
+                                USING substring(COALESCE(horario_abertura::text, '08:00') from 1 for 5);
+                        END IF;
+
+                        SELECT data_type INTO v_close_type
+                          FROM information_schema.columns
+                         WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'horario_fechamento';
+                        IF v_close_type IS NOT NULL AND v_close_type NOT IN ('character varying', 'text') THEN
+                            ALTER TABLE public.clinicas
+                                ALTER COLUMN horario_fechamento TYPE character varying(10)
+                                USING substring(COALESCE(horario_fechamento::text, '18:00') from 1 for 5);
+                        END IF;
+
                         UPDATE public.clinicas SET nome = 'Clínica' WHERE nome IS NULL OR trim(nome) = '';
                         UPDATE public.clinicas SET descricao = '' WHERE descricao IS NULL;
                         UPDATE public.clinicas SET especialidade = 0 WHERE especialidade IS NULL;
@@ -367,46 +416,53 @@ public static class DatabaseBootstrap
         }
 
         // Limpeza única de pacientes, agendamentos e dados vinculados (mantém usuários e clínicas).
-        context.Database.ExecuteSqlRaw(@"
-            CREATE TABLE IF NOT EXISTS public.system_maintenance_log (
-                key text PRIMARY KEY,
-                executed_at timestamp with time zone NOT NULL DEFAULT now()
-            );
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                CREATE TABLE IF NOT EXISTS public.system_maintenance_log (
+                    key text PRIMARY KEY,
+                    executed_at timestamp with time zone NOT NULL DEFAULT now()
+                );
 
-            DO $$
-            DECLARE
-                tbl text;
-            BEGIN
-                IF NOT EXISTS (
-                    SELECT 1 FROM public.system_maintenance_log
-                    WHERE key = 'clear_patients_and_appointments_20261126'
-                ) THEN
-                    FOREACH tbl IN ARRAY ARRAY[
-                        'public.agendamentos',
-                        'public.lista_espera',
-                        'public.patient_change_logs',
-                        'public.anamneses',
-                        'public.anexos',
-                        'public.""Attachments""',
-                        'public.evolucoes',
-                        'public.prontuarios',
-                        'public.atestados',
-                        'public.""MedicalRecords""',
-                        'public.odontogramas',
-                        'public.receitas',
-                        'public.""TreatmentItems""',
-                        'public.pacientes'
-                    ] LOOP
-                        IF to_regclass(tbl) IS NOT NULL THEN
-                            EXECUTE 'TRUNCATE TABLE ' || tbl || ' RESTART IDENTITY CASCADE';
-                        END IF;
-                    END LOOP;
+                DO $$
+                DECLARE
+                    tbl text;
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM public.system_maintenance_log
+                        WHERE key = 'clear_patients_and_appointments_20261126'
+                    ) THEN
+                        FOREACH tbl IN ARRAY ARRAY[
+                            'public.agendamentos',
+                            'public.lista_espera',
+                            'public.patient_change_logs',
+                            'public.anamneses',
+                            'public.anexos',
+                            'public.""Attachments""',
+                            'public.evolucoes',
+                            'public.prontuarios',
+                            'public.atestados',
+                            'public.""MedicalRecords""',
+                            'public.odontogramas',
+                            'public.receitas',
+                            'public.""TreatmentItems""',
+                            'public.pacientes'
+                        ] LOOP
+                            IF to_regclass(tbl) IS NOT NULL THEN
+                                EXECUTE 'TRUNCATE TABLE ' || tbl || ' RESTART IDENTITY CASCADE';
+                            END IF;
+                        END LOOP;
 
-                    INSERT INTO public.system_maintenance_log (key)
-                    VALUES ('clear_patients_and_appointments_20261126');
-                END IF;
-            END $$;
-        ");
+                        INSERT INTO public.system_maintenance_log (key)
+                        VALUES ('clear_patients_and_appointments_20261126');
+                    END IF;
+                END $$;
+            ");
+        }
+        catch (Exception maintenanceEx)
+        {
+            logger.LogWarning(maintenanceEx, "Aviso na rotina de manutenção inicial; prosseguindo.");
+        }
 
         try
         {
@@ -540,21 +596,29 @@ public static class DatabaseBootstrap
             Console.WriteLine($">>> AVISO ao deduplicar clínicas: {dedupEx.Message}");
         }
 
-        var existingNormalizedClinics = new HashSet<string>(
-            (await context.Clinics.AsNoTracking().Select(c => c.Name).ToListAsync())
-                .Select(NormalizeClinicName),
-            StringComparer.Ordinal);
-
-        foreach (var clinicName in defaultClinicNames)
+        try
         {
-            var normalized = NormalizeClinicName(clinicName);
-            if (!existingNormalizedClinics.Contains(normalized))
+            var existingNormalizedClinics = new HashSet<string>(
+                (await context.Clinics.AsNoTracking().Select(c => c.Name).ToListAsync())
+                    .Select(NormalizeClinicName),
+                StringComparer.Ordinal);
+
+            foreach (var clinicName in defaultClinicNames)
             {
-                context.Clinics.Add(Clinic.CreateBasic(clinicName, "Clínica Escola", 1, 8, 18));
-                existingNormalizedClinics.Add(normalized);
+                var normalized = NormalizeClinicName(clinicName);
+                if (!existingNormalizedClinics.Contains(normalized))
+                {
+                    context.Clinics.Add(Clinic.CreateBasic(clinicName, "Clínica Escola", 1, 8, 18));
+                    existingNormalizedClinics.Add(normalized);
+                }
             }
+            await context.SaveChangesAsync();
+            logger.LogInformation("Clínicas disponíveis no banco: {Count}", existingNormalizedClinics.Count);
         }
-        await context.SaveChangesAsync();
+        catch (Exception seedClinicsEx)
+        {
+            logger.LogWarning(seedClinicsEx, "Aviso ao semear clínicas padrão.");
+        }
 
         // Migra agendamentos/registros vinculados a IDs legados (UUIDv5 determinístico do app)
         // ou clínicas-fantasma ("Clínica selecionada") para o ID real da clínica correspondente.

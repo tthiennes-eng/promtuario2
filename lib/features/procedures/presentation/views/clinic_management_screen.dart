@@ -4,6 +4,7 @@ import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/widgets/server_ip_dialog.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/procedures/data/repositories/procedures_repository.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 
@@ -37,6 +38,7 @@ class ClinicManagementScreen extends ConsumerWidget {
       body: clinicsAsync.when(
         data: (clinics) {
           if (clinics.isEmpty) {
+            final lastErr = ProceduresRepository.lastClinicsError;
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -50,6 +52,14 @@ class ClinicManagementScreen extends ConsumerWidget {
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 14, color: Colors.black87),
                     ),
+                    if (lastErr != null && lastErr.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        'Detalhe: $lastErr',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 12, color: Colors.redAccent),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     Wrap(
                       spacing: 12,

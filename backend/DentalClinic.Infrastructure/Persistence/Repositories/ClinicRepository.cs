@@ -39,13 +39,22 @@ public class ClinicRepository : IClinicRepository
 
     public async Task<IEnumerable<Clinic>> GetAllAsync(bool includeInactive = false)
     {
-        var query = _context.Set<Clinic>().AsQueryable();
-        if (!includeInactive)
+        List<Clinic> clinics;
+        try
         {
-            query = query.Where(c => c.IsActive);
-        }
+            var query = _context.Set<Clinic>().AsNoTracking().AsQueryable();
+            if (!includeInactive)
+            {
+                query = query.Where(c => c.IsActive);
+            }
 
-        var clinics = await query.ToListAsync();
+            clinics = await query.ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($">>> AVISO em ClinicRepository.GetAllAsync (usando leitura compatível): {ex.Message}");
+            clinics = await ReadClinicsSchemaSafeAsync(includeInactive);
+        }
 
         return clinics
             .OrderBy(c => GetSequenceNumber(c.Name).HasValue ? 0 : 1)
@@ -55,6 +64,108 @@ public class ClinicRepository : IClinicRepository
             .GroupBy(c => NormalizeName(c.Name), StringComparer.Ordinal)
             .Select(g => g.First())
             .ToList();
+    }
+
+    private async Task<List<Clinic>> ReadClinicsSchemaSafeAsync(bool includeInactive)
+    {
+        var result = new List<Clinic>();
+        var conn = _context.Database.GetDbConnection();
+        var shouldClose = conn.State != System.Data.ConnectionState.Open;
+        if (shouldClose)
+        {
+            await conn.OpenAsync();
+        }
+
+        try
+        {
+            var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using (var metaCmd = conn.CreateCommand())
+            {
+                metaCmd.CommandText = @"
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'clinicas';";
+                await using var reader = await metaCmd.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    cols.Add(reader.GetString(0));
+                }
+            }
+
+            if (cols.Count == 0) return result;
+
+            string Pick(string preferred, string fallback, string sqlDefault)
+            {
+                if (cols.Contains(preferred)) return $"\"{preferred}\"";
+                if (cols.Contains(fallback)) return $"\"{fallback}\"";
+                return sqlDefault;
+            }
+
+            var idExpr = Pick("id", "Id", "NULL::uuid");
+            var nameExpr = Pick("nome", "Name", "''");
+            var descExpr = Pick("descricao", "Description", "''");
+            var locExpr = Pick("localizacao", "Location", "''");
+            var capExpr = Pick("capacidade", "MaxCapacity", "1");
+            var openExpr = Pick("horario_abertura", "OpeningTime", "'08:00'");
+            var closeExpr = Pick("horario_fechamento", "ClosingTime", "'18:00'");
+            var slotExpr = Pick("duracao_slot_minutos", "SlotDurationMinutes", "60");
+            var activeExpr = Pick("ativo", "IsActive", "true");
+
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $@"
+                SELECT
+                    {idExpr}::text,
+                    COALESCE({nameExpr}::text, ''),
+                    COALESCE({descExpr}::text, ''),
+                    COALESCE({locExpr}::text, ''),
+                    COALESCE({capExpr}::text, '1'),
+                    COALESCE({openExpr}::text, '08:00'),
+                    COALESCE({closeExpr}::text, '18:00'),
+                    COALESCE({slotExpr}::text, '60'),
+                    COALESCE({activeExpr}::text, 'true')
+                FROM public.clinicas;";
+
+            await using var r = await cmd.ExecuteReaderAsync();
+            while (await r.ReadAsync())
+            {
+                if (!Guid.TryParse(r.IsDBNull(0) ? null : r.GetString(0), out var id)) continue;
+                var name = (r.IsDBNull(1) ? string.Empty : r.GetString(1)).Trim();
+                if (name.Length < 3) continue;
+                var desc = r.IsDBNull(2) ? string.Empty : r.GetString(2);
+                var loc = r.IsDBNull(3) ? string.Empty : r.GetString(3);
+                var cap = int.TryParse(r.IsDBNull(4) ? "1" : r.GetString(4), out var parsedCap) && parsedCap > 0 ? parsedCap : 1;
+                var openHour = ParseHourFromRaw(r.IsDBNull(5) ? "08:00" : r.GetString(5), 8);
+                var closeHour = ParseHourFromRaw(r.IsDBNull(6) ? "18:00" : r.GetString(6), 18);
+                if (closeHour <= openHour) { openHour = 8; closeHour = 18; }
+                var slot = int.TryParse(r.IsDBNull(7) ? "60" : r.GetString(7), out var parsedSlot) && parsedSlot > 0 ? parsedSlot : 60;
+                var rawActive = (r.IsDBNull(8) ? "true" : r.GetString(8)).Trim().ToLowerInvariant();
+                var isActive = rawActive is "true" or "t" or "1" or "yes";
+
+                if (!includeInactive && !isActive) continue;
+
+                var clinic = Clinic.CreateBasic(name, desc, cap, openHour, closeHour, loc, slot);
+                clinic.Id = id;
+                if (!isActive) clinic.Deactivate();
+                result.Add(clinic);
+            }
+        }
+        finally
+        {
+            if (shouldClose && conn.State == System.Data.ConnectionState.Open)
+            {
+                await conn.CloseAsync();
+            }
+        }
+
+        return result;
+    }
+
+    private static int ParseHourFromRaw(string? raw, int fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return fallback;
+        if (TimeSpan.TryParse(raw.Trim(), out var ts)) return Math.Clamp(ts.Hours, 0, 23);
+        if (int.TryParse(raw.Trim(), out var h)) return Math.Clamp(h, 0, 23);
+        return fallback;
     }
 
     private static int? GetSequenceNumber(string? name)
