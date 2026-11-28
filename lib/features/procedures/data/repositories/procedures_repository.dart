@@ -82,7 +82,13 @@ class ProceduresRepository implements IProceduresRepository {
         debugPrint('Aviso ao atualizar cache local de clínicas: $cacheErr');
       }
 
-      return onlyActive ? clinics.where((c) => c.isActive).toList() : clinics;
+      if (clinics.isNotEmpty) {
+        return onlyActive ? clinics.where((c) => c.isActive).toList() : clinics;
+      }
+
+      // Se o servidor retornou lista vazia, tenta cache local e depois a lista padrão de 11 clínicas.
+      final fallback = await _loadLocalOrDefaultClinics(onlyActive: onlyActive);
+      return fallback;
     } catch (e) {
       if (e is DioException) {
         final status = e.response?.statusCode;
@@ -93,25 +99,37 @@ class ProceduresRepository implements IProceduresRepository {
       } else {
         lastClinicsError = e.toString();
       }
-      debugPrint('Erro ao carregar clínicas da API (usando cache local): $lastClinicsError');
-      final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
-      final mapped = Clinic.sortBySequence(
-        localClinics.map(
-          (row) => Clinic(
-            id: row.id,
-            name: row.name,
-            description: row.description ?? '',
-            location: row.location ?? '',
-            capacity: row.capacity,
-            isActive: row.isActive,
-            startHour: row.startHour,
-            endHour: row.endHour,
-            slotDurationMinutes: row.slotDurationMinutes,
-          ),
-        ),
-      );
-      return onlyActive ? mapped.where((c) => c.isActive).toList() : mapped;
+      debugPrint('Erro ao carregar clínicas da API (usando cache local/padrão): $lastClinicsError');
+      return _loadLocalOrDefaultClinics(onlyActive: onlyActive);
     }
+  }
+
+  Future<List<Clinic>> _loadLocalOrDefaultClinics({required bool onlyActive}) async {
+    try {
+      final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
+      if (localClinics.isNotEmpty) {
+        final mapped = Clinic.sortBySequence(
+          localClinics.map(
+            (row) => Clinic(
+              id: row.id,
+              name: row.name,
+              description: row.description ?? '',
+              location: row.location ?? '',
+              capacity: row.capacity,
+              isActive: row.isActive,
+              startHour: row.startHour,
+              endHour: row.endHour,
+              slotDurationMinutes: row.slotDurationMinutes,
+            ),
+          ),
+        );
+        final filtered = onlyActive ? mapped.where((c) => c.isActive).toList() : mapped;
+        if (filtered.isNotEmpty) return filtered;
+      }
+    } catch (localErr) {
+      debugPrint('Aviso ao ler clínicas do cache local: $localErr');
+    }
+    return Clinic.defaultClinics();
   }
 
   @override

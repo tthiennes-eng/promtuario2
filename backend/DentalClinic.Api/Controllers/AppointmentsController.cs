@@ -78,8 +78,18 @@ public class AppointmentsController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetByRange([FromQuery] DateTime start, [FromQuery] DateTime end, [FromQuery] Guid? clinicId = null)
     {
-        var appointments = await _appointmentRepository.GetByRangeAsync(start, end, clinicId);
-        var clinics = await _clinicRepository.GetAllAsync(includeInactive: true);
+        var clinics = (await _clinicRepository.GetAllAsync(includeInactive: true)).ToList();
+        var effectiveClinicId = clinicId;
+        if (effectiveClinicId.HasValue &&
+            !clinics.Any(c => c.Id == effectiveClinicId.Value) &&
+            LegacyDeterministicClinicNames.TryGetValue(effectiveClinicId.Value, out var mappedClinicName))
+        {
+            var normalizedTarget = NormalizeName(mappedClinicName);
+            var matched = clinics.FirstOrDefault(c => NormalizeName(c.Name) == normalizedTarget);
+            if (matched != null) effectiveClinicId = matched.Id;
+        }
+
+        var appointments = await _appointmentRepository.GetByRangeAsync(start, end, effectiveClinicId);
         var clinicNamesById = clinics.ToDictionary(c => c.Id, c => c.Name);
 
         var responses = appointments.Select(a =>

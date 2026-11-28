@@ -332,6 +332,22 @@ public static class DatabaseBootstrap
                         UPDATE public.clinicas SET duracao_slot_minutos = 60 WHERE duracao_slot_minutos IS NULL OR duracao_slot_minutos <= 0;
                         UPDATE public.clinicas SET ativo = true WHERE ativo IS NULL;
                         UPDATE public.clinicas SET criado_em = now() WHERE criado_em IS NULL;
+
+                        -- Remove NOT NULL de colunas legadas não mapeadas pelo EF Core atual
+                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_rua';
+                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_rua DROP NOT NULL; END IF;
+                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_numero';
+                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_numero DROP NOT NULL; END IF;
+                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_bairro';
+                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_bairro DROP NOT NULL; END IF;
+                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_cidade';
+                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_cidade DROP NOT NULL; END IF;
+                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_estado';
+                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_estado DROP NOT NULL; END IF;
+                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_cep';
+                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_cep DROP NOT NULL; END IF;
+                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'CoordinatorUserId';
+                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN ""CoordinatorUserId"" DROP NOT NULL; END IF;
                     END IF;
                 END $$;
             ");

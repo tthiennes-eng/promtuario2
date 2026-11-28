@@ -89,4 +89,14 @@ void main() {
       'Clínica não informada',
     );
   });
+
+  test('Clinic.defaultClinics returns all 11 official clinics ordered with deterministic IDs', () {
+    final defaults = Clinic.defaultClinics();
+    expect(defaults.length, 11);
+    expect(
+      defaults.take(5).map((c) => c.name).toList(),
+      ['Clinica I', 'Clinica II', 'Clinica III', 'Clinica IV', 'Clinica V'],
+    );
+    expect(defaults.every((c) => c.id.isNotEmpty && c.isActive), isTrue);
+  });
 }

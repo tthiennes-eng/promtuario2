@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,12 +16,67 @@ namespace DentalClinic.Api.Controllers;
 public class ReportsController : ControllerBase
 {
     private readonly IReportRepository _reportRepository;
+    private readonly IClinicRepository _clinicRepository;
     private readonly ILogger<ReportsController> _logger;
 
-    public ReportsController(IReportRepository reportRepository, ILogger<ReportsController> logger)
+    private static readonly Dictionary<Guid, string> LegacyDeterministicClinicNames = new()
+    {
+        [Guid.Parse("d502762e-ea17-58c8-a6f1-c6411b2fc980")] = "Clinica I",
+        [Guid.Parse("60a9416e-1abd-57d5-9f47-fa96c248e9b8")] = "Clinica II",
+        [Guid.Parse("290d2cd7-1c89-573b-a963-22a7ab246a4d")] = "Clinica III",
+        [Guid.Parse("6b26aa0d-aa35-5ce6-af4b-425473ad9cae")] = "Clinica IV",
+        [Guid.Parse("d4d1d4be-420e-5e7e-aa97-3e0f3a10dbfd")] = "Clinica V",
+        [Guid.Parse("5b634cc2-2e86-5dd6-8087-65083457185a")] = "Clinica Integrada Infantil",
+        [Guid.Parse("4c63ead2-3450-5e19-abe9-d4bfd2cbc048")] = "Clinica de Emergência",
+        [Guid.Parse("5c2d2861-af19-5b42-960b-e733383c2005")] = "Clinica Integrada Adulto I",
+        [Guid.Parse("c51bd540-63b7-55ac-a5b3-3dff10456bc7")] = "Clinica Integrada Adulto II",
+        [Guid.Parse("a1c3ab4d-0cc3-57c4-8959-5104e5265ec1")] = "Clinica de DTM",
+        [Guid.Parse("c4a77fa1-57e0-5685-b28c-a0ef2193f222")] = "Clinica de Odontopediatria"
+    };
+
+    public ReportsController(
+        IReportRepository reportRepository,
+        IClinicRepository clinicRepository,
+        ILogger<ReportsController> logger)
     {
         _reportRepository = reportRepository;
+        _clinicRepository = clinicRepository;
         _logger = logger;
+    }
+
+    private static string NormalizeName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        var decomposed = name.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        foreach (var ch in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+        }
+        return Regex.Replace(sb.ToString(), @"\s+", " ");
+    }
+
+    private async Task<Guid?> ResolveClinicIdAsync(Guid? clinicId)
+    {
+        if (!clinicId.HasValue || clinicId.Value == Guid.Empty) return null;
+        if (!LegacyDeterministicClinicNames.TryGetValue(clinicId.Value, out var mappedName))
+            return clinicId;
+
+        try
+        {
+            var clinics = (await _clinicRepository.GetAllAsync(includeInactive: true)).ToList();
+            if (clinics.Any(c => c.Id == clinicId.Value)) return clinicId;
+            var target = NormalizeName(mappedName);
+            var matched = clinics.FirstOrDefault(c => NormalizeName(c.Name) == target);
+            return matched?.Id ?? clinicId;
+        }
+        catch
+        {
+            return clinicId;
+        }
     }
 
     /// <summary>
@@ -53,7 +111,8 @@ public class ReportsController : ControllerBase
     {
         var effectiveStart = start ?? startDate ?? DateTime.UtcNow.AddMonths(-1);
         var effectiveEnd = end ?? endDate ?? DateTime.UtcNow;
-        var metrics = await _reportRepository.GetClinicMetricsAsync(effectiveStart, effectiveEnd, clinicId);
+        var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
+        var metrics = await _reportRepository.GetClinicMetricsAsync(effectiveStart, effectiveEnd, resolvedClinicId);
         return Ok(metrics.SpecialtyProduction);
     }
 
@@ -70,7 +129,8 @@ public class ReportsController : ControllerBase
     {
         var effectiveStart = startDate ?? start ?? new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var effectiveEnd = endDate ?? end ?? DateTime.UtcNow;
-        var metrics = await _reportRepository.GetClinicMetricsAsync(effectiveStart, effectiveEnd, clinicId);
+        var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
+        var metrics = await _reportRepository.GetClinicMetricsAsync(effectiveStart, effectiveEnd, resolvedClinicId);
         return Ok(metrics);
     }
 
@@ -86,7 +146,8 @@ public class ReportsController : ControllerBase
     {
         try
         {
-            var payload = await _reportRepository.GetStatisticalStudiesAsync(start, end, clinicId);
+            var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
+            var payload = await _reportRepository.GetStatisticalStudiesAsync(start, end, resolvedClinicId);
             return Ok(payload);
         }
         catch (Exception ex)

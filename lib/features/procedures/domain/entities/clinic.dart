@@ -213,6 +213,25 @@ class Clinic {
     return const Uuid().v5(Uuid.NAMESPACE_URL, 'promtuario-clinic:$name');
   }
 
+  /// Lista padrão das 11 clínicas oficiais usada como fallback quando a API/cache local estiverem vazios.
+  static List<Clinic> defaultClinics() {
+    return sortBySequence(
+      defaultNames.map(
+        (name) => Clinic(
+          id: deterministicId(name),
+          name: name,
+          description: 'Clínica Escola',
+          location: '',
+          capacity: 1,
+          isActive: true,
+          startHour: 8,
+          endHour: 18,
+          slotDurationMinutes: 60,
+        ),
+      ),
+    );
+  }
+
   static String resolveDisplayName({
     required String clinicId,
     String? clinicName,
