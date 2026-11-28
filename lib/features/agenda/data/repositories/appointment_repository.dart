@@ -167,7 +167,6 @@ class AppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<void> updateAppointmentStatus(String id, AppointmentStatus status) async {
-    await _updateLocalStatus(id, status, false);
     try {
       await _apiClient.instance.patch(
         '/appointments/$id/status',
@@ -189,6 +188,7 @@ class AppointmentRepository implements IAppointmentRepository {
           message ?? 'Erro ao atualizar status no servidor (HTTP ${e.response?.statusCode})',
         );
       }
+      await _updateLocalStatus(id, status, false);
       _logger.warning('Sem conexão ao atualizar status; mantido localmente: $e');
     }
   }

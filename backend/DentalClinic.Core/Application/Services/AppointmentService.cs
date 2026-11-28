@@ -50,6 +50,8 @@ public class AppointmentService : IAppointmentService
         return existing.Any(a =>
             a.DoctorId == doctorId &&
             a.Status != AppointmentStatus.Cancelled &&
+            a.Status != AppointmentStatus.NoShow &&
+            a.Status != AppointmentStatus.Missed &&
             ((start >= a.StartTime && start < a.EndTime) ||
              (end > a.StartTime && end <= a.EndTime) ||
              (start <= a.StartTime && end >= a.EndTime)));

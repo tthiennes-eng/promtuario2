@@ -379,6 +379,23 @@ await RunTest("Controllers reject out-of-range numeric enum strings and malforme
     Assert(unauth is UnauthorizedResult, $"Expected 401 for malformed GUID claim, got {unauth.GetType().Name}");
 });
 
+await RunTest("AppointmentService.HasConflictAsync ignores Cancelled, NoShow, and Missed slots", async () =>
+{
+    var doctorId = Guid.NewGuid();
+    var t1 = new DateTime(2026, 12, 10, 14, 0, 0, DateTimeKind.Utc);
+    var t2 = t1.AddHours(1);
+    var appt = Appointment.Create(Guid.NewGuid(), doctorId, t1, t2, Guid.NewGuid());
+    var service = new DentalClinic.Core.Application.Services.AppointmentService(
+        new InMemoryAppointmentRepo(appt),
+        NullLogger<DentalClinic.Core.Application.Services.AppointmentService>.Instance);
+
+    Assert(await service.HasConflictAsync(doctorId, t1, t2), "Scheduled appointment must block slot");
+    appt.UpdateStatus(AppointmentStatus.NoShow);
+    Assert(!await service.HasConflictAsync(doctorId, t1, t2), "NoShow appointment must not block slot");
+    appt.UpdateStatus(AppointmentStatus.Missed);
+    Assert(!await service.HasConflictAsync(doctorId, t1, t2), "Missed appointment must not block slot");
+});
+
 Console.WriteLine($"\nBackend test summary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
