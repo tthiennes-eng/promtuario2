@@ -24,14 +24,17 @@ class ServerIpNotifier extends StateNotifier<String> {
 
   Future<void> _loadIp() async {
     final savedIp = await _storage.getServerIp();
+    if (!mounted) return;
     if (savedIp != null && savedIp.isNotEmpty) {
       state = savedIp;
     }
   }
 
   Future<void> updateIp(String newIp) async {
-    await _storage.saveServerIp(newIp.trim());
-    state = newIp.trim();
+    final trimmed = newIp.trim();
+    await _storage.saveServerIp(trimmed);
+    if (!mounted) return;
+    state = trimmed;
   }
 }
 

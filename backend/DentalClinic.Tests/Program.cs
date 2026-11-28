@@ -350,6 +350,35 @@ await RunTest("TokenService.GenerateAccessToken handles invalid or non-positive 
     return Task.CompletedTask;
 });
 
+await RunTest("Controllers reject out-of-range numeric enum strings and malformed userId claims safely", async () =>
+{
+    var appt = Appointment.Create(Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2), Guid.NewGuid());
+    var apptController = new AppointmentsController(
+        new InMemoryAppointmentRepo(appt), null!, null!, null!, NullLogger<AppointmentsController>.Instance, null!);
+    using (var doc = JsonDocument.Parse("\"999\""))
+    {
+        var badStatus = await apptController.UpdateStatus(appt.Id, new UpdateStatusRequest(doc.RootElement.Clone()));
+        Assert(badStatus is BadRequestObjectResult, $"Expected 400 for status '999', got {badStatus.GetType().Name}");
+    }
+
+    var userController = new UsersController(new InMemoryUserRepo(), new StubHasher(), NullLogger<UsersController>.Instance);
+    var badRole = await userController.Create(new CreateUserRequest("Teste", "t999@ufma.br", "senha123", "999"));
+    Assert(badRole is BadRequestObjectResult, $"Expected 400 for role '999', got {badRole.GetType().Name}");
+
+    var notifController = new NotificationsController(new InMemoryNotificationRepo(), NullLogger<NotificationsController>.Instance)
+    {
+        ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "not-a-guid") }))
+            }
+        }
+    };
+    var unauth = await notifController.Get();
+    Assert(unauth is UnauthorizedResult, $"Expected 401 for malformed GUID claim, got {unauth.GetType().Name}");
+});
+
 Console.WriteLine($"\nBackend test summary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

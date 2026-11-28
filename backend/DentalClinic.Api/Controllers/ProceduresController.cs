@@ -82,8 +82,19 @@ public class ProceduresController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator")]
     public async Task<IActionResult> Create([FromBody] CreateProcedureRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Name))
+        var trimmedName = request.Name?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedName))
             return BadRequest(new { message = "Nome do procedimento é obrigatório." });
+        if (trimmedName.Length > 200)
+            return BadRequest(new { message = "Nome do procedimento deve ter no máximo 200 caracteres." });
+
+        var trimmedCode = (request.Code ?? request.Description ?? string.Empty).Trim();
+        if (trimmedCode.Length > 50)
+            return BadRequest(new { message = "Código do procedimento deve ter no máximo 50 caracteres." });
+
+        var baseValue = request.BaseValue ?? request.BasePrice ?? 0m;
+        if (baseValue < 0m)
+            return BadRequest(new { message = "O valor base do procedimento não pode ser negativo." });
 
         var specialty = Specialty.IntegratedClinic;
         if (!string.IsNullOrWhiteSpace(request.Specialty) &&
@@ -100,9 +111,9 @@ public class ProceduresController : ControllerBase
         }
 
         var procedure = Procedure.Create(
-            request.Name.Trim(),
-            (request.Code ?? request.Description ?? string.Empty).Trim(),
-            request.BaseValue ?? request.BasePrice ?? 0m,
+            trimmedName,
+            trimmedCode,
+            baseValue,
             specialty,
             request.EstimatedTimeMinutes > 0 ? request.EstimatedTimeMinutes : 60);
 

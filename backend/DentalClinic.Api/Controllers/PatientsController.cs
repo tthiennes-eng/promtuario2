@@ -87,11 +87,41 @@ public class PatientsController : ControllerBase
         if (NormalizeUtc(patient.BirthDate) > DateTime.UtcNow.AddDays(1))
             return "A data de nascimento não pode ser no futuro.";
 
-        patient.FullName = patient.FullName.Trim();
+        var trimmedName = patient.FullName.Trim();
+        if (trimmedName.Length > 255)
+            return "Nome completo deve ter no máximo 255 caracteres.";
+
+        var trimmedSocial = string.IsNullOrWhiteSpace(patient.SocialName) ? null : patient.SocialName.Trim();
+        if (trimmedSocial != null && trimmedSocial.Length > 255)
+            return "Nome social deve ter no máximo 255 caracteres.";
+
+        var trimmedEmail = string.IsNullOrWhiteSpace(patient.Email) ? null : patient.Email.Trim();
+        if (trimmedEmail != null && trimmedEmail.Length > 255)
+            return "E-mail deve ter no máximo 255 caracteres.";
+
+        var trimmedPhone = string.IsNullOrWhiteSpace(patient.Phone) ? null : patient.Phone.Trim();
+        if (trimmedPhone != null && trimmedPhone.Length > 20)
+            return "Telefone deve ter no máximo 20 caracteres.";
+
+        string? normalizedGender = null;
+        if (!string.IsNullOrWhiteSpace(patient.Gender))
+        {
+            var g = patient.Gender.Trim().ToLowerInvariant();
+            normalizedGender = g switch
+            {
+                "m" or "masc" or "masc." or "masculino" or "male" => "M",
+                "f" or "fem" or "fem." or "feminino" or "female" => "F",
+                "o" or "outro" or "other" => "O",
+                _ => char.ToUpperInvariant(g[0]).ToString()
+            };
+        }
+
+        patient.FullName = trimmedName;
         patient.CPF = cpfDigits;
-        patient.SocialName = string.IsNullOrWhiteSpace(patient.SocialName) ? null : patient.SocialName.Trim();
-        patient.Email = string.IsNullOrWhiteSpace(patient.Email) ? null : patient.Email.Trim();
-        patient.Phone = string.IsNullOrWhiteSpace(patient.Phone) ? null : patient.Phone.Trim();
+        patient.SocialName = trimmedSocial;
+        patient.Email = trimmedEmail;
+        patient.Phone = trimmedPhone;
+        patient.Gender = normalizedGender;
         return null;
     }
 

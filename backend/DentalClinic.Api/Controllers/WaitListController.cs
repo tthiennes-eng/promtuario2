@@ -100,7 +100,9 @@ public class WaitListController : ControllerBase
     private static Specialty ParseSpecialty(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return Specialty.IntegratedClinic;
-        if (Enum.TryParse<Specialty>(raw.Trim(), true, out var parsed)) return parsed;
+        if (Enum.TryParse<Specialty>(raw.Trim(), true, out var parsed) &&
+            Enum.IsDefined(typeof(Specialty), parsed))
+            return parsed;
         return raw.Trim().ToLowerInvariant() switch
         {
             "endodontia" => Specialty.Endodontics,

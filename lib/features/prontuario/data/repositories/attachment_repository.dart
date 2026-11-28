@@ -64,9 +64,11 @@ class AttachmentRepository implements IAttachmentRepository {
   @override
   Future<List<Attachment>> getAttachments(String patientId) async {
     final remoteAttachments = <Attachment>[];
+    var remoteFetched = false;
     try {
       final response = await _apiClient.instance.get('Anexos/paciente/$patientId');
       if (response.data is List) {
+        remoteFetched = true;
         for (final item in response.data as List) {
           if (item is Map) {
             final map = Map<String, dynamic>.from(item);
@@ -93,14 +95,19 @@ class AttachmentRepository implements IAttachmentRepository {
       _logger.warning('Erro ao buscar anexos remotos: $e');
     }
 
+    final remoteIds = remoteAttachments.map((r) => r.id).toSet();
     final localAttachments = <Attachment>[];
     try {
       final query = _localDb.select(_localDb.attachmentsLocal)
         ..where((t) => t.patientId.equals(patientId));
       final results = await query.get();
       for (final row in results) {
+        if (remoteFetched && row.isSynced && !remoteIds.contains(row.id)) {
+          await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(row.id))).go();
+          continue;
+        }
         final mapped = _mapSchemaToEntity(row);
-        if (!remoteAttachments.any((r) => r.id == mapped.id)) {
+        if (!remoteIds.contains(mapped.id)) {
           localAttachments.add(mapped);
         }
       }
@@ -232,9 +239,13 @@ class AttachmentRepository implements IAttachmentRepository {
         (e) => e.name == row.type,
         orElse: () => AttachmentType.other,
       );
-      final fileName = (row.description != null && row.description!.trim().isNotEmpty)
+      var fileName = (row.description != null && row.description!.trim().isNotEmpty)
           ? row.description!.trim()
           : p.basename(file.path);
+      final fileExt = p.extension(file.path);
+      if (p.extension(fileName).isEmpty && fileExt.isNotEmpty) {
+        fileName = '$fileName$fileExt';
+      }
       final uploaded = await _tryUploadRemote(row.patientId, file, type, fileName);
       if (uploaded != null && uploaded.isSynced) {
         await _saveLocal(uploaded);

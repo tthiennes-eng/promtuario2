@@ -30,9 +30,10 @@ public class NotificationsController : ControllerBase
     public async Task<IActionResult> Get()
     {
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (string.IsNullOrEmpty(userId)) return Unauthorized();
+        if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var parsedUserId))
+            return Unauthorized();
 
-        var notifications = await _repository.GetByUserIdAsync(Guid.Parse(userId));
+        var notifications = await _repository.GetByUserIdAsync(parsedUserId);
         return Ok(notifications);
     }
 

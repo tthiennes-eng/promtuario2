@@ -62,6 +62,9 @@ public class AnexosController : ControllerBase
     [HttpPost("upload/{pacienteId}")]
     public async Task<IActionResult> Upload(Guid pacienteId, IFormFile file, [FromQuery] string? tipo)
     {
+        if (pacienteId == Guid.Empty)
+            return BadRequest("Paciente inválido.");
+
         if (file == null || file.Length == 0)
             return BadRequest("Arquivo inválido ou vazio.");
 
@@ -72,7 +75,8 @@ public class AnexosController : ControllerBase
         }
 
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (string.IsNullOrEmpty(userId)) return Unauthorized();
+        if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var parsedUserId))
+            return Unauthorized();
 
         var normalizedExt = extension.ToLowerInvariant();
         var resolvedTipo = string.IsNullOrWhiteSpace(tipo)
@@ -105,7 +109,7 @@ public class AnexosController : ControllerBase
                 resolvedTipo,
                 uploadedUrl,
                 file.Length,
-                Guid.Parse(userId)
+                parsedUserId
             );
 
             await _anexoRepository.AddAsync(anexo);

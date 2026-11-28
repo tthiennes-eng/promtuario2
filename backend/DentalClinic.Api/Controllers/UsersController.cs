@@ -39,7 +39,8 @@ public class UsersController : ControllerBase
         role = UserRole.Student;
         if (string.IsNullOrWhiteSpace(raw)) return false;
 
-        if (Enum.TryParse<UserRole>(raw.Trim(), true, out role))
+        if (Enum.TryParse<UserRole>(raw.Trim(), true, out role) &&
+            Enum.IsDefined(typeof(UserRole), role))
             return true;
 
         switch (raw.Trim().ToLowerInvariant())

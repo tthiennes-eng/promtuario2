@@ -220,7 +220,8 @@ public class AppointmentsController : ControllerBase
                 return true;
             }
 
-            if (Enum.TryParse<AppointmentStatus>(str, ignoreCase: true, out var byName))
+            if (Enum.TryParse<AppointmentStatus>(str, ignoreCase: true, out var byName) &&
+                Enum.IsDefined(typeof(AppointmentStatus), byName))
             {
                 parsed = byName;
                 return true;

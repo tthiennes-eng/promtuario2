@@ -86,7 +86,12 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'patients',
             builder: (context, state) => const PatientListScreen(),
             routes: [
-              GoRoute(path: 'add', builder: (context, state) => AddPatientScreen(patient: state.extra as Patient?)),
+              GoRoute(
+                path: 'add',
+                builder: (context, state) => AddPatientScreen(
+                  patient: state.extra is Patient ? state.extra as Patient : null,
+                ),
+              ),
               GoRoute(
                 path: 'prontuario',
                 builder: (context, state) {
@@ -128,11 +133,11 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: 'add',
                 builder: (context, state) {
-                  if (state.extra is Map<String, dynamic>) {
-                    final extra = state.extra as Map<String, dynamic>;
+                  if (state.extra is Map) {
+                    final extra = state.extra as Map;
                     return AddAppointmentScreen(
-                      initialClinic: extra['clinic'] as Clinic?,
-                      initialDateTime: extra['time'] as DateTime?,
+                      initialClinic: extra['clinic'] is Clinic ? extra['clinic'] as Clinic : null,
+                      initialDateTime: extra['time'] is DateTime ? extra['time'] as DateTime : null,
                     );
                   }
                   return AddAppointmentScreen(initialClinic: state.extra is Clinic ? state.extra as Clinic : null);
