@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
@@ -149,6 +150,13 @@ class ProntuarioRepository implements IProntuarioRepository {
     );
   }
 
+  static final _uuidRegex = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
+  bool _isValidGuid(String id) =>
+      id.isNotEmpty && id != _emptyGuid && _uuidRegex.hasMatch(id);
+
   @override
   Future<void> syncPendingData() async {
     try {
@@ -161,17 +169,35 @@ class ProntuarioRepository implements IProntuarioRepository {
           if (row.patientId.startsWith('endo_')) {
             final rawKey = row.patientId.substring('endo_'.length);
             final (sheetType, realId) = _parseSheetKey(rawKey);
+            if (!_isValidGuid(realId)) {
+              await (_localDb.delete(_localDb.odontogramLocal)
+                    ..where((t) => t.patientId.equals(row.patientId)))
+                  .go();
+              continue;
+            }
             await _apiClient.instance.post(
               'Prontuario/$realId/fichas/$sheetType',
               data: jsonDecode(row.dataJson),
             );
           } else if (row.patientId.startsWith('peri_')) {
             final realId = row.patientId.substring('peri_'.length);
+            if (!_isValidGuid(realId)) {
+              await (_localDb.delete(_localDb.odontogramLocal)
+                    ..where((t) => t.patientId.equals(row.patientId)))
+                  .go();
+              continue;
+            }
             await _apiClient.instance.post(
               'Prontuario/$realId/fichas/periograma',
               data: jsonDecode(row.dataJson),
             );
           } else {
+            if (!_isValidGuid(row.patientId)) {
+              await (_localDb.delete(_localDb.odontogramLocal)
+                    ..where((t) => t.patientId.equals(row.patientId)))
+                  .go();
+              continue;
+            }
             final odontogram = Odontogram.fromJson(jsonDecode(row.dataJson));
             await _sendOdontogramToApi(odontogram);
           }
@@ -179,6 +205,16 @@ class ProntuarioRepository implements IProntuarioRepository {
           await (_localDb.update(_localDb.odontogramLocal)
                 ..where((t) => t.patientId.equals(row.patientId)))
               .write(const drift_db.OdontogramLocalCompanion(isSynced: Value(true)));
+        } on DioException catch (e) {
+          final status = e.response?.statusCode;
+          if (status == 400 || status == 404) {
+            await (_localDb.delete(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(row.patientId)))
+                .go();
+            _logger.info('Pendência órfã/inválida removida do cache local: ${row.patientId} (HTTP $status)');
+          } else {
+            _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+          }
         } catch (e) {
           _logger.warning('Falha de sincronização/leitura no prontuário: $e');
         }
@@ -190,6 +226,12 @@ class ProntuarioRepository implements IProntuarioRepository {
 
       for (final anam in pendingAnamneses) {
         try {
+          if (!_isValidGuid(anam.patientId)) {
+            await (_localDb.delete(_localDb.anamneseLocal)
+                  ..where((t) => t.patientId.equals(anam.patientId)))
+                .go();
+            continue;
+          }
           final decoded = jsonDecode(anam.responsesJson);
           final payload = decoded is Map && decoded.containsKey('responses') && decoded['responses'] is Map
               ? decoded['responses']
@@ -198,6 +240,16 @@ class ProntuarioRepository implements IProntuarioRepository {
           await (_localDb.update(_localDb.anamneseLocal)
                 ..where((t) => t.patientId.equals(anam.patientId)))
               .write(const drift_db.AnamneseLocalCompanion(isSynced: Value(true)));
+        } on DioException catch (e) {
+          final status = e.response?.statusCode;
+          if (status == 400 || status == 404) {
+            await (_localDb.delete(_localDb.anamneseLocal)
+                  ..where((t) => t.patientId.equals(anam.patientId)))
+                .go();
+            _logger.info('Anamnese pendente órfã removida do cache local: ${anam.patientId} (HTTP $status)');
+          } else {
+            _logger.warning('Falha ao sincronizar anamnese offline ${anam.patientId}: $e');
+          }
         } catch (e) {
           _logger.warning('Falha ao sincronizar anamnese offline ${anam.patientId}: $e');
         }

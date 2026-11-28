@@ -251,6 +251,51 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               : 'Ainda há ${remaining.total} pendência(s): ${remaining.breakdown}.',
                         ),
                         backgroundColor: remaining.total == 0 ? Colors.green : Colors.orange,
+                        duration: remaining.total == 0
+                            ? const Duration(seconds: 3)
+                            : const Duration(seconds: 8),
+                        action: remaining.total > 0
+                            ? SnackBarAction(
+                                label: 'Limpar',
+                                textColor: Colors.white,
+                                onPressed: () async {
+                                  if (!mounted) return;
+                                  final confirmed = await showDialog<bool>(
+                                    context: this.context,
+                                    builder: (dialogCtx) => AlertDialog(
+                                      title: const Text('Descartar pendências locais?'),
+                                      content: Text(
+                                        'Remover do cache local ${remaining.total} registro(s) pendente(s) (${remaining.breakdown}) que não puderam ser enviados ao servidor? Os dados já salvos no PostgreSQL não serão afetados.',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(dialogCtx, false),
+                                          child: const Text('Cancelar'),
+                                        ),
+                                        FilledButton(
+                                          style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                                          onPressed: () => Navigator.pop(dialogCtx, true),
+                                          child: const Text('Remover pendência(s)'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirmed == true) {
+                                    await discardPendingLocalRecords(ref);
+                                    ref.invalidate(dashboardSummaryProvider);
+                                    ref.invalidate(statisticalStudiesProvider);
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(this.context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Pendência(s) local(is) removida(s) com sucesso.'),
+                                          backgroundColor: Colors.green,
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
+                              )
+                            : null,
                       ),
                     );
                   }

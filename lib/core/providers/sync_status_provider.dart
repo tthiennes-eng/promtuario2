@@ -75,3 +75,19 @@ Future<PendingSyncSummary> syncAllPendingRecords(WidgetRef ref) async {
   ref.invalidate(pendingSyncCountProvider);
   return await ref.read(pendingSyncSummaryProvider.future);
 }
+
+/// Remove do cache SQLite local os registros pendentes (isSynced == false) que não puderam ser sincronizados.
+Future<void> discardPendingLocalRecords(WidgetRef ref) async {
+  final db = ref.read(databaseProvider);
+  await (db.delete(db.odontogramLocal)..where((t) => t.isSynced.equals(false))).go();
+  await (db.delete(db.anamneseLocal)..where((t) => t.isSynced.equals(false))).go();
+  await (db.delete(db.evolutionsLocal)..where((t) => t.isSynced.equals(false))).go();
+  await (db.delete(db.patientsLocal)..where((t) => t.isSynced.equals(false))).go();
+  await (db.delete(db.appointmentsLocal)..where((t) => t.isSynced.equals(false))).go();
+  await (db.delete(db.waitListLocal)..where((t) => t.isSynced.equals(false))).go();
+  await (db.delete(db.attachmentsLocal)..where((t) => t.isSynced.equals(false))).go();
+  await (db.delete(db.auditLocal)..where((t) => t.isSynced.equals(false))).go();
+
+  ref.invalidate(pendingSyncSummaryProvider);
+  ref.invalidate(pendingSyncCountProvider);
+}
