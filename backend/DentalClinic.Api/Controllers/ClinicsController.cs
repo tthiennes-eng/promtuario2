@@ -33,8 +33,8 @@ public class ClinicsController : ControllerBase
 
     private static ClinicResponse MapClinic(Clinic clinic) => new(
         clinic.Id,
-        clinic.Name,
-        clinic.Description,
+        clinic.Name ?? string.Empty,
+        clinic.Description ?? string.Empty,
         !string.IsNullOrWhiteSpace(clinic.Location) ? clinic.Location : (clinic.Address?.City == "." ? "" : clinic.Address?.City),
         clinic.MaxCapacity > 0 ? clinic.MaxCapacity : 1,
         clinic.IsActive,

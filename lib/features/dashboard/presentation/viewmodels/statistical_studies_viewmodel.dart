@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
 
 enum StatisticalPeriodFilter {
@@ -72,6 +73,7 @@ final statisticalFilterProvider = StateProvider<StatisticalFilter>((ref) {
 });
 
 final statisticalStudiesProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
   final repo = ref.watch(statisticalStudiesRepositoryProvider);
   final filter = ref.watch(statisticalFilterProvider);
   return repo.getStatisticalStudies(

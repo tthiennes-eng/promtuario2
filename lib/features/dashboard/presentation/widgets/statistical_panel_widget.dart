@@ -260,8 +260,11 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     label: const Text('Exportar PDF', style: TextStyle(fontSize: 12)),
                   ),
                   IconButton(
-                    tooltip: 'Atualizar estatísticas',
-                    onPressed: () => ref.invalidate(statisticalStudiesProvider),
+                    tooltip: 'Atualizar estatísticas e clínicas',
+                    onPressed: () {
+                      ref.read(clinicsViewModelProvider.notifier).refresh();
+                      ref.invalidate(statisticalStudiesProvider);
+                    },
                     icon: const Icon(Icons.refresh, color: Colors.white),
                   ),
                 ],

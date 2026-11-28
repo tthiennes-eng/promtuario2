@@ -227,6 +227,19 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   Future<void> refresh() async {
     if (!mounted) return;
     state = state.copyWith(appointments: const AsyncValue.loading());
+    if (state.clinics.isEmpty) {
+      try {
+        final clinics = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
+        if (!mounted) return;
+        if (clinics.isNotEmpty) {
+          final keepSelected = state.selectedClinic != null && clinics.contains(state.selectedClinic);
+          state = state.copyWith(
+            clinics: clinics,
+            selectedClinic: keepSelected ? state.selectedClinic : clinics.first,
+          );
+        }
+      } catch (_) {}
+    }
     final result = await AsyncValue.guard(() async {
       final repository = ref.read(appointmentRepositoryProvider);
       final date = state.selectedDate;

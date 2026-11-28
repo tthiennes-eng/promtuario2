@@ -199,25 +199,6 @@ public static class DatabaseBootstrap
             );
             ALTER TABLE IF EXISTS public.""TreatmentItems""
                 ADD COLUMN IF NOT EXISTS ""Observation"" text NULL;
-            DO $$
-            BEGIN
-                IF to_regclass('public.""TreatmentItems""') IS NOT NULL
-                   AND to_regclass('public.""TreatmentPlans""') IS NOT NULL THEN
-                    DELETE FROM public.""TreatmentItems"" ti
-                     WHERE NOT EXISTS (
-                         SELECT 1 FROM public.""TreatmentPlans"" tp WHERE tp.""Id"" = ti.""TreatmentPlanId""
-                     );
-                    IF NOT EXISTS (
-                        SELECT 1 FROM pg_constraint WHERE conname = 'fk_treatment_items_treatment_plans'
-                    ) THEN
-                        ALTER TABLE public.""TreatmentItems""
-                            ADD CONSTRAINT fk_treatment_items_treatment_plans
-                            FOREIGN KEY (""TreatmentPlanId"")
-                            REFERENCES public.""TreatmentPlans"" (""Id"")
-                            ON DELETE CASCADE;
-                    END IF;
-                END IF;
-            END $$;
 
             CREATE TABLE IF NOT EXISTS public.patient_change_logs (
                 id uuid PRIMARY KEY,
@@ -256,43 +237,134 @@ public static class DatabaseBootstrap
             );
             CREATE INDEX IF NOT EXISTS ix_procedimentos_codigo
                 ON public.procedimentos (codigo);
-
-            ALTER TABLE IF EXISTS public.evolucoes
-                ADD COLUMN IF NOT EXISTS assinado_em timestamp with time zone NULL;
-            DO $$
-            BEGIN
-                IF to_regclass('public.evolucoes') IS NOT NULL THEN
-                    UPDATE public.evolucoes
-                       SET assinatura_professor_digital = ''
-                     WHERE assinatura_professor_digital IS NULL;
-                    ALTER TABLE public.evolucoes
-                        ALTER COLUMN assinatura_professor_digital SET DEFAULT '';
-                END IF;
-            END $$;
-
-            ALTER TABLE IF EXISTS public.clinicas
-                ADD COLUMN IF NOT EXISTS localizacao character varying(255) NOT NULL DEFAULT '',
-                ADD COLUMN IF NOT EXISTS capacidade integer NOT NULL DEFAULT 1,
-                ADD COLUMN IF NOT EXISTS horario_abertura character varying(10) NOT NULL DEFAULT '08:00',
-                ADD COLUMN IF NOT EXISTS horario_fechamento character varying(10) NOT NULL DEFAULT '18:00',
-                ADD COLUMN IF NOT EXISTS duracao_slot_minutos integer NOT NULL DEFAULT 60;
-
-            -- Se a FK legada evolucoes_prontuario_id_fkey apontar para prontuarios em vez de pacientes, remove para permitir gravação direta por paciente
-            DO $$
-            BEGIN
-                IF EXISTS (
-                    SELECT 1
-                    FROM pg_constraint con
-                    JOIN pg_class rel ON rel.oid = con.conrelid
-                    JOIN pg_class ref ON ref.oid = con.confrelid
-                    WHERE rel.relname = 'evolucoes'
-                      AND ref.relname = 'prontuarios'
-                      AND con.conname = 'evolucoes_prontuario_id_fkey'
-                ) THEN
-                    ALTER TABLE public.evolucoes DROP CONSTRAINT evolucoes_prontuario_id_fkey;
-                END IF;
-            END $$;
         ");
+
+        // Bloco isolado: garante schema completo e sem valores NULL em public.clinicas
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                CREATE TABLE IF NOT EXISTS public.clinicas (
+                    id uuid PRIMARY KEY,
+                    nome character varying(100) NOT NULL,
+                    descricao text NOT NULL DEFAULT '',
+                    especialidade integer NOT NULL DEFAULT 0,
+                    localizacao character varying(255) NOT NULL DEFAULT '',
+                    capacidade integer NOT NULL DEFAULT 1,
+                    horario_abertura character varying(10) NOT NULL DEFAULT '08:00',
+                    horario_fechamento character varying(10) NOT NULL DEFAULT '18:00',
+                    duracao_slot_minutos integer NOT NULL DEFAULT 60,
+                    ativo boolean NOT NULL DEFAULT true,
+                    criado_em timestamp with time zone NOT NULL DEFAULT now(),
+                    atualizado_em timestamp with time zone NULL
+                );
+
+                ALTER TABLE IF EXISTS public.clinicas
+                    ADD COLUMN IF NOT EXISTS descricao text NOT NULL DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS localizacao character varying(255) NOT NULL DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS capacidade integer NOT NULL DEFAULT 1,
+                    ADD COLUMN IF NOT EXISTS horario_abertura character varying(10) NOT NULL DEFAULT '08:00',
+                    ADD COLUMN IF NOT EXISTS horario_fechamento character varying(10) NOT NULL DEFAULT '18:00',
+                    ADD COLUMN IF NOT EXISTS duracao_slot_minutos integer NOT NULL DEFAULT 60,
+                    ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true,
+                    ADD COLUMN IF NOT EXISTS criado_em timestamp with time zone NOT NULL DEFAULT now(),
+                    ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;
+
+                DO $$
+                BEGIN
+                    IF to_regclass('public.clinicas') IS NOT NULL THEN
+                        UPDATE public.clinicas SET nome = 'Clínica' WHERE nome IS NULL OR trim(nome) = '';
+                        UPDATE public.clinicas SET descricao = '' WHERE descricao IS NULL;
+                        UPDATE public.clinicas SET especialidade = 0 WHERE especialidade IS NULL;
+                        UPDATE public.clinicas SET localizacao = '' WHERE localizacao IS NULL;
+                        UPDATE public.clinicas SET capacidade = 1 WHERE capacidade IS NULL OR capacidade < 1;
+                        UPDATE public.clinicas SET horario_abertura = '08:00' WHERE horario_abertura IS NULL OR trim(horario_abertura) = '';
+                        UPDATE public.clinicas SET horario_fechamento = '18:00' WHERE horario_fechamento IS NULL OR trim(horario_fechamento) = '';
+                        UPDATE public.clinicas SET duracao_slot_minutos = 60 WHERE duracao_slot_minutos IS NULL OR duracao_slot_minutos <= 0;
+                        UPDATE public.clinicas SET ativo = true WHERE ativo IS NULL;
+                        UPDATE public.clinicas SET criado_em = now() WHERE criado_em IS NULL;
+                    END IF;
+                END $$;
+            ");
+        }
+        catch (Exception clinicDdlEx)
+        {
+            logger.LogWarning(clinicDdlEx, "Aviso ao normalizar schema de public.clinicas.");
+        }
+
+        // Bloco isolado: FK de TreatmentItems -> TreatmentPlans
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                DO $$
+                BEGIN
+                    IF to_regclass('public.""TreatmentItems""') IS NOT NULL
+                       AND to_regclass('public.""TreatmentPlans""') IS NOT NULL THEN
+                        DELETE FROM public.""TreatmentItems"" ti
+                         WHERE NOT EXISTS (
+                             SELECT 1 FROM public.""TreatmentPlans"" tp WHERE tp.""Id"" = ti.""TreatmentPlanId""
+                         );
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_constraint WHERE conname = 'fk_treatment_items_treatment_plans'
+                        ) THEN
+                            ALTER TABLE public.""TreatmentItems""
+                                ADD CONSTRAINT fk_treatment_items_treatment_plans
+                                FOREIGN KEY (""TreatmentPlanId"")
+                                REFERENCES public.""TreatmentPlans"" (""Id"")
+                                ON DELETE CASCADE;
+                        END IF;
+                    END IF;
+                END $$;
+            ");
+        }
+        catch (Exception treatmentFkEx)
+        {
+            logger.LogWarning(treatmentFkEx, "Aviso ao garantir FK de TreatmentItems.");
+        }
+
+        // Bloco isolado: ajustes legados em public.evolucoes
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                ALTER TABLE IF EXISTS public.evolucoes
+                    ADD COLUMN IF NOT EXISTS assinado_em timestamp with time zone NULL;
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'evolucoes'
+                          AND column_name = 'assinatura_professor_digital'
+                    ) THEN
+                        UPDATE public.evolucoes
+                           SET assinatura_professor_digital = ''
+                         WHERE assinatura_professor_digital IS NULL;
+                        ALTER TABLE public.evolucoes
+                            ALTER COLUMN assinatura_professor_digital SET DEFAULT '';
+                    END IF;
+                END $$;
+
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1
+                        FROM pg_constraint con
+                        JOIN pg_class rel ON rel.oid = con.conrelid
+                        JOIN pg_class ref ON ref.oid = con.confrelid
+                        WHERE rel.relname = 'evolucoes'
+                          AND ref.relname = 'prontuarios'
+                          AND con.conname = 'evolucoes_prontuario_id_fkey'
+                    ) THEN
+                        ALTER TABLE public.evolucoes DROP CONSTRAINT evolucoes_prontuario_id_fkey;
+                    END IF;
+                END $$;
+            ");
+        }
+        catch (Exception evolucoesDdlEx)
+        {
+            logger.LogWarning(evolucoesDdlEx, "Aviso ao ajustar schema de public.evolucoes.");
+        }
 
         // Limpeza única de pacientes, agendamentos e dados vinculados (mantém usuários e clínicas).
         context.Database.ExecuteSqlRaw(@"

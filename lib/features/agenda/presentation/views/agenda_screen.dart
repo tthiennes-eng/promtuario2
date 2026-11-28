@@ -6,6 +6,7 @@ import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:intl/intl.dart';
 
 class AgendaScreen extends ConsumerStatefulWidget {
@@ -40,7 +41,14 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         title: const Text('Agenda por Clínica'),
         actions: [
           IconButton(icon: const Icon(Icons.grid_view), tooltip: 'Quadro Geral', onPressed: () => context.push('/dashboard/agenda/institutional')),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: () => notifier.refresh()),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Recarregar agenda e clínicas',
+            onPressed: () {
+              ref.read(clinicsViewModelProvider.notifier).refresh();
+              notifier.refresh();
+            },
+          ),
         ],
       ),
       body: Column(
@@ -113,8 +121,14 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   Widget _buildClinicSelector(AppointmentState state, AppointmentViewModel notifier) {
+    final vmClinics = ref.watch(clinicsViewModelProvider).valueOrNull
+        ?.where((c) => c.isActive)
+        .toList();
+    final effectiveClinics = state.clinics.isNotEmpty
+        ? state.clinics
+        : (vmClinics ?? const <Clinic>[]);
     final safeSelectedClinic = state.selectedClinic != null &&
-            state.clinics.contains(state.selectedClinic)
+            effectiveClinics.contains(state.selectedClinic)
         ? state.selectedClinic
         : null;
     return Container(
@@ -130,7 +144,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
               value: null,
               child: Row(children: [Icon(Icons.auto_awesome_motion, size: 20, color: Color(0xFF006494)), SizedBox(width: 12), Text('VISÃO GERAL (TODAS AS CLÍNICAS)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF006494)))]),
             ),
-            ...state.clinics.map((clinic) => DropdownMenuItem<Clinic?>(value: clinic, child: Row(children: [const Icon(Icons.local_hospital_outlined, size: 20, color: Colors.blueGrey), const SizedBox(width: 12), Text(clinic.name)]))),
+            ...effectiveClinics.map((clinic) => DropdownMenuItem<Clinic?>(value: clinic, child: Row(children: [const Icon(Icons.local_hospital_outlined, size: 20, color: Colors.blueGrey), const SizedBox(width: 12), Text(clinic.name)]))),
           ],
           onChanged: (clinic) => notifier.selectClinic(clinic),
         ),
