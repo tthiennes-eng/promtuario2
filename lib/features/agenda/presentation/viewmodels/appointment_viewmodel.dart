@@ -168,7 +168,13 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   }
 
   void _initRealtime() {
-    final realtime = ref.read(realtimeServiceProvider);
+    _attachRealtime(ref.read(realtimeServiceProvider));
+    ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
+      _attachRealtime(next);
+    });
+  }
+
+  void _attachRealtime(RealtimeService realtime) {
     realtime.on('AppointmentUpdated', (args) => refresh());
     realtime.on('AppointmentCreated', (args) => refresh());
   }

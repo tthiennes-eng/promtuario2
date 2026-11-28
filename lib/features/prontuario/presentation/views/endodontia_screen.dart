@@ -24,16 +24,16 @@ class CanalEntry {
 
   factory CanalEntry.fromMap(Map<String, dynamic> map) {
     final entry = CanalEntry();
-    entry.canal = map['canal'] ?? "";
-    entry.pontoRef = map['pontoRef'] ?? "";
-    entry.cad = map['cad'] ?? "";
-    entry.cpt = map['cpt'] ?? "";
-    entry.x = map['x'] ?? "";
-    entry.crd = map['crd'] ?? "";
-    entry.crt = map['crt'] ?? "";
-    entry.iai = map['iai'] ?? "";
-    entry.instPatencia = map['instPatencia'] ?? "";
-    entry.iaf = map['iaf'] ?? "";
+    entry.canal = map['canal']?.toString() ?? "";
+    entry.pontoRef = map['pontoRef']?.toString() ?? "";
+    entry.cad = map['cad']?.toString() ?? "";
+    entry.cpt = map['cpt']?.toString() ?? "";
+    entry.x = map['x']?.toString() ?? "";
+    entry.crd = map['crd']?.toString() ?? "";
+    entry.crt = map['crt']?.toString() ?? "";
+    entry.iai = map['iai']?.toString() ?? "";
+    entry.instPatencia = map['instPatencia']?.toString() ?? "";
+    entry.iaf = map['iaf']?.toString() ?? "";
     return entry;
   }
 
@@ -54,10 +54,10 @@ class TratamentoExecutado {
 
   factory TratamentoExecutado.fromMap(Map<String, dynamic> map) {
     final entry = TratamentoExecutado();
-    entry.data = DateTime.tryParse(map['data'] ?? "") ?? DateTime.now();
-    entry.intervencao = map['intervencao'] ?? "";
-    entry.aluno = map['aluno'] ?? "";
-    entry.visto = map['visto'] ?? "";
+    entry.data = DateTime.tryParse(map['data']?.toString() ?? "") ?? DateTime.now();
+    entry.intervencao = map['intervencao']?.toString() ?? "";
+    entry.aluno = map['aluno']?.toString() ?? "";
+    entry.visto = map['visto']?.toString() ?? "";
     return entry;
   }
 
@@ -171,67 +171,81 @@ class FichaEndodontiaModel {
   };
 
   void fromMap(Map<String, dynamic> map) {
-    final vit = map['vitalidade'] ?? {};
-    denteSuspeitoNum = vit['denteSuspeito'] ?? "";
-    denteControleNum = vit['denteControle'] ?? "";
-    declinio = vit['declinio'] ?? "";
-    suspeitoPositivo = vit['suspeitoPositivo'] ?? false;
-    suspeitoIntensidade = vit['suspeitoIntensidade'] ?? 0;
-    controlePositivo = vit['controlePositivo'] ?? false;
-    controleIntensidade = vit['controleIntensidade'] ?? 0;
-    percussaoVPositiva = vit['percussaoVPositiva'] ?? false;
-    percussaoVIntensidade = vit['percussaoVIntensidade'] ?? 0;
-    percussaoHPositiva = vit['percussaoHPositiva'] ?? false;
-    percussaoHIntensidade = vit['percussaoHIntensidade'] ?? 0;
-    palpacaoPositiva = vit['palpacaoPositiva'] ?? false;
-    palpacaoIntensidade = vit['palpacaoIntensidade'] ?? 0;
-    respTermico = vit['respTermico'] ?? "";
-    respPercussao = vit['respPercussao'] ?? "";
-    respPalpacao = vit['respPalpacao'] ?? "";
-    outrosTestes = vit['outrosTestes'] ?? "";
+    Map<String, dynamic> asMap(dynamic v) =>
+        v is Map ? Map<String, dynamic>.from(v) : const <String, dynamic>{};
+    String asStr(dynamic v) => v?.toString() ?? "";
+    bool asBool(dynamic v) => v == true || (v is String && v.toLowerCase() == 'true');
+    int asInt(dynamic v) => v is int ? v : (v is num ? v.toInt() : int.tryParse(v?.toString() ?? '') ?? 0);
+    List<String> asStrList(dynamic v) =>
+        v is List ? v.map((e) => e.toString()).toList() : <String>[];
 
-    final rad = map['radiografico'] ?? {};
-    final cam = rad['camara'] ?? {};
-    camaraNormal = cam['Normal'] ?? false;
-    camaraCalcificada = cam['Calcificada'] ?? false;
-    camaraNodulos = cam['Nódulos'] ?? false;
-    camaraDeformacaoAssoalho = cam['Deformação Assoalho'] ?? false;
-    camaraPerfuracaoAssoalho = cam['Perfuração Assoalho'] ?? false;
+    final vit = asMap(map['vitalidade']);
+    denteSuspeitoNum = asStr(vit['denteSuspeito']);
+    denteControleNum = asStr(vit['denteControle']);
+    declinio = asStr(vit['declinio']);
+    suspeitoPositivo = asBool(vit['suspeitoPositivo']);
+    suspeitoIntensidade = asInt(vit['suspeitoIntensidade']);
+    controlePositivo = asBool(vit['controlePositivo']);
+    controleIntensidade = asInt(vit['controleIntensidade']);
+    percussaoVPositiva = asBool(vit['percussaoVPositiva']);
+    percussaoVIntensidade = asInt(vit['percussaoVIntensidade']);
+    percussaoHPositiva = asBool(vit['percussaoHPositiva']);
+    percussaoHIntensidade = asInt(vit['percussaoHIntensidade']);
+    palpacaoPositiva = asBool(vit['palpacaoPositiva']);
+    palpacaoIntensidade = asInt(vit['palpacaoIntensidade']);
+    respTermico = asStr(vit['respTermico']);
+    respPercussao = asStr(vit['respPercussao']);
+    respPalpacao = asStr(vit['respPalpacao']);
+    outrosTestes = asStr(vit['outrosTestes']);
 
-    final can = rad['canal'] ?? {};
-    canalAmplo = can['Amplo(s)'] ?? false;
-    canalAtresiado = can['Atresiado(s)'] ?? false;
-    canalJaManipulado = can['Já manipulado(s)'] ?? false;
-    canalObturado = can['Obturado(s)'] ?? false;
-    canalCalcificado = can['Calcificado(s)'] ?? false;
-    canalReabsorcaoInt = can['Reabsorção Int.'] ?? false;
-    canalReabsorcaoExt = can['Reabsorção Ext.'] ?? false;
-    canalInstFraturado = can['Inst. Fraturado'] ?? false;
-    canalFraturaRadicular = can['Fratura radicular'] ?? false;
-    canalDegrau = can['Degrau'] ?? false;
-    canalDilaceracaoApical = can['Dilaceração Apical'] ?? false;
-    canalRizogeneseIncom = can['Rizogênese Incom.'] ?? false;
+    final rad = asMap(map['radiografico']);
+    final cam = asMap(rad['camara']);
+    camaraNormal = asBool(cam['Normal']);
+    camaraCalcificada = asBool(cam['Calcificada']);
+    camaraNodulos = asBool(cam['Nódulos']);
+    camaraDeformacaoAssoalho = asBool(cam['Deformação Assoalho']);
+    camaraPerfuracaoAssoalho = asBool(cam['Perfuração Assoalho']);
 
-    final peri = rad['pericemento'] ?? {};
-    pericementoNormal = peri['Normal'] ?? false;
-    pericementoAumentado = peri['Aumentado'] ?? false;
-    pericementoHipercementose = peri['Hipercementose'] ?? false;
+    final can = asMap(rad['canal']);
+    canalAmplo = asBool(can['Amplo(s)']);
+    canalAtresiado = asBool(can['Atresiado(s)']);
+    canalJaManipulado = asBool(can['Já manipulado(s)']);
+    canalObturado = asBool(can['Obturado(s)']);
+    canalCalcificado = asBool(can['Calcificado(s)']);
+    canalReabsorcaoInt = asBool(can['Reabsorção Int.']);
+    canalReabsorcaoExt = asBool(can['Reabsorção Ext.']);
+    canalInstFraturado = asBool(can['Inst. Fraturado']);
+    canalFraturaRadicular = asBool(can['Fratura radicular']);
+    canalDegrau = asBool(can['Degrau']);
+    canalDilaceracaoApical = asBool(can['Dilaceração Apical']);
+    canalRizogeneseIncom = asBool(can['Rizogênese Incom.']);
 
-    final apice = rad['periapice'] ?? {};
-    periapiceRarefacaoDifusa = apice['Rarefação Difusa'] ?? false;
-    periapiceRarefCircunsc = apice['Raref. Circunsc.'] ?? false;
-    periapiceOsteiteCondens = apice['Osteíte Condens.'] ?? false;
+    final peri = asMap(rad['pericemento']);
+    pericementoNormal = asBool(peri['Normal']);
+    pericementoAumentado = asBool(peri['Aumentado']);
+    pericementoHipercementose = asBool(peri['Hipercementose']);
 
-    final diag = map['diagnostico'] ?? {};
-    patologiaPulpar = List<String>.from(diag['pulpar'] ?? []);
-    patologiaPeriapical = List<String>.from(diag['periapical'] ?? []);
-    tratamentoIndicado = List<String>.from(diag['indicado'] ?? []);
+    final apice = asMap(rad['periapice']);
+    periapiceRarefacaoDifusa = asBool(apice['Rarefação Difusa']);
+    periapiceRarefCircunsc = asBool(apice['Raref. Circunsc.']);
+    periapiceOsteiteCondens = asBool(apice['Osteíte Condens.']);
 
-    if (map['canais'] != null) {
-      canais = (map['canais'] as List).map((e) => CanalEntry.fromMap(e)).toList();
+    final diag = asMap(map['diagnostico']);
+    patologiaPulpar = asStrList(diag['pulpar']);
+    patologiaPeriapical = asStrList(diag['periapical']);
+    tratamentoIndicado = asStrList(diag['indicado']);
+
+    if (map['canais'] is List) {
+      canais = (map['canais'] as List)
+          .whereType<Map>()
+          .map((e) => CanalEntry.fromMap(Map<String, dynamic>.from(e)))
+          .toList();
     }
-    if (map['historico'] != null) {
-      historico = (map['historico'] as List).map((e) => TratamentoExecutado.fromMap(e)).toList();
+    if (map['historico'] is List) {
+      historico = (map['historico'] as List)
+          .whereType<Map>()
+          .map((e) => TratamentoExecutado.fromMap(Map<String, dynamic>.from(e)))
+          .toList();
     }
   }
 }
@@ -486,7 +500,10 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
               DataCell(_smallTextField(canal.iai, (v) => canal.iai = v, key: 'iai_$idx')),
               DataCell(_smallTextField(canal.instPatencia, (v) => canal.instPatencia = v, key: 'inst_$idx')),
               DataCell(_smallTextField(canal.iaf, (v) => canal.iaf = v, key: 'iaf_$idx')),
-              DataCell(IconButton(icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 20), onPressed: () => setState(() => _model.canais.removeAt(idx)))),
+              DataCell(IconButton(icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 20), onPressed: () => setState(() {
+                _model.canais.removeAt(idx);
+                _dataVersion++;
+              }))),
             ]);
           }).toList(),
         ),
@@ -507,7 +524,10 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
             Expanded(flex: 2, child: _smallTextField(entry.value.aluno, (v) => entry.value.aluno = v, hint: "Aluno", width: double.infinity, key: 'hist_al_$idx')),
             const SizedBox(width: 8),
             Expanded(flex: 2, child: _smallTextField(entry.value.visto, (v) => entry.value.visto = v, hint: "Visto", width: double.infinity, key: 'hist_vs_$idx')),
-            IconButton(icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red), onPressed: () => setState(() => _model.historico.removeAt(idx))),
+            IconButton(icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red), onPressed: () => setState(() {
+              _model.historico.removeAt(idx);
+              _dataVersion++;
+            })),
           ]));
         }),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [

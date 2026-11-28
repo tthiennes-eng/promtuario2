@@ -38,7 +38,14 @@ class AuthState {
 
 /// Provider notifier responsável pela autenticação.
 class AuthViewModel extends StateNotifier<AuthState> {
-  AuthViewModel(this.ref) : super(AuthState());
+  AuthViewModel(this.ref) : super(AuthState()) {
+    ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
+      if (state.user != null) {
+        ref.read(notificationHandlerProvider).init();
+        next.init();
+      }
+    });
+  }
 
   final Ref ref;
 

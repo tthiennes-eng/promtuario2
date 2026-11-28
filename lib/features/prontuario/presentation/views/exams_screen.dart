@@ -54,7 +54,12 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     final dio = ref.read(apiClientProvider).instance;
     final future = _imageFutureCache.putIfAbsent(
       remoteUrl,
-      () => dio.get<List<int>>(remoteUrl, options: Options(responseType: ResponseType.bytes)),
+      () => dio
+          .get<List<int>>(remoteUrl, options: Options(responseType: ResponseType.bytes))
+          .catchError((Object err, StackTrace st) {
+            _imageFutureCache.remove(remoteUrl);
+            Error.throwWithStackTrace(err, st);
+          }),
     );
     return FutureBuilder<Response<List<int>>>(
       future: future,
@@ -172,9 +177,13 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         final bytes = response.data;
         if (bytes != null && bytes.isNotEmpty) {
           final tempDir = await getTemporaryDirectory();
-          final safeName = (attachment.description?.trim().isNotEmpty ?? false)
+          final ext = attachment.fileExtension.isNotEmpty ? attachment.fileExtension : 'bin';
+          var safeName = (attachment.description?.trim().isNotEmpty ?? false)
               ? attachment.description!.trim().replaceAll(RegExp(r'[^\w\.\-]'), '_')
-              : 'anexo_${attachment.id}.${attachment.fileExtension.isNotEmpty ? attachment.fileExtension : 'bin'}';
+              : 'anexo_${attachment.id}.$ext';
+          if (p.extension(safeName).isEmpty) {
+            safeName = '$safeName.$ext';
+          }
           final file = File(p.join(tempDir.path, safeName));
           await file.writeAsBytes(bytes, flush: true);
           target = file.path;
@@ -227,7 +236,10 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => ref.invalidate(attachmentViewModelProvider(widget.patientId)),
+            onPressed: () {
+              setState(() => _imageFutureCache.clear());
+              ref.invalidate(attachmentViewModelProvider(widget.patientId));
+            },
           ),
         ],
       ),

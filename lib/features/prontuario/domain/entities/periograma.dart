@@ -29,17 +29,37 @@ class PontoSondagem {
     'placa': placa,
   };
 
-  factory PontoSondagem.fromMap(Map<String, dynamic> map) => PontoSondagem(
-    profundidade: map['profundidade'] ?? 0,
-    recessao: map['recessao'] ?? 0,
-    nivelInsercao: map['nivelInsercao'] ?? 0,
-    sangramento: map['sangramento'] ?? false,
-    supuracao: map['supuracao'] ?? false,
-    placa: map['placa'] ?? false,
-  );
+  static int _asInt(dynamic v, [int fallback = 0]) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return int.tryParse(v?.toString() ?? '') ?? fallback;
+  }
+
+  static bool _asBool(dynamic v) {
+    if (v is bool) return v;
+    if (v is String) return v.toLowerCase() == 'true';
+    return false;
+  }
+
+  factory PontoSondagem.fromMap(Map<String, dynamic> map) {
+    final prof = _asInt(map['profundidade']);
+    final rec = _asInt(map['recessao']);
+    final nic = map['nivelInsercao'] != null ? _asInt(map['nivelInsercao']) : prof + rec;
+    return PontoSondagem(
+      profundidade: prof,
+      recessao: rec,
+      nivelInsercao: nic,
+      sangramento: _asBool(map['sangramento']),
+      supuracao: _asBool(map['supuracao']),
+      placa: _asBool(map['placa']),
+    );
+  }
 }
 
 class DenteSondagem {
+  static const List<int> validMobilidades = [0, 1, 2, 3];
+  static const List<String> validFurcas = ['N/A', 'I', 'II', 'III'];
+
   final int toothNumber;
   final List<PontoSondagem> pontos;
   int mobilidade; // 0, 1, 2, 3
@@ -59,12 +79,28 @@ class DenteSondagem {
     'furca': furca,
   };
 
-  factory DenteSondagem.fromMap(Map<String, dynamic> map) => DenteSondagem(
-    toothNumber: map['toothNumber'],
-    pontos: (map['pontos'] as List).map((p) => PontoSondagem.fromMap(p)).toList(),
-    mobilidade: map['mobilidade'] ?? 0,
-    furca: map['furca'] ?? "N/A",
-  );
+  factory DenteSondagem.fromMap(Map<String, dynamic> map) {
+    final rawPontos = map['pontos'] is List ? (map['pontos'] as List) : const [];
+    final parsedPontos = rawPontos
+        .whereType<Map>()
+        .map((p) => PontoSondagem.fromMap(Map<String, dynamic>.from(p)))
+        .take(6)
+        .toList();
+    while (parsedPontos.length < 6) {
+      parsedPontos.add(PontoSondagem());
+    }
+    final rawMob = PontoSondagem._asInt(map['mobilidade']);
+    final mob = validMobilidades.contains(rawMob) ? rawMob : 0;
+    final rawFurca = (map['furca'] ?? 'N/A').toString();
+    final furca = validFurcas.contains(rawFurca) ? rawFurca : 'N/A';
+
+    return DenteSondagem(
+      toothNumber: PontoSondagem._asInt(map['toothNumber']),
+      pontos: parsedPontos,
+      mobilidade: mob,
+      furca: furca,
+    );
+  }
 }
 
 class PeriogramaModel {
@@ -91,6 +127,9 @@ class PeriogramaModel {
   };
 
   factory PeriogramaModel.fromMap(Map<String, dynamic> map) {
+    final rawDentes = map['dentes'] is List
+        ? map['dentes'] as List
+        : (map['Dentes'] is List ? map['Dentes'] as List : const []);
     return PeriogramaModel(
       id: (map['id'] ?? map['Id'] ?? '').toString(),
       patientId: (map['patientId'] ?? map['PatientId'] ?? '').toString(),
@@ -99,8 +138,10 @@ class PeriogramaModel {
         (e) => e.name == (map['tipo'] ?? map['Tipo']),
         orElse: () => TipoExamePeriodontal.primeiro,
       ),
-      dentes: (map['dentes'] as List? ?? map['Dentes'] as List? ?? [])
+      dentes: rawDentes
+          .whereType<Map>()
           .map((d) => DenteSondagem.fromMap(Map<String, dynamic>.from(d)))
+          .where((d) => d.toothNumber > 0)
           .toList(),
     );
   }

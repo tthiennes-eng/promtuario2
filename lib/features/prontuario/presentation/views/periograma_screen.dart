@@ -63,8 +63,15 @@ class _PeriogramaScreenState extends ConsumerState<PeriogramaScreen> {
       body: periAsync.when(
         data: (data) {
           if (!_initialized) {
-            if (data != null) {
-              _model = PeriogramaModel.fromMap(data);
+            if (data != null && data.isNotEmpty) {
+              final parsed = PeriogramaModel.fromMap(data);
+              if (parsed.dentes.isNotEmpty) {
+                if (parsed.id.isEmpty) parsed.id = const Uuid().v4();
+                if (parsed.patientId.isEmpty) parsed.patientId = widget.patientId;
+                _model = parsed;
+              } else {
+                _initEmptyModel();
+              }
             } else {
               _initEmptyModel();
             }

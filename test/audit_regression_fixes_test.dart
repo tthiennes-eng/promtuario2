@@ -7,9 +7,12 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/prontuario/domain/entities/anamnese.dart';
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
+import 'package:promt/features/prontuario/domain/entities/periograma.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/views/endodontia_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/exame_extraoral_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/exame_intraoral_screen.dart';
+import 'package:promt/features/prontuario/presentation/widgets/dente_sondagem_widget.dart';
 
 class _StubSheetNotifier extends EndodontiaViewModel {
   _StubSheetNotifier(super.ref, super.patientId, this._initial);
@@ -154,5 +157,78 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('INSPEÇÃO INTRA-ORAL'), findsOneWidget);
     expect(find.text('5'), findsOneWidget);
+  });
+
+  test('PeriogramaModel.fromMap handles malformed/partial teeth and pads 6 probing points', () {
+    final model = PeriogramaModel.fromMap({
+      'dentes': [
+        {
+          'toothNumber': 16,
+          'pontos': [
+            {'profundidade': 4.0, 'recessao': '1', 'sangramento': 'true'},
+          ],
+          'mobilidade': 99,
+          'furca': 'INVALIDA',
+        },
+        {'toothNumber': null},
+      ],
+    });
+    expect(model.dentes.length, 1);
+    expect(model.dentes.first.toothNumber, 16);
+    expect(model.dentes.first.pontos.length, 6);
+    expect(model.dentes.first.pontos.first.profundidade, 4);
+    expect(model.dentes.first.pontos.first.recessao, 1);
+    expect(model.dentes.first.pontos.first.sangramento, isTrue);
+    expect(model.dentes.first.mobilidade, 0);
+    expect(model.dentes.first.furca, 'N/A');
+  });
+
+  testWidgets('DenteSondagemWidget renders safely even with out-of-range mobilidade/furca', (tester) async {
+    final dente = DenteSondagem(toothNumber: 11, mobilidade: 9, furca: 'UNKNOWN');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: DenteSondagemWidget(dente: dente, onChanged: () {}),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('11'), findsOneWidget);
+    expect(find.text('N/A'), findsOneWidget);
+  });
+
+  testWidgets('EndodontiaScreen removes the first canal row without keeping stale text', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          endodontiaViewModelProvider('p-endo').overrideWith(
+            (ref) => _StubSheetNotifier(ref, 'p-endo', {
+              'vitalidade': {'suspeitoIntensidade': 5.0},
+              'canais': [
+                {'canal': 'MV-PRIMEIRO', 'cad': '20'},
+                {'canal': 'PALATINO-SEGUNDO', 'cad': '22'},
+              ],
+            }),
+          ),
+        ],
+        child: const MaterialApp(
+          home: EndodontiaScreen(patientId: 'p-endo', patientName: 'Paciente Endo'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('MV-PRIMEIRO'), findsOneWidget);
+    expect(find.text('PALATINO-SEGUNDO'), findsOneWidget);
+
+    final removeButtons = find.byIcon(Icons.remove_circle_outline);
+    expect(removeButtons, findsNWidgets(2));
+    await tester.ensureVisible(removeButtons.first);
+    await tester.tap(removeButtons.first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('MV-PRIMEIRO'), findsNothing);
+    expect(find.text('PALATINO-SEGUNDO'), findsOneWidget);
   });
 }

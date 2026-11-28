@@ -61,10 +61,19 @@ public class TokenService : ITokenService
             claims.Add(new Claim(ClaimTypes.Role, role.ToString()));
         }
 
+        var rawMinutes = _configuration["Jwt:AccessTokenExpirationMinutes"];
+        var expirationMinutes = double.TryParse(
+                rawMinutes,
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedMinutes) && parsedMinutes > 0
+            ? parsedMinutes
+            : 15.0;
+
         var tokenDescriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(claims),
-            Expires = DateTime.UtcNow.AddMinutes(double.Parse(_configuration["Jwt:AccessTokenExpirationMinutes"] ?? "15")),
+            Expires = DateTime.UtcNow.AddMinutes(expirationMinutes),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature),
             Issuer = _configuration["Jwt:Issuer"],
             Audience = _configuration["Jwt:Audience"]

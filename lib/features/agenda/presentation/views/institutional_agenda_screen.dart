@@ -306,7 +306,8 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                 if (appt.arrivalTime == null &&
                     appt.status != AppointmentStatus.completed &&
                     appt.status != AppointmentStatus.cancelled &&
-                    appt.status != AppointmentStatus.noShow)
+                    appt.status != AppointmentStatus.noShow &&
+                    appt.status != AppointmentStatus.missed)
                   OutlinedButton.icon(
                     onPressed: () => _runAction(sheetCtx, () => notifier.registerArrival(appt.id), 'Chegada registrada.'),
                     icon: const Icon(Icons.hail, size: 18),
@@ -326,7 +327,10 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                     icon: const Icon(Icons.done_all, size: 18),
                     label: const Text('Finalizar'),
                   ),
-                if (appt.status != AppointmentStatus.noShow && appt.status != AppointmentStatus.completed)
+                if (appt.status != AppointmentStatus.noShow &&
+                    appt.status != AppointmentStatus.missed &&
+                    appt.status != AppointmentStatus.cancelled &&
+                    appt.status != AppointmentStatus.completed)
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
                     onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.noShow), 'Falta registrada.'),

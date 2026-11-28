@@ -98,4 +98,8 @@ class SyncService {
   void stop() => _syncTimer?.cancel();
 }
 
-final syncServiceProvider = Provider((ref) => SyncService(ref.watch(databaseProvider), ref));
+final syncServiceProvider = Provider((ref) {
+  final service = SyncService(ref.watch(databaseProvider), ref);
+  ref.onDispose(service.stop);
+  return service;
+});

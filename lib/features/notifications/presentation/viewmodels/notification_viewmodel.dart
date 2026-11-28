@@ -17,7 +17,13 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
   }
 
   void _setupRealtime() {
-    final realtime = ref.read(realtimeServiceProvider);
+    _attachRealtime(ref.read(realtimeServiceProvider));
+    ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
+      _attachRealtime(next);
+    });
+  }
+
+  void _attachRealtime(RealtimeService realtime) {
     realtime.on('ReceiveNotification', (_) => refresh());
   }
 

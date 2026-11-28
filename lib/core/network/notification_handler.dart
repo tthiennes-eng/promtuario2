@@ -8,16 +8,16 @@ import '../security/storage_service.dart';
 /// Permite exibir alertas visuais em qualquer tela do aplicativo.
 class NotificationHandler {
   final Ref _ref;
+  final RealtimeService _realtime;
   bool _initialized = false;
 
-  NotificationHandler(this._ref);
+  NotificationHandler(this._ref, this._realtime);
 
   void init() {
     if (_initialized) return;
     _initialized = true;
-    final realtime = _ref.read(realtimeServiceProvider);
 
-    realtime.on('ReceiveNotification', (args) async {
+    _realtime.on('ReceiveNotification', (args) async {
       if (args == null || args.isEmpty) return;
       final pushEnabled = await _ref.read(storageServiceProvider).getPushNotificationsEnabled();
       if (!pushEnabled) return;
@@ -42,7 +42,7 @@ class NotificationHandler {
     final context = router.configuration.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(message),
         behavior: SnackBarBehavior.floating,
@@ -59,4 +59,7 @@ class NotificationHandler {
   }
 }
 
-final notificationHandlerProvider = Provider((ref) => NotificationHandler(ref));
+final notificationHandlerProvider = Provider((ref) {
+  final realtime = ref.watch(realtimeServiceProvider);
+  return NotificationHandler(ref, realtime);
+});

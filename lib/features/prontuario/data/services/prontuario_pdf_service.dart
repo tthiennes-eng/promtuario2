@@ -658,8 +658,21 @@ class ProntuarioPdfService {
       final sistemico = anamnese['sistemico'];
       if (sistemico is Map) {
         sistemico.forEach((k, v) {
-          if (v is Map && v['sim'] == true) {
-            final detalhe = (v['qual'] ?? v['obs'] ?? v['controlada'] ?? v['periodo'] ?? '').toString().trim();
+          if (v is! Map) return;
+          if (k == 'pressao') {
+            final qual = (v['qual'] ?? '').toString().trim();
+            final usaMeds = v['usaMeds'] == true;
+            if (qual.isNotEmpty || usaMeds) {
+              final parts = <String>[
+                if (qual.isNotEmpty) qual,
+                if (usaMeds) 'usa medicação',
+              ];
+              anamneseLines.add('Pressão arterial: ${parts.join(" • ")}');
+            }
+            return;
+          }
+          if (v['sim'] == true || v['sim'] == 'true') {
+            final detalhe = (v['qual'] ?? v['obs'] ?? v['controlada'] ?? v['periodo'] ?? v['mes'] ?? '').toString().trim();
             anamneseLines.add(detalhe.isEmpty ? 'Condição sistêmica ($k): Sim' : 'Condição sistêmica ($k): Sim ($detalhe)');
           }
         });

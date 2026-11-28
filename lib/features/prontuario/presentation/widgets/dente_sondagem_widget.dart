@@ -66,13 +66,14 @@ class DenteSondagemWidget extends StatelessWidget {
   }
 
   Widget _buildDropdown<T>({required String label, required T value, required List<T> items, required ValueChanged<T?> onChanged}) {
+    final safeValue = items.contains(value) ? value : items.first;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
         const SizedBox(width: 8),
         DropdownButton<T>(
-          value: value,
+          value: safeValue,
           underline: const SizedBox(),
           style: const TextStyle(fontSize: 13, color: Colors.black, fontWeight: FontWeight.bold),
           items: items.map((i) => DropdownMenuItem(value: i, child: Text(i.toString()))).toList(),

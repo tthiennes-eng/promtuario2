@@ -7,6 +7,7 @@ using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
 int passed = 0;
@@ -325,6 +326,27 @@ await RunTest("PasswordHasher.VerifyPassword safely returns false on null/empty 
     Assert(!hasher.VerifyPassword("", validHash), "Empty password must verify false");
     Assert(!hasher.VerifyPassword("segredo123", "not-a-valid-bcrypt-hash"), "Malformed hash must return false instead of throwing");
     Assert(!hasher.VerifyPassword("segredo123", ""), "Empty hash must return false");
+    return Task.CompletedTask;
+});
+
+await RunTest("TokenService.GenerateAccessToken handles invalid or non-positive AccessTokenExpirationMinutes safely", () =>
+{
+    var user = User.Create("Prof", "prof@ufma.br", "", null, null, null, UserRole.Professor);
+    foreach (var badVal in new[] { "", "abc", "-5", "0" })
+    {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "TestSecretKeyWithMoreThan32Characters123456!",
+                ["Jwt:Issuer"] = "DentalClinic.Api",
+                ["Jwt:Audience"] = "DentalClinic.App",
+                ["Jwt:AccessTokenExpirationMinutes"] = badVal
+            })
+            .Build();
+        var service = new DentalClinic.Infrastructure.Security.TokenService(config);
+        var token = service.GenerateAccessToken(user);
+        Assert(!string.IsNullOrWhiteSpace(token), $"Expected valid JWT for config value '{badVal}'");
+    }
     return Task.CompletedTask;
 });
 

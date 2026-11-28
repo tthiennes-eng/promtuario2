@@ -21,7 +21,9 @@ class PushNotificationsPrefNotifier extends StateNotifier<bool> {
   }
 
   Future<void> _load() async {
-    state = await _storage.getPushNotificationsEnabled();
+    final enabled = await _storage.getPushNotificationsEnabled();
+    if (!mounted) return;
+    state = enabled;
   }
 
   Future<void> setEnabled(bool value) async {

@@ -187,6 +187,7 @@ class ProntuarioScreen extends ConsumerWidget {
               children: [
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Odontograma',
                   Icons.medical_services_outlined,
                   '/dashboard/patients/prontuario/odontogram',
@@ -195,6 +196,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Evolução Clínica',
                   Icons.history_edu_outlined,
                   '/dashboard/patients/prontuario/evolution',
@@ -205,6 +207,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Anamnese',
                   Icons.history,
                   '/dashboard/patients/prontuario/anamnese',
@@ -213,6 +216,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Exame Extraoral',
                   Icons.face_retouching_natural,
                   '/dashboard/patients/prontuario/extraoral',
@@ -221,6 +225,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Exame Intraoral',
                   Icons.medical_information,
                   '/dashboard/patients/prontuario/intraoral',
@@ -229,6 +234,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Periograma',
                   Icons.table_chart_outlined,
                   '/dashboard/patients/prontuario/periograma',
@@ -237,6 +243,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Endodontia',
                   Icons.healing,
                   '/dashboard/patients/prontuario/endodontia',
@@ -245,6 +252,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'PPR',
                   Icons.architecture_outlined,
                   '/dashboard/patients/prontuario/ppr',
@@ -253,6 +261,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'DTM',
                   Icons.monitor_heart_outlined,
                   '/dashboard/patients/prontuario/dtm',
@@ -261,6 +270,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Odontopediatria',
                   Icons.child_care_outlined,
                   '/dashboard/patients/prontuario/odontopediatria',
@@ -269,6 +279,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Plano de Tratamento',
                   Icons.assignment_outlined,
                   '/dashboard/patients/prontuario/treatment-plan',
@@ -277,6 +288,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Linha do Tempo',
                   Icons.timeline_outlined,
                   '/dashboard/patients/prontuario/timeline',
@@ -285,6 +297,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Histórico Cadastral',
                   Icons.history_toggle_off,
                   '/dashboard/patients/prontuario/history',
@@ -307,6 +320,7 @@ class ProntuarioScreen extends ConsumerWidget {
               children: [
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Exames & Fotos',
                   Icons.photo_library_outlined,
                   '/dashboard/patients/prontuario/exams',
@@ -315,6 +329,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Emitir Receita',
                   Icons.description_outlined,
                   '/dashboard/patients/prontuario/prescription',
@@ -323,6 +338,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'Emitir Atestado',
                   Icons.article_outlined,
                   '/dashboard/patients/prontuario/certificate',
@@ -331,6 +347,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 ),
                 _buildMenuCard(
                   context,
+                  activePatient,
                   'TCLE / LGPD',
                   Icons.verified_user_outlined,
                   '/dashboard/patients/prontuario/tcle',
@@ -645,14 +662,15 @@ class ProntuarioScreen extends ConsumerWidget {
 
   Widget _buildMenuCard(
     BuildContext context,
+    Patient activePatient,
     String label,
     IconData icon,
     String route, {
     String? badge,
     bool isFilled = false,
   }) {
-    final encodedName = Uri.encodeQueryComponent(patient.fullName);
-    final String fullRoute = '$route?patientId=${patient.id}&patientName=$encodedName';
+    final encodedName = Uri.encodeQueryComponent(activePatient.fullName);
+    final String fullRoute = '$route?patientId=${activePatient.id}&patientName=$encodedName';
 
     return Card(
       elevation: 0,
@@ -662,7 +680,7 @@ class ProntuarioScreen extends ConsumerWidget {
         side: BorderSide(color: Colors.grey.shade200),
       ),
       child: InkWell(
-        onTap: () => context.push(fullRoute, extra: patient),
+        onTap: () => context.push(fullRoute, extra: activePatient),
         borderRadius: BorderRadius.circular(16),
         child: Padding(
           padding: const EdgeInsets.all(10),
