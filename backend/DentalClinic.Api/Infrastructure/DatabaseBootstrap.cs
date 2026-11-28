@@ -199,6 +199,25 @@ public static class DatabaseBootstrap
             );
             ALTER TABLE IF EXISTS public.""TreatmentItems""
                 ADD COLUMN IF NOT EXISTS ""Observation"" text NULL;
+            DO $$
+            BEGIN
+                IF to_regclass('public.""TreatmentItems""') IS NOT NULL
+                   AND to_regclass('public.""TreatmentPlans""') IS NOT NULL THEN
+                    DELETE FROM public.""TreatmentItems"" ti
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM public.""TreatmentPlans"" tp WHERE tp.""Id"" = ti.""TreatmentPlanId""
+                     );
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_constraint WHERE conname = 'fk_treatment_items_treatment_plans'
+                    ) THEN
+                        ALTER TABLE public.""TreatmentItems""
+                            ADD CONSTRAINT fk_treatment_items_treatment_plans
+                            FOREIGN KEY (""TreatmentPlanId"")
+                            REFERENCES public.""TreatmentPlans"" (""Id"")
+                            ON DELETE CASCADE;
+                    END IF;
+                END IF;
+            END $$;
 
             CREATE TABLE IF NOT EXISTS public.patient_change_logs (
                 id uuid PRIMARY KEY,

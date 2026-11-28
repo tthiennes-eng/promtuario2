@@ -9,6 +9,8 @@ import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 
 class PatientListScreen extends ConsumerStatefulWidget {
   const PatientListScreen({super.key});
@@ -247,9 +249,11 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                    tooltip: 'Excluir paciente',
+                  if (ref.watch(authViewModelProvider).user?.role == UserRole.admin ||
+                      ref.watch(authViewModelProvider).user?.role == UserRole.coordenador)
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                      tooltip: 'Excluir paciente',
                     onPressed: () async {
                       final confirmed = await showDialog<bool>(
                         context: context,

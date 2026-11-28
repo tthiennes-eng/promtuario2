@@ -113,12 +113,16 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   Widget _buildClinicSelector(AppointmentState state, AppointmentViewModel notifier) {
+    final safeSelectedClinic = state.selectedClinic != null &&
+            state.clinics.contains(state.selectedClinic)
+        ? state.selectedClinic
+        : null;
     return Container(
       decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE2E8F0))),
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<Clinic?>(
-          value: state.selectedClinic,
+          value: safeSelectedClinic,
           isExpanded: true,
           icon: const Icon(Icons.expand_more, color: Color(0xFF006494)),
           items: [

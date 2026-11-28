@@ -380,11 +380,15 @@ class ProntuarioRepository implements IProntuarioRepository {
         drift_db.EvolutionsLocalCompanion(
           id: Value(id),
           patientId: Value(patientId),
+          studentId: Value((map['studentId'] ?? map['StudentId'])?.toString()),
+          studentName: Value((map['studentName'] ?? map['StudentName'] ?? 'Aluno').toString()),
+          professorId: Value((map['professorId'] ?? map['ProfessorId'])?.toString()),
+          professorName: Value((map['professorName'] ?? map['ProfessorName'] ?? 'Professor').toString()),
+          clinicName: Value((map['clinicName'] ?? map['ClinicName'])?.toString()),
           description: Value(description),
-          professorName: Value((map['professorName'] ?? 'Professor').toString()),
-          studentName: Value((map['studentName'] ?? 'Aluno').toString()),
-          isSignedByProfessor: Value((map['isSignedByProfessor'] ?? false) == true),
-          createdAt: Value(DateTime.now()),
+          isSignedByProfessor: Value((map['isSignedByProfessor'] ?? map['IsSignedByProfessor'] ?? false) == true),
+          signedAt: Value(DateTime.tryParse((map['signedAt'] ?? map['SignedAt'] ?? '').toString())?.toLocal()),
+          createdAt: Value(DateTime.tryParse((map['createdAt'] ?? map['CreatedAt'] ?? '').toString())?.toLocal() ?? DateTime.now()),
           isSynced: const Value(true),
         ),
       );
@@ -409,6 +413,7 @@ class ProntuarioRepository implements IProntuarioRepository {
               studentName: Value(evo.studentName),
               professorId: Value(evo.professorId),
               professorName: Value(evo.professorName),
+              clinicName: Value(evo.clinicName),
               description: Value(evo.description),
               isSignedByProfessor: Value(evo.isSignedByProfessor),
               signedAt: Value(evo.signedAt),
@@ -422,7 +427,8 @@ class ProntuarioRepository implements IProntuarioRepository {
     } catch (_) {
       try {
         final localRows = await (_localDb.select(_localDb.evolutionsLocal)
-              ..where((t) => t.patientId.equals(patientId)))
+              ..where((t) => t.patientId.equals(patientId))
+              ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
             .get();
         return localRows
             .map((r) => Evolution(
@@ -432,6 +438,7 @@ class ProntuarioRepository implements IProntuarioRepository {
                   studentName: r.studentName ?? 'Aluno',
                   professorId: r.professorId ?? '',
                   professorName: r.professorName ?? 'Professor',
+                  clinicName: r.clinicName,
                   description: r.description,
                   isSignedByProfessor: r.isSignedByProfessor,
                   signedAt: r.signedAt,

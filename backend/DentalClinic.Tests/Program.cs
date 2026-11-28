@@ -305,6 +305,29 @@ await RunTest("Evolution.Sign enforces responsible professor and records actual 
     return Task.CompletedTask;
 });
 
+await RunTest("Evolution.Sign allows any Professor to sign unassigned student evolution (ProfessorId == StudentId)", () =>
+{
+    var studentId = Guid.NewGuid();
+    var profId = Guid.NewGuid();
+    var evo = Evolution.Create(Guid.NewGuid(), studentId, studentId, Guid.NewGuid(), "Profilaxia");
+
+    evo.Sign(profId, allowOverride: false);
+    Assert(evo.IsSignedByProfessor && evo.ProfessorId == profId, "Professor must be able to sign unassigned evolution and become ProfessorId");
+    return Task.CompletedTask;
+});
+
+await RunTest("PasswordHasher.VerifyPassword safely returns false on null/empty or malformed hash", () =>
+{
+    var hasher = new DentalClinic.Infrastructure.Security.PasswordHasher();
+    var validHash = hasher.HashPassword("segredo123");
+    Assert(hasher.VerifyPassword("segredo123", validHash), "Valid password must verify true");
+    Assert(!hasher.VerifyPassword("errada", validHash), "Wrong password must verify false");
+    Assert(!hasher.VerifyPassword("", validHash), "Empty password must verify false");
+    Assert(!hasher.VerifyPassword("segredo123", "not-a-valid-bcrypt-hash"), "Malformed hash must return false instead of throwing");
+    Assert(!hasher.VerifyPassword("segredo123", ""), "Empty hash must return false");
+    return Task.CompletedTask;
+});
+
 Console.WriteLine($"\nBackend test summary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

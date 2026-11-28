@@ -303,7 +303,7 @@ class StatisticalEngine {
     final assocRows = presetAssociations.map((preset) {
       final res = compute2x2(dataset, preset.$2, preset.$3);
       return [
-        preset.$1,
+        preset.$1.replaceAll('≥', '>=').replaceAll('≤', '<='),
         '${res.a}/${res.exposedTotal} (${res.exposedRate.toStringAsFixed(1)}%)',
         '${res.c}/${res.unexposedTotal} (${res.unexposedRate.toStringAsFixed(1)}%)',
         res.hasSufficientSample ? res.chiSquare.toStringAsFixed(2) : '-',

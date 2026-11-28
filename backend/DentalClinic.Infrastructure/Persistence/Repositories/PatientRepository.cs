@@ -102,6 +102,18 @@ public class PatientRepository : IPatientRepository
             }
         }
 
+        // Garante remoção de TreatmentItems mesmo em bancos criados pelo bootstrap sem FK explícita para TreatmentPlans
+        var hasTreatmentItemsEdge = edges.Any(e =>
+            e.ChildTable == "TreatmentItems" &&
+            e.ChildColumn == "TreatmentPlanId" &&
+            e.ParentTable == "TreatmentPlans");
+        if (!hasTreatmentItemsEdge &&
+            await TableColumnExistsAsync(connection, dbTransaction, "TreatmentItems", "TreatmentPlanId") &&
+            await TableColumnExistsAsync(connection, dbTransaction, "TreatmentPlans", "Id"))
+        {
+            edges.Add(new ForeignKeyEdge("TreatmentItems", "TreatmentPlanId", "TreatmentPlans", "Id"));
+        }
+
         var edgesByParent = edges
             .GroupBy(e => e.ParentTable)
             .ToDictionary(g => g.Key, g => g.ToList());
@@ -236,6 +248,34 @@ public class PatientRepository : IPatientRepository
         }
 
         return result;
+    }
+
+    private static async Task<bool> TableColumnExistsAsync(
+        DbConnection connection,
+        DbTransaction transaction,
+        string tableName,
+        string columnName)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        var pTable = cmd.CreateParameter();
+        pTable.ParameterName = "@table";
+        pTable.Value = tableName;
+        cmd.Parameters.Add(pTable);
+        var pCol = cmd.CreateParameter();
+        pCol.ParameterName = "@col";
+        pCol.Value = columnName;
+        cmd.Parameters.Add(pCol);
+        cmd.CommandText = @"
+            SELECT EXISTS (
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = @table
+                  AND column_name = @col
+            );";
+        var result = await cmd.ExecuteScalarAsync();
+        return result is bool exists && exists;
     }
 
     private static async Task DeleteRowsMatchingColumnAsync(

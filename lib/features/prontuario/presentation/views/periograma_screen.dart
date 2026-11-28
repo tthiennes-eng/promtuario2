@@ -123,22 +123,22 @@ class _PeriogramaScreenState extends ConsumerState<PeriogramaScreen> {
       shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Row(
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 16,
+          runSpacing: 8,
           children: [
             const Text("Tipo de Exame: ", style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF006494))),
-            const SizedBox(width: 16),
-            ...TipoExamePeriodontal.values.map((t) => Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: Row(
-                children: [
-                  Radio<TipoExamePeriodontal>(
-                    value: t,
-                    groupValue: _model.tipo,
-                    onChanged: (v) => setState(() => _model.tipo = v!),
-                  ),
-                  Text(t.name == 'primeiro' ? 'Primeiro Exame' : t.name == 'reavaliacao' ? 'Reavaliação' : 'Manutenção'),
-                ],
-              ),
+            ...TipoExamePeriodontal.values.map((t) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Radio<TipoExamePeriodontal>(
+                  value: t,
+                  groupValue: _model.tipo,
+                  onChanged: (v) => setState(() => _model.tipo = v!),
+                ),
+                Text(t.name == 'primeiro' ? 'Primeiro Exame' : t.name == 'reavaliacao' ? 'Reavaliação' : 'Manutenção'),
+              ],
             )),
           ],
         ),
@@ -177,10 +177,11 @@ class _PeriogramaScreenState extends ConsumerState<PeriogramaScreen> {
         totalPontos++;
         if (ponto.placa) pontosPlaca++;
         if (ponto.sangramento) pontosSangramento++;
+        if (ponto.profundidade >= 4) {
+          sitios4mm++;
+        }
         if (ponto.profundidade >= 6) {
           sitios6mm++;
-        } else if (ponto.profundidade >= 4) {
-          sitios4mm++;
         }
       }
     }
@@ -198,8 +199,10 @@ class _PeriogramaScreenState extends ConsumerState<PeriogramaScreen> {
           children: [
             const Text("RESUMO E ÍNDICES PERIODONTAIS", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
             const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              spacing: 24,
+              runSpacing: 16,
+              alignment: WrapAlignment.spaceBetween,
               children: [
                 _buildResumoItem("Índice de Placa", "${idxPlaca.toStringAsFixed(1)}%", Colors.blue.shade300),
                 _buildResumoItem("Índice de Sangramento", "${idxSangue.toStringAsFixed(1)}%", Colors.red.shade300),

@@ -371,7 +371,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                   patientName: widget.patientName,
                   pprData: _model.toMap(),
                 );
-                if (!mounted) return;
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text('PDF da ficha PPR salvo em: ${file.path}'),
@@ -380,7 +380,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                   ),
                 );
               } catch (e) {
-                if (!mounted) return;
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text('Erro ao gerar PDF: $e'), backgroundColor: Colors.red),
                 );

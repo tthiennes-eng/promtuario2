@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/notifications/domain/entities/notification_item.dart';
@@ -5,6 +7,19 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/prontuario/domain/entities/anamnese.dart';
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/views/exame_extraoral_screen.dart';
+import 'package:promt/features/prontuario/presentation/views/exame_intraoral_screen.dart';
+
+class _StubSheetNotifier extends EndodontiaViewModel {
+  _StubSheetNotifier(super.ref, super.patientId, this._initial);
+  final Map<String, dynamic>? _initial;
+
+  @override
+  Future<void> load() async {
+    state = AsyncValue.data(_initial);
+  }
+}
 
 void main() {
   test('ToothCondition.fromJson parses both backend integer enums and string names', () {
@@ -96,5 +111,48 @@ void main() {
     expect(proc.basePrice, 120.5);
     expect(proc.description, 'TUSS-81000');
     expect(proc.category, 'RestorativeDentistry');
+  });
+
+  testWidgets('ExameExtraoralScreen handles non-bool and null saved values without crashing', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          endodontiaViewModelProvider('extraoral_p-1').overrideWith(
+            (ref) => _StubSheetNotifier(ref, 'extraoral_p-1', {
+              'Assimetria facial': 'true',
+              'Fístula Cutânea': null,
+              'unknownKey': 123,
+            }),
+          ),
+        ],
+        child: const MaterialApp(
+          home: ExameExtraoralScreen(patientId: 'p-1', patientName: 'Paciente Teste'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('INSPEÇÃO EXTRA-ORAL'), findsOneWidget);
+  });
+
+  testWidgets('ExameIntraoralScreen handles partial maps and numeric profundidade without crashing', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          endodontiaViewModelProvider('intraoral_p-1').overrideWith(
+            (ref) => _StubSheetNotifier(ref, 'intraoral_p-1', {
+              'moles': {'Ulceração': true},
+              'dentais': {'Cárie': 'true'},
+              'profundidade': 5,
+            }),
+          ),
+        ],
+        child: const MaterialApp(
+          home: ExameIntraoralScreen(patientId: 'p-1', patientName: 'Paciente Teste'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('INSPEÇÃO INTRA-ORAL'), findsOneWidget);
+    expect(find.text('5'), findsOneWidget);
   });
 }

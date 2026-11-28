@@ -45,11 +45,16 @@ class _EvolutionScreenState extends ConsumerState<EvolutionScreen> {
     }
   }
 
-  bool _canSign(User? user) {
+  bool _canSignEvolution(User? user, dynamic evolution) {
     if (user == null) return false;
-    return user.role == UserRole.professor ||
-        user.role == UserRole.admin ||
-        user.role == UserRole.coordenador;
+    if (user.role == UserRole.admin || user.role == UserRole.coordenador) {
+      return true;
+    }
+    if (user.role != UserRole.professor) return false;
+    final profId = (evolution.professorId ?? '').toString();
+    final studentId = (evolution.studentId ?? '').toString();
+    final isUnassigned = profId.isEmpty || (studentId.isNotEmpty && profId == studentId);
+    return isUnassigned || profId == user.id;
   }
 
   @override
@@ -128,7 +133,7 @@ class _EvolutionScreenState extends ConsumerState<EvolutionScreen> {
                                   style: TextStyle(fontSize: 11, color: Colors.green.shade800, fontWeight: FontWeight.w500),
                                 ),
                               ),
-                            if (!evolution.isSignedByProfessor && _canSign(currentUser))
+                            if (!evolution.isSignedByProfessor && _canSignEvolution(currentUser, evolution))
                               Padding(
                                 padding: const EdgeInsets.only(top: 12.0),
                                 child: FilledButton.icon(

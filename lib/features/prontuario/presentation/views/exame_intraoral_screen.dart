@@ -29,6 +29,31 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
     }
   };
   bool _initialized = false;
+  bool _isSaving = false;
+
+  void _mergeSavedData(Map<String, dynamic> saved) {
+    if (saved['moles'] is Map) {
+      final target = _data['moles'] as Map<String, bool>;
+      (saved['moles'] as Map).forEach((k, v) {
+        final key = k.toString();
+        if (target.containsKey(key)) {
+          target[key] = v == true || v?.toString().toLowerCase() == 'true';
+        }
+      });
+    }
+    if (saved['dentais'] is Map) {
+      final target = _data['dentais'] as Map<String, bool>;
+      (saved['dentais'] as Map).forEach((k, v) {
+        final key = k.toString();
+        if (target.containsKey(key)) {
+          target[key] = v == true || v?.toString().toLowerCase() == 'true';
+        }
+      });
+    }
+    if (saved.containsKey('profundidade')) {
+      _data['profundidade'] = (saved['profundidade'] ?? '').toString();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +65,7 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
       body: endoAsync.when(
         data: (saved) {
           if (!_initialized && saved != null) {
-            _data.addAll(saved);
+            _mergeSavedData(saved);
             _initialized = true;
           }
           return _buildForm();
@@ -52,6 +77,9 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
   }
 
   Widget _buildForm() {
+    final moles = _data['moles'] as Map<String, bool>;
+    final dentais = _data['dentais'] as Map<String, bool>;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -68,12 +96,12 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
               child: Column(
                 children: [
                   Wrap(
-                    children: (_data['moles'] as Map).keys.map((k) => SizedBox(
+                    children: moles.keys.map((k) => SizedBox(
                       width: 250,
                       child: CheckboxListTile(
                         dense: true, title: Text(k, style: const TextStyle(fontSize: 12)),
-                        value: _data['moles'][k],
-                        onChanged: (v) => setState(() => _data['moles'][k] = v!),
+                        value: moles[k] ?? false,
+                        onChanged: (v) => setState(() => moles[k] = v ?? false),
                         controlAffinity: ListTileControlAffinity.leading,
                       ),
                     )).toList(),
@@ -85,7 +113,15 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
                       children: [
                         const Text("Profundidade:", style: TextStyle(fontSize: 12)),
                         const SizedBox(width: 8),
-                        SizedBox(width: 60, child: TextFormField(initialValue: _data['profundidade'], keyboardType: TextInputType.number, decoration: const InputDecoration(isDense: true), onChanged: (v) => _data['profundidade'] = v)),
+                        SizedBox(
+                          width: 60,
+                          child: TextFormField(
+                            initialValue: (_data['profundidade'] ?? '').toString(),
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(isDense: true),
+                            onChanged: (v) => _data['profundidade'] = v,
+                          ),
+                        ),
                         const Text(" mm", style: TextStyle(fontSize: 12)),
                       ],
                     ),
@@ -103,12 +139,12 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Wrap(
-                children: (_data['dentais'] as Map).keys.map((k) => SizedBox(
+                children: dentais.keys.map((k) => SizedBox(
                   width: 250,
                   child: CheckboxListTile(
                     dense: true, title: Text(k, style: const TextStyle(fontSize: 12)),
-                    value: _data['dentais'][k],
-                    onChanged: (v) => setState(() => _data['dentais'][k] = v!),
+                    value: dentais[k] ?? false,
+                    onChanged: (v) => setState(() => dentais[k] = v ?? false),
                     controlAffinity: ListTileControlAffinity.leading,
                   ),
                 )).toList(),
@@ -122,11 +158,40 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
             height: 56,
             child: FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494)),
-              onPressed: () async {
-                await ref.read(endodontiaViewModelProvider("intraoral_${widget.patientId}").notifier).save(_data);
-                if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Exame Intraoral salvo!"), backgroundColor: Colors.green));
-              },
-              icon: const Icon(Icons.save),
+              onPressed: _isSaving
+                  ? null
+                  : () async {
+                      setState(() => _isSaving = true);
+                      try {
+                        await ref
+                            .read(endodontiaViewModelProvider("intraoral_${widget.patientId}").notifier)
+                            .save({
+                          'moles': Map<String, bool>.from(moles),
+                          'profundidade': (_data['profundidade'] ?? '').toString(),
+                          'dentais': Map<String, bool>.from(dentais),
+                        });
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text("Exame Intraoral salvo!"), backgroundColor: Colors.green),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text("Erro ao salvar exame intraoral: $e"), backgroundColor: Colors.red),
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _isSaving = false);
+                      }
+                    },
+              icon: _isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.save),
               label: const Text("SALVAR EXAME INTRAORAL"),
             ),
           )

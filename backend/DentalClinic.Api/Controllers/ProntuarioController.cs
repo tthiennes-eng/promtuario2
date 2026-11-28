@@ -143,6 +143,8 @@ public class ProntuarioController : ControllerBase
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
             return Unauthorized();
+        if (patientId == Guid.Empty)
+            return BadRequest(new { message = "Paciente inválido." });
 
         var json = responses.GetRawText();
         var anamnese = Anamnese.Create(patientId, json, userId);
@@ -165,6 +167,8 @@ public class ProntuarioController : ControllerBase
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
             return Unauthorized();
+        if (patientId == Guid.Empty)
+            return BadRequest(new { message = "Paciente inválido." });
 
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "endodontia", data.GetRawText(), userId);
         return Ok(new { id = saved.Id, version = saved.Version, updatedAt = saved.CreatedAt });
@@ -184,6 +188,8 @@ public class ProntuarioController : ControllerBase
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
             return Unauthorized();
+        if (patientId == Guid.Empty)
+            return BadRequest(new { message = "Paciente inválido." });
 
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "periograma", data.GetRawText(), userId);
         return Ok(new { id = saved.Id, version = saved.Version, updatedAt = saved.CreatedAt });
@@ -203,11 +209,16 @@ public class ProntuarioController : ControllerBase
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
             return Unauthorized();
+        if (patientId == Guid.Empty)
+            return BadRequest(new { message = "Paciente inválido." });
+        var trimmedSheetType = sheetType?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedSheetType) || trimmedSheetType.Length > 64)
+            return BadRequest(new { message = "Tipo de ficha clínica inválido." });
 
         var rawJson = data.GetRawText();
-        var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, sheetType, rawJson, userId);
+        var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, trimmedSheetType, rawJson, userId);
 
-        if (string.Equals(sheetType, "anamnese", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(trimmedSheetType, "anamnese", StringComparison.OrdinalIgnoreCase))
         {
             try
             {

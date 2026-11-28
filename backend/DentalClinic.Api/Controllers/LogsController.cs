@@ -66,11 +66,14 @@ public class LogsController : ControllerBase
         if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
             return Unauthorized();
 
+        var rawAction = string.IsNullOrWhiteSpace(request.Action) ? "ACCESS" : request.Action.Trim();
+        var rawResource = string.IsNullOrWhiteSpace(request.ResourceId) ? "APP" : request.ResourceId.Trim();
+
         var entry = new LogAuditoria
         {
             UsuarioId = userId,
-            Acao = string.IsNullOrWhiteSpace(request.Action) ? "ACCESS" : request.Action.Trim(),
-            Recurso = string.IsNullOrWhiteSpace(request.ResourceId) ? "APP" : request.ResourceId.Trim(),
+            Acao = rawAction.Length > 100 ? rawAction[..100] : rawAction,
+            Recurso = rawResource.Length > 100 ? rawResource[..100] : rawResource,
             IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1",
             DataHora = DateTime.UtcNow,
             Detalhes = System.Text.Json.JsonSerializer.Serialize(new { resourceId = request.ResourceId })

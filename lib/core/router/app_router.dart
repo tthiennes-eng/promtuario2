@@ -58,10 +58,11 @@ class RouterRefreshStream extends ChangeNotifier {
 
 final routerProvider = Provider<GoRouter>((ref) {
   final authNotifier = ref.watch(authViewModelProvider.notifier);
+  final refreshStream = RouterRefreshStream(authNotifier.stream);
 
-  return GoRouter(
+  final router = GoRouter(
     initialLocation: '/login',
-    refreshListenable: RouterRefreshStream(authNotifier.stream),
+    refreshListenable: refreshStream,
     redirect: (context, state) {
       final authState = ref.read(authViewModelProvider);
       final isSplash = state.matchedLocation == '/splash';
@@ -156,4 +157,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+
+  ref.onDispose(() {
+    refreshStream.dispose();
+    router.dispose();
+  });
+
+  return router;
 });

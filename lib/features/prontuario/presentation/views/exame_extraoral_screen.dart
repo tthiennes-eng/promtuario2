@@ -20,6 +20,7 @@ class _ExameExtraoralScreenState extends ConsumerState<ExameExtraoralScreen> {
     'Enfartamento Ganglionar': false,
   };
   bool _initialized = false;
+  bool _isSaving = false;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +32,11 @@ class _ExameExtraoralScreenState extends ConsumerState<ExameExtraoralScreen> {
       body: endoAsync.when(
         data: (saved) {
           if (!_initialized && saved != null) {
-            saved.forEach((k, v) => _data[k] = v);
+            saved.forEach((k, v) {
+              if (_data.containsKey(k)) {
+                _data[k] = v == true || v?.toString().toLowerCase() == 'true';
+              }
+            });
             _initialized = true;
           }
           return _buildForm();
@@ -64,8 +69,8 @@ class _ExameExtraoralScreenState extends ConsumerState<ExameExtraoralScreen> {
                   width: 250,
                   child: CheckboxListTile(
                     title: Text(k, style: const TextStyle(fontSize: 13)),
-                    value: _data[k],
-                    onChanged: (v) => setState(() => _data[k] = v!),
+                    value: _data[k] ?? false,
+                    onChanged: (v) => setState(() => _data[k] = v ?? false),
                     controlAffinity: ListTileControlAffinity.leading,
                   ),
                 )).toList(),
@@ -78,11 +83,36 @@ class _ExameExtraoralScreenState extends ConsumerState<ExameExtraoralScreen> {
             height: 56,
             child: FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494)),
-              onPressed: () async {
-                await ref.read(endodontiaViewModelProvider("extraoral_${widget.patientId}").notifier).save(_data);
-                if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Exame Extraoral salvo!"), backgroundColor: Colors.green));
-              },
-              icon: const Icon(Icons.save),
+              onPressed: _isSaving
+                  ? null
+                  : () async {
+                      setState(() => _isSaving = true);
+                      try {
+                        await ref
+                            .read(endodontiaViewModelProvider("extraoral_${widget.patientId}").notifier)
+                            .save(Map<String, dynamic>.from(_data));
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text("Exame Extraoral salvo!"), backgroundColor: Colors.green),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text("Erro ao salvar exame extraoral: $e"), backgroundColor: Colors.red),
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _isSaving = false);
+                      }
+                    },
+              icon: _isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.save),
               label: const Text("SALVAR EXAME EXTRAORAL"),
             ),
           )

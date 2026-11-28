@@ -6,6 +6,7 @@ import '../../domain/entities/prescription.dart';
 import '../../data/services/prontuario_pdf_service.dart';
 import '../viewmodels/documents_viewmodel.dart';
 import '../viewmodels/prontuario_summary_provider.dart';
+import '../../../auth/domain/entities/user.dart';
 import '../../../auth/presentation/viewmodels/auth_viewmodel.dart';
 
 class CertificateScreen extends ConsumerStatefulWidget {
@@ -128,6 +129,10 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
   @override
   Widget build(BuildContext context) {
     final docsAsync = ref.watch(documentsViewModelProvider(widget.patientId));
+    final currentRole = ref.watch(authViewModelProvider).user?.role;
+    final canEmit = currentRole == UserRole.admin ||
+        currentRole == UserRole.coordenador ||
+        currentRole == UserRole.professor;
 
     return Scaffold(
       appBar: AppBar(
@@ -146,65 +151,96 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Paciente: ${widget.patientName}', style: const TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _contentController,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: 'Texto do Atestado',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _daysController,
-                      keyboardType: TextInputType.number,
-                      onChanged: _syncDefaultText,
-                      decoration: const InputDecoration(
-                        labelText: 'Dias de Repouso',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.calendar_today),
-                      ),
-                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
-                    ),
+              if (!canEmit)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.amber.shade400),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _cidController,
-                      decoration: const InputDecoration(
-                        labelText: 'CID-10 (Opcional)',
-                        hintText: 'Ex.: K04.0',
-                        border: OutlineInputBorder(),
+                  child: Row(
+                    children: [
+                      Icon(Icons.lock_outline, color: Colors.amber.shade900),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Apenas Professores, Coordenadores ou Administradores podem emitir atestados. Você pode consultar e exportar o histórico abaixo.',
+                          style: TextStyle(color: Colors.amber.shade900, fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (canEmit) ...[
+                Text('Paciente: ${widget.patientName}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: _contentController,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'Texto do Atestado',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _daysController,
+                        keyboardType: TextInputType.number,
+                        onChanged: _syncDefaultText,
+                        decoration: const InputDecoration(
+                          labelText: 'Dias de Repouso',
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.calendar_today),
+                        ),
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) return 'Obrigatório';
+                          final parsed = int.tryParse(v.trim());
+                          if (parsed == null || parsed < 0 || parsed > 365) {
+                            return 'Informe um número válido (0 a 365)';
+                          }
+                          return null;
+                        },
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-              FilledButton.icon(
-                onPressed: _isSaving ? null : _submit,
-                icon: _isSaving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Icon(Icons.save_outlined),
-                label: const Text('Gerar e Salvar Atestado'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF006494),
-                  padding: const EdgeInsets.all(16),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _cidController,
+                        decoration: const InputDecoration(
+                          labelText: 'CID-10 (Opcional)',
+                          hintText: 'Ex.: K04.0',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 32),
-              const Divider(),
-              const SizedBox(height: 12),
+                const SizedBox(height: 24),
+                FilledButton.icon(
+                  onPressed: _isSaving ? null : _submit,
+                  icon: _isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save_outlined),
+                  label: const Text('Gerar e Salvar Atestado'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF006494),
+                    padding: const EdgeInsets.all(16),
+                  ),
+                ),
+                const SizedBox(height: 32),
+                const Divider(),
+                const SizedBox(height: 12),
+              ],
               const Text(
                 'Histórico de Atestados Emitidos',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
@@ -231,10 +267,14 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(
-                                    '${DateFormat('dd/MM/yyyy HH:mm').format(c.createdAt)} • ${c.daysOfRest} dia(s)',
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  Expanded(
+                                    child: Text(
+                                      '${DateFormat('dd/MM/yyyy HH:mm').format(c.createdAt)} • ${c.daysOfRest} dia(s)',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
                                   OutlinedButton.icon(
                                     onPressed: () => _exportPdf(c),
                                     icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),

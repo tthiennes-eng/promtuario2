@@ -7,6 +7,7 @@ import '../../data/services/prontuario_pdf_service.dart';
 import '../viewmodels/documents_viewmodel.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
 import '../viewmodels/prontuario_summary_provider.dart';
+import '../../../auth/domain/entities/user.dart';
 import '../../../auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../../../procedures/presentation/viewmodels/clinics_viewmodel.dart';
 
@@ -257,6 +258,10 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
     final allergyText = _extractAllergy(anamneseData, pedData);
     final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const [];
     final docsAsync = ref.watch(documentsViewModelProvider(widget.patientId));
+    final currentRole = ref.watch(authViewModelProvider).user?.role;
+    final canEmit = currentRole == UserRole.admin ||
+        currentRole == UserRole.coordenador ||
+        currentRole == UserRole.professor;
 
     final hasLiveConflict = _matchesAllergy(_medicineController.text, allergyText) ||
         _items.any((i) => _matchesAllergy(i.medicineName, allergyText));
@@ -278,6 +283,28 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!canEmit)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.amber.shade400),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.lock_outline, color: Colors.amber.shade900),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Apenas Professores, Coordenadores ou Administradores podem emitir receitas. Você pode consultar e exportar o histórico abaixo.',
+                          style: TextStyle(color: Colors.amber.shade900, fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               if (allergyText.isNotEmpty)
                 Container(
                   margin: const EdgeInsets.only(bottom: 16),
@@ -306,142 +333,144 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                     ],
                   ),
                 ),
-              if (clinics.isNotEmpty) ...[
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedClinicId,
-                  decoration: const InputDecoration(
-                    labelText: 'Clínica de Emissão',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.local_hospital_outlined),
-                  ),
-                  items: clinics
-                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                      .toList(),
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedClinicId = val;
-                      _selectedClinicName = clinics
-                          .where((c) => c.id == val)
-                          .map((c) => c.name)
-                          .firstOrNull;
-                    });
-                  },
-                ),
-                const SizedBox(height: 16),
-              ],
-              const Text('Protocolos Rápidos', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF006494))),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _templates
-                    .map(
-                      (tpl) => ActionChip(
-                        avatar: const Icon(Icons.medication_outlined, size: 16),
-                        label: Text(tpl.medicineName),
-                        onPressed: () => _addItem(template: tpl),
-                      ),
-                    )
-                    .toList(),
-              ),
-              const SizedBox(height: 16),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      TextFormField(
-                        controller: _medicineController,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          labelText: 'Medicamento',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: _dosageController,
-                              decoration: const InputDecoration(
-                                labelText: 'Dosagem / Posologia',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _instructionsController,
-                              decoration: const InputDecoration(
-                                labelText: 'Instruções de Uso',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton.icon(
-                          onPressed: () => _addItem(),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Adicionar Item'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              if (_items.isNotEmpty) ...[
-                const Text('Itens da Receita Atual', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                ..._items.asMap().entries.map((entry) {
-                  final idx = entry.key;
-                  final item = entry.value;
-                  return Card(
-                    child: ListTile(
-                      title: Text(item.medicineName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text('${item.dosage}${item.instructions.isNotEmpty ? " • ${item.instructions}" : ""}'),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.red),
-                        onPressed: () => setState(() => _items.removeAt(idx)),
-                      ),
+              if (canEmit) ...[
+                if (clinics.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: _selectedClinicId,
+                    decoration: const InputDecoration(
+                      labelText: 'Clínica de Emissão',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.local_hospital_outlined),
                     ),
-                  );
-                }),
-                const SizedBox(height: 16),
-              ],
-              TextFormField(
-                controller: _observationsController,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Observações / Recomendações Gerais',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 20),
-              FilledButton.icon(
-                onPressed: _isSaving ? null : () => _submit(allergyText),
-                icon: _isSaving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    items: clinics
+                        .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                        .toList(),
+                    onChanged: (val) {
+                      setState(() {
+                        _selectedClinicId = val;
+                        _selectedClinicName = clinics
+                            .where((c) => c.id == val)
+                            .map((c) => c.name)
+                            .firstOrNull;
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                const Text('Protocolos Rápidos', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF006494))),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _templates
+                      .map(
+                        (tpl) => ActionChip(
+                          avatar: const Icon(Icons.medication_outlined, size: 16),
+                          label: Text(tpl.medicineName),
+                          onPressed: () => _addItem(template: tpl),
+                        ),
                       )
-                    : const Icon(Icons.save_outlined),
-                label: const Text('Salvar e Emitir Receita'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF006494),
-                  padding: const EdgeInsets.all(16),
+                      .toList(),
                 ),
-              ),
-              const SizedBox(height: 32),
-              const Divider(),
-              const SizedBox(height: 12),
+                const SizedBox(height: 16),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        TextFormField(
+                          controller: _medicineController,
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Medicamento',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _dosageController,
+                                decoration: const InputDecoration(
+                                  labelText: 'Dosagem / Posologia',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _instructionsController,
+                                decoration: const InputDecoration(
+                                  labelText: 'Instruções de Uso',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: FilledButton.icon(
+                            onPressed: () => _addItem(),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Adicionar Item'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                if (_items.isNotEmpty) ...[
+                  const Text('Itens da Receita Atual', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  ..._items.asMap().entries.map((entry) {
+                    final idx = entry.key;
+                    final item = entry.value;
+                    return Card(
+                      child: ListTile(
+                        title: Text(item.medicineName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('${item.dosage}${item.instructions.isNotEmpty ? " • ${item.instructions}" : ""}'),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          onPressed: () => setState(() => _items.removeAt(idx)),
+                        ),
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 16),
+                ],
+                TextFormField(
+                  controller: _observationsController,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Observações / Recomendações Gerais',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: _isSaving ? null : () => _submit(allergyText),
+                  icon: _isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save_outlined),
+                  label: const Text('Salvar e Emitir Receita'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF006494),
+                    padding: const EdgeInsets.all(16),
+                  ),
+                ),
+                const SizedBox(height: 32),
+                const Divider(),
+                const SizedBox(height: 12),
+              ],
               const Text(
                 'Histórico de Receitas Emitidas',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
@@ -468,10 +497,14 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(
-                                    '${DateFormat('dd/MM/yyyy HH:mm').format(rx.createdAt)} • ${rx.doctorName}',
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  Expanded(
+                                    child: Text(
+                                      '${DateFormat('dd/MM/yyyy HH:mm').format(rx.createdAt)} • ${rx.doctorName}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
                                   OutlinedButton.icon(
                                     onPressed: () => _exportPdf(rx),
                                     icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),

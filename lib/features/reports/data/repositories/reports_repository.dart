@@ -15,8 +15,8 @@ class ReportsRepository implements IReportsRepository {
     String? clinicId,
   }) async {
     final response = await _apiClient.instance.get('/reports/production', queryParameters: {
-      'startDate': start.toIso8601String(),
-      'endDate': end.toIso8601String(),
+      'startDate': start.toUtc().toIso8601String(),
+      'endDate': end.toUtc().toIso8601String(),
       if (clinicId != null) 'clinicId': clinicId,
     });
 
@@ -31,8 +31,8 @@ class ReportsRepository implements IReportsRepository {
     String? clinicId,
   }) async {
     final response = await _apiClient.instance.get('/reports/metrics', queryParameters: {
-      'startDate': start.toIso8601String(),
-      'endDate': end.toIso8601String(),
+      'startDate': start.toUtc().toIso8601String(),
+      'endDate': end.toUtc().toIso8601String(),
       if (clinicId != null) 'clinicId': clinicId,
     });
 

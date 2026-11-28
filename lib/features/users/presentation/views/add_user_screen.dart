@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 import '../../../auth/domain/entities/user.dart';
+import '../../../auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../viewmodels/user_management_viewmodel.dart';
 
 /// Tela de Cadastro de Usuários (Colaboradores).
@@ -110,7 +111,11 @@ class _AddUserScreenState extends ConsumerState<AddUserScreen> {
                   labelText: 'Perfil de Acesso',
                   prefixIcon: Icon(Icons.admin_panel_settings_outlined),
                 ),
-                items: UserRole.values.map((role) {
+                items: UserRole.values
+                    .where((role) =>
+                        ref.watch(authViewModelProvider).user?.role == UserRole.admin ||
+                        role != UserRole.admin)
+                    .map((role) {
                   return DropdownMenuItem(
                     value: role,
                     child: Text(role.displayName),

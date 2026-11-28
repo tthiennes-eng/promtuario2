@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../viewmodels/user_management_viewmodel.dart';
 import '../../../auth/domain/entities/user.dart';
+import '../../../auth/presentation/viewmodels/auth_viewmodel.dart';
 
 /// Tela de gestão de usuários do sistema.
 /// Apenas acessível por Administradores e Coordenadores.
@@ -66,6 +67,8 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                       separatorBuilder: (_, __) => const Divider(),
                       itemBuilder: (context, index) {
                         final user = users[index];
+                        final isCurrentAdmin = ref.watch(authViewModelProvider).user?.role == UserRole.admin;
+                        final canModifyUser = isCurrentAdmin || user.role != UserRole.admin;
                         return ListTile(
                           leading: CircleAvatar(
                             child: Text(
@@ -78,11 +81,13 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                           subtitle: Text('${user.email} • ${user.role.displayName}'),
                           trailing: Switch(
                             value: user.isActive,
-                            onChanged: (val) => ref
-                                .read(userManagementViewModelProvider.notifier)
-                                .toggleStatus(user.id, val),
+                            onChanged: canModifyUser
+                                ? (val) => ref
+                                    .read(userManagementViewModelProvider.notifier)
+                                    .toggleStatus(user.id, val)
+                                : null,
                           ),
-                          onTap: () => _showEditRoleDialog(context, user),
+                          onTap: canModifyUser ? () => _showEditRoleDialog(context, user, isCurrentAdmin) : null,
                         );
                       },
                     ),
@@ -100,14 +105,17 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
     );
   }
 
-  void _showEditRoleDialog(BuildContext context, User user) {
+  void _showEditRoleDialog(BuildContext context, User user, bool isCurrentAdmin) {
+    final allowedRoles = UserRole.values
+        .where((role) => isCurrentAdmin || role != UserRole.admin)
+        .toList();
     showDialog(
       context: context,
       builder: (dialogCtx) => AlertDialog(
         title: Text('Alterar Perfil: ${user.name}'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          children: UserRole.values.map((role) {
+          children: allowedRoles.map((role) {
             final isSelected = role == user.role;
             return ListTile(
               title: Text(role.displayName),

@@ -6,10 +6,11 @@ import '../network/api_client.dart';
 void showServerIpDialog(BuildContext context, WidgetRef ref) {
   final currentIp = ref.read(serverIpProvider);
   final controller = TextEditingController(text: currentIp);
-  
-  showDialog(
+  final messenger = ScaffoldMessenger.maybeOf(context);
+
+  showDialog<void>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (dialogContext) => AlertDialog(
       title: const Row(
         children: [
           Icon(Icons.dns_outlined, color: Color(0xFF006494)),
@@ -41,7 +42,7 @@ void showServerIpDialog(BuildContext context, WidgetRef ref) {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(dialogContext),
           child: const Text('Cancelar'),
         ),
         ElevatedButton(
@@ -49,8 +50,8 @@ void showServerIpDialog(BuildContext context, WidgetRef ref) {
             final newIp = controller.text.trim();
             if (newIp.isNotEmpty) {
               ref.read(serverIpProvider.notifier).updateIp(newIp);
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
+              Navigator.pop(dialogContext);
+              messenger?.showSnackBar(
                 SnackBar(
                   content: Text('Servidor configurado para: $newIp'),
                   behavior: SnackBarBehavior.floating,
@@ -66,5 +67,7 @@ void showServerIpDialog(BuildContext context, WidgetRef ref) {
         ),
       ],
     ),
-  );
+  ).whenComplete(() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+  });
 }

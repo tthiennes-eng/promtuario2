@@ -56,9 +56,19 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
   }
 
   Future<void> _showSheetVersionsDialog(String sheetType, String title) async {
-    final versions = await ref.read(
-      clinicalSheetHistoryProvider((patientId: widget.patientId, sheetType: sheetType)).future,
-    );
+    late final List<Map<String, dynamic>> versions;
+    try {
+      versions = await ref.read(
+        clinicalSheetHistoryProvider((patientId: widget.patientId, sheetType: sheetType)).future,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao carregar versões: $e'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
     if (!mounted) return;
     showDialog(
       context: context,

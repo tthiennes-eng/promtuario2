@@ -43,14 +43,20 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
   }
 
   Future<void> refresh() async {
+    if (!mounted) return;
     state = const AsyncValue.loading();
     final repository = ref.read(patientRepositoryProvider);
-    state = await AsyncValue.guard(() => repository.getPatients());
+    final result = await AsyncValue.guard(() => repository.getPatients());
+    if (!mounted) return;
+    state = result;
   }
 
   Future<void> searchPatients(String query) async {
+    if (!mounted) return;
     final repository = ref.read(patientRepositoryProvider);
-    state = await AsyncValue.guard(() => repository.getPatients(query: query));
+    final result = await AsyncValue.guard(() => repository.getPatients(query: query));
+    if (!mounted) return;
+    state = result;
   }
 
   Future<void> addPatient(Patient patient) async {

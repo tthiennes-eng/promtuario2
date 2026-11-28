@@ -44,6 +44,9 @@ public class TreatmentPlansController : ControllerBase
         if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
             return Unauthorized();
 
+        if (request.PatientId == Guid.Empty)
+            return BadRequest(new { message = "Paciente inválido." });
+
         var existing = await _repository.GetActivePlanByPatientIdAsync(request.PatientId);
         if (existing != null)
         {
@@ -55,11 +58,13 @@ public class TreatmentPlansController : ControllerBase
 
                 foreach (var item in request.Items)
                 {
-                    var key = $"{item.ProcedureName}|{item.ToothNumber}|{item.Observation}";
+                    if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
+                    var procName = item.ProcedureName.Trim();
+                    var key = $"{procName}|{item.ToothNumber}|{item.Observation}";
                     if (!existingKeys.Contains(key))
                     {
                         var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
-                        existing.AddItem(procId, item.ProcedureName, item.Value ?? 0, item.ToothNumber, item.Observation);
+                        existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation);
                         existingKeys.Add(key);
                     }
                 }
@@ -73,8 +78,9 @@ public class TreatmentPlansController : ControllerBase
         {
             foreach (var item in request.Items)
             {
+                if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
                 var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
-                plan.AddItem(procId, item.ProcedureName, item.Value ?? 0, item.ToothNumber, item.Observation);
+                plan.AddItem(procId, item.ProcedureName.Trim(), item.Value ?? 0, item.ToothNumber, item.Observation);
             }
         }
         await _repository.AddAsync(plan);
@@ -88,11 +94,14 @@ public class TreatmentPlansController : ControllerBase
     [HttpPost("{id}/items")]
     public async Task<IActionResult> AddItem(Guid id, [FromBody] AddTreatmentItemRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.ProcedureName))
+            return BadRequest(new { message = "Nome do procedimento é obrigatório." });
+
         var plan = await _repository.GetByIdAsync(id);
         if (plan == null) return NotFound();
 
         var procId = request.ProcedureId == Guid.Empty ? Guid.NewGuid() : request.ProcedureId;
-        plan.AddItem(procId, request.ProcedureName, request.Value ?? 0, request.ToothNumber, request.Observation);
+        plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation);
         await _repository.UpdateAsync(plan);
 
         return Ok(plan);
