@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/core/providers/providers.dart';
@@ -59,5 +61,7 @@ class ClinicsViewModel extends StateNotifier<AsyncValue<List<Clinic>>> {
 }
 
 final clinicsViewModelProvider = StateNotifierProvider<ClinicsViewModel, AsyncValue<List<Clinic>>>((ref) {
+  ref.watch(serverIpProvider);
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return ClinicsViewModel(ref);
 });

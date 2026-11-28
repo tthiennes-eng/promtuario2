@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/audit/domain/entities/audit_log.dart';
 import 'package:promt/core/providers/providers.dart';
 
@@ -11,7 +13,9 @@ class AuditViewModel extends StateNotifier<AsyncValue<List<AuditLog>>> {
   final Ref ref;
 
   Future<void> _init() async {
-    state = await AsyncValue.guard(() => _fetchLogs());
+    final result = await AsyncValue.guard(() => _fetchLogs());
+    if (!mounted) return;
+    state = result;
   }
 
   Future<List<AuditLog>> _fetchLogs({String? userId, String? action}) async {
@@ -21,18 +25,26 @@ class AuditViewModel extends StateNotifier<AsyncValue<List<AuditLog>>> {
 
   /// Recarrega os logs de auditoria.
   Future<void> refresh() async {
+    if (!mounted) return;
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _fetchLogs());
+    final result = await AsyncValue.guard(() => _fetchLogs());
+    if (!mounted) return;
+    state = result;
   }
 
   /// Filtra logs por usuário.
   Future<void> filterByUser(String userId) async {
+    if (!mounted) return;
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _fetchLogs(userId: userId));
+    final result = await AsyncValue.guard(() => _fetchLogs(userId: userId));
+    if (!mounted) return;
+    state = result;
   }
 }
 
 /// Provider para criar a instância do AuditViewModel.
 final auditViewModelProvider = StateNotifierProvider<AuditViewModel, AsyncValue<List<AuditLog>>>((ref) {
+  ref.watch(serverIpProvider);
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return AuditViewModel(ref);
 });

@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/core/providers/providers.dart';
 
@@ -11,7 +13,9 @@ class ProceduresViewModel extends StateNotifier<AsyncValue<List<Procedure>>> {
   final Ref ref;
 
   Future<void> _init() async {
-    state = await AsyncValue.guard(() => _fetchProcedures());
+    final result = await AsyncValue.guard(() => _fetchProcedures());
+    if (!mounted) return;
+    state = result;
   }
 
   Future<List<Procedure>> _fetchProcedures() async {
@@ -21,12 +25,17 @@ class ProceduresViewModel extends StateNotifier<AsyncValue<List<Procedure>>> {
 
   /// Recarrega a lista de procedimentos.
   Future<void> refresh() async {
+    if (!mounted) return;
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _fetchProcedures());
+    final result = await AsyncValue.guard(() => _fetchProcedures());
+    if (!mounted) return;
+    state = result;
   }
 }
 
 /// Provider para criar a instância do ProceduresViewModel.
 final proceduresViewModelProvider = StateNotifierProvider<ProceduresViewModel, AsyncValue<List<Procedure>>>((ref) {
+  ref.watch(serverIpProvider);
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return ProceduresViewModel(ref);
 });

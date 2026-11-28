@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/notifications/domain/entities/notification_item.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/network/realtime_service.dart';
@@ -49,5 +51,7 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
 }
 
 final notificationViewModelProvider = StateNotifierProvider<NotificationViewModel, AsyncValue<List<NotificationItem>>>((ref) {
+  ref.watch(serverIpProvider);
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return NotificationViewModel(ref);
 });

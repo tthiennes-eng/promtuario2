@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/reports/domain/entities/report_data.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/core/providers/providers.dart';
@@ -50,15 +52,24 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
 
   final Ref ref;
 
-  Future<void> _init() async {
+  Future<void> _loadClinics() async {
     try {
       final proceduresRepo = ref.read(proceduresRepositoryProvider);
       final clinics = await proceduresRepo.getClinics(onlyActive: false);
       if (!mounted) return;
-      state = state.copyWith(clinics: clinics);
+      final keepSelected = state.selectedClinic != null && clinics.contains(state.selectedClinic);
+      state = state.copyWith(
+        clinics: clinics,
+        selectedClinic: keepSelected ? state.selectedClinic : null,
+        clearClinic: !keepSelected,
+      );
     } catch (_) {
       // Prossegue para carregar métricas mesmo se a listagem de clínicas falhar
     }
+  }
+
+  Future<void> _init() async {
+    await _loadClinics();
     if (!mounted) return;
     await refresh();
   }
@@ -76,6 +87,10 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
   Future<void> refresh() async {
     if (!mounted) return;
     state = state.copyWith(metrics: const AsyncValue.loading());
+    if (state.clinics.isEmpty) {
+      await _loadClinics();
+      if (!mounted) return;
+    }
     final result = await AsyncValue.guard(() async {
       final repo = ref.read(reportsRepositoryProvider);
       return await repo.getClinicMetrics(
@@ -90,5 +105,7 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
 }
 
 final reportsViewModelProvider = StateNotifierProvider<ReportsViewModel, ReportsState>((ref) {
+  ref.watch(serverIpProvider);
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return ReportsViewModel(ref);
 });

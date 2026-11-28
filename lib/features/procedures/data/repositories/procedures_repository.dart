@@ -17,7 +17,7 @@ class ProceduresRepository implements IProceduresRepository {
     try {
       final response = await _apiClient.instance.get('/clinics');
       final rawData = response.data;
-      final List<dynamic> data = rawData is List
+      final List<dynamic>? data = rawData is List
           ? rawData
           : (rawData is Map
                 ? (rawData['data'] is List
@@ -26,8 +26,11 @@ class ProceduresRepository implements IProceduresRepository {
                       ? rawData['value'] as List<dynamic>
                       : rawData['items'] is List
                       ? rawData['items'] as List<dynamic>
-                      : const <dynamic>[])
-                : const <dynamic>[]);
+                      : null)
+                : null);
+      if (data == null) {
+        throw const FormatException('Resposta inválida ao listar clínicas.');
+      }
       final clinics = Clinic.sortBySequence(
         data
             .whereType<Map>()

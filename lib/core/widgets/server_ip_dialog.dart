@@ -31,12 +31,25 @@ void showServerIpDialog(BuildContext context, WidgetRef ref) {
             controller: controller,
             decoration: const InputDecoration(
               labelText: 'IP ou Host do Servidor',
-              hintText: 'ex: 192.168.0.3',
+              hintText: 'ex: localhost ou 192.168.0.3',
               border: OutlineInputBorder(),
               prefixIcon: Icon(Icons.computer),
             ),
             keyboardType: TextInputType.url,
             autofocus: true,
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            children: [
+              ActionChip(
+                avatar: const Icon(Icons.home_outlined, size: 16),
+                label: const Text('Usar localhost (este PC)'),
+                onPressed: () {
+                  controller.text = ServerIpNotifier.defaultIp;
+                },
+              ),
+            ],
           ),
         ],
       ),

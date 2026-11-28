@@ -1,6 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/widgets/server_ip_dialog.dart';
 import '../viewmodels/reports_viewmodel.dart';
 import '../../domain/entities/report_data.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
@@ -12,13 +15,20 @@ class ReportsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(reportsViewModelProvider);
     final notifier = ref.read(reportsViewModelProvider.notifier);
+    final serverIp = ref.watch(serverIpProvider);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Indicadores Acadêmicos'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.dns_outlined),
+            tooltip: 'Configurar Servidor',
+            onPressed: () => showServerIpDialog(context, ref),
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
+            tooltip: 'Recarregar',
             onPressed: () => notifier.refresh(),
           ),
         ],
@@ -46,7 +56,55 @@ class ReportsScreen extends ConsumerWidget {
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Erro ao carregar indicadores: ${err.toString()}')),
+              error: (err, _) {
+                final isConnectionErr = err is DioException &&
+                    (err.type == DioExceptionType.connectionError ||
+                        err.type == DioExceptionType.connectionTimeout ||
+                        err.type == DioExceptionType.receiveTimeout ||
+                        err.type == DioExceptionType.sendTimeout);
+                final message = isConnectionErr
+                    ? 'Não foi possível conectar ao servidor ($serverIp).\nVerifique se o backend está em execução ou ajuste o IP do servidor.'
+                    : 'Erro ao carregar indicadores: $err';
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isConnectionErr ? Icons.cloud_off_outlined : Icons.error_outline,
+                          size: 48,
+                          color: Colors.redAccent,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          message,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => showServerIpDialog(context, ref),
+                              icon: const Icon(Icons.dns_outlined),
+                              label: const Text('Configurar Servidor'),
+                            ),
+                            FilledButton.icon(
+                              onPressed: () => notifier.refresh(),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Tentar novamente'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],

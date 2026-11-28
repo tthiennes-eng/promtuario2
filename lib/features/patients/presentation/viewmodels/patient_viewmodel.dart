@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/core/providers/providers.dart';
@@ -17,6 +19,7 @@ class PatientListState {
 
 /// Provider que busca todos os agendamentos do sistema para alimentar os prontuários na lista.
 final allAppointmentsProvider = FutureProvider<List<Appointment>>((ref) async {
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
   final repository = ref.watch(appointmentRepositoryProvider);
   // Busca histórico amplo para garantir que todos os atendimentos apareçam
   return await repository.getAppointments(
@@ -86,6 +89,8 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
 }
 
 final patientViewModelProvider = StateNotifierProvider<PatientViewModel, AsyncValue<List<Patient>>>((ref) {
+  ref.watch(serverIpProvider);
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return PatientViewModel(ref);
 });
 

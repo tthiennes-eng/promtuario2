@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/widgets/server_ip_dialog.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
@@ -11,6 +13,7 @@ class ClinicManagementScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final clinicsAsync = ref.watch(clinicsViewModelProvider);
+    final serverIp = ref.watch(serverIpProvider);
     final role = ref.watch(authViewModelProvider).user?.role;
     final isAdmin = role == UserRole.admin;
     final canEdit = role == UserRole.admin || role == UserRole.coordenador;
@@ -18,16 +21,66 @@ class ClinicManagementScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Configuração de Unidades/Clínicas'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.dns_outlined),
+            tooltip: 'Configurar Servidor',
+            onPressed: () => showServerIpDialog(context, ref),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Recarregar clínicas',
+            onPressed: () => ref.read(clinicsViewModelProvider.notifier).refresh(),
+          ),
+        ],
       ),
       body: clinicsAsync.when(
-        data: (clinics) => ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: clinics.length,
-          itemBuilder: (context, index) {
-            final clinic = clinics[index];
-            final startHour = clinic.startHourSafe;
-            final endHour = clinic.endHourSafe;
-            final slotDuration = clinic.slotDurationMinutesSafe;
+        data: (clinics) {
+          if (clinics.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.business_outlined, size: 48, color: Colors.grey),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Nenhuma clínica carregada do servidor ($serverIp).\nVerifique se o backend está em execução ou ajuste o IP do servidor.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 14, color: Colors.black87),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () => showServerIpDialog(context, ref),
+                          icon: const Icon(Icons.dns_outlined),
+                          label: const Text('Configurar Servidor'),
+                        ),
+                        FilledButton.icon(
+                          onPressed: () => ref.read(clinicsViewModelProvider.notifier).refresh(),
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Recarregar'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: clinics.length,
+            itemBuilder: (context, index) {
+              final clinic = clinics[index];
+              final startHour = clinic.startHourSafe;
+              final endHour = clinic.endHourSafe;
+              final slotDuration = clinic.slotDurationMinutesSafe;
 
             return Card(
               margin: const EdgeInsets.only(bottom: 12),
@@ -68,8 +121,9 @@ class ClinicManagementScreen extends ConsumerWidget {
                 onTap: canEdit ? () => _showEditClinicDialog(context, ref, clinic) : null,
               ),
             );
-          },
-        ),
+            },
+          );
+        },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Erro: $err')),
       ),
