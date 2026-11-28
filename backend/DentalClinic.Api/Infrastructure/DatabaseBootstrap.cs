@@ -253,108 +253,111 @@ public static class DatabaseBootstrap
             logger.LogWarning(coreDdlEx, "Aviso ao garantir tabelas auxiliares; prosseguindo.");
         }
 
-        // Bloco isolado: garante schema completo, tipos compatíveis e sem valores NULL em public.clinicas
-        try
+        // Bloco isolado: executa CADA comando DDL/UPDATE de public.clinicas em transação independente
+        // para garantir que nenhum erro em uma coluna faça rollback da criação das demais (ex: horario_fechamento).
+        void ExecClinicSql(string sql, string step)
         {
-            context.Database.ExecuteSqlRaw(@"
-                CREATE TABLE IF NOT EXISTS public.clinicas (
-                    id uuid PRIMARY KEY,
-                    nome character varying(100) NOT NULL,
-                    descricao text NOT NULL DEFAULT '',
-                    especialidade integer NOT NULL DEFAULT 0,
-                    localizacao character varying(255) NOT NULL DEFAULT '',
-                    capacidade integer NOT NULL DEFAULT 1,
-                    horario_abertura character varying(10) NOT NULL DEFAULT '08:00',
-                    horario_fechamento character varying(10) NOT NULL DEFAULT '18:00',
-                    duracao_slot_minutos integer NOT NULL DEFAULT 60,
-                    ativo boolean NOT NULL DEFAULT true,
-                    criado_em timestamp with time zone NOT NULL DEFAULT now(),
-                    atualizado_em timestamp with time zone NULL
-                );
-
-                ALTER TABLE IF EXISTS public.clinicas
-                    ADD COLUMN IF NOT EXISTS descricao text NOT NULL DEFAULT '',
-                    ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 0,
-                    ADD COLUMN IF NOT EXISTS localizacao character varying(255) NOT NULL DEFAULT '',
-                    ADD COLUMN IF NOT EXISTS capacidade integer NOT NULL DEFAULT 1,
-                    ADD COLUMN IF NOT EXISTS horario_abertura character varying(10) NOT NULL DEFAULT '08:00',
-                    ADD COLUMN IF NOT EXISTS horario_fechamento character varying(10) NOT NULL DEFAULT '18:00',
-                    ADD COLUMN IF NOT EXISTS duracao_slot_minutos integer NOT NULL DEFAULT 60,
-                    ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true,
-                    ADD COLUMN IF NOT EXISTS criado_em timestamp with time zone NOT NULL DEFAULT now(),
-                    ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;
-
-                DO $$
-                DECLARE
-                    v_esp_type text;
-                    v_open_type text;
-                    v_close_type text;
-                BEGIN
-                    IF to_regclass('public.clinicas') IS NOT NULL THEN
-                        SELECT data_type INTO v_esp_type
-                          FROM information_schema.columns
-                         WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'especialidade';
-                        IF v_esp_type IS NOT NULL AND v_esp_type <> 'integer' THEN
-                            ALTER TABLE public.clinicas
-                                ALTER COLUMN especialidade DROP DEFAULT;
-                            ALTER TABLE public.clinicas
-                                ALTER COLUMN especialidade TYPE integer
-                                USING (CASE WHEN trim(COALESCE(especialidade::text, '')) ~ '^[0-9]+$' THEN trim(especialidade::text)::integer ELSE 0 END);
-                            ALTER TABLE public.clinicas
-                                ALTER COLUMN especialidade SET DEFAULT 0;
-                        END IF;
-
-                        SELECT data_type INTO v_open_type
-                          FROM information_schema.columns
-                         WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'horario_abertura';
-                        IF v_open_type IS NOT NULL AND v_open_type NOT IN ('character varying', 'text') THEN
-                            ALTER TABLE public.clinicas
-                                ALTER COLUMN horario_abertura TYPE character varying(10)
-                                USING substring(COALESCE(horario_abertura::text, '08:00') from 1 for 5);
-                        END IF;
-
-                        SELECT data_type INTO v_close_type
-                          FROM information_schema.columns
-                         WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'horario_fechamento';
-                        IF v_close_type IS NOT NULL AND v_close_type NOT IN ('character varying', 'text') THEN
-                            ALTER TABLE public.clinicas
-                                ALTER COLUMN horario_fechamento TYPE character varying(10)
-                                USING substring(COALESCE(horario_fechamento::text, '18:00') from 1 for 5);
-                        END IF;
-
-                        UPDATE public.clinicas SET nome = 'Clínica' WHERE nome IS NULL OR trim(nome) = '';
-                        UPDATE public.clinicas SET descricao = '' WHERE descricao IS NULL;
-                        UPDATE public.clinicas SET especialidade = 0 WHERE especialidade IS NULL;
-                        UPDATE public.clinicas SET localizacao = '' WHERE localizacao IS NULL;
-                        UPDATE public.clinicas SET capacidade = 1 WHERE capacidade IS NULL OR capacidade < 1;
-                        UPDATE public.clinicas SET horario_abertura = '08:00' WHERE horario_abertura IS NULL OR trim(horario_abertura) = '';
-                        UPDATE public.clinicas SET horario_fechamento = '18:00' WHERE horario_fechamento IS NULL OR trim(horario_fechamento) = '';
-                        UPDATE public.clinicas SET duracao_slot_minutos = 60 WHERE duracao_slot_minutos IS NULL OR duracao_slot_minutos <= 0;
-                        UPDATE public.clinicas SET ativo = true WHERE ativo IS NULL;
-                        UPDATE public.clinicas SET criado_em = now() WHERE criado_em IS NULL;
-
-                        -- Remove NOT NULL de colunas legadas não mapeadas pelo EF Core atual
-                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_rua';
-                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_rua DROP NOT NULL; END IF;
-                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_numero';
-                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_numero DROP NOT NULL; END IF;
-                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_bairro';
-                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_bairro DROP NOT NULL; END IF;
-                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_cidade';
-                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_cidade DROP NOT NULL; END IF;
-                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_estado';
-                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_estado DROP NOT NULL; END IF;
-                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'endereco_cep';
-                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN endereco_cep DROP NOT NULL; END IF;
-                        PERFORM 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'CoordinatorUserId';
-                        IF FOUND THEN ALTER TABLE public.clinicas ALTER COLUMN ""CoordinatorUserId"" DROP NOT NULL; END IF;
-                    END IF;
-                END $$;
-            ");
+            try
+            {
+                context.Database.ExecuteSqlRaw(sql);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Aviso no ajuste de public.clinicas ({Step}); prosseguindo.", step);
+            }
         }
-        catch (Exception clinicDdlEx)
+
+        ExecClinicSql(@"
+            CREATE TABLE IF NOT EXISTS public.clinicas (
+                id uuid PRIMARY KEY,
+                nome character varying(100) NOT NULL,
+                descricao text NOT NULL DEFAULT '',
+                especialidade integer NOT NULL DEFAULT 0,
+                localizacao character varying(255) NOT NULL DEFAULT '',
+                capacidade integer NOT NULL DEFAULT 1,
+                horario_abertura character varying(10) NOT NULL DEFAULT '08:00',
+                horario_fechamento character varying(10) NOT NULL DEFAULT '18:00',
+                duracao_slot_minutos integer NOT NULL DEFAULT 60,
+                ativo boolean NOT NULL DEFAULT true,
+                criado_em timestamp with time zone NOT NULL DEFAULT now(),
+                atualizado_em timestamp with time zone NULL
+            );", "create_table");
+
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS descricao text NOT NULL DEFAULT '';", "add_descricao");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 0;", "add_especialidade");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS localizacao character varying(255) NOT NULL DEFAULT '';", "add_localizacao");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS capacidade integer NOT NULL DEFAULT 1;", "add_capacidade");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS horario_abertura character varying(10) NOT NULL DEFAULT '08:00';", "add_horario_abertura");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS horario_fechamento character varying(10) NOT NULL DEFAULT '18:00';", "add_horario_fechamento");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS duracao_slot_minutos integer NOT NULL DEFAULT 60;", "add_duracao_slot_minutos");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true;", "add_ativo");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS criado_em timestamp with time zone NOT NULL DEFAULT now();", "add_criado_em");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;", "add_atualizado_em");
+
+        ExecClinicSql(@"
+            DO $$
+            DECLARE v_esp_type text;
+            BEGIN
+                SELECT data_type INTO v_esp_type
+                  FROM information_schema.columns
+                 WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'especialidade';
+                IF v_esp_type IS NOT NULL AND v_esp_type <> 'integer' THEN
+                    ALTER TABLE public.clinicas ALTER COLUMN especialidade DROP DEFAULT;
+                    ALTER TABLE public.clinicas ALTER COLUMN especialidade TYPE integer
+                        USING (CASE WHEN trim(COALESCE(especialidade::text, '')) ~ '^[0-9]+$' THEN trim(especialidade::text)::integer ELSE 0 END);
+                    ALTER TABLE public.clinicas ALTER COLUMN especialidade SET DEFAULT 0;
+                END IF;
+            END $$;", "convert_especialidade");
+
+        ExecClinicSql(@"
+            DO $$
+            DECLARE v_open_type text;
+            BEGIN
+                SELECT data_type INTO v_open_type
+                  FROM information_schema.columns
+                 WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'horario_abertura';
+                IF v_open_type IS NOT NULL AND v_open_type NOT IN ('character varying', 'text') THEN
+                    ALTER TABLE public.clinicas ALTER COLUMN horario_abertura TYPE character varying(10)
+                        USING substring(COALESCE(horario_abertura::text, '08:00') from 1 for 5);
+                END IF;
+            END $$;", "convert_horario_abertura");
+
+        ExecClinicSql(@"
+            DO $$
+            DECLARE v_close_type text;
+            BEGIN
+                SELECT data_type INTO v_close_type
+                  FROM information_schema.columns
+                 WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = 'horario_fechamento';
+                IF v_close_type IS NOT NULL AND v_close_type NOT IN ('character varying', 'text') THEN
+                    ALTER TABLE public.clinicas ALTER COLUMN horario_fechamento TYPE character varying(10)
+                        USING substring(COALESCE(horario_fechamento::text, '18:00') from 1 for 5);
+                END IF;
+            END $$;", "convert_horario_fechamento");
+
+        ExecClinicSql("UPDATE public.clinicas SET nome = 'Clínica' WHERE nome IS NULL OR trim(nome) = '';", "fill_nome");
+        ExecClinicSql("UPDATE public.clinicas SET descricao = '' WHERE descricao IS NULL;", "fill_descricao");
+        ExecClinicSql("UPDATE public.clinicas SET especialidade = 0 WHERE especialidade IS NULL;", "fill_especialidade");
+        ExecClinicSql("UPDATE public.clinicas SET localizacao = '' WHERE localizacao IS NULL;", "fill_localizacao");
+        ExecClinicSql("UPDATE public.clinicas SET capacidade = 1 WHERE capacidade IS NULL OR capacidade < 1;", "fill_capacidade");
+        ExecClinicSql("UPDATE public.clinicas SET horario_abertura = '08:00' WHERE horario_abertura IS NULL OR trim(horario_abertura) = '';", "fill_horario_abertura");
+        ExecClinicSql("UPDATE public.clinicas SET horario_fechamento = '18:00' WHERE horario_fechamento IS NULL OR trim(horario_fechamento) = '';", "fill_horario_fechamento");
+        ExecClinicSql("UPDATE public.clinicas SET duracao_slot_minutos = 60 WHERE duracao_slot_minutos IS NULL OR duracao_slot_minutos <= 0;", "fill_duracao_slot_minutos");
+        ExecClinicSql("UPDATE public.clinicas SET ativo = true WHERE ativo IS NULL;", "fill_ativo");
+        ExecClinicSql("UPDATE public.clinicas SET criado_em = now() WHERE criado_em IS NULL;", "fill_criado_em");
+
+        foreach (var legacyCol in new[] { "endereco_rua", "endereco_numero", "endereco_bairro", "endereco_cidade", "endereco_estado", "endereco_cep", "CoordinatorUserId" })
         {
-            logger.LogWarning(clinicDdlEx, "Aviso ao normalizar schema de public.clinicas.");
+            ExecClinicSql($@"
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                         WHERE table_schema = 'public' AND table_name = 'clinicas' AND column_name = '{legacyCol}'
+                    ) THEN
+                        ALTER TABLE public.clinicas ALTER COLUMN ""{legacyCol}"" DROP NOT NULL;
+                    END IF;
+                END $$;", $"drop_not_null_{legacyCol}");
         }
 
         // Bloco isolado: FK de TreatmentItems -> TreatmentPlans

@@ -52,8 +52,21 @@ public class ClinicRepository : IClinicRepository
         }
         catch (Exception ex)
         {
-            Console.WriteLine($">>> AVISO em ClinicRepository.GetAllAsync (usando leitura compatível): {ex.Message}");
-            clinics = await ReadClinicsSchemaSafeAsync(includeInactive);
+            Console.WriteLine($">>> AVISO em ClinicRepository.GetAllAsync (auto-corrigindo schema): {ex.Message}");
+            await EnsureClinicColumnsAsync();
+            try
+            {
+                var retryQuery = _context.Set<Clinic>().AsNoTracking().AsQueryable();
+                if (!includeInactive)
+                {
+                    retryQuery = retryQuery.Where(c => c.IsActive);
+                }
+                clinics = await retryQuery.ToListAsync();
+            }
+            catch
+            {
+                clinics = await ReadClinicsSchemaSafeAsync(includeInactive);
+            }
         }
 
         return clinics
@@ -195,18 +208,80 @@ public class ClinicRepository : IClinicRepository
 
     public async Task<Clinic?> GetByIdAsync(Guid id)
     {
-        return await _context.Set<Clinic>().FindAsync(id);
+        try
+        {
+            return await _context.Set<Clinic>().FindAsync(id);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($">>> AVISO em ClinicRepository.GetByIdAsync (auto-corrigindo schema): {ex.Message}");
+            await EnsureClinicColumnsAsync();
+            try
+            {
+                return await _context.Set<Clinic>().FindAsync(id);
+            }
+            catch
+            {
+                var all = await ReadClinicsSchemaSafeAsync(includeInactive: true);
+                return all.FirstOrDefault(c => c.Id == id);
+            }
+        }
     }
 
     public async Task AddAsync(Clinic clinic)
     {
-        await _context.Set<Clinic>().AddAsync(clinic);
-        await _context.SaveChangesAsync();
+        try
+        {
+            await _context.Set<Clinic>().AddAsync(clinic);
+            await _context.SaveChangesAsync();
+        }
+        catch (Exception ex) when (ex.Message.Contains("42703", StringComparison.Ordinal) || (ex.InnerException?.Message.Contains("42703", StringComparison.Ordinal) ?? false))
+        {
+            await EnsureClinicColumnsAsync();
+            await _context.SaveChangesAsync();
+        }
     }
 
     public async Task UpdateAsync(Clinic clinic)
     {
-        _context.Set<Clinic>().Update(clinic);
-        await _context.SaveChangesAsync();
+        try
+        {
+            _context.Set<Clinic>().Update(clinic);
+            await _context.SaveChangesAsync();
+        }
+        catch (Exception ex) when (ex.Message.Contains("42703", StringComparison.Ordinal) || (ex.InnerException?.Message.Contains("42703", StringComparison.Ordinal) ?? false))
+        {
+            await EnsureClinicColumnsAsync();
+            await _context.SaveChangesAsync();
+        }
+    }
+
+    private async Task EnsureClinicColumnsAsync()
+    {
+        var statements = new[]
+        {
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS descricao text NOT NULL DEFAULT '';",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 0;",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS localizacao character varying(255) NOT NULL DEFAULT '';",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS capacidade integer NOT NULL DEFAULT 1;",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS horario_abertura character varying(10) NOT NULL DEFAULT '08:00';",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS horario_fechamento character varying(10) NOT NULL DEFAULT '18:00';",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS duracao_slot_minutos integer NOT NULL DEFAULT 60;",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true;",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS criado_em timestamp with time zone NOT NULL DEFAULT now();",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;"
+        };
+
+        foreach (var sql in statements)
+        {
+            try
+            {
+                await _context.Database.ExecuteSqlRawAsync(sql);
+            }
+            catch
+            {
+                // Continua aplicando as demais colunas mesmo se uma já existir ou tiver tipo legado
+            }
+        }
     }
 }
