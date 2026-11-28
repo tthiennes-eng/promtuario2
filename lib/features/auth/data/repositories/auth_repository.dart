@@ -36,11 +36,11 @@ class AuthRepository implements IAuthRepository {
       await _storage.saveTokens(
         access: accessToken,
         refresh: refreshToken,
-        persist: rememberMe,
+        persist: false,
       );
       await _storage.saveUserJson(
         jsonEncode(user.toJson()),
-        persist: rememberMe,
+        persist: false,
       );
       if (rememberMe) {
         await _storage.saveSavedCredentials(email: email, password: password);
@@ -67,12 +67,6 @@ class AuthRepository implements IAuthRepository {
 
   @override
   Future<User?> getCurrentUser() async {
-    final rememberMe = await _storage.getRememberMe();
-    if (!rememberMe) {
-      await _storage.clearSession();
-      return null;
-    }
-
     final token = await _storage.getAccessToken();
     final savedRefresh = await _storage.getRefreshToken();
     if ((token == null || token.isEmpty) &&
@@ -91,7 +85,7 @@ class AuthRepository implements IAuthRepository {
       final user = UserModel.fromJson(
         Map<String, dynamic>.from(response.data as Map),
       ).toEntity();
-      await _storage.saveUserJson(jsonEncode(user.toJson()), persist: true);
+      await _storage.saveUserJson(jsonEncode(user.toJson()), persist: false);
       return user;
     } on DioException catch (e) {
       // Se o servidor retornou 401 mesmo após tentativa de refresh pelo interceptor,
@@ -133,7 +127,7 @@ class AuthRepository implements IAuthRepository {
         await _storage.saveTokens(
           access: newAccess,
           refresh: newRefresh,
-          persist: true,
+          persist: false,
         );
       }
 
@@ -141,7 +135,7 @@ class AuthRepository implements IAuthRepository {
         final user = UserModel.fromJson(
           Map<String, dynamic>.from(response.data['user'] as Map),
         ).toEntity();
-        await _storage.saveUserJson(jsonEncode(user.toJson()), persist: true);
+        await _storage.saveUserJson(jsonEncode(user.toJson()), persist: false);
         return user;
       }
       return await _readSavedUser();
@@ -184,12 +178,16 @@ class AuthRepository implements IAuthRepository {
       final newAccess = response.data['accessToken'];
       final newRefresh = response.data['refreshToken'];
 
-      await _storage.saveTokens(access: newAccess, refresh: newRefresh);
+      await _storage.saveTokens(
+        access: newAccess,
+        refresh: newRefresh,
+        persist: false,
+      );
       if (response.data['user'] is Map) {
         final user = UserModel.fromJson(
           Map<String, dynamic>.from(response.data['user'] as Map),
         ).toEntity();
-        await _storage.saveUserJson(jsonEncode(user.toJson()));
+        await _storage.saveUserJson(jsonEncode(user.toJson()), persist: false);
       }
       return newAccess;
     } catch (e) {

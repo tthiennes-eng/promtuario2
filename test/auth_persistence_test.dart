@@ -161,44 +161,54 @@ Dio _buildMockDio({
 }
 
 void main() {
-  test('rememberMe=true persists session and restores user across app restarts via /auth/me', () async {
+  test('rememberMe=true saves only email on disk, keeps tokens in memory, and never auto-restores after restart', () async {
     final disk = <String, String>{};
     final storage1 = StorageService(_InMemorySecureStorage(disk));
     final repo1 = AuthRepository(_FakeApiClient(storage1, _buildMockDio(meStatusCode: 200)), storage1);
 
     final loggedIn = await repo1.login('admin@odontoclinica.edu.br', 'admin123', rememberMe: true);
     expect(loggedIn.email, 'admin@odontoclinica.edu.br');
-    expect(disk['access_token'], 'access-123');
-    expect(disk['refresh_token'], 'refresh-123');
+    expect(await storage1.getAccessToken(), 'access-123');
+    expect(await storage1.getRefreshToken(), 'refresh-123');
+    expect(disk['access_token'], isNull);
+    expect(disk['refresh_token'], isNull);
+    expect(disk['saved_user'], isNull);
+    expect(disk['saved_password'], isNull);
     expect(disk['remember_me'], 'true');
     expect(disk['saved_email'], 'admin@odontoclinica.edu.br');
+
+    // Na mesma execução (memória ativa), getCurrentUser valida a sessão atual via /auth/me
+    final activeUser = await repo1.getCurrentUser();
+    expect(activeUser, isNotNull);
+    expect(activeUser!.email, 'admin@odontoclinica.edu.br');
+    expect(disk['saved_user'], isNull);
 
     // Simula reabrir o aplicativo (nova instância de StorageService com mesmo armazenamento em disco)
     final storage2 = StorageService(_InMemorySecureStorage(disk));
     final repo2 = AuthRepository(_FakeApiClient(storage2, _buildMockDio(meStatusCode: 200)), storage2);
 
     final restored = await repo2.getCurrentUser();
-    expect(restored, isNotNull);
-    expect(restored!.email, 'admin@odontoclinica.edu.br');
+    expect(restored, isNull);
+    expect(await storage2.getSavedEmail(), 'admin@odontoclinica.edu.br');
   });
 
-  test('rememberMe=true still restores user when /auth/me returns 404 via refresh/cache', () async {
+  test('in-memory refresh updates tokens without writing them to disk', () async {
     final disk = <String, String>{};
-    final storage1 = StorageService(_InMemorySecureStorage(disk));
-    final repo1 = AuthRepository(_FakeApiClient(storage1, _buildMockDio(meStatusCode: 404)), storage1);
+    final storage = StorageService(_InMemorySecureStorage(disk));
+    final repo = AuthRepository(_FakeApiClient(storage, _buildMockDio(meStatusCode: 404, refreshStatusCode: 200)), storage);
 
-    await repo1.login('admin@odontoclinica.edu.br', 'admin123', rememberMe: true);
+    await repo.login('admin@odontoclinica.edu.br', 'admin123', rememberMe: true);
 
-    final storage2 = StorageService(_InMemorySecureStorage(disk));
-    final repo2 = AuthRepository(_FakeApiClient(storage2, _buildMockDio(meStatusCode: 404, refreshStatusCode: 200)), storage2);
-
-    final restored = await repo2.getCurrentUser();
-    expect(restored, isNotNull);
-    expect(restored!.email, 'admin@odontoclinica.edu.br');
-    expect(disk['access_token'], 'access-456');
+    final activeUser = await repo.getCurrentUser();
+    expect(activeUser, isNotNull);
+    expect(activeUser!.email, 'admin@odontoclinica.edu.br');
+    expect(await storage.getAccessToken(), 'access-456');
+    expect(disk['access_token'], isNull);
+    expect(disk['refresh_token'], isNull);
+    expect(disk['saved_user'], isNull);
   });
 
-  test('rememberMe=false keeps tokens in memory only and does not restore after restart', () async {
+  test('rememberMe=false keeps tokens in memory only, clears saved email, and does not restore after restart', () async {
     final disk = <String, String>{};
     final storage1 = StorageService(_InMemorySecureStorage(disk));
     final repo1 = AuthRepository(_FakeApiClient(storage1, _buildMockDio(meStatusCode: 200)), storage1);
@@ -206,6 +216,7 @@ void main() {
     await repo1.login('admin@odontoclinica.edu.br', 'admin123', rememberMe: false);
     expect(await storage1.getAccessToken(), 'access-123');
     expect(disk['access_token'], isNull);
+    expect(disk['refresh_token'], isNull);
     expect(disk['saved_email'], isNull);
     expect(disk['remember_me'], 'false');
 
@@ -217,22 +228,22 @@ void main() {
     expect(restored, isNull);
   });
 
-  test('401 on /auth/me clears invalid session and returns null', () async {
+  test('401 on /auth/me clears active in-memory session and returns null', () async {
     final disk = <String, String>{};
-    final storage1 = StorageService(_InMemorySecureStorage(disk));
-    final repo1 = AuthRepository(_FakeApiClient(storage1, _buildMockDio(meStatusCode: 200)), storage1);
+    final storage = StorageService(_InMemorySecureStorage(disk));
+    final repoLogin = AuthRepository(_FakeApiClient(storage, _buildMockDio(meStatusCode: 200)), storage);
 
-    await repo1.login('admin@odontoclinica.edu.br', 'admin123', rememberMe: true);
+    await repoLogin.login('admin@odontoclinica.edu.br', 'admin123', rememberMe: true);
+    expect(await storage.getAccessToken(), 'access-123');
 
-    final storage2 = StorageService(_InMemorySecureStorage(disk));
-    final repo2 = AuthRepository(_FakeApiClient(storage2, _buildMockDio(meStatusCode: 401)), storage2);
-
-    final restored = await repo2.getCurrentUser();
+    final repoMe401 = AuthRepository(_FakeApiClient(storage, _buildMockDio(meStatusCode: 401)), storage);
+    final restored = await repoMe401.getCurrentUser();
     expect(restored, isNull);
+    expect(await storage.getAccessToken(), isNull);
     expect(disk['access_token'], isNull);
   });
 
-  testWidgets('OdontoClinicaApp opens directly on LoginScreen without overflow and pre-fills saved login', (tester) async {
+  testWidgets('OdontoClinicaApp opens on LoginScreen, purges legacy persisted tokens, never auto-logs in, and pre-fills only email', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -242,6 +253,9 @@ void main() {
       'remember_me': 'true',
       'saved_email': 'admin@odontoclinica.edu.br',
       'saved_password': 'admin123',
+      'access_token': 'legacy-access-token',
+      'refresh_token': 'legacy-refresh-token',
+      'saved_user': '{"id":"u-1","name":"Admin","email":"admin@odontoclinica.edu.br","role":"admin"}',
     };
     final storage = StorageService(_InMemorySecureStorage(disk));
 
@@ -257,9 +271,12 @@ void main() {
 
     expect(find.text('Bem-vindo de volta'), findsOneWidget);
     expect(find.text('Entrar no Sistema'), findsOneWidget);
-    expect(find.text('Manter login salvo'), findsOneWidget);
+    expect(find.text('Lembrar e-mail'), findsOneWidget);
     expect(find.text('admin@odontoclinica.edu.br'), findsOneWidget);
     expect(find.text('admin123'), findsNothing);
     expect(disk['saved_password'], isNull);
+    expect(disk['access_token'], isNull);
+    expect(disk['refresh_token'], isNull);
+    expect(disk['saved_user'], isNull);
   });
 }

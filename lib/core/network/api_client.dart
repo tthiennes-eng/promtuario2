@@ -159,7 +159,7 @@ class ApiClient {
         final newAccess = refreshResponse.data['accessToken']?.toString();
         final newRefresh = refreshResponse.data['refreshToken']?.toString();
         if (newAccess != null && newAccess.isNotEmpty && newRefresh != null && newRefresh.isNotEmpty) {
-          await _storage.saveTokens(access: newAccess, refresh: newRefresh);
+          await _storage.saveTokens(access: newAccess, refresh: newRefresh, persist: false);
           completer.complete(newAccess);
           return newAccess;
         }

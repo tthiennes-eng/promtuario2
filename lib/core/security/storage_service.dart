@@ -44,12 +44,12 @@ class StorageService {
     } catch (_) {}
   }
 
-  /// Salva a preferência de manter o login salvo.
+  /// Salva a preferência de lembrar o e-mail na tela de login.
   Future<void> saveRememberMe(bool value) async {
     await _safeWrite(_rememberMeKey, value ? 'true' : 'false');
   }
 
-  /// Recupera a preferência de manter o login salvo (padrão: true).
+  /// Recupera a preferência de lembrar o e-mail na tela de login (padrão: true).
   Future<bool> getRememberMe() async {
     final raw = await _safeRead(_rememberMeKey);
     if (raw == null) return true;
@@ -103,26 +103,16 @@ class StorageService {
     await _safeDelete(_savedPasswordKey);
   }
 
-  /// Salva os dados serializados do usuário autenticado.
+  /// Mantém os dados serializados do usuário autenticado apenas em memória (nunca persiste sessão em disco).
   Future<void> saveUserJson(String userJson, {bool? persist}) async {
     _memoryUserJson = userJson;
-    final shouldPersist = persist ?? await getRememberMe();
-    if (shouldPersist) {
-      await _safeWrite(_savedUserKey, userJson);
-    } else {
-      await _safeDelete(_savedUserKey);
-    }
+    await _safeDelete(_savedUserKey);
   }
 
-  /// Recupera os dados serializados do usuário salvo.
-  Future<String?> getUserJson() async {
-    if (_memoryUserJson != null) return _memoryUserJson;
-    if (!await getRememberMe()) return null;
-    _memoryUserJson = await _safeRead(_savedUserKey);
-    return _memoryUserJson;
-  }
+  /// Recupera os dados serializados do usuário da sessão atual em memória.
+  Future<String?> getUserJson() async => _memoryUserJson;
 
-  /// Salva os tokens de autenticação (persiste em disco apenas se rememberMe estiver ativo).
+  /// Mantém os tokens de autenticação apenas em memória para exigir login a cada abertura do app.
   Future<void> saveTokens({
     required String access,
     required String refresh,
@@ -130,31 +120,15 @@ class StorageService {
   }) async {
     _memoryAccessToken = access;
     _memoryRefreshToken = refresh;
-    final shouldPersist = persist ?? await getRememberMe();
-    if (shouldPersist) {
-      await _safeWrite(_accessTokenKey, access);
-      await _safeWrite(_refreshTokenKey, refresh);
-    } else {
-      await _safeDelete(_accessTokenKey);
-      await _safeDelete(_refreshTokenKey);
-    }
+    await _safeDelete(_accessTokenKey);
+    await _safeDelete(_refreshTokenKey);
   }
 
-  /// Recupera o Access Token.
-  Future<String?> getAccessToken() async {
-    if (_memoryAccessToken != null) return _memoryAccessToken;
-    if (!await getRememberMe()) return null;
-    _memoryAccessToken = await _safeRead(_accessTokenKey);
-    return _memoryAccessToken;
-  }
+  /// Recupera o Access Token da sessão atual em memória.
+  Future<String?> getAccessToken() async => _memoryAccessToken;
 
-  /// Recupera o Refresh Token.
-  Future<String?> getRefreshToken() async {
-    if (_memoryRefreshToken != null) return _memoryRefreshToken;
-    if (!await getRememberMe()) return null;
-    _memoryRefreshToken = await _safeRead(_refreshTokenKey);
-    return _memoryRefreshToken;
-  }
+  /// Recupera o Refresh Token da sessão atual em memória.
+  Future<String?> getRefreshToken() async => _memoryRefreshToken;
 
   /// Salva o IP do servidor.
   Future<void> saveServerIp(String ip) async {

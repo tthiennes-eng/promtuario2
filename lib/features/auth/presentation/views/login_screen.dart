@@ -20,7 +20,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
-  bool _rememberMe = true; // Opção de manter login salvo
+  bool _rememberMe = true; // Opção de lembrar o e-mail na tela de login
 
   @override
   void initState() {
@@ -31,25 +31,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _loadSavedLoginPreferences() async {
     try {
       final storage = ref.read(storageServiceProvider);
+      if (ref.read(authViewModelProvider).user == null) {
+        await storage.clearSession();
+      }
       final remember = await storage.getRememberMe();
       final savedEmail = await storage.getSavedEmail();
-      final savedPassword = await storage.getSavedPassword();
-      final savedToken = await storage.getAccessToken();
+      await storage.getSavedPassword(); // Remove eventual senha legada em disco
       if (!mounted) return;
       setState(() {
         _rememberMe = remember;
-        if (remember) {
-          if (savedEmail != null && savedEmail.isNotEmpty) {
-            _emailController.text = savedEmail;
-          }
-          if (savedPassword != null && savedPassword.isNotEmpty) {
-            _passwordController.text = savedPassword;
-          }
+        if (remember && savedEmail != null && savedEmail.isNotEmpty) {
+          _emailController.text = savedEmail;
         }
       });
-      if (remember && savedToken != null && savedToken.isNotEmpty) {
-        await ref.read(authViewModelProvider.notifier).checkAuth();
-      }
     } catch (e) {
       debugPrint('Erro ao carregar credenciais salvas: $e');
     }
@@ -307,7 +301,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                             ),
                                             const SizedBox(width: 8),
                                             const Text(
-                                              'Manter login salvo',
+                                              'Lembrar e-mail',
                                               style: TextStyle(fontSize: 13.5),
                                             ),
                                           ],
