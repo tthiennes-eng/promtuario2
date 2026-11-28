@@ -55,17 +55,25 @@ class PatientRepository implements IPatientRepository {
             .whereType<Map>()
             .map((json) => _mapJsonToEntity(Map<String, dynamic>.from(json)))
             .toList();
-        await _updateLocalCache(
-          apiPatients,
-          replaceSynced: page == 1 && (query == null || query.trim().isEmpty),
-        );
+        try {
+          await _updateLocalCache(
+            apiPatients,
+            replaceSynced: page == 1 && (query == null || query.trim().isEmpty),
+          );
+        } catch (cacheErr) {
+          debugPrint('Aviso ao atualizar cache local de pacientes: $cacheErr');
+        }
       }
     } catch (e) {
       debugPrint('Erro ao buscar pacientes na API: $e');
     }
 
     try {
-      return await getLocalPatients(query: query);
+      final local = await getLocalPatients(query: query);
+      if (local.isEmpty && apiPatients != null && apiPatients.isNotEmpty) {
+        return apiPatients;
+      }
+      return local;
     } catch (e) {
       debugPrint('Erro ao ler cache local de pacientes, recriando cache: $e');
       try {

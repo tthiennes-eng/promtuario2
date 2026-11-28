@@ -19,8 +19,11 @@ import 'package:promt/features/procedures/domain/repositories/i_procedures_repos
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
 
 class _FakePatientRepository implements IPatientRepository {
+  final List<Patient> patients;
+  _FakePatientRepository([this.patients = const []]);
+
   @override
-  Future<List<Patient>> getPatients({int page = 1, String? query}) async => const [];
+  Future<List<Patient>> getPatients({int page = 1, String? query}) async => patients;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -320,5 +323,71 @@ void main() {
 
     expect(find.text('15/12/2026'), findsOneWidget);
     expect(find.text('14:30'), findsOneWidget);
+  });
+
+  testWidgets('AddAppointmentScreen shows patient suggestions immediately on focus and filters by accent-free name or CPF', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final samplePatients = [
+      Patient(
+        id: '11111111-1111-4111-8111-111111111111',
+        fullName: 'José da Silva',
+        cpf: '123.456.789-01',
+        birthDate: DateTime(1995, 4, 10),
+        createdAt: DateTime(2026, 1, 1),
+      ),
+      Patient(
+        id: '22222222-2222-4222-8222-222222222222',
+        fullName: 'Maria Oliveira',
+        cpf: '987.654.321-00',
+        birthDate: DateTime(1988, 8, 20),
+        createdAt: DateTime(2026, 1, 2),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
+          patientRepositoryProvider.overrideWithValue(_FakePatientRepository(samplePatients)),
+          userManagementRepositoryProvider.overrideWithValue(_FakeUserRepository()),
+          proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository(const [])),
+          appointmentRepositoryProvider.overrideWithValue(_InMemoryAppointmentRepository([])),
+        ],
+        child: const MaterialApp(
+          home: AddAppointmentScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final patientField = find.widgetWithText(TextFormField, 'Pesquisar Paciente (Nome ou CPF)');
+    expect(patientField, findsOneWidget);
+
+    // Ao clicar no campo vazio, já lista os pacientes disponíveis
+    await tester.tap(patientField);
+    await tester.pumpAndSettle();
+    expect(find.text('José da Silva'), findsOneWidget);
+    expect(find.text('Maria Oliveira'), findsOneWidget);
+
+    // Filtragem sem acento encontra "José da Silva"
+    await tester.enterText(patientField, 'jose');
+    await tester.pumpAndSettle();
+    expect(find.text('José da Silva'), findsOneWidget);
+    expect(find.text('Maria Oliveira'), findsNothing);
+
+    // Filtragem por dígitos de CPF sem pontuação encontra "Maria Oliveira"
+    await tester.enterText(patientField, '987654');
+    await tester.pumpAndSettle();
+    expect(find.text('Maria Oliveira'), findsOneWidget);
+    expect(find.text('José da Silva'), findsNothing);
+
+    // Seleciona o paciente na lista de sugestões
+    await tester.tap(find.text('Maria Oliveira'));
+    await tester.pumpAndSettle();
+    expect(find.text('Maria Oliveira'), findsOneWidget);
   });
 }

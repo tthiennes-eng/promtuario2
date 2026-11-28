@@ -95,11 +95,21 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
 
     Future.microtask(() {
       if (!mounted) return;
-      final current = ref.read(patientViewModelProvider);
-      if (current.hasError || (current.valueOrNull?.isEmpty ?? true)) {
-        ref.read(patientViewModelProvider.notifier).refresh();
-      }
+      // Sempre recarrega a lista completa para evitar herdar filtro anterior da tela de Pacientes.
+      ref.read(patientViewModelProvider.notifier).refresh();
     });
+  }
+
+  String _normalizeSearch(String value) {
+    return value
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[áàâãä]'), 'a')
+        .replaceAll(RegExp(r'[éèêë]'), 'e')
+        .replaceAll(RegExp(r'[íìîï]'), 'i')
+        .replaceAll(RegExp(r'[óòôõö]'), 'o')
+        .replaceAll(RegExp(r'[úùûü]'), 'u')
+        .replaceAll('ç', 'c');
   }
 
   String _deterministicUuid(String value) {
@@ -238,73 +248,156 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
               const SizedBox(height: 16),
 
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: patientsAsync.when(
-                      data: (patients) => Autocomplete<Patient>(
-                        displayStringForOption: (p) => p.fullName,
-                        initialValue: TextEditingValue(
-                          text: _selectedPatientName ?? '',
-                        ),
-                        optionsBuilder: (textEditingValue) {
-                          if (textEditingValue.text.isEmpty)
-                            return const Iterable<Patient>.empty();
-                          return patients.where(
-                            (p) =>
-                                p.fullName.toLowerCase().contains(
-                                  textEditingValue.text.toLowerCase(),
-                                ) ||
-                                p.cpf.contains(textEditingValue.text),
-                          );
-                        },
-                        onSelected: (p) => setState(() {
-                          _selectedPatientId = p.id;
-                          _selectedPatientName = p.fullName;
-                        }),
-                        fieldViewBuilder:
-                            (context, controller, focusNode, onFieldSubmitted) {
-                              return TextFormField(
-                                controller: controller,
-                                focusNode: focusNode,
-                                decoration: const InputDecoration(
-                                  labelText: 'Pesquisar Paciente (Nome ou CPF)',
-                                  border: OutlineInputBorder(),
-                                  prefixIcon: Icon(Icons.person_search),
-                                  hintText: 'Digite para buscar...',
+                    child: Builder(
+                      builder: (context) {
+                        final patients = patientsAsync.valueOrNull ?? const <Patient>[];
+                        if (patientsAsync.hasError && patients.isEmpty) {
+                          return Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Erro ao carregar pacientes: ${patientsAsync.error}',
+                                  style: const TextStyle(color: Colors.red),
                                 ),
-                                onChanged: (val) {
-                                  // Se o usuário apagar o texto, limpa a seleção
-                                  if (val.isEmpty) {
-                                    setState(() {
-                                      _selectedPatientId = null;
-                                      _selectedPatientName = null;
-                                    });
-                                  }
-                                },
-                                validator: (v) => _selectedPatientId == null
-                                    ? 'Selecione um paciente da lista'
-                                    : null,
-                              );
-                            },
-                      ),
-                      loading: () => const LinearProgressIndicator(),
-                      error: (err, _) => Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Erro ao carregar pacientes: $err',
-                              style: const TextStyle(color: Colors.red),
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: () => ref
-                                .read(patientViewModelProvider.notifier)
-                                .refresh(),
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Tentar novamente'),
-                          ),
-                        ],
-                      ),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => ref
+                                    .read(patientViewModelProvider.notifier)
+                                    .refresh(),
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Tentar novamente'),
+                              ),
+                            ],
+                          );
+                        }
+
+                        return LayoutBuilder(
+                          builder: (context, fieldConstraints) {
+                            return Autocomplete<Patient>(
+                              displayStringForOption: (p) => p.fullName,
+                              initialValue: TextEditingValue(
+                                text: _selectedPatientName ?? '',
+                              ),
+                              optionsBuilder: (textEditingValue) {
+                                final raw = textEditingValue.text.trim();
+                                if (raw.isEmpty) {
+                                  return patients;
+                                }
+                                final normalizedQuery = _normalizeSearch(raw);
+                                final queryDigits = raw.replaceAll(RegExp(r'\D'), '');
+                                return patients.where((p) {
+                                  final nameMatch = _normalizeSearch(p.fullName).contains(normalizedQuery);
+                                  final socialMatch = p.socialName != null &&
+                                      p.socialName!.isNotEmpty &&
+                                      _normalizeSearch(p.socialName!).contains(normalizedQuery);
+                                  final cpfDigits = p.cpf.replaceAll(RegExp(r'\D'), '');
+                                  final cpfMatch = p.cpf.contains(raw) ||
+                                      (queryDigits.isNotEmpty && cpfDigits.contains(queryDigits));
+                                  return nameMatch || socialMatch || cpfMatch;
+                                });
+                              },
+                              onSelected: (p) => setState(() {
+                                _selectedPatientId = p.id;
+                                _selectedPatientName = p.fullName;
+                              }),
+                              optionsViewBuilder: (context, onSelected, options) {
+                                return Align(
+                                  alignment: Alignment.topLeft,
+                                  child: Material(
+                                    elevation: 6,
+                                    borderRadius: BorderRadius.circular(10),
+                                    color: Colors.white,
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxHeight: 260,
+                                        maxWidth: fieldConstraints.maxWidth,
+                                      ),
+                                      child: ListView.separated(
+                                        padding: const EdgeInsets.symmetric(vertical: 4),
+                                        shrinkWrap: true,
+                                        itemCount: options.length,
+                                        separatorBuilder: (_, __) => const Divider(height: 1),
+                                        itemBuilder: (context, index) {
+                                          final p = options.elementAt(index);
+                                          final subtitleParts = <String>[
+                                            if (p.socialName != null && p.socialName!.trim().isNotEmpty)
+                                              'Nome social: ${p.socialName!.trim()}',
+                                            if (p.cpf.trim().isNotEmpty) 'CPF: ${p.cpf}',
+                                          ];
+                                          return ListTile(
+                                            dense: true,
+                                            leading: const Icon(
+                                              Icons.person_outline,
+                                              size: 20,
+                                              color: Color(0xFF006494),
+                                            ),
+                                            title: Text(
+                                              p.fullName,
+                                              style: const TextStyle(fontWeight: FontWeight.w600),
+                                            ),
+                                            subtitle: subtitleParts.isNotEmpty
+                                                ? Text(
+                                                    subtitleParts.join(' • '),
+                                                    style: const TextStyle(fontSize: 12),
+                                                  )
+                                                : null,
+                                            onTap: () => onSelected(p),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                              fieldViewBuilder:
+                                  (context, controller, focusNode, onFieldSubmitted) {
+                                    return TextFormField(
+                                      controller: controller,
+                                      focusNode: focusNode,
+                                      decoration: InputDecoration(
+                                        labelText: 'Pesquisar Paciente (Nome ou CPF)',
+                                        border: const OutlineInputBorder(),
+                                        prefixIcon: const Icon(Icons.person_search),
+                                        hintText: patients.isEmpty && patientsAsync.isLoading
+                                            ? 'Carregando pacientes...'
+                                            : 'Clique ou digite para selecionar...',
+                                        suffixIcon: patientsAsync.isLoading
+                                            ? const Padding(
+                                                padding: EdgeInsets.all(12),
+                                                child: SizedBox(
+                                                  width: 18,
+                                                  height: 18,
+                                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                                ),
+                                              )
+                                            : IconButton(
+                                                tooltip: 'Recarregar lista de pacientes',
+                                                icon: const Icon(Icons.refresh, size: 20),
+                                                onPressed: () => ref
+                                                    .read(patientViewModelProvider.notifier)
+                                                    .refresh(),
+                                              ),
+                                      ),
+                                      onChanged: (val) {
+                                        if (val != _selectedPatientName) {
+                                          setState(() {
+                                            _selectedPatientId = null;
+                                            _selectedPatientName = null;
+                                          });
+                                        }
+                                      },
+                                      validator: (v) => _selectedPatientId == null
+                                          ? 'Selecione um paciente da lista'
+                                          : null,
+                                    );
+                                  },
+                            );
+                          },
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -340,12 +433,11 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                   return Autocomplete<User>(
                     displayStringForOption: (u) => u.name,
                     optionsBuilder: (textEditingValue) {
-                      if (textEditingValue.text.isEmpty)
-                        return const Iterable<User>.empty();
+                      final raw = textEditingValue.text.trim();
+                      if (raw.isEmpty) return students;
+                      final q = _normalizeSearch(raw);
                       return students.where(
-                        (u) => u.name.toLowerCase().contains(
-                          textEditingValue.text.toLowerCase(),
-                        ),
+                        (u) => _normalizeSearch(u.name).contains(q),
                       );
                     },
                     onSelected: (u) => setState(() {
@@ -395,12 +487,11 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                   return Autocomplete<User>(
                     displayStringForOption: (u) => u.name,
                     optionsBuilder: (textEditingValue) {
-                      if (textEditingValue.text.isEmpty)
-                        return const Iterable<User>.empty();
+                      final raw = textEditingValue.text.trim();
+                      if (raw.isEmpty) return professors;
+                      final q = _normalizeSearch(raw);
                       return professors.where(
-                        (u) => u.name.toLowerCase().contains(
-                          textEditingValue.text.toLowerCase(),
-                        ),
+                        (u) => _normalizeSearch(u.name).contains(q),
                       );
                     },
                     onSelected: (u) => setState(() {
