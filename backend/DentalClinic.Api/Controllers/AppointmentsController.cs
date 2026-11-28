@@ -154,14 +154,26 @@ public class AppointmentsController : ControllerBase
         if (doctorId == Guid.Empty)
             return StatusCode(503, "Não há usuários cadastrados no servidor para vincular ao agendamento.");
 
+        var safeProcedure = string.IsNullOrWhiteSpace(request.ProcedureName)
+            ? null
+            : request.ProcedureName.Trim();
+        if (safeProcedure != null && safeProcedure.Length > 255)
+            safeProcedure = safeProcedure[..255];
+
+        var safeNotes = string.IsNullOrWhiteSpace(request.Notes)
+            ? null
+            : request.Notes.Trim();
+        if (safeNotes != null && safeNotes.Length > 1000)
+            safeNotes = safeNotes[..1000];
+
         var appointment = Appointment.Create(
             request.PatientId,
             doctorId,
             startTime,
             endTime,
             effectiveClinicId,
-            request.ProcedureName,
-            request.Notes,
+            safeProcedure,
+            safeNotes,
             request.StudentId,
             request.StudentName,
             request.ProfessorId,

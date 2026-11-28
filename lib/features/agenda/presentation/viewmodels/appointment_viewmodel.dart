@@ -176,25 +176,48 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   Future<void> _loadInitialData() async {
     try {
       final clinics = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
+      if (!mounted) return;
       state = state.copyWith(clinics: clinics);
-      if (clinics.isNotEmpty) selectClinic(clinics.first);
-      else await refresh();
+      if (clinics.isNotEmpty) {
+        await selectClinic(clinics.first);
+      } else {
+        await refresh();
+      }
     } catch (e, stack) {
+      if (!mounted) return;
       state = state.copyWith(appointments: AsyncValue.error(e, stack));
     }
   }
 
+  Future<void> reloadClinics() async {
+    if (!mounted) return;
+    try {
+      final clinics = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
+      if (!mounted) return;
+      final keepSelected = state.selectedClinic != null && clinics.contains(state.selectedClinic);
+      state = state.copyWith(
+        clinics: clinics,
+        selectedClinic: keepSelected ? state.selectedClinic : null,
+        clearClinic: !keepSelected,
+      );
+      await refresh();
+    } catch (_) {}
+  }
+
   Future<void> selectClinic(Clinic? clinic) async {
+    if (!mounted) return;
     state = state.copyWith(selectedClinic: clinic, clearClinic: clinic == null);
     await refresh();
   }
 
   Future<void> selectDate(DateTime date) async {
+    if (!mounted) return;
     state = state.copyWith(selectedDate: date);
     await refresh();
   }
 
   Future<void> refresh() async {
+    if (!mounted) return;
     state = state.copyWith(appointments: const AsyncValue.loading());
     final result = await AsyncValue.guard(() async {
       final repository = ref.read(appointmentRepositoryProvider);
@@ -205,10 +228,12 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
         clinicId: state.selectedClinic?.id,
       );
     });
+    if (!mounted) return;
     state = state.copyWith(appointments: result);
   }
 
   Future<void> fetchInstitutionalData() async {
+    if (!mounted) return;
     state = state.copyWith(institutionalAppointments: const AsyncValue.loading());
     final result = await AsyncValue.guard(() async {
       final repository = ref.read(appointmentRepositoryProvider);
@@ -219,6 +244,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
         clinicId: null,
       );
     });
+    if (!mounted) return;
     state = state.copyWith(institutionalAppointments: result);
   }
 

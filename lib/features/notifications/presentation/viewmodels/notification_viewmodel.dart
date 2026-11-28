@@ -22,10 +22,13 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
   }
 
   Future<void> refresh() async {
-    state = await AsyncValue.guard(() async {
+    if (!mounted) return;
+    final result = await AsyncValue.guard(() async {
       final repo = ref.read(notificationRepositoryProvider);
       return await repo.getNotifications();
     });
+    if (!mounted) return;
+    state = result;
   }
 
   Future<void> markAsRead(String id) async {

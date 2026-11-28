@@ -65,26 +65,33 @@ class WaitListScreen extends ConsumerWidget {
     String? selectedPatientName;
     String selectedPriority = 'Normal';
     String specialty = 'Clínica Geral';
+    bool isSubmitting = false;
     final obsController = TextEditingController();
+    final messenger = ScaffoldMessenger.maybeOf(context);
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => Consumer(
+      builder: (dialogContext) => Consumer(
         builder: (context, dialogRef, _) {
           final livePatientsAsync = dialogRef.watch(patientViewModelProvider);
-          return AlertDialog(
-            title: const Text('Adicionar à Lista de Espera'),
-            content: StatefulBuilder(
-              builder: (context, setState) => Column(
+          return StatefulBuilder(
+            builder: (context, setState) => AlertDialog(
+              title: const Text('Adicionar à Lista de Espera'),
+              content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   livePatientsAsync.when(
                     data: (patients) => DropdownButtonFormField<String>(
+                      initialValue: selectedPatientId,
                       decoration: const InputDecoration(labelText: 'Paciente'),
                       items: patients.map((p) => DropdownMenuItem(value: p.id, child: Text(p.fullName))).toList(),
                       onChanged: (val) {
-                        selectedPatientId = val;
-                        selectedPatientName = patients.firstWhere((p) => p.id == val).fullName;
+                        if (val == null) return;
+                        final match = patients.where((p) => p.id == val).firstOrNull;
+                        setState(() {
+                          selectedPatientId = val;
+                          selectedPatientName = match?.fullName ?? 'Paciente';
+                        });
                       },
                     ),
                     loading: () => const LinearProgressIndicator(),
@@ -105,10 +112,10 @@ class WaitListScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<String>(
-                    value: selectedPriority,
+                    initialValue: selectedPriority,
                     decoration: const InputDecoration(labelText: 'Prioridade'),
                     items: ['Normal', 'Prioritário', 'Urgente'].map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
-                    onChanged: (val) => setState(() => selectedPriority = val!),
+                    onChanged: (val) => setState(() => selectedPriority = val ?? 'Normal'),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
@@ -122,33 +129,63 @@ class WaitListScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              actions: [
+                TextButton(
+                  onPressed: isSubmitting ? null : () => Navigator.pop(dialogContext),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: isSubmitting || selectedPatientId == null
+                      ? null
+                      : () async {
+                          setState(() => isSubmitting = true);
+                          final entry = WaitListEntry(
+                            id: const Uuid().v4(),
+                            patientId: selectedPatientId!,
+                            patientName: selectedPatientName ?? 'Paciente',
+                            clinicId: clinicId,
+                            specialty: specialty.trim().isEmpty ? 'Clínica Geral' : specialty.trim(),
+                            priority: selectedPriority,
+                            observation: obsController.text.trim(),
+                            createdAt: DateTime.now(),
+                          );
+                          try {
+                            await ref.read(waitListViewModelProvider(clinicId).notifier).addEntry(entry);
+                            if (dialogContext.mounted) Navigator.pop(dialogContext);
+                            messenger?.showSnackBar(
+                              const SnackBar(
+                                content: Text('Paciente adicionado à fila de espera!'),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                          } catch (e) {
+                            if (dialogContext.mounted) {
+                              setState(() => isSubmitting = false);
+                            }
+                            messenger?.showSnackBar(
+                              SnackBar(
+                                content: Text('Erro ao adicionar à fila: $e'),
+                                backgroundColor: Colors.red,
+                              ),
+                            );
+                          }
+                        },
+                  child: isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text('Confirmar'),
+                ),
+              ],
             ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-              FilledButton(
-                onPressed: () {
-                  if (selectedPatientId != null) {
-                    final entry = WaitListEntry(
-                      id: const Uuid().v4(),
-                      patientId: selectedPatientId!,
-                      patientName: selectedPatientName!,
-                      clinicId: clinicId,
-                      specialty: specialty,
-                      priority: selectedPriority,
-                      observation: obsController.text,
-                      createdAt: DateTime.now(),
-                    );
-                    ref.read(waitListViewModelProvider(clinicId).notifier).addEntry(entry);
-                    Navigator.pop(context);
-                  }
-                },
-                child: const Text('Confirmar'),
-              ),
-            ],
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => obsController.dispose());
+    });
   }
 }
 

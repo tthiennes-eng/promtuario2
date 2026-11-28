@@ -12,26 +12,38 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
   }
 
   Future<void> _init() async {
-    state = await AsyncValue.guard(() => 
+    if (!mounted) return;
+    final result = await AsyncValue.guard(() =>
       ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId)
     );
+    if (!mounted) return;
+    state = result;
   }
 
   Future<void> refresh() async => _init();
 
   Future<void> addEntry(WaitListEntry entry) async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() async {
+    final previous = state;
+    try {
       await ref.read(waitListRepositoryProvider).addToWaitList(entry);
-      return await ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId);
-    });
+      final updated = await ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId);
+      if (mounted) state = AsyncValue.data(updated);
+    } catch (_) {
+      if (mounted) state = previous;
+      rethrow;
+    }
   }
 
   Future<void> resolve(String id) async {
-    state = await AsyncValue.guard(() async {
+    final previous = state;
+    try {
       await ref.read(waitListRepositoryProvider).resolveEntry(id);
-      return await ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId);
-    });
+      final updated = await ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId);
+      if (mounted) state = AsyncValue.data(updated);
+    } catch (_) {
+      if (mounted) state = previous;
+      rethrow;
+    }
   }
 }
 

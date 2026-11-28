@@ -11,7 +11,9 @@ class ClinicManagementScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final clinicsAsync = ref.watch(clinicsViewModelProvider);
-    final isAdmin = ref.watch(authViewModelProvider).user?.role == UserRole.admin;
+    final role = ref.watch(authViewModelProvider).user?.role;
+    final isAdmin = role == UserRole.admin;
+    final canEdit = role == UserRole.admin || role == UserRole.coordenador;
 
     return Scaffold(
       appBar: AppBar(
@@ -49,19 +51,21 @@ class ClinicManagementScreen extends ConsumerWidget {
                 ),
                 trailing: Switch(
                   value: clinic.isActive,
-                  onChanged: (val) async {
-                    try {
-                      await ref.read(clinicsViewModelProvider.notifier).toggleClinicStatus(clinic);
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Erro ao alterar status da clínica: $e'), backgroundColor: Colors.red),
-                        );
-                      }
-                    }
-                  },
+                  onChanged: canEdit
+                      ? (val) async {
+                          try {
+                            await ref.read(clinicsViewModelProvider.notifier).toggleClinicStatus(clinic);
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Erro ao alterar status da clínica: $e'), backgroundColor: Colors.red),
+                              );
+                            }
+                          }
+                        }
+                      : null,
                 ),
-                onTap: () => _showEditClinicDialog(context, ref, clinic),
+                onTap: canEdit ? () => _showEditClinicDialog(context, ref, clinic) : null,
               ),
             );
           },
@@ -84,7 +88,7 @@ class ClinicManagementScreen extends ConsumerWidget {
     final locationController = TextEditingController(text: clinic?.location);
     final descController = TextEditingController(text: clinic?.description);
     final capacityController = TextEditingController(text: clinic?.capacity.toString() ?? '1');
-    
+
     // Acesso seguro para os campos de texto do diálogo
     final startHour = clinic?.startHourSafe ?? 8;
     final endHour = clinic?.endHourSafe ?? 18;
@@ -93,10 +97,11 @@ class ClinicManagementScreen extends ConsumerWidget {
     final startController = TextEditingController(text: startHour.toString());
     final endController = TextEditingController(text: endHour.toString());
     final slotController = TextEditingController(text: slotDuration.toString());
+    final messenger = ScaffoldMessenger.maybeOf(context);
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(clinic == null ? 'Nova Clínica Escola' : 'Editar Parâmetros da Clínica'),
         content: SingleChildScrollView(
           child: Column(
@@ -161,14 +166,14 @@ class ClinicManagementScreen extends ConsumerWidget {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () async {
               final trimmedName = nameController.text.trim();
               final parsedStart = int.tryParse(startController.text) ?? 8;
               final parsedEnd = int.tryParse(endController.text) ?? 18;
               if (trimmedName.length < 3) {
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger?.showSnackBar(
                   const SnackBar(
                     content: Text('Informe um nome de clínica com pelo menos 3 caracteres.'),
                     backgroundColor: Colors.red,
@@ -177,7 +182,7 @@ class ClinicManagementScreen extends ConsumerWidget {
                 return;
               }
               if (parsedStart < 0 || parsedStart > 23 || parsedEnd < 0 || parsedEnd > 23 || parsedEnd <= parsedStart) {
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger?.showSnackBar(
                   const SnackBar(
                     content: Text('Horários inválidos: a hora fim deve ser maior que a hora início (0 a 23).'),
                     backgroundColor: Colors.red,
@@ -201,30 +206,36 @@ class ClinicManagementScreen extends ConsumerWidget {
 
               try {
                 await ref.read(clinicsViewModelProvider.notifier).saveClinic(newClinic);
-                if (context.mounted) {
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Clínica salva com sucesso!'),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                }
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                messenger?.showSnackBar(
+                  const SnackBar(
+                    content: Text('Clínica salva com sucesso!'),
+                    backgroundColor: Colors.green,
+                  ),
+                );
               } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Erro ao salvar clínica: $e'),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
+                messenger?.showSnackBar(
+                  SnackBar(
+                    content: Text('Erro ao salvar clínica: $e'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
               }
             },
             child: const Text('Salvar Alterações'),
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        nameController.dispose();
+        locationController.dispose();
+        descController.dispose();
+        capacityController.dispose();
+        startController.dispose();
+        endController.dispose();
+        slotController.dispose();
+      });
+    });
   }
 }

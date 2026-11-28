@@ -55,10 +55,13 @@ public class DocumentosController : ControllerBase
         if (validItems.Count == 0)
             return BadRequest(new { message = "Adicione pelo menos um medicamento válido à receita." });
 
+        if (request.Observations != null && request.Observations.Trim().Length > 1000)
+            return BadRequest(new { message = "As observações da receita devem ter no máximo 1000 caracteres." });
+
         try
         {
             var clinicId = await ResolveClinicIdAsync(request.ClinicId);
-            var prescription = Prescription.Create(request.PatientId, doctorId, clinicId, request.Observations);
+            var prescription = Prescription.Create(request.PatientId, doctorId, clinicId, request.Observations?.Trim());
             foreach (var item in validItems)
             {
                 prescription.AddItem(
@@ -97,6 +100,10 @@ public class DocumentosController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.Content))
             return BadRequest(new { message = "O conteúdo do atestado não pode ser vazio." });
 
+        var cid = request.Cid?.Trim() ?? string.Empty;
+        if (cid.Length > 10)
+            return BadRequest(new { message = "O código CID deve ter no máximo 10 caracteres (ex.: K04.0)." });
+
         try
         {
             var clinicId = await ResolveClinicIdAsync(request.ClinicId);
@@ -106,7 +113,7 @@ public class DocumentosController : ControllerBase
                 clinicId,
                 request.Content.Trim(),
                 request.DaysOfRest < 0 ? 0 : request.DaysOfRest,
-                request.Cid?.Trim() ?? string.Empty);
+                cid);
 
             var created = await _prontuarioRepository.CreateCertificateAsync(certificate);
             return CreatedAtAction(nameof(GetCertificates), new { patientId = created.PatientId }, MapCertificate(created));

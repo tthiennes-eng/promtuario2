@@ -115,10 +115,7 @@ class ReportsScreen extends ConsumerWidget {
     );
   }
 
-  double _asPercent(double value) {
-    final pct = (value > 0 && value <= 1.0) ? value * 100.0 : value;
-    return pct.clamp(0.0, 100.0);
-  }
+  double _asPercent(double value) => value.clamp(0.0, 100.0);
 
   Widget _buildSummaryGrid(ClinicPerformanceMetrics metrics) {
     final occupancyPct = _asPercent(metrics.occupancyRate);

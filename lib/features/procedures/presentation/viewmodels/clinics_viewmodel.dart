@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/core/providers/providers.dart';
 
 class ClinicsViewModel extends StateNotifier<AsyncValue<List<Clinic>>> {
@@ -10,17 +11,21 @@ class ClinicsViewModel extends StateNotifier<AsyncValue<List<Clinic>>> {
   final Ref ref;
 
   Future<void> refresh() async {
+    if (!mounted) return;
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() async {
+    final result = await AsyncValue.guard(() async {
       final repository = ref.read(proceduresRepositoryProvider);
       return await repository.getClinics(onlyActive: false);
     });
+    if (!mounted) return;
+    state = result;
   }
 
   Future<void> saveClinic(Clinic clinic) async {
     final repository = ref.read(proceduresRepositoryProvider);
     await repository.saveClinic(clinic);
     await refresh();
+    ref.read(appointmentViewModelProvider.notifier).reloadClinics();
   }
 
   Future<void> toggleClinicStatus(Clinic clinic) async {

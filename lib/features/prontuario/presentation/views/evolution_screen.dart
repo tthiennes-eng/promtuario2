@@ -215,7 +215,9 @@ class _EvolutionScreenState extends ConsumerState<EvolutionScreen> {
     bool isSubmitting = false;
 
     final usersAsync = ref.read(userManagementViewModelProvider);
-    final clinics = ref.read(clinicsViewModelProvider).valueOrNull ?? const [];
+    final clinics = (ref.read(clinicsViewModelProvider).valueOrNull ?? const [])
+        .where((c) => c.isActive)
+        .toList();
 
     showDialog(
       context: context,

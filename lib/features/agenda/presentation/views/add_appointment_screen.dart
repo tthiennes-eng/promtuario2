@@ -171,7 +171,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
               Builder(
                 builder: (context) {
                   final uniqueByKey = <String, String>{};
-                  for (final clinic in clinicsAsync.valueOrNull ?? const <Clinic>[]) {
+                  for (final clinic in (clinicsAsync.valueOrNull ?? const <Clinic>[]).where((c) => c.isActive)) {
                     final key = Clinic.normalizeName(clinic.name);
                     if (key.isNotEmpty) uniqueByKey.putIfAbsent(key, () => clinic.name);
                   }

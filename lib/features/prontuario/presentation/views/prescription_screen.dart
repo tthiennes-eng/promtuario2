@@ -256,7 +256,9 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
     final anamneseData = ref.watch(endodontiaViewModelProvider('anamnese_${widget.patientId}')).valueOrNull;
     final pedData = ref.watch(endodontiaViewModelProvider('odontopediatria_${widget.patientId}')).valueOrNull;
     final allergyText = _extractAllergy(anamneseData, pedData);
-    final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const [];
+    final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const [])
+        .where((c) => c.isActive)
+        .toList();
     final docsAsync = ref.watch(documentsViewModelProvider(widget.patientId));
     final currentRole = ref.watch(authViewModelProvider).user?.role;
     final canEmit = currentRole == UserRole.admin ||

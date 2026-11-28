@@ -51,9 +51,15 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
   final Ref ref;
 
   Future<void> _init() async {
-    final proceduresRepo = ref.read(proceduresRepositoryProvider);
-    final clinics = await proceduresRepo.getClinics(onlyActive: false);
-    state = state.copyWith(clinics: clinics);
+    try {
+      final proceduresRepo = ref.read(proceduresRepositoryProvider);
+      final clinics = await proceduresRepo.getClinics(onlyActive: false);
+      if (!mounted) return;
+      state = state.copyWith(clinics: clinics);
+    } catch (_) {
+      // Prossegue para carregar métricas mesmo se a listagem de clínicas falhar
+    }
+    if (!mounted) return;
     await refresh();
   }
 
@@ -68,6 +74,7 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
   }
 
   Future<void> refresh() async {
+    if (!mounted) return;
     state = state.copyWith(metrics: const AsyncValue.loading());
     final result = await AsyncValue.guard(() async {
       final repo = ref.read(reportsRepositoryProvider);
@@ -77,6 +84,7 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
         clinicId: state.selectedClinic?.id,
       );
     });
+    if (!mounted) return;
     state = state.copyWith(metrics: result);
   }
 }

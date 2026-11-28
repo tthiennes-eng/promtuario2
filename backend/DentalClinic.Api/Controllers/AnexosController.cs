@@ -80,18 +80,28 @@ public class AnexosController : ControllerBase
                 ? "Documento"
                 : "Foto")
             : tipo.Trim();
+        if (resolvedTipo.Length > 50)
+            resolvedTipo = resolvedTipo[..50];
+
+        var safeNome = Path.GetFileName(file.FileName);
+        if (safeNome.Length > 255)
+        {
+            var maxBase = Math.Max(1, 255 - normalizedExt.Length);
+            var baseName = Path.GetFileNameWithoutExtension(safeNome);
+            safeNome = baseName[..Math.Min(baseName.Length, maxBase)] + normalizedExt;
+        }
 
         string? uploadedUrl = null;
         try
         {
-            _logger.LogInformation("Iniciando upload de {Tipo} ({FileName}) para o paciente {PacienteId}", resolvedTipo, file.FileName, pacienteId);
+            _logger.LogInformation("Iniciando upload de {Tipo} ({FileName}) para o paciente {PacienteId}", resolvedTipo, safeNome, pacienteId);
 
             using var stream = file.OpenReadStream();
-            uploadedUrl = await _storageService.UploadFileAsync(stream, file.FileName, file.ContentType);
+            uploadedUrl = await _storageService.UploadFileAsync(stream, safeNome, file.ContentType);
 
             var anexo = Anexo.Create(
                 pacienteId,
-                file.FileName,
+                safeNome,
                 resolvedTipo,
                 uploadedUrl,
                 file.Length,
