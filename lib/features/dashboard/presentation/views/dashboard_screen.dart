@@ -433,7 +433,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   () => context.push('/dashboard/agenda'),
                 ),
                 _buildQuickAction(
-                  'Visão Institucional',
+                  'Quadro Geral',
                   Icons.grid_view,
                   Colors.purple,
                   () => context.push('/dashboard/agenda/institutional'),
