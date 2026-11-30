@@ -188,15 +188,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     'SIGOdonto',
                                     style: Theme.of(context)
                                         .textTheme
-                                        .titleSmall
+                                        .titleMedium
                                         ?.copyWith(
                                           color: const Color(0xFF006494),
                                           fontWeight: FontWeight.bold,
-                                          letterSpacing: 0.4,
+                                          letterSpacing: 0.5,
                                         ),
                                     textAlign: TextAlign.center,
                                   ),
                                   const SizedBox(height: 2),
+                                  const Text(
+                                    'Sistema Integrado de Gestão Odontológica — UFMA',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: Color(0xFF334155),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
                                   Text(
                                     'Bem-vindo de volta',
                                     style: Theme.of(context)

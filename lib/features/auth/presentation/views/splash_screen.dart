@@ -59,6 +59,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
               'SIGOdonto — UFMA',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
+            SizedBox(height: 4),
+            Text(
+              'Sistema Integrado de Gestão Odontológica',
+              style: TextStyle(fontSize: 13, color: Colors.black54),
+            ),
           ],
         ),
       ),
