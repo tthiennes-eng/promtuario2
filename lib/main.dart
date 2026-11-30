@@ -53,7 +53,7 @@ class OdontoClinicaApp extends ConsumerWidget {
     final themeMode = ref.watch(themeViewModelProvider);
 
     return MaterialApp.router(
-      title: 'OdontoClinica Universitária',
+      title: 'SIGOdonto — UFMA',
       debugShowCheckedModeBanner: false,
       locale: const Locale('pt', 'BR'),
       localizationsDelegates: const [

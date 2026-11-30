@@ -269,6 +269,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('SIGOdonto'), findsOneWidget);
     expect(find.text('Bem-vindo de volta'), findsOneWidget);
     expect(find.text('Entrar no Sistema'), findsOneWidget);
     expect(find.text('Lembrar e-mail'), findsOneWidget);

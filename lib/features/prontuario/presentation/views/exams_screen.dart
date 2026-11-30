@@ -512,7 +512,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                   .replaceAll(RegExp(r'^_+|_+$'), '');
               final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
               final dir = await getApplicationDocumentsDirectory();
-              final textsDir = Directory(p.join(dir.path, 'OdontoClinica_Anexos'));
+              final textsDir = Directory(p.join(dir.path, 'SIGOdonto_Anexos'));
               if (!await textsDir.exists()) {
                 await textsDir.create(recursive: true);
               }

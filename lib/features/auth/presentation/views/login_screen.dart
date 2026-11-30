@@ -185,7 +185,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    'OdontoClinica',
+                                    'SIGOdonto',
                                     style: Theme.of(context)
                                         .textTheme
                                         .titleSmall

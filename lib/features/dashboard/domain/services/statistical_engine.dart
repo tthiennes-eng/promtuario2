@@ -327,7 +327,7 @@ class StatisticalEngine {
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 pw.Text(
-                  'PAINEL ESTATÍSTICO — ESTUDOS CLÍNICOS E EPIDEMIOLÓGICOS',
+                  'SIGODONTO UFMA — PAINEL ESTATÍSTICO DE ESTUDOS CLÍNICOS',
                   style: pw.TextStyle(color: PdfColors.white, fontSize: 13, fontWeight: pw.FontWeight.bold),
                 ),
                 pw.SizedBox(height: 4),

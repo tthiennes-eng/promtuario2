@@ -56,7 +56,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
             CircularProgressIndicator(),
             SizedBox(height: 16),
             Text(
-              'OdontoClinica Universitária',
+              'SIGOdonto — UFMA',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
           ],

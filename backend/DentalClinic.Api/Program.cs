@@ -160,7 +160,7 @@ builder.Services.AddCors(options =>
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new OpenApiInfo { Title = "OdontoClinica API", Version = "v1" });
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "SIGOdonto API", Version = "v1" });
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Description = "JWT Authorization header. Example: \"Bearer {token}\"",
@@ -190,7 +190,7 @@ if (app.Environment.IsDevelopment())
     app.UseSwagger();
     app.UseSwaggerUI(c =>
     {
-        c.SwaggerEndpoint("/swagger/v1/swagger.json", "OdontoClinica API V1");
+        c.SwaggerEndpoint("/swagger/v1/swagger.json", "SIGOdonto API V1");
     });
 }
 

@@ -18,7 +18,7 @@ class ProntuarioPdfService {
 
   static Future<Directory> _ensureExportDirectory() async {
     final base = await getApplicationDocumentsDirectory();
-    final dir = Directory(p.join(base.path, 'OdontoClinica_PDFs'));
+    final dir = Directory(p.join(base.path, 'SIGOdonto_PDFs'));
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
@@ -57,7 +57,7 @@ class ProntuarioPdfService {
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               pw.Text(
-                'CLÍNICA ESCOLA ODONTOLÓGICA UNIVERSITÁRIA',
+                'SIGODONTO UFMA — CLÍNICAS ODONTOLÓGICAS',
                 style: pw.TextStyle(
                   color: PdfColors.white,
                   fontSize: 10,

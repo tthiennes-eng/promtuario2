@@ -197,7 +197,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         const Icon(Icons.medical_services, size: 40, color: Color(0xFF006494)),
         const SizedBox(height: 10),
         const Text(
-          'Odonto',
+          'SIGOdonto',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
         ),
         const SizedBox(height: 20),
@@ -219,7 +219,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         children: [
           Expanded(
             child: Text(
-              'Sistema de Gestão Clínica',
+              'SIGOdonto — Gestão Clínica UFMA',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.bold,
                 fontSize: 18,
