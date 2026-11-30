@@ -466,48 +466,62 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
   }
 
   Widget _buildCanalTable() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Card(
-        elevation: 0,
-        shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
-        child: DataTable(
-          columnSpacing: 20,
-          columns: const [
-            DataColumn(label: Text("Canal", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("Ponto Ref.", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("CAD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("CPT", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("X", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("CRD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("CRT", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("IAI", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("Inst. Patência", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("IAF", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-            DataColumn(label: Text("")),
-          ],
-          rows: _model.canais.asMap().entries.map((entry) {
-            int idx = entry.key;
-            CanalEntry canal = entry.value;
-            return DataRow(cells: [
-              DataCell(_smallTextField(canal.canal, (v) => canal.canal = v, key: 'canal_$idx')),
-              DataCell(_smallTextField(canal.pontoRef, (v) => canal.pontoRef = v, key: 'pref_$idx')),
-              DataCell(_smallTextField(canal.cad, (v) => canal.cad = v, key: 'cad_$idx')),
-              DataCell(_smallTextField(canal.cpt, (v) => canal.cpt = v, key: 'cpt_$idx')),
-              DataCell(_smallTextField(canal.x, (v) => canal.x = v, key: 'x_$idx')),
-              DataCell(_smallTextField(canal.crd, (v) => canal.crd = v, key: 'crd_$idx')),
-              DataCell(_smallTextField(canal.crt, (v) => canal.crt = v, key: 'crt_$idx')),
-              DataCell(_smallTextField(canal.iai, (v) => canal.iai = v, key: 'iai_$idx')),
-              DataCell(_smallTextField(canal.instPatencia, (v) => canal.instPatencia = v, key: 'inst_$idx')),
-              DataCell(_smallTextField(canal.iaf, (v) => canal.iaf = v, key: 'iaf_$idx')),
-              DataCell(IconButton(icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 20), onPressed: () => setState(() {
-                _model.canais.removeAt(idx);
-                _dataVersion++;
-              }))),
-            ]);
-          }).toList(),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
+            child: DataTable(
+              columnSpacing: 20,
+              columns: const [
+                DataColumn(label: Text("Canal", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Ponto Ref.", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("CAD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("CPT", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("X", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("CRD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("CRT", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("IAI", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Inst. Patência", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("IAF", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("")),
+              ],
+              rows: _model.canais.asMap().entries.map((entry) {
+                int idx = entry.key;
+                CanalEntry canal = entry.value;
+                return DataRow(cells: [
+                  DataCell(_smallTextField(canal.canal, (v) => canal.canal = v, key: 'canal_$idx')),
+                  DataCell(_smallTextField(canal.pontoRef, (v) => canal.pontoRef = v, key: 'pref_$idx')),
+                  DataCell(_smallTextField(canal.cad, (v) => canal.cad = v, key: 'cad_$idx')),
+                  DataCell(_smallTextField(canal.cpt, (v) => canal.cpt = v, key: 'cpt_$idx')),
+                  DataCell(_smallTextField(canal.x, (v) => canal.x = v, key: 'x_$idx')),
+                  DataCell(_smallTextField(canal.crd, (v) => canal.crd = v, key: 'crd_$idx')),
+                  DataCell(_smallTextField(canal.crt, (v) => canal.crt = v, key: 'crt_$idx')),
+                  DataCell(_smallTextField(canal.iai, (v) => canal.iai = v, key: 'iai_$idx')),
+                  DataCell(_smallTextField(canal.instPatencia, (v) => canal.instPatencia = v, key: 'inst_$idx')),
+                  DataCell(_smallTextField(canal.iaf, (v) => canal.iaf = v, key: 'iaf_$idx')),
+                  DataCell(IconButton(icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 20), onPressed: () => setState(() {
+                    _model.canais.removeAt(idx);
+                    _dataVersion++;
+                  }))),
+                ]);
+              }).toList(),
+            ),
+          ),
         ),
-      ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.center,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _model.canais.add(CanalEntry())),
+            icon: const Icon(Icons.add),
+            label: const Text("Adicionar Canal"),
+          ),
+        ),
+      ],
     );
   }
 
@@ -530,11 +544,14 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
             })),
           ]));
         }),
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          TextButton.icon(onPressed: () => setState(() => _model.canais.add(CanalEntry())), icon: const Icon(Icons.add), label: const Text("Adicionar Canal")),
-          const SizedBox(width: 24),
-          TextButton.icon(onPressed: () => setState(() => _model.historico.add(TratamentoExecutado())), icon: const Icon(Icons.add_task), label: const Text("Novo Atendimento")),
-        ]),
+        Align(
+          alignment: Alignment.center,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _model.historico.add(TratamentoExecutado())),
+            icon: const Icon(Icons.add_task),
+            label: const Text("Novo Atendimento"),
+          ),
+        ),
       ],
     );
   }

@@ -230,5 +230,17 @@ void main() {
 
     expect(find.text('MV-PRIMEIRO'), findsNothing);
     expect(find.text('PALATINO-SEGUNDO'), findsOneWidget);
+
+    final addCanalBtn = find.text('Adicionar Canal');
+    final executadosHeader = find.text('TRATAMENTOS EXECUTADOS');
+    await tester.ensureVisible(addCanalBtn);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(addCanalBtn).dy,
+      lessThan(tester.getTopLeft(executadosHeader).dy),
+    );
+    await tester.tap(addCanalBtn);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.remove_circle_outline), findsNWidgets(2));
   });
 }
