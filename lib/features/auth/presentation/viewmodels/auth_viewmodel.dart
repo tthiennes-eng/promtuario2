@@ -184,7 +184,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
 
   /// Encerra o estado autenticado quando o refresh token expira.
   void handleSessionExpired() {
-    if (state.user != null) {
+    if (state.user != null && state.user!.id != kDemoOfflineUserId) {
       state = AuthState(
         isInitialized: true,
         errorMessage: 'Sua sessão expirou. Faça login novamente.',

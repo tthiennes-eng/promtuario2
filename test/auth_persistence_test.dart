@@ -286,4 +286,20 @@ void main() {
     expect(disk['refresh_token'], isNull);
     expect(disk['saved_user'], isNull);
   });
+
+  test('offline demo session survives handleSessionExpired without returning to login', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    final notifier = container.read(authViewModelProvider.notifier);
+    notifier.loginOfflineDemo();
+
+    if (kDemoOfflineMode) {
+      expect(container.read(authViewModelProvider).user?.id, kDemoOfflineUserId);
+      notifier.handleSessionExpired();
+      expect(container.read(authViewModelProvider).user?.id, kDemoOfflineUserId);
+    } else {
+      expect(container.read(authViewModelProvider).user, isNull);
+    }
+  });
 }

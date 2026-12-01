@@ -104,7 +104,14 @@ class ApiClient {
               e.requestOptions.path.contains('auth/login');
           final alreadyRetried = e.requestOptions.extra['_retried'] == true;
 
-          if (e.response?.statusCode == 401 && !isRefreshRequest && !alreadyRetried) {
+          final hadAuthHeader = e.requestOptions.headers['Authorization'] != null;
+          final hasRefreshToken =
+              ((await _storage.getRefreshToken()) ?? '').isNotEmpty;
+
+          if (e.response?.statusCode == 401 &&
+              !isRefreshRequest &&
+              !alreadyRetried &&
+              (hadAuthHeader || hasRefreshToken)) {
             final newAccess = await _refreshAccessTokenSerialized();
             if (newAccess != null && newAccess.isNotEmpty) {
               try {
