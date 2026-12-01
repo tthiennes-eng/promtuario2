@@ -6,6 +6,16 @@ import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/network/notification_handler.dart';
 import 'package:promt/core/network/realtime_service.dart';
 
+/// Habilita o botão de entrada offline sem backend apenas em builds geradas com
+/// `--dart-define=DEMO_OFFLINE=true`. Em builds normais permanece sempre `false`.
+const bool kDemoOfflineMode = bool.fromEnvironment(
+  'DEMO_OFFLINE',
+  defaultValue: false,
+);
+
+/// Identificador fixo do usuário temporário usado em modo teste offline.
+const String kDemoOfflineUserId = '00000000-0000-4000-8000-000000000001';
+
 /// Estado da autenticação.
 class AuthState {
   final User? user;
@@ -124,16 +134,35 @@ class AuthViewModel extends StateNotifier<AuthState> {
     }
   }
 
+  /// Entra em modo demonstração/teste offline (habilitado apenas quando compilado com --dart-define=DEMO_OFFLINE=true).
+  void loginOfflineDemo() {
+    if (!kDemoOfflineMode) return;
+    state = state.copyWith(
+      user: User(
+        id: kDemoOfflineUserId,
+        name: 'Usuário Teste (Offline)',
+        email: 'teste.offline@sigodonto.ufma.br',
+        role: UserRole.admin,
+      ),
+      isLoading: false,
+      isInitialized: true,
+      clearError: true,
+    );
+  }
+
   /// Realiza o logout e encerra os serviços de fundo.
   Future<void> logout() async {
     final user = state.user;
-    if (user != null) {
+    final isOfflineDemo = user?.id == kDemoOfflineUserId;
+    if (user != null && !isOfflineDemo) {
       await ref.read(auditRepositoryProvider).registerAccess(user.id, 'USER_LOGOUT');
     }
 
-    final repository = ref.read(authRepositoryProvider);
-    await ref.read(realtimeServiceProvider).stop();
-    await repository.logout();
+    if (!isOfflineDemo) {
+      final repository = ref.read(authRepositoryProvider);
+      await ref.read(realtimeServiceProvider).stop();
+      await repository.logout();
+    }
 
     state = AuthState(isInitialized: true);
   }

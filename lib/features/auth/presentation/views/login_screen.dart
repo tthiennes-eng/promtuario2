@@ -359,6 +359,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                             ),
                                           ),
                                   ),
+                                  if (kDemoOfflineMode) ...[
+                                    const SizedBox(height: 10),
+                                    OutlinedButton.icon(
+                                      onPressed: authState.isLoading
+                                          ? null
+                                          : () => ref
+                                                .read(authViewModelProvider.notifier)
+                                                .loginOfflineDemo(),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        side: const BorderSide(
+                                          color: Color(0xFF006494),
+                                        ),
+                                        foregroundColor: const Color(0xFF006494),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.offline_bolt_outlined,
+                                        size: 18,
+                                      ),
+                                      label: const Text(
+                                        'Entrar em Modo Teste (Offline)',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(height: 14),
                                   const Divider(height: 1),
                                   const SizedBox(height: 8),
