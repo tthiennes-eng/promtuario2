@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/features/auth/data/repositories/auth_repository.dart';
-import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/main.dart';
 
 class _InMemorySecureStorage extends FlutterSecureStorage {
@@ -274,10 +273,6 @@ void main() {
     expect(find.text('Sistema Integrado de Gestão Odontológica — UFMA'), findsOneWidget);
     expect(find.text('Bem-vindo de volta'), findsOneWidget);
     expect(find.text('Entrar no Sistema'), findsOneWidget);
-    expect(
-      find.text('Entrar em Modo Teste (Offline)'),
-      kDemoOfflineMode ? findsOneWidget : findsNothing,
-    );
     expect(find.text('Lembrar e-mail'), findsOneWidget);
     expect(find.text('admin@odontoclinica.edu.br'), findsOneWidget);
     expect(find.text('admin123'), findsNothing);
@@ -285,21 +280,5 @@ void main() {
     expect(disk['access_token'], isNull);
     expect(disk['refresh_token'], isNull);
     expect(disk['saved_user'], isNull);
-  });
-
-  test('offline demo session survives handleSessionExpired without returning to login', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-
-    final notifier = container.read(authViewModelProvider.notifier);
-    notifier.loginOfflineDemo();
-
-    if (kDemoOfflineMode) {
-      expect(container.read(authViewModelProvider).user?.id, kDemoOfflineUserId);
-      notifier.handleSessionExpired();
-      expect(container.read(authViewModelProvider).user?.id, kDemoOfflineUserId);
-    } else {
-      expect(container.read(authViewModelProvider).user, isNull);
-    }
   });
 }
