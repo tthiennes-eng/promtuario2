@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart' as drift_db;
 import 'package:promt/features/patients/domain/entities/patient.dart' as entity;
@@ -114,6 +115,15 @@ class PatientRepository implements IPatientRepository {
 
   @override
   Future<entity.Patient> createPatient(entity.Patient patient) async {
+    if (OfflineDemoSession.isActive) {
+      final demoId = OfflineDemoSession.isDemoId(patient.id)
+          ? patient.id
+          : OfflineDemoSession.newDemoUuid();
+      final patientWithId = patient.copyWith(id: demoId, isSynced: true);
+      await _saveLocal(patientWithId, true);
+      return patientWithId;
+    }
+
     final id = patient.id.isEmpty ? _uuid.v4() : patient.id;
     final patientWithId = patient.copyWith(id: id);
 
@@ -147,6 +157,11 @@ class PatientRepository implements IPatientRepository {
 
   @override
   Future<void> updatePatient(entity.Patient patient) async {
+    if (OfflineDemoSession.isActive) {
+      await _saveLocal(patient.copyWith(isSynced: true), true);
+      return;
+    }
+
     await _saveLocal(patient, false);
     try {
       final response = await _apiClient.instance.put(
@@ -366,6 +381,10 @@ class PatientRepository implements IPatientRepository {
 
   @override
   Future<void> deletePatient(String id) async {
+    if (OfflineDemoSession.isActive) {
+      await _deleteLocalPatientData(id);
+      return;
+    }
     try {
       await _apiClient.instance.delete('patients/$id');
     } on DioException catch (e) {

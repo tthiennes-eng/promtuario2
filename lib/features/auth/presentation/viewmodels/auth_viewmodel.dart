@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/network/notification_handler.dart';
@@ -40,7 +41,7 @@ class AuthState {
 class AuthViewModel extends StateNotifier<AuthState> {
   AuthViewModel(this.ref) : super(AuthState()) {
     ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
-      if (state.user != null) {
+      if (state.user != null && !OfflineDemoSession.isActive) {
         ref.read(notificationHandlerProvider).init();
         next.init();
       }
@@ -64,6 +65,29 @@ class AuthViewModel extends StateNotifier<AuthState> {
     }
   }
 
+  /// Entra em Modo Demo Offline populando pacientes fictícios e fichas clínicas locais
+  /// para avaliação completa das funcionalidades sem necessidade de servidor ou login.
+  Future<void> loginOfflineDemo() async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    try {
+      await ref.read(realtimeServiceProvider).stop();
+      OfflineDemoSession.isActive = true;
+      final db = ref.read(databaseProvider);
+      await OfflineDemoSeeder.seed(db);
+      state = AuthState(
+        user: OfflineDemoSession.createDemoUser(),
+        isLoading: false,
+        isInitialized: true,
+      );
+    } catch (e) {
+      OfflineDemoSession.isActive = false;
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Não foi possível iniciar o Modo Demo Offline: $e',
+      );
+    }
+  }
+
   /// Realiza o login e registra o evento na auditoria.
   Future<void> login(
     String email,
@@ -71,6 +95,14 @@ class AuthViewModel extends StateNotifier<AuthState> {
     bool rememberMe = true,
   }) async {
     state = state.copyWith(isLoading: true, clearError: true);
+
+    // Garante que qualquer dado fictício de uma sessão Demo anterior seja limpo antes do login real
+    if (OfflineDemoSession.isActive) {
+      OfflineDemoSession.isActive = false;
+    }
+    try {
+      await OfflineDemoSeeder.cleanup(ref.read(databaseProvider));
+    } catch (_) {}
     
     try {
       final repository = ref.read(authRepositoryProvider);
@@ -127,6 +159,18 @@ class AuthViewModel extends StateNotifier<AuthState> {
   /// Realiza o logout e encerra os serviços de fundo.
   Future<void> logout() async {
     final user = state.user;
+    final wasDemo = OfflineDemoSession.isActive || user?.id == kDemoOfflineUserId;
+
+    if (wasDemo) {
+      OfflineDemoSession.isActive = false;
+      try {
+        await OfflineDemoSeeder.cleanup(ref.read(databaseProvider));
+      } catch (_) {}
+      await ref.read(realtimeServiceProvider).stop();
+      state = AuthState(isInitialized: true);
+      return;
+    }
+
     if (user != null) {
       await ref.read(auditRepositoryProvider).registerAccess(user.id, 'USER_LOGOUT');
     }
@@ -155,6 +199,9 @@ class AuthViewModel extends StateNotifier<AuthState> {
 
   /// Encerra o estado autenticado quando o refresh token expira.
   void handleSessionExpired() {
+    if (OfflineDemoSession.isActive || state.user?.id == kDemoOfflineUserId) {
+      return;
+    }
     if (state.user != null) {
       state = AuthState(
         isInitialized: true,

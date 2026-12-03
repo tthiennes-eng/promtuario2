@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
@@ -43,6 +44,22 @@ class WaitListRepository implements IWaitListRepository {
 
   @override
   Future<void> addToWaitList(WaitListEntry entry) async {
+    if (OfflineDemoSession.isActive) {
+      final demoEntry = OfflineDemoSession.isDemoId(entry.id)
+          ? entry
+          : WaitListEntry(
+              id: OfflineDemoSession.newDemoUuid(),
+              patientId: entry.patientId,
+              patientName: entry.patientName,
+              clinicId: entry.clinicId,
+              priority: entry.priority,
+              specialty: entry.specialty,
+              observation: entry.observation,
+              createdAt: entry.createdAt,
+            );
+      await _saveLocal(demoEntry, true);
+      return;
+    }
     try {
       final response = await _apiClient.instance.post('WaitList', data: entry.toJson());
       var saved = entry;
@@ -62,6 +79,10 @@ class WaitListRepository implements IWaitListRepository {
 
   @override
   Future<void> resolveEntry(String entryId) async {
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.delete(_localDb.waitListLocal)..where((t) => t.id.equals(entryId))).go();
+      return;
+    }
     try {
       await _apiClient.instance.patch('WaitList/$entryId/resolve');
       await (_localDb.delete(_localDb.waitListLocal)..where((t) => t.id.equals(entryId))).go();

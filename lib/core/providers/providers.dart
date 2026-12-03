@@ -98,5 +98,6 @@ final proceduresRepositoryProvider = Provider<IProceduresRepository>((ref) {
 
 final reportsRepositoryProvider = Provider<IReportsRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
-  return ReportsRepository(apiClient);
+  final localDb = ref.watch(databaseProvider);
+  return ReportsRepository(apiClient, localDb);
 });

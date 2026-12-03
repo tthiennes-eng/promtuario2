@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:logging/logging.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
@@ -75,6 +76,14 @@ class AppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<Appointment> scheduleAppointment(Appointment appointment) async {
+    if (OfflineDemoSession.isActive) {
+      final demoApp = OfflineDemoSession.isDemoId(appointment.id)
+          ? appointment
+          : appointment.copyWith(id: OfflineDemoSession.newDemoUuid());
+      await _saveLocal(demoApp, true);
+      return demoApp;
+    }
+
     await _saveLocal(appointment, false);
     try {
       final response = await _apiClient.instance.post(
@@ -167,6 +176,10 @@ class AppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<void> updateAppointmentStatus(String id, AppointmentStatus status) async {
+    if (OfflineDemoSession.isActive) {
+      await _updateLocalStatus(id, status, true);
+      return;
+    }
     try {
       await _apiClient.instance.patch(
         '/appointments/$id/status',
@@ -195,24 +208,46 @@ class AppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<void> registerArrival(String id) async {
+    if (OfflineDemoSession.isActive) {
+      await _updateLocalStatus(id, AppointmentStatus.arrived, true);
+      return;
+    }
     await _apiClient.instance.patch('/appointments/$id/arrival');
     await _updateLocalStatus(id, AppointmentStatus.arrived, true);
   }
 
   @override
   Future<void> registerStart(String id) async {
+    if (OfflineDemoSession.isActive) {
+      await _updateLocalStatus(id, AppointmentStatus.inProgress, true);
+      return;
+    }
     await _apiClient.instance.patch('/appointments/$id/start');
     await _updateLocalStatus(id, AppointmentStatus.inProgress, true);
   }
 
   @override
   Future<void> registerFinish(String id) async {
+    if (OfflineDemoSession.isActive) {
+      await _updateLocalStatus(id, AppointmentStatus.completed, true);
+      return;
+    }
     await _apiClient.instance.patch('/appointments/$id/finish');
     await _updateLocalStatus(id, AppointmentStatus.completed, true);
   }
 
   @override
   Future<void> rescheduleAppointment(String id, DateTime newStart, DateTime newEnd) async {
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+        AppointmentsLocalCompanion(
+          startTime: Value(newStart),
+          endTime: Value(newEnd),
+          isSynced: const Value(true),
+        ),
+      );
+      return;
+    }
     try {
       await _apiClient.instance.put(
         '/appointments/$id/reschedule',

@@ -359,7 +359,54 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                             ),
                                           ),
                                   ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: authState.isLoading
+                                        ? null
+                                        : () async {
+                                            await ref
+                                                .read(authViewModelProvider.notifier)
+                                                .loginOfflineDemo();
+                                            if (!context.mounted) return;
+                                            final state = ref.read(authViewModelProvider);
+                                            if (state.errorMessage != null) {
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(state.errorMessage!),
+                                                  backgroundColor:
+                                                      Theme.of(context).colorScheme.error,
+                                                  behavior: SnackBarBehavior.floating,
+                                                ),
+                                              );
+                                            }
+                                          },
+                                    icon: const Icon(Icons.science_outlined, size: 18),
+                                    label: const Text(
+                                      'Entrar em Modo Demo (Offline)',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(vertical: 12),
+                                      foregroundColor: const Color(0xFF006494),
+                                      side: const BorderSide(color: Color(0xFF006494)),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Abre o sistema sem login com pacientes fictícios para avaliação.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Color(0xFF475569),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
                                   const Divider(height: 1),
                                   const SizedBox(height: 8),
                                   const Text(

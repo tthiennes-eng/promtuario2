@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
@@ -227,7 +228,37 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (pendingSync > 0) ...[
+          if (user?.id == kDemoOfflineUserId) ...[
+            Tooltip(
+              message:
+                  'Sessão de avaliação com pacientes fictícios locais. Ao sair, os dados de teste são removidos automaticamente.',
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE0F2FE),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFF0284C7)),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.science_outlined, size: 15, color: Color(0xFF0369A1)),
+                    SizedBox(width: 5),
+                    Text(
+                      'Modo Demo Offline',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0369A1),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          if (pendingSync > 0 && user?.id != kDemoOfflineUserId) ...[
             Tooltip(
               message: 'Pendente de envio ao servidor: ${pendingSummary.breakdown}',
               child: ActionChip(

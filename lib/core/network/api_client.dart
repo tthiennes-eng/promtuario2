@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../demo/offline_demo_seeder.dart';
 import '../security/storage_service.dart';
 
 /// Provider que gerencia o IP/URL do servidor.
@@ -93,6 +94,15 @@ class ApiClient {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          if (OfflineDemoSession.isActive) {
+            return handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError,
+                message: 'Modo Demo Offline ativo — operando apenas no banco local.',
+              ),
+            );
+          }
           final token = await _storage.getAccessToken();
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
@@ -100,11 +110,18 @@ class ApiClient {
           return handler.next(options);
         },
         onError: (DioException e, handler) async {
+          if (OfflineDemoSession.isActive) {
+            return handler.next(e);
+          }
           final isRefreshRequest = e.requestOptions.path.contains('auth/refresh') ||
               e.requestOptions.path.contains('auth/login');
           final alreadyRetried = e.requestOptions.extra['_retried'] == true;
+          final hadAuthHeader = e.requestOptions.headers['Authorization'] != null;
 
-          if (e.response?.statusCode == 401 && !isRefreshRequest && !alreadyRetried) {
+          if (e.response?.statusCode == 401 &&
+              !isRefreshRequest &&
+              !alreadyRetried &&
+              hadAuthHeader) {
             final newAccess = await _refreshAccessTokenSerialized();
             if (newAccess != null && newAccess.isNotEmpty) {
               try {

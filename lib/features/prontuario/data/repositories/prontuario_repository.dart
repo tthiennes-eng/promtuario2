@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart' as drift_db;
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
@@ -105,6 +106,10 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<void> saveOdontogram(Odontogram odontogram) async {
+    if (OfflineDemoSession.isActive) {
+      await _saveLocalOdontogram(odontogram, true);
+      return;
+    }
     await _saveLocalOdontogram(odontogram, false);
 
     try {
@@ -419,6 +424,42 @@ class ProntuarioRepository implements IProntuarioRepository {
     String professorId, {
     String? clinicId,
   }) async {
+    if (OfflineDemoSession.isActive) {
+      String? resolvedClinicName;
+      if (clinicId != null && clinicId.isNotEmpty) {
+        final clinicRow = await (_localDb.select(_localDb.clinicsLocal)
+              ..where((t) => t.id.equals(clinicId)))
+            .getSingleOrNull();
+        resolvedClinicName = clinicRow?.name;
+      }
+      String professorName = 'Prof. Supervisor (Demo)';
+      if (professorId.isNotEmpty) {
+        final profRow = await (_localDb.select(_localDb.usersLocal)
+              ..where((t) => t.id.equals(professorId)))
+            .getSingleOrNull();
+        if (profRow != null && profRow.name.isNotEmpty) {
+          professorName = profRow.name;
+        }
+      }
+      await _localDb.into(_localDb.evolutionsLocal).insertOnConflictUpdate(
+        drift_db.EvolutionsLocalCompanion(
+          id: Value(OfflineDemoSession.newDemoUuid()),
+          patientId: Value(patientId),
+          studentId: Value(_currentUser?.id ?? kDemoOfflineUserId),
+          studentName: Value(_currentUser?.name ?? 'Usuário Demo (Offline)'),
+          professorId: Value(professorId.isNotEmpty ? professorId : null),
+          professorName: Value(professorName),
+          clinicName: Value(resolvedClinicName ?? 'Clinica I'),
+          description: Value(description),
+          isSignedByProfessor: const Value(false),
+          signedAt: const Value(null),
+          createdAt: Value(DateTime.now()),
+          isSynced: const Value(true),
+        ),
+      );
+      return;
+    }
+
     final response = await _apiClient.instance.post('Evolutions', data: {
       'patientId': patientId,
       'description': description,
@@ -505,6 +546,18 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<void> signEvolution(String evolutionId) async {
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.update(_localDb.evolutionsLocal)
+            ..where((t) => t.id.equals(evolutionId)))
+          .write(
+        drift_db.EvolutionsLocalCompanion(
+          isSignedByProfessor: const Value(true),
+          signedAt: Value(DateTime.now()),
+          isSynced: const Value(true),
+        ),
+      );
+      return;
+    }
     await _apiClient.instance.post('Evolutions/$evolutionId/sign', data: {});
   }
 
@@ -516,6 +569,10 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<void> saveAnamnese(String id, Map<String, dynamic> r) async {
+    if (OfflineDemoSession.isActive) {
+      await _saveLocalAnamnese(id, r, true);
+      return;
+    }
     await _saveLocalAnamnese(id, r, false);
     try {
       await _apiClient.instance.post('Prontuario/$id/anamnese', data: r);
@@ -579,6 +636,10 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<void> saveEndodontia(String patientId, Map<String, dynamic> data) async {
+    if (OfflineDemoSession.isActive) {
+      await _saveLocalEndo(patientId, data, isSynced: true);
+      return;
+    }
     final (sheetType, realPatientId) = _parseSheetKey(patientId);
     await _saveLocalEndo(patientId, data, isSynced: false);
     try {
@@ -629,6 +690,10 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<void> savePeriograma(String patientId, Map<String, dynamic> data) async {
+    if (OfflineDemoSession.isActive) {
+      await _saveLocalPeri(patientId, data, isSynced: true);
+      return;
+    }
     await _saveLocalPeri(patientId, data, isSynced: false);
     try {
       await _apiClient.instance.post(
@@ -675,9 +740,17 @@ class ProntuarioRepository implements IProntuarioRepository {
 
     // Fallback offline usando o cache SQLite local
     final sheets = <String, dynamic>{};
+    int odontogramTeethCount = 0;
     final localRows = await _localDb.select(_localDb.odontogramLocal).get();
     for (final row in localRows) {
-      if (row.patientId == 'peri_$patientId') {
+      if (row.patientId == patientId) {
+        try {
+          final decoded = jsonDecode(row.dataJson);
+          if (decoded is Map && decoded['teeth'] is List) {
+            odontogramTeethCount = (decoded['teeth'] as List).length;
+          }
+        } catch (_) {}
+      } else if (row.patientId == 'peri_$patientId') {
         sheets['periograma'] = {'version': 1, 'updatedAt': row.lastUpdated.toIso8601String()};
       } else if (row.patientId.startsWith('endo_')) {
         final key = row.patientId.substring('endo_'.length);
@@ -687,7 +760,30 @@ class ProntuarioRepository implements IProntuarioRepository {
         }
       }
     }
-    return {'sheets': sheets};
+
+    final evolutions = await (_localDb.select(_localDb.evolutionsLocal)
+          ..where((t) => t.patientId.equals(patientId)))
+        .get();
+    final pendingSigs = evolutions.where((e) => !e.isSignedByProfessor).length;
+    final attachments = await (_localDb.select(_localDb.attachmentsLocal)
+          ..where((t) => t.patientId.equals(patientId)))
+        .get();
+    final treatmentItems = await (_localDb.select(_localDb.treatmentItemsLocal)
+          ..where((t) => t.planId.equals(patientId)))
+        .get();
+    final completedItems = treatmentItems
+        .where((i) => i.status.toLowerCase() == 'completed')
+        .length;
+
+    return {
+      'sheets': sheets,
+      'evolutionsCount': evolutions.length,
+      'pendingSignaturesCount': pendingSigs,
+      'odontogramTeethCount': odontogramTeethCount,
+      'attachmentsCount': attachments.length,
+      'treatmentPlanTotalItems': treatmentItems.length,
+      'treatmentPlanCompletedItems': completedItems,
+    };
   }
 
   @override
