@@ -1,0 +1,47 @@
+name: Build macOS (SIGOdonto)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    name: Compilar SIGOdonto para macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Baixar código-fonte
+        uses: actions/checkout@v4
+
+      - name: Configurar Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Habilitar desktop macOS e baixar dependências
+        run: |
+          flutter config --enable-macos-desktop
+          flutter pub get
+
+      - name: Compilar SIGOdonto.app (Release)
+        run: flutter build macos --release
+
+      - name: Empacotar SIGOdonto-macOS.zip preservando estrutura do bundle
+        run: |
+          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Erro: nenhum bundle .app encontrado em build/macos/Build/Products/Release"
+            ls -la build/macos/Build/Products/Release || true
+            exit 1
+          fi
+          echo "Empacotando: $APP_PATH"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" SIGOdonto-macOS.zip
+          ls -lh SIGOdonto-macOS.zip
+
+      - name: Publicar artefato SIGOdonto-macOS.zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIGOdonto-macOS
+          path: SIGOdonto-macOS.zip
+          retention-days: 30
