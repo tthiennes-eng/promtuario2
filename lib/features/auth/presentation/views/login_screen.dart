@@ -399,7 +399,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ),
                                   const SizedBox(height: 6),
                                   const Text(
-                                    'Abre o sistema sem login com pacientes fictícios para avaliação.',
+                                    'Abre o sistema sem login para cadastrar pacientes teste e avaliar as funcionalidades.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 11,

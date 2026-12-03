@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/features/dashboard/domain/services/statistical_engine.dart';
 
@@ -39,14 +40,30 @@ class StatisticalStudiesRepository {
     DateTime? end,
     String? clinicId,
   }) async {
-    final patients = await _localDb.select(_localDb.patientsLocal).get();
+    final isDemo = OfflineDemoSession.isActive;
+    final allPatients = await _localDb.select(_localDb.patientsLocal).get();
+    final patients = isDemo
+        ? allPatients.where((p) => OfflineDemoSession.isDemoId(p.id)).toList()
+        : allPatients;
     final clinics = await _localDb.select(_localDb.clinicsLocal).get();
-    final appointments = await _localDb.select(_localDb.appointmentsLocal).get();
-    final evolutions = await _localDb.select(_localDb.evolutionsLocal).get();
+    final allAppointments = await _localDb.select(_localDb.appointmentsLocal).get();
+    final appointments = isDemo
+        ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
+        : allAppointments;
+    final allEvolutions = await _localDb.select(_localDb.evolutionsLocal).get();
+    final evolutions = isDemo
+        ? allEvolutions.where((e) => OfflineDemoSession.isDemoId(e.id)).toList()
+        : allEvolutions;
     final odontograms = await _localDb.select(_localDb.odontogramLocal).get();
     final anamneses = await _localDb.select(_localDb.anamneseLocal).get();
-    final waitList = await _localDb.select(_localDb.waitListLocal).get();
-    final treatmentItems = await _localDb.select(_localDb.treatmentItemsLocal).get();
+    final allWaitList = await _localDb.select(_localDb.waitListLocal).get();
+    final waitList = isDemo
+        ? allWaitList.where((w) => OfflineDemoSession.isDemoId(w.id)).toList()
+        : allWaitList;
+    final allTreatmentItems = await _localDb.select(_localDb.treatmentItemsLocal).get();
+    final treatmentItems = isDemo
+        ? allTreatmentItems.where((ti) => OfflineDemoSession.isDemoId(ti.id)).toList()
+        : allTreatmentItems;
 
     final clinicNames = <String, String>{for (final c in clinics) c.id: c.name};
 

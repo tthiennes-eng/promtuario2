@@ -26,7 +26,13 @@ class WaitListRepository implements IWaitListRepository {
       return entries;
     } catch (e) {
       final results = await (_localDb.select(_localDb.waitListLocal)
-            ..where((t) => t.clinicId.equals(clinicId)))
+            ..where((t) {
+              var expr = t.clinicId.equals(clinicId);
+              if (OfflineDemoSession.isActive) {
+                expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
+              }
+              return expr;
+            }))
           .get();
 
       return results.map((row) => WaitListEntry(

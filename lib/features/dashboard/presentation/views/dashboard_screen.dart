@@ -231,7 +231,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           if (user?.id == kDemoOfflineUserId) ...[
             Tooltip(
               message:
-                  'Sessão de avaliação com pacientes fictícios locais. Ao sair, os dados de teste são removidos automaticamente.',
+                  'Sessão de avaliação offline. Cadastre pacientes teste livremente; ao sair, os dados de teste são removidos automaticamente.',
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(

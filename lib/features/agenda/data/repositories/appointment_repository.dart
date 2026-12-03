@@ -65,6 +65,9 @@ class AppointmentRepository implements IAppointmentRepository {
           ..where((t) {
             var expr = t.startTime.isBetweenValues(start, end);
             if (clinicId != null) expr = expr & t.clinicId.equals(clinicId);
+            if (OfflineDemoSession.isActive) {
+              expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
+            }
             return expr;
           }))
         .get();

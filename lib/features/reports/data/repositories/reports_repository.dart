@@ -77,7 +77,10 @@ class ReportsRepository implements IReportsRepository {
     final endInclusive = DateTime(end.year, end.month, end.day, 23, 59, 59);
     final clinics = await db.select(db.clinicsLocal).get();
     final clinicNames = <String, String>{for (final c in clinics) c.id: c.name};
-    final appointments = await db.select(db.appointmentsLocal).get();
+    final allAppointments = await db.select(db.appointmentsLocal).get();
+    final appointments = OfflineDemoSession.isActive
+        ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
+        : allAppointments;
 
     final filtered = appointments.where((a) {
       if (a.startTime.isBefore(start) || a.startTime.isAfter(endInclusive)) {

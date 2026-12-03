@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/features/dashboard/domain/models/dashboard_summary.dart';
 import 'package:promt/features/dashboard/domain/repositories/i_dashboard_repository.dart';
 
@@ -65,9 +66,16 @@ class DashboardRepository implements IDashboardRepository {
     final now = DateTime.now();
     final startOfDay = DateTime(now.year, now.month, now.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
+    final isDemo = OfflineDemoSession.isActive;
 
-    final patients = await _localDb.select(_localDb.patientsLocal).get();
-    final appointmentRows = await _localDb.select(_localDb.appointmentsLocal).get();
+    final allPatients = await _localDb.select(_localDb.patientsLocal).get();
+    final patients = isDemo
+        ? allPatients.where((p) => OfflineDemoSession.isDemoId(p.id)).toList()
+        : allPatients;
+    final allAppointments = await _localDb.select(_localDb.appointmentsLocal).get();
+    final appointmentRows = isDemo
+        ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
+        : allAppointments;
     
     int agendamentosHoje = 0;
     for (final row in appointmentRows) {
@@ -84,7 +92,10 @@ class DashboardRepository implements IDashboardRepository {
       }
     }
 
-    final evolutionRows = await _localDb.select(_localDb.evolutionsLocal).get();
+    final allEvolutions = await _localDb.select(_localDb.evolutionsLocal).get();
+    final evolutionRows = isDemo
+        ? allEvolutions.where((e) => OfflineDemoSession.isDemoId(e.id)).toList()
+        : allEvolutions;
     final startOfMonth = DateTime(now.year, now.month);
     final startOfNextMonth = (now.month < 12) ? DateTime(now.year, now.month + 1) : DateTime(now.year + 1, 1);
     

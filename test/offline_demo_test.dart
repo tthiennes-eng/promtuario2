@@ -11,8 +11,10 @@ import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/features/agenda/data/repositories/appointment_repository.dart';
 import 'package:promt/features/agenda/data/repositories/wait_list_repository.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/auth/presentation/views/login_screen.dart';
+import 'package:promt/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
 import 'package:promt/features/patients/data/repositories/patient_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
@@ -71,36 +73,22 @@ void main() {
   });
 
   group('OfflineDemoSeeder & OfflineDemoSession', () {
-    test('seed populates realistic fictitious patients, clinics, appointments, sheets, and evolutions all marked synced', () async {
+    test('seed starts with zero patients while providing official clinics and academic users', () async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
 
       await OfflineDemoSeeder.seed(db);
 
-      final patients = await db.select(db.patientsLocal).get();
-      final clinics = await db.select(db.clinicsLocal).get();
-      final users = await db.select(db.usersLocal).get();
-      final appointments = await db.select(db.appointmentsLocal).get();
-      final waitList = await db.select(db.waitListLocal).get();
-      final evolutions = await db.select(db.evolutionsLocal).get();
-      final sheets = await db.select(db.odontogramLocal).get();
-      final treatmentItems = await db.select(db.treatmentItemsLocal).get();
-
-      expect(patients.length, 6);
-      expect(patients.every((p) => p.isSynced), isTrue);
-      expect(clinics.length, 11);
-      expect(users.length, 5);
-      expect(appointments.length, 8);
-      expect(appointments.every((a) => a.isSynced), isTrue);
-      expect(waitList.length, 2);
-      expect(evolutions.length, 6);
-      expect(evolutions.every((e) => e.isSynced), isTrue);
-      expect(sheets.length, greaterThanOrEqualTo(18));
-      expect(sheets.every((s) => s.isSynced), isTrue);
-      expect(treatmentItems.length, 6);
+      expect(await db.select(db.patientsLocal).get(), isEmpty);
+      expect(await db.select(db.appointmentsLocal).get(), isEmpty);
+      expect(await db.select(db.waitListLocal).get(), isEmpty);
+      expect(await db.select(db.evolutionsLocal).get(), isEmpty);
+      expect(await db.select(db.odontogramLocal).get(), isEmpty);
+      expect((await db.select(db.clinicsLocal).get()).length, 11);
+      expect((await db.select(db.usersLocal).get()).length, 5);
     });
 
-    test('cleanup removes only demo records and preserves real clinic data', () async {
+    test('demo session isolates real cached patients and lets user add/edit/delete test patients offline', () async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
 
@@ -115,24 +103,6 @@ void main() {
               isSynced: const Value(true),
             ),
           );
-
-      await OfflineDemoSeeder.seed(db);
-      expect((await db.select(db.patientsLocal).get()).length, 7);
-
-      await OfflineDemoSeeder.cleanup(db);
-
-      final remainingPatients = await db.select(db.patientsLocal).get();
-      expect(remainingPatients.length, 1);
-      expect(remainingPatients.first.id, realPatientId);
-      expect((await db.select(db.appointmentsLocal).get()), isEmpty);
-      expect((await db.select(db.evolutionsLocal).get()), isEmpty);
-      expect((await db.select(db.odontogramLocal).get()), isEmpty);
-      expect((await db.select(db.waitListLocal).get()), isEmpty);
-    });
-
-    test('repositories support full offline demo CRUD, reports, and statistical studies without network', () async {
-      final db = AppDatabase(NativeDatabase.memory());
-      addTearDown(db.close);
 
       final storage = StorageService(_MemorySecureStorage());
       bool sessionExpiredCalled = false;
@@ -151,75 +121,105 @@ void main() {
       final waitListRepo = WaitListRepository(api, db);
       final reportsRepo = ReportsRepository(api, db);
       final statsRepo = StatisticalStudiesRepository(api, db);
+      final dashboardRepo = DashboardRepository(db);
 
-      // Criar, atualizar e remover paciente offline em modo demo
+      // Começa com 0 pacientes visíveis no Modo Demo Offline (mesmo existindo paciente real em cache)
+      expect(await patientRepo.getPatients(), isEmpty);
+      final initialSummary = await dashboardRepo.watchSummary().first;
+      expect(initialSummary.totalPacientes, 0);
+
+      // Usuário demo cadastra um paciente teste
       final created = await patientRepo.createPatient(
         Patient(
           id: '',
-          fullName: 'Paciente Novo Teste',
-          cpf: '77766655544',
-          birthDate: DateTime(2000, 6, 10),
+          fullName: 'Paciente Teste Demo',
+          cpf: '12345678901',
+          birthDate: DateTime(1995, 6, 15),
           createdAt: DateTime.now(),
         ),
       );
       expect(OfflineDemoSession.isDemoId(created.id), isTrue);
       expect(created.isSynced, isTrue);
 
-      await patientRepo.updatePatient(created.copyWith(phone: '(98) 99999-0000'));
-      await patientRepo.deletePatient(created.id);
+      final listed = await patientRepo.getPatients();
+      expect(listed.length, 1);
+      expect(listed.first.fullName, 'Paciente Teste Demo');
 
-      // Agendar e atualizar consulta offline
+      await patientRepo.updatePatient(created.copyWith(phone: '(98) 99999-0000'));
+
+      // Agendar consulta, adicionar lista de espera e evolução para o paciente teste
+      final clinicId = (await db.select(db.clinicsLocal).get()).first.id;
       final now = DateTime.now();
       final scheduled = await appointmentRepo.scheduleAppointment(
         Appointment(
           id: '',
-          patientId: '${kDemoOfflineIdPrefix}000000000001',
-          patientName: 'Maria Clara Oliveira Santos',
+          patientId: created.id,
+          patientName: created.fullName,
           doctorId: kDemoOfflineUserId,
           doctorName: 'Prof. Demo',
-          startTime: DateTime(now.year, now.month, now.day, 16, 0),
-          endTime: DateTime(now.year, now.month, now.day, 17, 0),
+          startTime: DateTime(now.year, now.month, now.day, 10, 0),
+          endTime: DateTime(now.year, now.month, now.day, 11, 0),
           status: AppointmentStatus.scheduled,
-          clinicId: (await db.select(db.clinicsLocal).get()).first.id,
+          clinicId: clinicId,
         ),
       );
       expect(OfflineDemoSession.isDemoId(scheduled.id), isTrue);
       await appointmentRepo.updateAppointmentStatus(scheduled.id, AppointmentStatus.completed);
 
-      // Evolução, assinatura e resumo do prontuário offline
-      const p1 = '${kDemoOfflineIdPrefix}000000000001';
-      await prontuarioRepo.addEvolution(p1, 'Evolução criada em modo demo', '');
-      final evos = await prontuarioRepo.getEvolutions(p1);
-      expect(evos.length, greaterThanOrEqualTo(3));
+      await waitListRepo.addToWaitList(
+        WaitListEntry(
+          id: '',
+          patientId: created.id,
+          patientName: created.fullName,
+          clinicId: clinicId,
+          priority: 'Alta',
+          specialty: 'Endodontia',
+          createdAt: now,
+        ),
+      );
+      expect(await waitListRepo.getWaitListByClinic(clinicId), hasLength(1));
+
+      await prontuarioRepo.addEvolution(created.id, 'Evolução do paciente teste', '');
+      final evos = await prontuarioRepo.getEvolutions(created.id);
+      expect(evos, hasLength(1));
       await prontuarioRepo.signEvolution(evos.first.id);
 
-      final summary = await prontuarioRepo.getProntuarioSummary(p1);
-      expect(summary['odontogramTeethCount'], 4);
+      await prontuarioRepo.saveEndodontia('anamnese_${created.id}', {
+        'queixaPrincipal': 'Avaliação teste',
+      });
+      final summary = await prontuarioRepo.getProntuarioSummary(created.id);
       expect((summary['sheets'] as Map).containsKey('anamnese'), isTrue);
-      expect((summary['sheets'] as Map).containsKey('endodontia'), isTrue);
+      expect(summary['evolutionsCount'], 1);
 
-      // Lista de espera offline
-      final waitEntries = await waitListRepo.getWaitListByClinic(
-        (await db.select(db.waitListLocal).get()).first.clinicId,
-      );
-      expect(waitEntries, isNotEmpty);
+      // Relatórios, Dashboard e Painel Estatístico refletem apenas os dados teste
+      final dashAfter = await dashboardRepo.watchSummary().first;
+      expect(dashAfter.totalPacientes, 1);
+      expect(dashAfter.agendamentosHoje, 1);
+      expect(dashAfter.atendimentos, 1);
 
-      // Relatórios & Painel Estatístico offline
       final metrics = await reportsRepo.getClinicMetrics(
-        start: now.subtract(const Duration(days: 30)),
+        start: now.subtract(const Duration(days: 7)),
         end: now.add(const Duration(days: 7)),
       );
-      expect(metrics.totalProceduresThisMonth, greaterThan(0));
-      expect(metrics.specialtyProduction, isNotEmpty);
+      expect(metrics.totalProceduresThisMonth, 1);
 
       final stats = await statsRepo.getStatisticalStudies();
-      expect((stats['patientDataset'] as List).length, 6);
+      expect((stats['patientDataset'] as List).length, 1);
 
-      // Nunca deve disparar expiração de sessão
+      // Ao limpar (saída do modo demo), o paciente teste some e o paciente real é preservado
+      await OfflineDemoSeeder.cleanup(db);
+      OfflineDemoSession.isActive = false;
+
+      final remainingPatients = await db.select(db.patientsLocal).get();
+      expect(remainingPatients.length, 1);
+      expect(remainingPatients.first.id, realPatientId);
+      expect(await db.select(db.appointmentsLocal).get(), isEmpty);
+      expect(await db.select(db.evolutionsLocal).get(), isEmpty);
+      expect(await db.select(db.waitListLocal).get(), isEmpty);
       expect(sessionExpiredCalled, isFalse);
     });
 
-    test('AuthViewModel loginOfflineDemo survives handleSessionExpired and cleans up on logout', () async {
+    test('AuthViewModel loginOfflineDemo starts empty, allows adding test patients, survives handleSessionExpired, and cleans up on logout', () async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
 
@@ -236,17 +236,33 @@ void main() {
 
       expect(OfflineDemoSession.isActive, isTrue);
       expect(container.read(authViewModelProvider).user?.id, kDemoOfflineUserId);
-      expect((await db.select(db.patientsLocal).get()).length, 6);
+      expect(await db.select(db.patientsLocal).get(), isEmpty);
+
+      // Adiciona paciente teste estando logado no Modo Demo Offline
+      final patientRepo = PatientRepository(
+        ApiClient(StorageService(_MemorySecureStorage()), '127.0.0.1'),
+        db,
+      );
+      await patientRepo.createPatient(
+        Patient(
+          id: '',
+          fullName: 'Paciente Teste 1',
+          cpf: '11122233344',
+          birthDate: DateTime(1998, 3, 12),
+          createdAt: DateTime.now(),
+        ),
+      );
+      expect((await db.select(db.patientsLocal).get()).length, 1);
 
       // Não deve expulsar para o login caso handleSessionExpired seja disparado
       vm.handleSessionExpired();
       expect(container.read(authViewModelProvider).user?.id, kDemoOfflineUserId);
 
-      // Ao sair, limpa os dados fictícios e desativa o modo demo
+      // Ao sair, remove os pacientes teste criados e desativa o modo demo
       await vm.logout();
       expect(OfflineDemoSession.isActive, isFalse);
       expect(container.read(authViewModelProvider).user, isNull);
-      expect((await db.select(db.patientsLocal).get()), isEmpty);
+      expect(await db.select(db.patientsLocal).get(), isEmpty);
     });
   });
 

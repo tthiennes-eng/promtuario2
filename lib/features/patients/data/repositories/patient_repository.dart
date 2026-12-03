@@ -93,6 +93,9 @@ class PatientRepository implements IPatientRepository {
   @override
   Future<List<entity.Patient>> getLocalPatients({String? query}) async {
     final selectQuery = _localDb.select(_localDb.patientsLocal);
+    if (OfflineDemoSession.isActive) {
+      selectQuery.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
+    }
     if (query != null && query.trim().isNotEmpty) {
       final trimmed = query.trim();
       final digits = trimmed.replaceAll(RegExp(r'[^\d]'), '');
