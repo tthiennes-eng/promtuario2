@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/features/auth/data/models/user_model.dart';
@@ -26,7 +27,10 @@ class UserManagementRepository implements IUserManagementRepository {
       await _updateLocalCache(users, replaceAll: role == null && (query == null || query.trim().isEmpty));
       return users;
     } catch (e) {
-      final results = await _localDb.select(_localDb.usersLocal).get();
+      final allResults = await _localDb.select(_localDb.usersLocal).get();
+      final results = OfflineDemoSession.isActive
+          ? allResults.where((row) => OfflineDemoSession.isDemoId(row.id)).toList()
+          : allResults;
       final trimmedQuery = query?.trim().toLowerCase() ?? '';
 
       return results
@@ -52,6 +56,21 @@ class UserManagementRepository implements IUserManagementRepository {
 
   @override
   Future<void> createUser(User user, String password) async {
+    if (OfflineDemoSession.isActive) {
+      final demoId = OfflineDemoSession.isDemoId(user.id)
+          ? user.id
+          : OfflineDemoSession.newDemoUuid();
+      await _localDb.into(_localDb.usersLocal).insertOnConflictUpdate(
+        UsersLocalCompanion.insert(
+          id: demoId,
+          name: user.name,
+          email: user.email,
+          role: user.role.name,
+          isActive: Value(user.isActive),
+        ),
+      );
+      return;
+    }
     await _apiClient.instance.post('/users', data: {
       'name': user.name,
       'email': user.email,
@@ -62,11 +81,23 @@ class UserManagementRepository implements IUserManagementRepository {
 
   @override
   Future<void> toggleUserStatus(String userId, bool active) async {
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.update(_localDb.usersLocal)..where((t) => t.id.equals(userId))).write(
+        UsersLocalCompanion(isActive: Value(active)),
+      );
+      return;
+    }
     await _apiClient.instance.patch('/users/$userId/status', data: {'active': active});
   }
 
   @override
   Future<void> updateUserRole(String userId, UserRole role) async {
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.update(_localDb.usersLocal)..where((t) => t.id.equals(userId))).write(
+        UsersLocalCompanion(role: Value(role.name)),
+      );
+      return;
+    }
     await _apiClient.instance.patch('/users/$userId/role', data: {'role': role.name});
   }
 

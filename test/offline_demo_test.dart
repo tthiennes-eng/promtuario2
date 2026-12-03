@@ -12,6 +12,7 @@ import 'package:promt/features/agenda/data/repositories/appointment_repository.d
 import 'package:promt/features/agenda/data/repositories/wait_list_repository.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/auth/presentation/views/login_screen.dart';
 import 'package:promt/features/dashboard/data/repositories/dashboard_repository.dart';
@@ -20,6 +21,7 @@ import 'package:promt/features/patients/data/repositories/patient_repository.dar
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/prontuario/data/repositories/prontuario_repository.dart';
 import 'package:promt/features/reports/data/repositories/reports_repository.dart';
+import 'package:promt/features/users/data/repositories/user_management_repository.dart';
 
 class _MemorySecureStorage extends FlutterSecureStorage {
   final Map<String, String> _store = {};
@@ -73,22 +75,22 @@ void main() {
   });
 
   group('OfflineDemoSeeder & OfflineDemoSession', () {
-    test('seed starts with zero patients while providing official clinics and academic users', () async {
+    test('seed starts with zero patients and zero pre-existing students/professors while providing official clinics', () async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
 
       await OfflineDemoSeeder.seed(db);
 
       expect(await db.select(db.patientsLocal).get(), isEmpty);
+      expect(await db.select(db.usersLocal).get(), isEmpty);
       expect(await db.select(db.appointmentsLocal).get(), isEmpty);
       expect(await db.select(db.waitListLocal).get(), isEmpty);
       expect(await db.select(db.evolutionsLocal).get(), isEmpty);
       expect(await db.select(db.odontogramLocal).get(), isEmpty);
       expect((await db.select(db.clinicsLocal).get()).length, 11);
-      expect((await db.select(db.usersLocal).get()).length, 5);
     });
 
-    test('demo session isolates real cached patients and lets user add/edit/delete test patients offline', () async {
+    test('demo session isolates real cached patients and users and lets user add/edit/delete test records offline', () async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
 
@@ -101,6 +103,15 @@ void main() {
               birthDate: DateTime(1990, 1, 1),
               createdAt: DateTime.now(),
               isSynced: const Value(true),
+            ),
+          );
+      const realUserId = '22222222-2222-4222-8222-222222222222';
+      await db.into(db.usersLocal).insert(
+            UsersLocalCompanion.insert(
+              id: realUserId,
+              name: 'Professor Real Preservado',
+              email: 'prof.real@ufma.br',
+              role: 'professor',
             ),
           );
 
@@ -116,6 +127,7 @@ void main() {
       await OfflineDemoSeeder.seed(db);
 
       final patientRepo = PatientRepository(api, db);
+      final userRepo = UserManagementRepository(api, db);
       final appointmentRepo = AppointmentRepository(api, db);
       final prontuarioRepo = ProntuarioRepository(api, db);
       final waitListRepo = WaitListRepository(api, db);
@@ -123,8 +135,19 @@ void main() {
       final statsRepo = StatisticalStudiesRepository(api, db);
       final dashboardRepo = DashboardRepository(db);
 
-      // Começa com 0 pacientes visíveis no Modo Demo Offline (mesmo existindo paciente real em cache)
+      // Começa com 0 pacientes e 0 alunos/professores visíveis no Modo Demo Offline
       expect(await patientRepo.getPatients(), isEmpty);
+      expect(await userRepo.getUsers(), isEmpty);
+      await userRepo.createUser(
+        const User(
+          id: '',
+          name: 'Prof. Teste Demo',
+          email: 'prof.teste@demo.ufma.br',
+          role: UserRole.professor,
+        ),
+        '123456',
+      );
+      expect((await userRepo.getUsers()).length, 1);
       final initialSummary = await dashboardRepo.watchSummary().first;
       expect(initialSummary.totalPacientes, 0);
 
@@ -213,6 +236,9 @@ void main() {
       final remainingPatients = await db.select(db.patientsLocal).get();
       expect(remainingPatients.length, 1);
       expect(remainingPatients.first.id, realPatientId);
+      final remainingUsers = await db.select(db.usersLocal).get();
+      expect(remainingUsers.length, 1);
+      expect(remainingUsers.first.id, realUserId);
       expect(await db.select(db.appointmentsLocal).get(), isEmpty);
       expect(await db.select(db.evolutionsLocal).get(), isEmpty);
       expect(await db.select(db.waitListLocal).get(), isEmpty);

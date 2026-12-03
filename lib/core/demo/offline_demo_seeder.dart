@@ -37,23 +37,17 @@ class OfflineDemoSession {
       );
 }
 
-/// Prepara o ambiente do Modo Demo Offline sem pacientes pré-cadastrados,
-/// garantindo apenas as 11 clínicas oficiais e a equipe acadêmica de referência
-/// para que o usuário possa cadastrar pacientes teste, agendar e avaliar todo o sistema.
+/// Prepara o ambiente do Modo Demo Offline limpo (sem pacientes nem usuários pré-cadastrados),
+/// garantindo apenas as 11 clínicas oficiais para que o usuário cadastre seus próprios
+/// pacientes e equipe de teste livremente.
 class OfflineDemoSeeder {
-  static const _uAluno1 = '${kDemoOfflineIdPrefix}000000000101';
-  static const _uAluno2 = '${kDemoOfflineIdPrefix}000000000102';
-  static const _uProf1 = '${kDemoOfflineIdPrefix}000000000103';
-  static const _uProf2 = '${kDemoOfflineIdPrefix}000000000104';
-  static const _uCoord = '${kDemoOfflineIdPrefix}000000000105';
-
-  /// Inicializa a sessão Demo Offline limpa (0 pacientes) com as clínicas oficiais
-  /// e usuários acadêmicos de referência para os seletores de agendamento e evolução.
+  /// Inicializa a sessão Demo Offline limpa (0 pacientes e 0 alunos/professores pré-cadastrados),
+  /// garantindo apenas as 11 clínicas oficiais no cache local.
   static Future<void> seed(AppDatabase db) async {
-    // Limpa eventuais registros demo antigos para iniciar sem pacientes cadastrados
+    // Limpa eventuais registros demo antigos para iniciar completamente zerado
     await cleanup(db);
 
-    // 1. Garante que as 11 clínicas oficiais existam no cache local
+    // Garante que as 11 clínicas oficiais existam no cache local
     final existingClinics = await db.select(db.clinicsLocal).get();
     if (existingClinics.isEmpty) {
       for (final c in Clinic.defaultClinics()) {
@@ -71,26 +65,6 @@ class OfflineDemoSeeder {
               ),
             );
       }
-    }
-
-    // 2. Usuários acadêmicos de referência (Dupla Responsável / Professor Supervisor)
-    const demoUsers = [
-      (_uAluno1, 'Mariana Costa (Aluna)', 'mariana.costa@discente.ufma.br', 'aluno'),
-      (_uAluno2, 'Gabriel Nogueira (Aluno)', 'gabriel.nogueira@discente.ufma.br', 'aluno'),
-      (_uProf1, 'Prof. Dr. Carlos Eduardo Matos', 'carlos.matos@ufma.br', 'professor'),
-      (_uProf2, 'Profa. Dra. Fernanda Lemos', 'fernanda.lemos@ufma.br', 'professor'),
-      (_uCoord, 'Profa. Dra. Patrícia Vasconcelos', 'patricia.vasconcelos@ufma.br', 'coordenador'),
-    ];
-    for (final u in demoUsers) {
-      await db.into(db.usersLocal).insertOnConflictUpdate(
-            UsersLocalCompanion.insert(
-              id: u.$1,
-              name: u.$2,
-              email: u.$3,
-              role: u.$4,
-              isActive: const Value(true),
-            ),
-          );
     }
   }
 
