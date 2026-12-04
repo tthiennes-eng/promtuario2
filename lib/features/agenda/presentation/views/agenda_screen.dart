@@ -7,6 +7,7 @@ import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
+import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:intl/intl.dart';
 
 class AgendaScreen extends ConsumerStatefulWidget {
@@ -41,6 +42,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         title: const Text('Agenda por Clínica'),
         actions: [
           IconButton(icon: const Icon(Icons.grid_view), tooltip: 'Quadro Geral', onPressed: () => context.push('/dashboard/agenda/institutional')),
+          const SyncNowButton(compact: true),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Recarregar agenda e clínicas',

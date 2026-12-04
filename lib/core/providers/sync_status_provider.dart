@@ -1,6 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:promt/core/network/sync_service.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
+import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
+import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
+import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
+import 'package:promt/features/reports/presentation/viewmodels/reports_viewmodel.dart';
+import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 
 class PendingSyncSummary {
   final int patients;
@@ -35,6 +42,23 @@ class PendingSyncSummary {
     return parts.join(', ');
   }
 }
+
+/// Resultado combinado da sincronização sob demanda (push + pull + contagem de pendências restantes).
+class SyncNowOutcome {
+  final SyncResult result;
+  final PendingSyncSummary remainingPending;
+
+  const SyncNowOutcome({
+    required this.result,
+    required this.remainingPending,
+  });
+}
+
+/// Indica se uma sincronização manual está em andamento no momento.
+final isSyncingNowProvider = StateProvider<bool>((ref) => false);
+
+/// Horário da última sincronização concluída com sucesso com o servidor.
+final lastSyncTimeProvider = StateProvider<DateTime?>((ref) => null);
 
 /// Detalha os registros pendentes de sincronização (isSynced == false) no SQLite local.
 final pendingSyncSummaryProvider = FutureProvider.autoDispose<PendingSyncSummary>((ref) async {
@@ -74,6 +98,47 @@ Future<PendingSyncSummary> syncAllPendingRecords(WidgetRef ref) async {
   ref.invalidate(pendingSyncSummaryProvider);
   ref.invalidate(pendingSyncCountProvider);
   return await ref.read(pendingSyncSummaryProvider.future);
+}
+
+/// Sincroniza dados em tempo real entre computadores:
+/// envia pendências locais, baixa todos os pacientes/agendamentos/clínicas/usuários do servidor,
+/// reconecta o SignalR e atualiza todas as telas abertas.
+Future<SyncNowOutcome> syncWithServerNow(WidgetRef ref) async {
+  if (ref.read(isSyncingNowProvider)) {
+    final pending = ref.read(pendingSyncSummaryProvider).valueOrNull ?? const PendingSyncSummary();
+    return SyncNowOutcome(
+      result: SyncResult(success: true, syncedAt: DateTime.now()),
+      remainingPending: pending,
+    );
+  }
+
+  ref.read(isSyncingNowProvider.notifier).state = true;
+  try {
+    final result = await ref.read(syncServiceProvider).syncNow();
+
+    if (result.success) {
+      ref.read(lastSyncTimeProvider.notifier).state = result.syncedAt;
+      // Atualiza imediatamente todas as telas/providers com os dados baixados do servidor
+      ref.invalidate(allAppointmentsProvider);
+      ref.invalidate(dashboardSummaryProvider);
+      ref.invalidate(statisticalStudiesProvider);
+      await Future.wait([
+        ref.read(patientViewModelProvider.notifier).refresh().catchError((_) {}),
+        ref.read(appointmentViewModelProvider.notifier).refresh().catchError((_) {}),
+        ref.read(clinicsViewModelProvider.notifier).refresh().catchError((_) {}),
+        ref.read(userManagementViewModelProvider.notifier).refresh().catchError((_) {}),
+        ref.read(reportsViewModelProvider.notifier).refresh().catchError((_) {}),
+      ]);
+    }
+
+    ref.invalidate(pendingSyncSummaryProvider);
+    ref.invalidate(pendingSyncCountProvider);
+    final remaining = await ref.read(pendingSyncSummaryProvider.future);
+
+    return SyncNowOutcome(result: result, remainingPending: remaining);
+  } finally {
+    ref.read(isSyncingNowProvider.notifier).state = false;
+  }
 }
 
 /// Remove do cache SQLite local os registros pendentes (isSynced == false) que não puderam ser sincronizados.

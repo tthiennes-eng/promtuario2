@@ -9,6 +9,7 @@ import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
+import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 
@@ -48,8 +49,10 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
       appBar: AppBar(
         title: const Text('Gestão de Pacientes'),
         actions: [
+          const SyncNowButton(compact: true),
           IconButton(
             icon: const Icon(Icons.refresh),
+            tooltip: 'Recarregar lista local',
             onPressed: () {
               setState(() => _visibleCount = _pageSize);
               ref.read(patientViewModelProvider.notifier).refresh();

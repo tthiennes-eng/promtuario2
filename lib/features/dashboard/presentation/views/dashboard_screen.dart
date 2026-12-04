@@ -9,7 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
-import 'package:promt/core/providers/sync_status_provider.dart';
+import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/widgets/statistical_panel_widget.dart';
 
@@ -207,9 +207,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   }
 
   Widget _buildHeader(BuildContext context, User? user) {
-    final pendingSummary = ref.watch(pendingSyncSummaryProvider).valueOrNull ?? const PendingSyncSummary();
-    final pendingSync = pendingSummary.total;
-
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
       decoration: BoxDecoration(
@@ -257,82 +254,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
             ),
             const SizedBox(width: 8),
-          ],
-          if (pendingSync > 0 && user?.id != kDemoOfflineUserId) ...[
-            Tooltip(
-              message: 'Pendente de envio ao servidor: ${pendingSummary.breakdown}',
-              child: ActionChip(
-                avatar: const Icon(Icons.sync, size: 16, color: Colors.orange),
-                label: Text(
-                  'Sincronizar ($pendingSync)',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.orange.shade900),
-                ),
-                backgroundColor: Colors.orange.shade50,
-                side: BorderSide(color: Colors.orange.shade300),
-                onPressed: () async {
-                  final remaining = await syncAllPendingRecords(ref);
-                  ref.invalidate(dashboardSummaryProvider);
-                  ref.invalidate(statisticalStudiesProvider);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          remaining.total == 0
-                              ? 'Todos os registros pendentes foram sincronizados!'
-                              : 'Ainda há ${remaining.total} pendência(s): ${remaining.breakdown}.',
-                        ),
-                        backgroundColor: remaining.total == 0 ? Colors.green : Colors.orange,
-                        duration: remaining.total == 0
-                            ? const Duration(seconds: 3)
-                            : const Duration(seconds: 8),
-                        action: remaining.total > 0
-                            ? SnackBarAction(
-                                label: 'Limpar',
-                                textColor: Colors.white,
-                                onPressed: () async {
-                                  if (!mounted) return;
-                                  final confirmed = await showDialog<bool>(
-                                    context: this.context,
-                                    builder: (dialogCtx) => AlertDialog(
-                                      title: const Text('Descartar pendências locais?'),
-                                      content: Text(
-                                        'Remover do cache local ${remaining.total} registro(s) pendente(s) (${remaining.breakdown}) que não puderam ser enviados ao servidor? Os dados já salvos no PostgreSQL não serão afetados.',
-                                      ),
-                                      actions: [
-                                        TextButton(
-                                          onPressed: () => Navigator.pop(dialogCtx, false),
-                                          child: const Text('Cancelar'),
-                                        ),
-                                        FilledButton(
-                                          style: FilledButton.styleFrom(backgroundColor: Colors.red),
-                                          onPressed: () => Navigator.pop(dialogCtx, true),
-                                          child: const Text('Remover pendência(s)'),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                  if (confirmed == true) {
-                                    await discardPendingLocalRecords(ref);
-                                    ref.invalidate(dashboardSummaryProvider);
-                                    ref.invalidate(statisticalStudiesProvider);
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(this.context).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Pendência(s) local(is) removida(s) com sucesso.'),
-                                          backgroundColor: Colors.green,
-                                        ),
-                                      );
-                                    }
-                                  }
-                                },
-                              )
-                            : null,
-                      ),
-                    );
-                  }
-                },
-              ),
-            ),
+          ] else ...[
+            const SyncNowButton(),
             const SizedBox(width: 8),
           ],
           IconButton(
