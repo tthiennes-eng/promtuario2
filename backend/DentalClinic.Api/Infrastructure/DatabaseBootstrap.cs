@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text;
 using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Domain.Entities;
@@ -126,10 +127,36 @@ public static class DatabaseBootstrap
             logger.LogWarning(migrateEx, "Aviso ao executar EF Core Migrate(); prosseguindo com DDL idempotente.");
         }
 
-        // Garante que todas as tabelas e colunas do Prontuário, Notificações, Procedimentos e Auditoria existam mesmo em bancos legados
-        try
+        // Executa DDL bruto via ADO.NET (DbCommand) para evitar que ExecuteSqlRaw tente aplicar
+        // string.Format sobre chaves literais como '{}'::jsonb (que causava System.FormatException
+        // e impedia a criação de prontuario_fichas e TreatmentPlans em bancos legados).
+        void ExecRawDdl(string sql, string step)
         {
-        context.Database.ExecuteSqlRaw(@"
+            try
+            {
+                var conn = context.Database.GetDbConnection();
+                var shouldClose = conn.State != ConnectionState.Open;
+                if (shouldClose) conn.Open();
+                try
+                {
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = sql;
+                    cmd.CommandTimeout = 30;
+                    cmd.ExecuteNonQuery();
+                }
+                finally
+                {
+                    if (shouldClose && conn.State == ConnectionState.Open) conn.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Aviso ao garantir tabela/schema auxiliar ({Step}); prosseguindo.", step);
+            }
+        }
+
+        // Garante que todas as tabelas e colunas do Prontuário, Notificações, Procedimentos e Auditoria existam mesmo em bancos legados
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.prontuario_fichas (
                 id uuid PRIMARY KEY,
                 paciente_id uuid NOT NULL,
@@ -142,7 +169,9 @@ public static class DatabaseBootstrap
             );
             CREATE INDEX IF NOT EXISTS ix_prontuario_fichas_paciente_tipo
                 ON public.prontuario_fichas (paciente_id, tipo, versao DESC);
+        ", "prontuario_fichas");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.odontogramas (
                 id uuid PRIMARY KEY,
                 paciente_id uuid NOT NULL,
@@ -151,7 +180,9 @@ public static class DatabaseBootstrap
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
+        ", "odontogramas");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.anamneses (
                 id uuid PRIMARY KEY,
                 paciente_id uuid NOT NULL,
@@ -160,7 +191,9 @@ public static class DatabaseBootstrap
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
+        ", "anamneses");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.receitas (
                 ""Id"" uuid PRIMARY KEY,
                 ""PatientId"" uuid NOT NULL,
@@ -171,7 +204,9 @@ public static class DatabaseBootstrap
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
+        ", "receitas");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.atestados (
                 ""Id"" uuid PRIMARY KEY,
                 ""PatientId"" uuid NOT NULL,
@@ -183,17 +218,24 @@ public static class DatabaseBootstrap
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
+        ", "atestados");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.""TreatmentPlans"" (
                 ""Id"" uuid PRIMARY KEY,
                 ""PatientId"" uuid NOT NULL,
                 ""Description"" text NOT NULL DEFAULT '',
                 ""CreatedByUserId"" uuid NOT NULL,
+                ""CreatedById"" uuid NULL,
                 ""Status"" integer NOT NULL DEFAULT 1,
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
+            ALTER TABLE IF EXISTS public.""TreatmentPlans""
+                ADD COLUMN IF NOT EXISTS ""CreatedById"" uuid NULL;
+        ", "TreatmentPlans");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.""TreatmentItems"" (
                 ""Id"" uuid PRIMARY KEY,
                 ""TreatmentPlanId"" uuid NOT NULL,
@@ -208,7 +250,9 @@ public static class DatabaseBootstrap
             );
             ALTER TABLE IF EXISTS public.""TreatmentItems""
                 ADD COLUMN IF NOT EXISTS ""Observation"" text NULL;
+        ", "TreatmentItems");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.patient_change_logs (
                 id uuid PRIMARY KEY,
                 patient_id uuid NOT NULL,
@@ -219,7 +263,9 @@ public static class DatabaseBootstrap
             );
             CREATE INDEX IF NOT EXISTS ix_patient_change_logs_patient_id
                 ON public.patient_change_logs (patient_id, timestamp DESC);
+        ", "patient_change_logs");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.notificacoes (
                 id uuid PRIMARY KEY,
                 usuario_id uuid NOT NULL,
@@ -233,7 +279,9 @@ public static class DatabaseBootstrap
             );
             CREATE INDEX IF NOT EXISTS ix_notificacoes_usuario_lida
                 ON public.notificacoes (usuario_id, lida);
+        ", "notificacoes");
 
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.procedimentos (
                 id uuid PRIMARY KEY,
                 nome character varying(200) NOT NULL,
@@ -246,12 +294,7 @@ public static class DatabaseBootstrap
             );
             CREATE INDEX IF NOT EXISTS ix_procedimentos_codigo
                 ON public.procedimentos (codigo);
-        ");
-        }
-        catch (Exception coreDdlEx)
-        {
-            logger.LogWarning(coreDdlEx, "Aviso ao garantir tabelas auxiliares; prosseguindo.");
-        }
+        ", "procedimentos");
 
         // Bloco isolado: executa CADA comando DDL/UPDATE de public.clinicas em transação independente
         // para garantir que nenhum erro em uma coluna faça rollback da criação das demais (ex: horario_fechamento).
