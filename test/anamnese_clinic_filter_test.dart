@@ -106,6 +106,34 @@ void main() {
       expect(AnamneseClinicSchema.fieldClinics.containsKey('clinica4ExameEndo'), isFalse);
       expect(AnamneseClinicSchema.fieldClinics.containsKey('clinica4AnaliseOclusal'), isFalse);
 
+      // Clínica III: campos presentes na ficha editáveis e campos de outras clínicas bloqueados
+      expect(AnamneseClinicFilter.clinica3.label, 'Clínica III');
+      expect(AnamneseClinicSchema.editableCountFor(AnamneseClinicFilter.clinica3), 32);
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica3, 'ultimaVisitaDentista'),
+        isTrue,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica3, 'fatoresRetentivosPlaca'),
+        isTrue,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica3, 'habitosBucais'),
+        isTrue,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica3, 'historiaDoencaAtual'),
+        isFalse,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica3, 'estresse'),
+        isFalse,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica3, 'higiene.escovacao'),
+        isFalse,
+      );
+
       expect(
         AnamneseClinicSchema.isEditable(AnamneseClinicFilter.fichaGeral, 'fatoresRetentivosPlaca'),
         isTrue,
@@ -298,6 +326,28 @@ void main() {
       // O texto salvo previamente em ambos continua intacto após alternar filtros
       expect(find.text('Início há 3 dias'), findsOneWidget);
       expect(find.text('Dipirona SOS'), findsOneWidget);
+
+      // Troca o filtro para "Clínica III"
+      await tester.tap(find.byKey(const Key('anamnese_filter_clinica3')));
+      await tester.pumpAndSettle();
+
+      // Campo da Clínica III ('ultimaVisitaDentista') fica editável; HDA e medNaoCont ficam somente leitura
+      final ultimaVisitaFinder = find.byKey(const Key('anamnese_field_ultimaVisitaDentista'));
+      expect(ultimaVisitaFinder, findsOneWidget);
+      final ultimaVisitaInput = tester.widget<TextFormField>(
+        find.descendant(of: ultimaVisitaFinder, matching: find.byType(TextFormField)).first,
+      );
+      expect(ultimaVisitaInput.enabled, isTrue);
+
+      final hdaC3 = tester.widget<TextFormField>(
+        find.descendant(of: hdaFinder, matching: find.byType(TextFormField)).first,
+      );
+      expect(hdaC3.enabled, isFalse);
+
+      final medNaoContC3 = tester.widget<TextFormField>(
+        find.descendant(of: medNaoContFinder, matching: find.byType(TextFormField)).first,
+      );
+      expect(medNaoContC3.enabled, isFalse);
     });
   });
 

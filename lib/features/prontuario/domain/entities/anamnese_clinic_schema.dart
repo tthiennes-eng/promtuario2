@@ -18,6 +18,12 @@ enum AnamneseClinicFilter {
     shortLabel: 'Clínica II',
     subtitle: 'Clínica II — Dor (1-10), História Médica Ampliada, Estresse, Dental e Biofilme',
   ),
+  clinica3(
+    id: 'clinica3',
+    label: 'Clínica III',
+    shortLabel: 'Clínica III',
+    subtitle: 'Clínica III — História Médica, Tabagismo, História Dental, Fatores Retentivos e Hábitos',
+  ),
   clinica4(
     id: 'clinica4',
     label: 'Clínica IV',
@@ -46,6 +52,7 @@ enum AnamneseClinicFilter {
   static List<AnamneseClinicFilter> get specificClinics => const [
         clinica1,
         clinica2,
+        clinica3,
         clinica4,
         fichaGeral,
       ];
@@ -54,9 +61,10 @@ enum AnamneseClinicFilter {
 /// Catálogo unificado e sem repetições de todas as perguntas de Anamnese
 /// das fichas clínicas da UFMA, com mapeamento exato de quais clínicas editam cada campo.
 class AnamneseClinicSchema {
-  static const _all4 = <AnamneseClinicFilter>{
+  static const _allClinics = <AnamneseClinicFilter>{
     AnamneseClinicFilter.clinica1,
     AnamneseClinicFilter.clinica2,
+    AnamneseClinicFilter.clinica3,
     AnamneseClinicFilter.clinica4,
     AnamneseClinicFilter.fichaGeral,
   };
@@ -64,19 +72,20 @@ class AnamneseClinicSchema {
   /// Mapeamento: fieldId -> conjunto de clínicas que contemplam a pergunta na respectiva ficha.
   static const Map<String, Set<AnamneseClinicFilter>> fieldClinics = {
     // ── Seção 1: Queixa Principal, HDA e História Familiar ─────────────────
-    'queixaPrincipal': _all4,
+    'queixaPrincipal': _allClinics,
     'historiaDoencaAtual': {
       AnamneseClinicFilter.clinica1,
     },
-    'historiaFamiliar': _all4,
+    'historiaFamiliar': _allClinics,
 
-    // ── Seção 3: Cuidado Médico, Exames e Medicamentos ─────────────────────
+    // ── Seção 2: Cuidado Médico, Exames e Medicamentos ─────────────────────
     'tratamentoMedico': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
-    'medicamentosContinuos': _all4,
+    'medicamentosContinuos': _allClinics,
     'medicamentosNaoContinuos': {
       AnamneseClinicFilter.clinica4,
     },
@@ -90,17 +99,18 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica1,
     },
 
-    // ── Seção 4: Condições Sistêmicas e Comorbidades ───────────────────────
-    'sistemico.cardiacos': _all4,
+    // ── Seção 3: Condições Sistêmicas e Comorbidades ───────────────────────
+    'sistemico.cardiacos': _allClinics,
     'sistemico.marcapassoValvula': {
       AnamneseClinicFilter.clinica1,
     },
     'sistemico.febreReumatica': {
       AnamneseClinicFilter.clinica1,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
-    'sistemico.pressao': _all4,
-    'sistemico.diabetes': _all4,
+    'sistemico.pressao': _allClinics,
+    'sistemico.diabetes': _allClinics,
     'sistemico.digestivos': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica4,
@@ -109,15 +119,16 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica4,
     },
-    'sistemico.renais': _all4,
+    'sistemico.renais': _allClinics,
     'sistemico.respiratorios': {
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.clinica4,
       AnamneseClinicFilter.fichaGeral,
     },
     'sistemico.sinusite': {
       AnamneseClinicFilter.clinica2,
     },
-    'sistemico.neurologicos': _all4,
+    'sistemico.neurologicos': _allClinics,
     'sistemico.coagulacao': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica4,
@@ -125,31 +136,36 @@ class AnamneseClinicSchema {
     'sistemico.hemorragia': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
-    'sistemico.alergia': _all4,
+    'sistemico.alergia': _allClinics,
     'sistemico.problemasAnestesicos': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
-    'sistemico.cirurgias': _all4,
+    'sistemico.cirurgias': _allClinics,
     'sistemico.osteoporose': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'sistemico.inflamatorias': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
     },
-    'sistemico.gravidez': _all4,
+    'sistemico.gravidez': _allClinics,
     'sistemico.hepatite': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'sistemico.hiv': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'sistemico.doencaVenerea': {
@@ -164,16 +180,18 @@ class AnamneseClinicSchema {
     'cefaleiaEnxaqueca': {
       AnamneseClinicFilter.clinica2,
     },
-    'outrasInfo': _all4,
+    'outrasInfo': _allClinics,
 
-    // ── Seção 5: Hábitos de Vida, Tabagismo, Álcool, Drogas e Estresse ─────
+    // ── Seção 4: Hábitos de Vida, Tabagismo, Álcool, Drogas e Estresse ─────
     'tabagismo.fumante': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'tabagismo.exFumante': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'alcool': {
@@ -186,8 +204,9 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica2,
     },
 
-    // ── Seção 6: História Odontológica, Gengival, Hábitos e Oclusão ────────
+    // ── Seção 5: História Odontológica, Gengival e Hábitos Bucais ──────────
     'ultimaVisitaDentista': {
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'frequenciaDentista': {
@@ -201,41 +220,50 @@ class AnamneseClinicSchema {
     },
     'dentalGengival.doencaGengival': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'dentalGengival.tratamentoGengival': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'dentalGengival.sangraFacil': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'dentalGengival.mobilidade': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.clinica4,
       AnamneseClinicFilter.fichaGeral,
     },
     'dentalGengival.dentesDoem': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'dentalGengival.halitose': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'dentalGengival.alimentosPrendem': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'habitosBucais': {
       AnamneseClinicFilter.clinica2,
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
     'aparelhoProtese': {
       AnamneseClinicFilter.clinica2,
     },
     'fatoresRetentivosPlaca': {
+      AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.fichaGeral,
     },
 
