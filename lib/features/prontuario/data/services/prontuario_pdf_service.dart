@@ -663,7 +663,28 @@ class ProntuarioPdfService {
           if (k == 'pressao') {
             final qual = (v['qual'] ?? '').toString().trim();
             final usaMeds = v['usaMeds'] == true;
-            if (qual.isNotEmpty || usaMeds) {
+            final afericoes = v['afericoes'];
+            final afericoesLines = <String>[];
+            if (afericoes is List) {
+              for (final item in afericoes) {
+                if (item is! Map) continue;
+                final q = (item['qual'] ?? '').toString().trim();
+                final p = (item['pulso'] ?? '').toString().trim();
+                final d = (item['data'] ?? '').toString().trim();
+                final h = (item['hora'] ?? '').toString().trim();
+                if (q.isEmpty && p.isEmpty && d.isEmpty && h.isEmpty) continue;
+                final when = [d, h].where((s) => s.isNotEmpty).join(' ');
+                final leitura = [
+                  if (q.isNotEmpty) 'PA $q',
+                  if (p.isNotEmpty) 'Pulso $p bpm',
+                ].join(', ');
+                afericoesLines.add(when.isEmpty ? leitura : '$when: $leitura');
+              }
+            }
+            if (afericoesLines.isNotEmpty) {
+              final suffix = usaMeds ? ' (usa medicação)' : '';
+              anamneseLines.add('Pressão arterial$suffix: ${afericoesLines.join(" | ")}');
+            } else if (qual.isNotEmpty || usaMeds) {
               final parts = <String>[
                 if (qual.isNotEmpty) qual,
                 if (usaMeds) 'usa medicação',

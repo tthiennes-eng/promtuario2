@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/entities/anamnese_clinic_schema.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
 import '../widgets/sheet_history_dialog.dart';
-import 'blood_pressure_history_screen.dart';
 
 class AnamneseScreen extends ConsumerStatefulWidget {
   final String patientId;
@@ -24,6 +23,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
   final Map<String, dynamic> _data = {};
   final Map<String, TextEditingController> _controllers = {};
   bool _initialized = false;
+  int _bpRowSeq = 0;
   AnamneseClinicFilter _selectedFilter = AnamneseClinicFilter.todas;
 
   @override
@@ -41,6 +41,98 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
+  String _nextBpRowId() {
+    _bpRowSeq += 1;
+    return 'bp_$_bpRowSeq';
+  }
+
+  List<Map<String, dynamic>> _ensurePressaoAfericoes(
+    Map<String, dynamic> pressao,
+  ) {
+    final raw = pressao['afericoes'];
+    if (raw is List<Map<String, dynamic>> && raw.isNotEmpty) {
+      return raw;
+    }
+
+    final normalized = <Map<String, dynamic>>[];
+    if (raw is List && raw.isNotEmpty) {
+      for (final item in raw) {
+        if (item is Map) {
+          final m = Map<String, dynamic>.from(item);
+          final existingId = (m['id'] ?? '').toString().trim();
+          normalized.add(<String, dynamic>{
+            'id': existingId.isNotEmpty ? existingId : _nextBpRowId(),
+            'qual': (m['qual'] ?? m['pressure'] ?? '').toString(),
+            'pulso': (m['pulso'] ?? '').toString(),
+            'data': (m['data'] ?? m['date'] ?? '').toString(),
+            'hora': (m['hora'] ?? m['time'] ?? '').toString(),
+          });
+        }
+      }
+    }
+
+    if (normalized.isEmpty) {
+      normalized.add(<String, dynamic>{
+        'id': _nextBpRowId(),
+        'qual': (pressao['qual'] ?? '').toString(),
+        'pulso': (pressao['pulso'] ?? '').toString(),
+        'data': (pressao['data'] ?? '').toString(),
+        'hora': (pressao['hora'] ?? '').toString(),
+      });
+    }
+
+    pressao['afericoes'] = normalized;
+    return normalized;
+  }
+
+  void _syncPressaoLegacyFields(Map<String, dynamic> pressao) {
+    final rows = _ensurePressaoAfericoes(pressao);
+    Map<String, dynamic> primary = rows.first;
+    for (final row in rows.reversed) {
+      final hasAny =
+          (row['qual']?.toString().trim().isNotEmpty ?? false) ||
+          (row['pulso']?.toString().trim().isNotEmpty ?? false) ||
+          (row['data']?.toString().trim().isNotEmpty ?? false) ||
+          (row['hora']?.toString().trim().isNotEmpty ?? false);
+      if (hasAny) {
+        primary = row;
+        break;
+      }
+    }
+    pressao['qual'] = (primary['qual'] ?? '').toString();
+    pressao['pulso'] = (primary['pulso'] ?? '').toString();
+    pressao['data'] = (primary['data'] ?? '').toString();
+    pressao['hora'] = (primary['hora'] ?? '').toString();
+  }
+
+  void _addPressaoAfericao(Map<String, dynamic> pressao) {
+    final rows = _ensurePressaoAfericoes(pressao);
+    setState(() {
+      rows.add(<String, dynamic>{
+        'id': _nextBpRowId(),
+        'qual': '',
+        'pulso': '',
+        'data': '',
+        'hora': '',
+      });
+    });
+  }
+
+  void _removePressaoAfericao(Map<String, dynamic> pressao, int index) {
+    final rows = _ensurePressaoAfericoes(pressao);
+    if (rows.length <= 1 || index < 0 || index >= rows.length) return;
+    setState(() {
+      final removed = rows.removeAt(index);
+      final id = removed['id']?.toString() ?? '';
+      if (id.isNotEmpty) {
+        for (final field in const ['qual', 'pulso', 'data', 'hora']) {
+          _controllers.remove('sistemico.pressao.afericao.$id.$field')?.dispose();
+        }
+      }
+      _syncPressaoLegacyFields(pressao);
+    });
+  }
+
   void _initFields(Map<String, dynamic>? savedData) {
     _data
       ..clear()
@@ -49,6 +141,10 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
       AnamneseClinicSchema.deepMerge(_data, savedData);
     }
     _data['paciente'] = widget.patientName;
+    final sistemico = _asMap('sistemico');
+    final pressao = _asSubMap(sistemico, 'pressao');
+    _ensurePressaoAfericoes(pressao);
+    _syncPressaoLegacyFields(pressao);
   }
 
   bool _asBool(dynamic v) => v == true || v == 'true';
@@ -881,67 +977,115 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 200,
-                      child: _buildTextField(
-                        ctrlKey: 'sistemico.pressao.qual',
-                        label: 'P.A. (mmHg) / Qual?',
-                        initial: pressao['qual'],
-                        editable: editable,
-                        onChanged: (v) => pressao['qual'] = v,
+                ...() {
+                  final afericoes = _ensurePressaoAfericoes(pressao);
+                  return List<Widget>.generate(afericoes.length, (idx) {
+                    final row = afericoes[idx];
+                    final rowId = row['id']?.toString() ?? '$idx';
+                    return Padding(
+                      key: Key('anamnese_bp_row_$idx'),
+                      padding: EdgeInsets.only(
+                        bottom: idx == afericoes.length - 1 ? 0 : 8,
                       ),
-                    ),
-                    SizedBox(
-                      width: 140,
-                      child: _buildTextField(
-                        ctrlKey: 'sistemico.pressao.pulso',
-                        label: 'Pulso (bpm)',
-                        initial: pressao['pulso'],
-                        editable: editable,
-                        onChanged: (v) => pressao['pulso'] = v,
-                      ),
-                    ),
-                    SizedBox(
-                      width: 150,
-                      child: _buildTextField(
-                        ctrlKey: 'sistemico.pressao.data',
-                        label: 'Data aferição',
-                        initial: pressao['data'],
-                        editable: editable,
-                        onChanged: (v) => pressao['data'] = v,
-                      ),
-                    ),
-                    OutlinedButton.icon(
-                      key: const Key('anamnese_open_bp_history_button'),
-                      onPressed: editable
-                          ? () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => BloodPressureHistoryScreen(
-                                    patientId: widget.patientId,
-                                    patientName: widget.patientName,
-                                  ),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (afericoes.length > 1)
+                            SizedBox(
+                              width: 28,
+                              child: Text(
+                                '#${idx + 1}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF006494),
                                 ),
-                              );
-                            }
-                          : null,
-                      icon: const Icon(Icons.add_circle_outline, size: 18),
-                      label: const Text('Adicionar Aferição'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF006494),
-                        side: const BorderSide(color: Color(0xFF006494)),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
+                              ),
+                            ),
+                          SizedBox(
+                            width: 190,
+                            child: _buildTextField(
+                              ctrlKey: 'sistemico.pressao.afericao.$rowId.qual',
+                              label: 'P.A. (mmHg) / Qual?',
+                              initial: row['qual'],
+                              editable: editable,
+                              onChanged: (v) {
+                                row['qual'] = v;
+                                _syncPressaoLegacyFields(pressao);
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            width: 130,
+                            child: _buildTextField(
+                              ctrlKey: 'sistemico.pressao.afericao.$rowId.pulso',
+                              label: 'Pulso (bpm)',
+                              initial: row['pulso'],
+                              editable: editable,
+                              onChanged: (v) {
+                                row['pulso'] = v;
+                                _syncPressaoLegacyFields(pressao);
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            width: 145,
+                            child: _buildTextField(
+                              ctrlKey: 'sistemico.pressao.afericao.$rowId.data',
+                              label: 'Data aferição',
+                              initial: row['data'],
+                              editable: editable,
+                              onChanged: (v) {
+                                row['data'] = v;
+                                _syncPressaoLegacyFields(pressao);
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            width: 110,
+                            child: _buildTextField(
+                              ctrlKey: 'sistemico.pressao.afericao.$rowId.hora',
+                              label: 'Hora',
+                              initial: row['hora'],
+                              editable: editable,
+                              onChanged: (v) {
+                                row['hora'] = v;
+                                _syncPressaoLegacyFields(pressao);
+                              },
+                            ),
+                          ),
+                          if (afericoes.length > 1)
+                            IconButton(
+                              key: Key('anamnese_bp_remove_$idx'),
+                              tooltip: 'Remover aferição',
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                size: 20,
+                                color: Colors.red,
+                              ),
+                              onPressed: editable
+                                  ? () => _removePressaoAfericao(pressao, idx)
+                                  : null,
+                            ),
+                        ],
                       ),
+                    );
+                  });
+                }(),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('anamnese_add_bp_row_button'),
+                    onPressed: editable ? () => _addPressaoAfericao(pressao) : null,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Adicionar Aferição'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF006494),
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),

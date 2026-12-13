@@ -435,7 +435,9 @@ class AnamneseClinicSchema {
           'usaMeds': false,
           'tipoPressao': '', // Alta / Baixa
           'data': '',
+          'hora': '',
           'pulso': '',
+          'afericoes': <Map<String, dynamic>>[],
         },
         'diabetes': <String, dynamic>{
           'sim': false,
@@ -619,7 +621,14 @@ class AnamneseClinicSchema {
           Map<String, dynamic>.from(value),
         );
       } else if (value is List && target[key] is List) {
-        target[key] = value.map((e) => e.toString()).toList();
+        final hasMaps = value.any((e) => e is Map);
+        if (hasMaps) {
+          target[key] = value
+              .map((e) => e is Map ? Map<String, dynamic>.from(e) : e)
+              .toList();
+        } else {
+          target[key] = value.map((e) => e.toString()).toList();
+        }
       } else if (value != null) {
         target[key] = value;
       }
@@ -684,7 +693,18 @@ class AnamneseClinicSchema {
       final pressao = sistemico['pressao'];
       if (pressao is Map) {
         final tipo = pressao['tipoPressao']?.toString().trim() ?? '';
-        final qual = pressao['qual']?.toString().trim() ?? '';
+        var qual = pressao['qual']?.toString().trim() ?? '';
+        if (qual.isEmpty && pressao['afericoes'] is List) {
+          for (final item in (pressao['afericoes'] as List).reversed) {
+            if (item is Map) {
+              final q = (item['qual'] ?? item['pressure'] ?? '').toString().trim();
+              if (q.isNotEmpty) {
+                qual = q;
+                break;
+              }
+            }
+          }
+        }
         final sim = _isTruthy(pressao['sim']);
         final usaMeds = _isTruthy(pressao['usaMeds']);
         final tipoAlterado = tipo.isNotEmpty && tipo.toLowerCase() != 'normal';
