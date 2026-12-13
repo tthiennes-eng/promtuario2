@@ -286,8 +286,70 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
   }
 
+  Future<void> _saveLocalTreatmentPlan(
+    TreatmentPlan plan, {
+    required bool isSynced,
+  }) async {
+    await _localDb.into(_localDb.odontogramLocal).insertOnConflictUpdate(
+      drift_db.OdontogramLocalCompanion(
+        patientId: Value('tp_${plan.patientId}'),
+        dataJson: Value(jsonEncode(plan.toJson())),
+        lastUpdated: Value(DateTime.now()),
+        isSynced: Value(isSynced),
+      ),
+    );
+    await (_localDb.delete(_localDb.treatmentItemsLocal)
+          ..where((t) => t.planId.equals(plan.patientId)))
+        .go();
+    for (final item in plan.items) {
+      await _localDb.into(_localDb.treatmentItemsLocal).insertOnConflictUpdate(
+        drift_db.TreatmentItemsLocalCompanion(
+          id: Value(item.id),
+          planId: Value(plan.patientId),
+          procedureName: Value(item.procedureName),
+          toothNumber: Value(item.toothNumber),
+          status: Value(item.status.name),
+          isSynced: Value(isSynced),
+        ),
+      );
+    }
+  }
+
+  Future<TreatmentPlan?> _getLocalTreatmentPlan(String patientId) async {
+    try {
+      final row = await (_localDb.select(_localDb.odontogramLocal)
+            ..where((t) => t.patientId.equals('tp_$patientId')))
+          .getSingleOrNull();
+      if (row == null) return null;
+      final decoded = jsonDecode(row.dataJson);
+      if (decoded is Map) {
+        return TreatmentPlan.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<TreatmentPlan?> _findLocalTreatmentPlanById(String planId) async {
+    try {
+      final rows = await _localDb.select(_localDb.odontogramLocal).get();
+      for (final row in rows) {
+        if (!row.patientId.startsWith('tp_')) continue;
+        final decoded = jsonDecode(row.dataJson);
+        if (decoded is Map) {
+          final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(decoded));
+          if (plan.id == planId) return plan;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   @override
   Future<void> saveTreatmentPlan(TreatmentPlan plan) async {
+    if (OfflineDemoSession.isActive) {
+      await _saveLocalTreatmentPlan(plan, isSynced: true);
+      return;
+    }
     final data = {
       'patientId': plan.patientId,
       'description': plan.description,
@@ -300,6 +362,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       }).toList(),
     };
     await _apiClient.instance.post('TreatmentPlans', data: data);
+    await _saveLocalTreatmentPlan(plan, isSynced: true);
   }
 
   @override
@@ -308,30 +371,70 @@ class ProntuarioRepository implements IProntuarioRepository {
     String itemId,
     String status,
   ) async {
+    if (OfflineDemoSession.isActive) {
+      final local = await _findLocalTreatmentPlanById(planId);
+      if (local == null) return null;
+      final normalized = status.toLowerCase();
+      final parsed = switch (normalized) {
+        'inprogress' => TreatmentItemStatus.inProgress,
+        'completed' => TreatmentItemStatus.completed,
+        'cancelled' || 'canceled' => TreatmentItemStatus.canceled,
+        _ => TreatmentItemStatus.pending,
+      };
+      final updated = local.copyWith(
+        items: local.items
+            .map((i) => i.id == itemId ? i.copyWith(status: parsed) : i)
+            .toList(),
+      );
+      await _saveLocalTreatmentPlan(updated, isSynced: true);
+      return updated;
+    }
     final response = await _apiClient.instance.patch(
       'TreatmentPlans/$planId/items/$itemId/status',
       data: {'status': status},
     );
     if (response.data is Map) {
-      return TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      final updated = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      await _saveLocalTreatmentPlan(updated, isSynced: true);
+      return updated;
     }
     return null;
   }
 
   @override
   Future<TreatmentPlan?> approveTreatmentPlan(String planId) async {
+    if (OfflineDemoSession.isActive) {
+      final local = await _findLocalTreatmentPlanById(planId);
+      if (local == null) return null;
+      final updated = local.copyWith(status: TreatmentPlanStatus.approved);
+      await _saveLocalTreatmentPlan(updated, isSynced: true);
+      return updated;
+    }
     final response = await _apiClient.instance.patch('TreatmentPlans/$planId/approve');
     if (response.data is Map) {
-      return TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      final updated = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      await _saveLocalTreatmentPlan(updated, isSynced: true);
+      return updated;
     }
     return null;
   }
 
   @override
   Future<TreatmentPlan?> removeTreatmentItem(String planId, String itemId) async {
+    if (OfflineDemoSession.isActive) {
+      final local = await _findLocalTreatmentPlanById(planId);
+      if (local == null) return null;
+      final updated = local.copyWith(
+        items: local.items.where((i) => i.id != itemId).toList(),
+      );
+      await _saveLocalTreatmentPlan(updated, isSynced: true);
+      return updated;
+    }
     final response = await _apiClient.instance.delete('TreatmentPlans/$planId/items/$itemId');
     if (response.data is Map) {
-      return TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      final updated = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      await _saveLocalTreatmentPlan(updated, isSynced: true);
+      return updated;
     }
     return null;
   }
@@ -839,14 +942,21 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<List<TreatmentPlan>> getTreatmentPlans(String id) async {
+    if (OfflineDemoSession.isActive) {
+      final local = await _getLocalTreatmentPlan(id);
+      return local != null ? [local] : [];
+    }
     try {
       final response = await _apiClient.instance.get('TreatmentPlans/active/$id');
       if (response.data is Map) {
-        return [TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data))];
+        final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+        await _saveLocalTreatmentPlan(plan, isSynced: true);
+        return [plan];
       }
       return [];
     } catch (_) {
-      return [];
+      final local = await _getLocalTreatmentPlan(id);
+      return local != null ? [local] : [];
     }
   }
 

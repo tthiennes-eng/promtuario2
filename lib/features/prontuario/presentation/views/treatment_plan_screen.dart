@@ -41,8 +41,6 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     'Urgência / Emergência',
   ];
 
-  bool _isSaving = false;
-
   String _itemStatusLabel(TreatmentItemStatus status) {
     return switch (status) {
       TreatmentItemStatus.pending => 'Pendente',
@@ -80,121 +78,32 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
   }
 
   Future<void> _showAddProcedureDialog() async {
-    String? selectedProcedure;
-    int? toothNumber;
-    final obsController = TextEditingController();
-
     final procedures = ref.read(proceduresViewModelProvider).valueOrNull ?? const [];
     final options = procedures.isEmpty
         ? _defaultProcedures
         : <String>{...procedures.map((p) => p.name), ..._defaultProcedures}.toList();
 
-    await showDialog(
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Novo Procedimento no Plano'),
-          content: SizedBox(
-            width: 480,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedProcedure,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Procedimento',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: options
-                        .map((name) => DropdownMenuItem(value: name, child: Text(name)))
-                        .toList(),
-                    onChanged: (v) => setDialogState(() => selectedProcedure = v),
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    decoration: const InputDecoration(
-                      labelText: 'Dente (Elemento - Opcional)',
-                      hintText: 'Ex.: 16',
-                      border: OutlineInputBorder(),
-                    ),
-                    keyboardType: TextInputType.number,
-                    onChanged: (v) => toothNumber = int.tryParse(v),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: obsController,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Observações Técnicas',
-                      hintText: 'Descreva a indicação clínica do procedimento...',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: _isSaving
-                  ? null
-                  : () async {
-                      if (selectedProcedure == null) return;
-                      setDialogState(() => _isSaving = true);
-                      try {
-                        final newItem = TreatmentItem(
-                          id: const Uuid().v4(),
-                          procedureId: const Uuid().v4(),
-                          procedureName: selectedProcedure!,
-                          toothNumber: toothNumber,
-                          observation: obsController.text.trim(),
-                          status: TreatmentItemStatus.pending,
-                        );
-                        await ref
-                            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-                            .addItem(newItem);
-                        ref.invalidate(prontuarioSummaryProvider(widget.patientId));
-                        if (dialogContext.mounted) Navigator.pop(dialogContext);
-                        if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Procedimento adicionado ao plano!'),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(content: Text('Erro ao salvar: $e'), backgroundColor: Colors.red),
-                          );
-                        }
-                      } finally {
-                        _isSaving = false;
-                        if (dialogContext.mounted) {
-                          setDialogState(() {});
-                        }
-                      }
-                    },
-              child: _isSaving
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Adicionar ao Plano'),
-            ),
-          ],
-        ),
+      builder: (_) => _AddProcedureDialog(
+        options: options,
+        onSave: (newItem) async {
+          await ref
+              .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+              .addItem(newItem);
+          ref.invalidate(prontuarioSummaryProvider(widget.patientId));
+        },
       ),
     );
-    obsController.dispose();
+
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Procedimento adicionado ao plano!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    }
   }
 
   Future<void> _changeItemStatus(
@@ -497,6 +406,152 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _AddProcedureDialog extends StatefulWidget {
+  final List<String> options;
+  final Future<void> Function(TreatmentItem item) onSave;
+
+  const _AddProcedureDialog({
+    required this.options,
+    required this.onSave,
+  });
+
+  @override
+  State<_AddProcedureDialog> createState() => _AddProcedureDialogState();
+}
+
+class _AddProcedureDialogState extends State<_AddProcedureDialog> {
+  String? _selectedProcedure;
+  final _toothController = TextEditingController();
+  final _obsController = TextEditingController();
+  bool _isSaving = false;
+  String? _errorMessage;
+
+  @override
+  void dispose() {
+    _toothController.dispose();
+    _obsController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    if (_selectedProcedure == null) {
+      setState(() => _errorMessage = 'Selecione um procedimento.');
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final newItem = TreatmentItem(
+        id: const Uuid().v4(),
+        procedureId: const Uuid().v4(),
+        procedureName: _selectedProcedure!,
+        toothNumber: int.tryParse(_toothController.text.trim()),
+        observation: _obsController.text.trim(),
+        status: TreatmentItemStatus.pending,
+      );
+      await widget.onSave(newItem);
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+          _errorMessage = 'Erro ao salvar: $e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Novo Procedimento no Plano'),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _selectedProcedure,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Procedimento',
+                  border: OutlineInputBorder(),
+                ),
+                items: widget.options
+                    .map((name) => DropdownMenuItem(value: name, child: Text(name)))
+                    .toList(),
+                onChanged: _isSaving
+                    ? null
+                    : (v) => setState(() {
+                          _selectedProcedure = v;
+                          _errorMessage = null;
+                        }),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _toothController,
+                enabled: !_isSaving,
+                decoration: const InputDecoration(
+                  labelText: 'Dente (Elemento - Opcional)',
+                  hintText: 'Ex.: 16',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.number,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _obsController,
+                enabled: !_isSaving,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Observações Técnicas',
+                  hintText: 'Descreva a indicação clínica do procedimento...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _errorMessage!,
+                  style: TextStyle(color: Colors.red.shade700, fontSize: 12.5),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _isSaving ? null : _submit,
+          child: _isSaving
+              ? const SizedBox(
+                  height: 20,
+                  width: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('Adicionar ao Plano'),
+        ),
+      ],
     );
   }
 }

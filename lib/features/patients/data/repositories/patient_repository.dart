@@ -430,7 +430,8 @@ class PatientRepository implements IPatientRepository {
                 t.patientId.equals('endo_intraoral_$patientId') |
                 t.patientId.equals('endo_pressao_arterial_$patientId') |
                 t.patientId.equals('endo_odontograma_dentes_$patientId') |
-                t.patientId.equals('endo_oclusal_$patientId'),
+                t.patientId.equals('endo_oclusal_$patientId') |
+                t.patientId.equals('tp_$patientId'),
           ))
         .go();
     await (_localDb.delete(_localDb.anamneseLocal)

@@ -1,0 +1,124 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/procedures/domain/entities/procedure.dart';
+import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
+import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
+import 'package:promt/features/prontuario/domain/repositories/i_prontuario_repository.dart';
+import 'package:promt/features/prontuario/presentation/views/treatment_plan_screen.dart';
+
+class _FakeProceduresRepo implements IProceduresRepository {
+  @override
+  Future<List<Clinic>> getClinics({bool onlyActive = false}) async => const [];
+  @override
+  Future<List<Procedure>> getAllProcedures() async => const [];
+  @override
+  Future<List<Procedure>> getProceduresByClinic(String clinicId) async => const [];
+  @override
+  Future<void> saveClinic(Clinic clinic) async {}
+  @override
+  Future<void> syncClinics() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeProntuarioRepo implements IProntuarioRepository {
+  final List<TreatmentPlan> plans = [];
+
+  @override
+  Future<List<TreatmentPlan>> getTreatmentPlans(String patientId) async =>
+      List<TreatmentPlan>.from(plans);
+
+  @override
+  Future<void> saveTreatmentPlan(TreatmentPlan plan) async {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    plans
+      ..clear()
+      ..add(plan);
+  }
+
+  @override
+  Future<Map<String, dynamic>> getProntuarioSummary(String patientId) async =>
+      const <String, dynamic>{};
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeAuthNotifier extends AuthViewModel {
+  _FakeAuthNotifier(super.ref) {
+    state = AuthState(
+      user: User(
+        id: 'u-1',
+        name: 'Prof. Teste',
+        email: 'prof@ufma.br',
+        role: UserRole.professor,
+      ),
+    );
+  }
+}
+
+void main() {
+  testWidgets('Adding a procedure in TreatmentPlanScreen succeeds without framework assertion errors', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final fakeRepo = _FakeProntuarioRepo();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          prontuarioRepositoryProvider.overrideWithValue(fakeRepo),
+          proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepo()),
+          authViewModelProvider.overrideWith((ref) => _FakeAuthNotifier(ref)),
+        ],
+        child: const MaterialApp(
+          home: TreatmentPlanScreen(
+            patientId: 'pat-tp-1',
+            patientName: 'Paciente Plano',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Abre o diálogo para adicionar procedimento
+    await tester.tap(find.text('Adicionar Primeiro Procedimento'));
+    await tester.pumpAndSettle();
+
+    // Seleciona um procedimento no dropdown
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restauração de Resina').last);
+    await tester.pumpAndSettle();
+
+    // Preenche dente e observações
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Dente (Elemento - Opcional)'),
+      '16',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Observações Técnicas'),
+      'Face oclusal',
+    );
+    await tester.pumpAndSettle();
+
+    // Salva o procedimento
+    await tester.tap(find.text('Adicionar ao Plano'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Restauração de Resina'), findsOneWidget);
+    expect(find.text('Face oclusal'), findsOneWidget);
+    expect(fakeRepo.plans.length, 1);
+    expect(fakeRepo.plans.first.items.length, 1);
+    expect(fakeRepo.plans.first.items.first.toothNumber, 16);
+  });
+}
