@@ -63,25 +63,7 @@ class AnamneseClinicSchema {
 
   /// Mapeamento: fieldId -> conjunto de clínicas que contemplam a pergunta na respectiva ficha.
   static const Map<String, Set<AnamneseClinicFilter>> fieldClinics = {
-    // ── Seção 1: Cabeçalho e Identificação Clínica ─────────────────────────
-    'aluno': {
-      AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.fichaGeral,
-    },
-    'semestre': {
-      AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.fichaGeral,
-    },
-    'encaminhadoPor': {
-      AnamneseClinicFilter.fichaGeral,
-    },
-    'responsavelMenor': {
-      AnamneseClinicFilter.fichaGeral,
-    },
-
-    // ── Seção 2: Queixa Principal, HDA e História Familiar ─────────────────
+    // ── Seção 1: Queixa Principal, HDA e História Familiar ─────────────────
     'queixaPrincipal': _all4,
     'historiaDoencaAtual': {
       AnamneseClinicFilter.clinica1,
@@ -648,5 +630,232 @@ class AnamneseClinicSchema {
         target[key] = value;
       }
     });
+  }
+
+  static bool _isTruthy(dynamic value) {
+    if (value is bool) return value;
+    if (value is String) {
+      final normalized = value.trim().toLowerCase();
+      return normalized == 'true' || normalized == 'sim' || normalized == '1';
+    }
+    return false;
+  }
+
+  static bool _isPositiveTestResult(String raw) {
+    final normalized = raw.trim().toLowerCase();
+    if (normalized.isEmpty) return false;
+    if (normalized.contains('negativ') ||
+        normalized.contains('não reag') ||
+        normalized.contains('nao reag') ||
+        normalized == 'não' ||
+        normalized == 'nao') {
+      return false;
+    }
+    return normalized.contains('positiv') ||
+        normalized.contains('reagent') ||
+        normalized.contains('+') ||
+        normalized == 'sim';
+  }
+
+  /// Extrai todas as doenças e condições sistêmicas marcadas na Anamnese para exibição
+  /// no banner de alerta clínico do prontuário.
+  static List<String> extractComorbidityAlerts(Map<String, dynamic>? data) {
+    if (data == null) return const [];
+    final alerts = <String>[];
+    final seenLower = <String>{};
+
+    void addAlert(String text) {
+      final cleaned = text.trim();
+      if (cleaned.isEmpty) return;
+      final key = cleaned.toLowerCase();
+      if (seenLower.add(key)) {
+        alerts.add(cleaned);
+      }
+    }
+
+    final sistemico = data['sistemico'];
+    if (sistemico is Map) {
+      void addMapCondition(String key, String label, {String detailKey = 'qual'}) {
+        final condition = sistemico[key];
+        if (condition is Map && _isTruthy(condition['sim'])) {
+          final detalhe = condition[detailKey]?.toString().trim() ?? '';
+          addAlert(detalhe.isEmpty ? label : '$label: $detalhe');
+        }
+      }
+
+      addMapCondition('cardiacos', 'Problemas cardíacos');
+      addMapCondition('marcapassoValvula', 'Marca-passo / válvula cardíaca');
+      addMapCondition('febreReumatica', 'Febre reumática');
+
+      final pressao = sistemico['pressao'];
+      if (pressao is Map) {
+        final tipo = pressao['tipoPressao']?.toString().trim() ?? '';
+        final qual = pressao['qual']?.toString().trim() ?? '';
+        final sim = _isTruthy(pressao['sim']);
+        final usaMeds = _isTruthy(pressao['usaMeds']);
+        final tipoAlterado = tipo.isNotEmpty && tipo.toLowerCase() != 'normal';
+        if (sim || usaMeds || qual.isNotEmpty || tipoAlterado) {
+          final parts = <String>[];
+          if (tipoAlterado) parts.add(tipo);
+          if (qual.isNotEmpty) parts.add(qual);
+          if (usaMeds) parts.add('usa medicamento');
+          addAlert(
+            parts.isEmpty
+                ? 'Pressão arterial / Hipertensão'
+                : 'Pressão arterial (${parts.join(', ')})',
+          );
+        }
+      }
+
+      final diabetes = sistemico['diabetes'];
+      if (diabetes is Map && _isTruthy(diabetes['sim'])) {
+        final tipo = diabetes['tipo']?.toString().trim() ?? '';
+        final controlada = diabetes['controlada']?.toString().trim() ?? '';
+        final parts = <String>[];
+        if (tipo.isNotEmpty) parts.add('Tipo $tipo');
+        if (controlada.isNotEmpty) parts.add(controlada);
+        addAlert(parts.isEmpty ? 'Diabetes' : 'Diabetes (${parts.join(', ')})');
+      }
+
+      addMapCondition('digestivos', 'Problemas digestivos');
+      addMapCondition('figado', 'Problemas de fígado');
+      addMapCondition('renais', 'Problemas renais');
+      addMapCondition('respiratorios', 'Distúrbios respiratórios');
+      addMapCondition('sinusite', 'Sinusite');
+      addMapCondition('neurologicos', 'Problemas neurológicos');
+      addMapCondition('coagulacao', 'Alterações sanguíneas / coagulação');
+
+      final hemorragia = sistemico['hemorragia'];
+      if (hemorragia is Map && _isTruthy(hemorragia['sim'])) {
+        final cicatrizacao = hemorragia['cicatrizacao']?.toString().trim() ?? '';
+        addAlert(
+          cicatrizacao.isEmpty
+              ? 'História de hemorragia'
+              : 'História de hemorragia (cicatrização: $cicatrizacao)',
+        );
+      }
+
+      addMapCondition('cirurgias', 'Cirurgias / enfermidade grave');
+      addMapCondition('osteoporose', 'Osteoporose');
+
+      final inflamatorias = sistemico['inflamatorias'];
+      if (inflamatorias is Map) {
+        final sim = _isTruthy(inflamatorias['sim']);
+        final reumatismo = _isTruthy(inflamatorias['reumatismo']);
+        final artrite = _isTruthy(inflamatorias['artriteReumatoide']);
+        final qual = inflamatorias['qual']?.toString().trim() ?? '';
+        if (sim || reumatismo || artrite || qual.isNotEmpty) {
+          final parts = <String>[];
+          if (reumatismo) parts.add('Reumatismo');
+          if (artrite) parts.add('Artrite Reumatoide');
+          if (qual.isNotEmpty) parts.add(qual);
+          addAlert(
+            parts.isEmpty
+                ? 'Enfermidades inflamatórias'
+                : 'Enfermidades inflamatórias (${parts.join(', ')})',
+          );
+        }
+      }
+
+      final gravidez = sistemico['gravidez'];
+      if (gravidez is Map) {
+        if (_isTruthy(gravidez['sim'])) {
+          final mes = gravidez['mes']?.toString().trim() ?? '';
+          addAlert(mes.isEmpty ? 'Gestante' : 'Gestante ($mes)');
+        }
+        if (_isTruthy(gravidez['amamentando'])) {
+          addAlert('Amamentando');
+        }
+      }
+
+      final hepatite = sistemico['hepatite'];
+      if (hepatite is Map) {
+        final resultado = hepatite['resultado']?.toString().trim() ?? '';
+        if (_isTruthy(hepatite['sim']) || _isPositiveTestResult(resultado)) {
+          addAlert(resultado.isEmpty ? 'Hepatite' : 'Hepatite ($resultado)');
+        }
+      }
+
+      final hiv = sistemico['hiv'];
+      if (hiv is Map) {
+        final resultado = hiv['resultado']?.toString().trim() ?? '';
+        if (_isTruthy(hiv['sim']) || _isPositiveTestResult(resultado)) {
+          addAlert(resultado.isEmpty ? 'HIV / AIDS' : 'HIV / AIDS ($resultado)');
+        }
+      }
+
+      addMapCondition('doencaVenerea', 'Doença venérea (IST)');
+      addMapCondition('tuberculoseHanseniase', 'Tuberculose / Hanseníase');
+    }
+
+    final radiacao = data['radiacaoQuimio'];
+    if (radiacao is Map && _isTruthy(radiacao['sim'])) {
+      addAlert('Radiação / Quimioterapia');
+    }
+
+    final psiquiatrico = data['tratamentoPsiquiatrico'];
+    if (psiquiatrico is Map && _isTruthy(psiquiatrico['sim'])) {
+      addAlert('Tratamento psiquiátrico');
+    }
+
+    final tratamentoMedico = data['tratamentoMedico'];
+    if (tratamentoMedico is Map && _isTruthy(tratamentoMedico['sim'])) {
+      final porQue = tratamentoMedico['porQue']?.toString().trim() ?? '';
+      addAlert(
+        porQue.isEmpty ? 'Em tratamento médico' : 'Em tratamento médico: $porQue',
+      );
+    }
+
+    final substancias = data['substanciasControladas'];
+    if (substancias is Map && _isTruthy(substancias['sim'])) {
+      final qual = substancias['qual']?.toString().trim() ?? '';
+      addAlert(
+        qual.isEmpty
+            ? 'Uso de substâncias controladas'
+            : 'Substâncias controladas: $qual',
+      );
+    }
+
+    final clinica2Comorbidades = data['clinica2Comorbidades'];
+    if (clinica2Comorbidades is List) {
+      for (final item in clinica2Comorbidades) {
+        addAlert(item?.toString() ?? '');
+      }
+    }
+
+    final cefaleia = data['cefaleiaEnxaqueca'];
+    if (cefaleia is Map) {
+      if (_isTruthy(cefaleia['cefaleiaSim'])) {
+        final freq = cefaleia['frequencia']?.toString().trim() ?? '';
+        addAlert(freq.isEmpty ? 'Cefaleia' : 'Cefaleia ($freq)');
+      }
+      if (_isTruthy(cefaleia['tratamentoEnxaqueca'])) {
+        addAlert('Enxaqueca');
+      }
+    }
+
+    return alerts;
+  }
+
+  /// Extrai alertas de alergias e sensibilidade a anestésicos marcados na Anamnese.
+  static List<String> extractAllergyAlerts(Map<String, dynamic>? data) {
+    if (data == null) return const [];
+    final alerts = <String>[];
+    final sistemico = data['sistemico'];
+    if (sistemico is Map) {
+      final alergia = sistemico['alergia'];
+      if (alergia is Map && _isTruthy(alergia['sim'])) {
+        final qualAlergia = alergia['qual']?.toString().trim() ?? '';
+        alerts.add(
+          qualAlergia.isEmpty ? 'Alergia informada na Anamnese' : qualAlergia,
+        );
+      }
+
+      final probAnest = sistemico['problemasAnestesicos'];
+      if (probAnest is Map && _isTruthy(probAnest['sim'])) {
+        alerts.add('Problemas com anestésicos');
+      }
+    }
+    return alerts;
   }
 }

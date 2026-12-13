@@ -10,6 +10,7 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
+import 'package:promt/features/prontuario/domain/entities/anamnese_clinic_schema.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import '../widgets/patient_menu_button.dart';
@@ -480,57 +481,9 @@ class ProntuarioScreen extends ConsumerWidget {
     Map<String, dynamic>? data, [
     Map<String, dynamic>? pedData,
   ]) {
-    final comorbidades = <String>[];
-
-    if (data != null) {
-      final sistemico = data['sistemico'];
-      if (sistemico is Map) {
-        void addMapCondition(String key, String label) {
-          final condition = sistemico[key];
-          if (condition is Map && condition['sim'] == true) {
-            final detalhe = condition['qual']?.toString().trim() ?? '';
-            comorbidades.add(detalhe.isEmpty ? label : '$label: $detalhe');
-          } else if (condition is Map && condition['sim'] == 'true') {
-            comorbidades.add(label);
-          }
-        }
-
-        addMapCondition('cardiacos', 'Problemas cardíacos');
-        addMapCondition('marcapassoValvula', 'Marca-passo / válvula cardíaca');
-        addMapCondition('febreReumatica', 'Febre reumática');
-        addMapCondition('digestivos', 'Problemas digestivos');
-        addMapCondition('figado', 'Problemas de fígado');
-        addMapCondition('renais', 'Problemas renais');
-        addMapCondition('respiratorios', 'Distúrbios respiratórios');
-        addMapCondition('neurologicos', 'Problemas neurológicos');
-        addMapCondition('coagulacao', 'Problemas de coagulação');
-        addMapCondition('hemorragia', 'História de hemorragia');
-        addMapCondition('osteoporose', 'Osteoporose');
-
-        final sinusite = sistemico['sinusite'];
-        if (sinusite is Map && sinusite['sim'] == true) {
-          comorbidades.add('Sinusite');
-        }
-
-        final pressao = sistemico['pressao'];
-        if (pressao is Map &&
-            ((pressao['qual']?.toString().trim().isNotEmpty ?? false) ||
-                pressao['usaMeds'] == true)) {
-          final detalhe = pressao['qual']?.toString().trim() ?? '';
-          comorbidades.add(detalhe.isEmpty
-              ? 'Problema de pressão arterial'
-              : 'Pressão arterial: $detalhe');
-        }
-
-        final diabetes = sistemico['diabetes'];
-        if (diabetes is Map && diabetes['sim'] == true) {
-          final controlada = diabetes['controlada']?.toString().trim() ?? '';
-          comorbidades.add(controlada.isEmpty
-              ? 'Diabetes'
-              : 'Diabetes ($controlada)');
-        }
-      }
-    }
+    final comorbidades = <String>[
+      ...AnamneseClinicSchema.extractComorbidityAlerts(data),
+    ];
 
     if (pedData != null) {
       final pedFields = pedData['fields'] is Map
@@ -597,22 +550,9 @@ class ProntuarioScreen extends ConsumerWidget {
     Map<String, dynamic>? data, [
     Map<String, dynamic>? pedData,
   ]) {
-    final alergias = <String>[];
-
-    if (data != null) {
-      final sistemico = data['sistemico'];
-      if (sistemico is Map) {
-        final alergia = sistemico['alergia'];
-        final bool temAlergia =
-            alergia is Map && (alergia['sim'] == true || alergia['sim'] == 'true');
-        if (temAlergia) {
-          final qualAlergia = alergia['qual']?.toString().trim() ?? '';
-          alergias.add(
-            qualAlergia.isEmpty ? 'Alergia informada na Anamnese' : qualAlergia,
-          );
-        }
-      }
-    }
+    final alergias = <String>[
+      ...AnamneseClinicSchema.extractAllergyAlerts(data),
+    ];
 
     if (pedData != null) {
       final pedFields = pedData['fields'] is Map
@@ -657,7 +597,7 @@ class ProntuarioScreen extends ConsumerWidget {
               children: [
                 Text('ALERTA DE SAÚDE / ALERGIA', style: TextStyle(color: Colors.red.shade900, fontWeight: FontWeight.bold, fontSize: 13)),
                 const SizedBox(height: 4),
-                Text('O paciente informou alergia a: ${alergias.join(' • ')}', style: TextStyle(color: Colors.red.shade700, fontSize: 13)),
+                Text('Alergia / sensibilidade: ${alergias.join(' • ')}', style: TextStyle(color: Colors.red.shade700, fontSize: 13)),
               ],
             ),
           ),

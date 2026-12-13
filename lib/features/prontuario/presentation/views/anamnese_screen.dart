@@ -93,7 +93,16 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
-        title: const Text('Ficha de Anamnese Unificada'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Ficha de Anamnese Unificada', style: TextStyle(fontSize: 17)),
+            Text(
+              widget.patientName,
+              style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.history),
@@ -229,14 +238,13 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildSection1Header(),
-            _buildSection2MainComplaint(),
-            _buildSection3MedicalCareAndMeds(),
-            _buildSection4SystemicConditions(),
-            _buildSection5LifestyleAndStress(),
-            _buildSection6DentalHistoryAndOcclusion(),
-            _buildSection7BiofilmAndHygiene(),
-            _buildSection8PainSemiology(),
+            _buildSection1MainComplaint(),
+            _buildSection2MedicalCareAndMeds(),
+            _buildSection3SystemicConditions(),
+            _buildSection4LifestyleAndStress(),
+            _buildSection5DentalHistoryAndOcclusion(),
+            _buildSection6BiofilmAndHygiene(),
+            _buildSection7PainSemiology(),
             const SizedBox(height: 36),
             _buildSaveButton(),
             const SizedBox(height: 48),
@@ -246,123 +254,9 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
-  // ── SEÇÃO 1: CABEÇALHO E IDENTIFICAÇÃO CLÍNICA ─────────────────────────────
+  // ── SEÇÃO 1: QUEIXA PRINCIPAL, HDA E HISTÓRIA FAMILIAR ─────────────────────
 
-  Widget _buildSection1Header() {
-    const fieldIds = ['aluno', 'semestre', 'encaminhadoPor', 'responsavelMenor'];
-    final resp = _asMap('responsavelMenor');
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildSectionHeader('1. CABEÇALHO E IDENTIFICAÇÃO CLÍNICA', fieldIds),
-        _buildSectionCard([
-          TextFormField(
-            initialValue: widget.patientName,
-            readOnly: true,
-            decoration: const InputDecoration(
-              labelText: 'Paciente',
-              border: OutlineInputBorder(),
-              isDense: true,
-              filled: true,
-              fillColor: Color(0xFFF8FAFC),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              SizedBox(
-                width: 320,
-                child: _buildFieldBlock(
-                  fieldId: 'aluno',
-                  child: (editable) => _buildTextField(
-                    ctrlKey: 'aluno',
-                    label: 'Aluno(s)',
-                    initial: _data['aluno'],
-                    editable: editable,
-                    onChanged: (v) => _data['aluno'] = v,
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 220,
-                child: _buildFieldBlock(
-                  fieldId: 'semestre',
-                  child: (editable) => _buildTextField(
-                    ctrlKey: 'semestre',
-                    label: 'Semestre / Ano',
-                    initial: _data['semestre'],
-                    editable: editable,
-                    onChanged: (v) => _data['semestre'] = v,
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 280,
-                child: _buildFieldBlock(
-                  fieldId: 'encaminhadoPor',
-                  child: (editable) => _buildTextField(
-                    ctrlKey: 'encaminhadoPor',
-                    label: 'Encaminhado por',
-                    initial: _data['encaminhadoPor'],
-                    editable: editable,
-                    onChanged: (v) => _data['encaminhadoPor'] = v,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _buildFieldBlock(
-            fieldId: 'responsavelMenor',
-            title: 'Em caso de paciente menor de idade — Responsável pelo tratamento',
-            child: (editable) => Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                SizedBox(
-                  width: 300,
-                  child: _buildTextField(
-                    ctrlKey: 'responsavelMenor.nome',
-                    label: 'Nome do responsável',
-                    initial: resp['nome'],
-                    editable: editable,
-                    onChanged: (v) => resp['nome'] = v,
-                  ),
-                ),
-                SizedBox(
-                  width: 180,
-                  child: _buildTextField(
-                    ctrlKey: 'responsavelMenor.rg',
-                    label: 'RG do responsável',
-                    initial: resp['rg'],
-                    editable: editable,
-                    onChanged: (v) => resp['rg'] = v,
-                  ),
-                ),
-                SizedBox(
-                  width: 200,
-                  child: _buildTextField(
-                    ctrlKey: 'responsavelMenor.telefone',
-                    label: 'Telefone do responsável',
-                    initial: resp['telefone'],
-                    editable: editable,
-                    onChanged: (v) => resp['telefone'] = v,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ]),
-      ],
-    );
-  }
-
-  // ── SEÇÃO 2: QUEIXA PRINCIPAL, HDA E HISTÓRIA FAMILIAR ─────────────────────
-
-  Widget _buildSection2MainComplaint() {
+  Widget _buildSection1MainComplaint() {
     const fieldIds = [
       'queixaPrincipal',
       'historiaDoencaAtual',
@@ -372,7 +266,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('2. QUEIXA PRINCIPAL, HDA E HISTÓRIA FAMILIAR', fieldIds),
+        _buildSectionHeader('1. QUEIXA PRINCIPAL, HDA E HISTÓRIA FAMILIAR', fieldIds),
         _buildSectionCard([
           _buildFieldBlock(
             fieldId: 'queixaPrincipal',
@@ -414,9 +308,9 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
-  // ── SEÇÃO 3: CUIDADO MÉDICO, EXAMES E USO DE MEDICAMENTOS ──────────────────
+  // ── SEÇÃO 2: CUIDADO MÉDICO E USO DE MEDICAMENTOS ──────────────────────────
 
-  Widget _buildSection3MedicalCareAndMeds() {
+  Widget _buildSection2MedicalCareAndMeds() {
     const fieldIds = [
       'tratamentoMedico',
       'medicamentosContinuos',
@@ -434,7 +328,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('3. CUIDADO MÉDICO E USO DE MEDICAMENTOS', fieldIds),
+        _buildSectionHeader('2. CUIDADO MÉDICO E USO DE MEDICAMENTOS', fieldIds),
         _buildSectionCard([
           _buildFieldBlock(
             fieldId: 'tratamentoMedico',
@@ -586,9 +480,9 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
-  // ── SEÇÃO 4: CONDIÇÕES SISTÊMICAS E COMORBIDADES ───────────────────────────
+  // ── SEÇÃO 3: CONDIÇÕES SISTÊMICAS E COMORBIDADES ───────────────────────────
 
-  Widget _buildSection4SystemicConditions() {
+  Widget _buildSection3SystemicConditions() {
     const fieldIds = [
       'sistemico.cardiacos',
       'sistemico.marcapassoValvula',
@@ -648,7 +542,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('4. CONDIÇÕES SISTÊMICAS E COMORBIDADES', fieldIds),
+        _buildSectionHeader('3. CONDIÇÕES SISTÊMICAS E COMORBIDADES', fieldIds),
         _buildSectionCard([
           Wrap(
             spacing: 12,
@@ -1349,9 +1243,9 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
-  // ── SEÇÃO 5: HÁBITOS DE VIDA, TABAGISMO, ÁLCOOL, DROGAS E ESTRESSE ─────────
+  // ── SEÇÃO 4: HÁBITOS DE VIDA, TABAGISMO, ÁLCOOL, DROGAS E ESTRESSE ─────────
 
-  Widget _buildSection5LifestyleAndStress() {
+  Widget _buildSection4LifestyleAndStress() {
     const fieldIds = [
       'tabagismo.fumante',
       'tabagismo.exFumante',
@@ -1369,7 +1263,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('5. TABAGISMO, ÁLCOOL, DROGAS E SINTOMAS DE ESTRESSE', fieldIds),
+        _buildSectionHeader('4. TABAGISMO, ÁLCOOL, DROGAS E SINTOMAS DE ESTRESSE', fieldIds),
         _buildSectionCard([
           _buildFieldBlock(
             fieldId: 'tabagismo.fumante',
@@ -1534,9 +1428,9 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
-  // ── SEÇÃO 6: HISTÓRIA ODONTOLÓGICA, GENGIVAL, HÁBITOS E OCLUSÃO ────────────
+  // ── SEÇÃO 5: HISTÓRIA ODONTOLÓGICA, GENGIVAL, HÁBITOS E OCLUSÃO ────────────
 
-  Widget _buildSection6DentalHistoryAndOcclusion() {
+  Widget _buildSection5DentalHistoryAndOcclusion() {
     const fieldIds = [
       'ultimaVisitaDentista',
       'frequenciaDentista',
@@ -1570,7 +1464,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSectionHeader(
-          '6. HISTÓRIA ODONTOLÓGICA, GENGIVAL, HÁBITOS BUCAIS E OCLUSÃO',
+          '5. HISTÓRIA ODONTOLÓGICA, GENGIVAL, HÁBITOS BUCAIS E OCLUSÃO',
           fieldIds,
         ),
         _buildSectionCard([
@@ -2003,9 +1897,9 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
-  // ── SEÇÃO 7: CONTROLE DE PLACA / BIOFILME E HIGIENE BUCAL ──────────────────
+  // ── SEÇÃO 6: CONTROLE DE PLACA / BIOFILME E HIGIENE BUCAL ──────────────────
 
-  Widget _buildSection7BiofilmAndHygiene() {
+  Widget _buildSection6BiofilmAndHygiene() {
     const fieldIds = [
       'higiene.condicaoClinica4',
       'higiene.consideraAdequada',
@@ -2020,7 +1914,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('7. CONTROLE DE PLACA / BIOFILME E HIGIENE BUCAL', fieldIds),
+        _buildSectionHeader('6. CONTROLE DE PLACA / BIOFILME E HIGIENE BUCAL', fieldIds),
         _buildSectionCard([
           Wrap(
             spacing: 12,
@@ -2159,9 +2053,9 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
-  // ── SEÇÃO 8: AVALIAÇÃO DA DOR (CLÍNICA II) ─────────────────────────────────
+  // ── SEÇÃO 7: AVALIAÇÃO DA DOR (CLÍNICA II) ─────────────────────────────────
 
-  Widget _buildSection8PainSemiology() {
+  Widget _buildSection7PainSemiology() {
     const fieldIds = [
       'dor.presenca',
       'dor.intensidadeEscala',
@@ -2177,7 +2071,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('8. AVALIAÇÃO DA DOR ATUAL', fieldIds),
+        _buildSectionHeader('7. AVALIAÇÃO DA DOR ATUAL', fieldIds),
         _buildSectionCard([
           Wrap(
             spacing: 12,
