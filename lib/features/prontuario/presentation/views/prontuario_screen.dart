@@ -30,6 +30,7 @@ class ProntuarioScreen extends ConsumerWidget {
       case 'blood_pressure': context.push('$base/blood-pressure$query', extra: patient); break;
       case 'extraoral': context.push('$base/extraoral$query', extra: patient); break;
       case 'intraoral': context.push('$base/intraoral$query', extra: patient); break;
+      case 'oclusal': context.push('$base/oclusal$query', extra: patient); break;
       case 'periograma': context.push('$base/periograma$query', extra: patient); break;
       case 'endodontia': context.push('$base/endodontia$query', extra: patient); break;
       case 'ppr': context.push('$base/ppr$query', extra: patient); break;
@@ -57,6 +58,7 @@ class ProntuarioScreen extends ConsumerWidget {
       final anamnese = await repo.getEndodontia('anamnese_${activePatient.id}');
       final bloodPressure = await repo.getEndodontia('pressao_arterial_${activePatient.id}');
       final odontogramNotes = await repo.getEndodontia('odontograma_dentes_${activePatient.id}');
+      final oclusal = await repo.getEndodontia('oclusal_${activePatient.id}');
       final tcle = await repo.getEndodontia('tcle_${activePatient.id}');
       final dtm = await repo.getEndodontia('dtm_${activePatient.id}');
       final ppr = await repo.getEndodontia('ppr_${activePatient.id}');
@@ -70,6 +72,7 @@ class ProntuarioScreen extends ConsumerWidget {
         bloodPressure: bloodPressure,
         odontogram: odontogram,
         odontogramNotes: odontogramNotes,
+        oclusal: oclusal,
         evolutions: evolutions,
         plans: plans,
         prescriptions: prescriptions,
@@ -246,6 +249,15 @@ class ProntuarioScreen extends ConsumerWidget {
                   '/dashboard/patients/prontuario/intraoral',
                   badge: sheetBadge('intraoral'),
                   isFilled: sheetFilled('intraoral'),
+                ),
+                _buildMenuCard(
+                  context,
+                  activePatient,
+                  'Exame Oclusal',
+                  Icons.compare_arrows_outlined,
+                  '/dashboard/patients/prontuario/oclusal',
+                  badge: sheetBadge('oclusal'),
+                  isFilled: sheetFilled('oclusal'),
                 ),
                 _buildMenuCard(
                   context,

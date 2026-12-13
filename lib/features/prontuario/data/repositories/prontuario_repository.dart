@@ -39,6 +39,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       'odontopediatria_',
       'pressao_arterial_',
       'odontograma_dentes_',
+      'oclusal_',
       'tcle_',
     ];
     for (final prefix in knownPrefixes) {

@@ -379,6 +379,7 @@ public class ProntuarioController : ControllerBase
                 "odontopediatria" => "Odontopediatria",
                 "pressao_arterial" => "Pressão Arterial",
                 "odontograma_dentes" => "Odontograma — Dentes",
+                "oclusal" => "Exame Oclusal",
                 "tcle" => "Termo de Consentimento (TCLE)",
                 _ => s.SheetType.ToUpperInvariant()
             };

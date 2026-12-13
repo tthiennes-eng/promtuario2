@@ -24,6 +24,7 @@ class PatientMenuButton extends StatelessWidget {
       MenuAction(icon: Icons.favorite_outline, label: 'Pressão Arterial', actionId: 'blood_pressure'),
       MenuAction(icon: Icons.face_retouching_natural, label: 'Exame Extraoral', actionId: 'extraoral'),
       MenuAction(icon: Icons.medical_information, label: 'Exame Intraoral', actionId: 'intraoral'),
+      MenuAction(icon: Icons.compare_arrows_outlined, label: 'Exame Oclusal', actionId: 'oclusal'),
       MenuAction(icon: Icons.table_chart_outlined, label: 'Periograma', actionId: 'periograma'),
       MenuAction(icon: Icons.healing, label: 'Ficha de Endodontia', actionId: 'endodontia'),
       MenuAction(icon: Icons.architecture_outlined, label: 'PPR', actionId: 'ppr'),

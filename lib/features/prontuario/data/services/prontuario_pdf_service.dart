@@ -637,6 +637,7 @@ class ProntuarioPdfService {
     Map<String, dynamic>? bloodPressure,
     Odontogram? odontogram,
     Map<String, dynamic>? odontogramNotes,
+    Map<String, dynamic>? oclusal,
     List<Evolution> evolutions = const [],
     List<TreatmentPlan> plans = const [],
     List<Prescription> prescriptions = const [],
@@ -734,6 +735,7 @@ class ProntuarioPdfService {
     }
 
     final specialtyEntries = <(String, Map<String, dynamic>?)>[
+      ('Exame Oclusal', oclusal),
       ('DTM', dtm),
       ('PPR', ppr),
       ('Endodontia', endodontia),
