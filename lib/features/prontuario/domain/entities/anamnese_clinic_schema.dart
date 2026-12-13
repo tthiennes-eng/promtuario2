@@ -238,14 +238,8 @@ class AnamneseClinicSchema {
     'fatoresRetentivosPlaca': {
       AnamneseClinicFilter.fichaGeral,
     },
-    'clinica4ExameEndo': {
-      AnamneseClinicFilter.clinica4,
-    },
-    'clinica4AnaliseOclusal': {
-      AnamneseClinicFilter.clinica4,
-    },
 
-    // ── Seção 7: Controle de Placa / Biofilme e Higiene Bucal ──────────────
+    // ── Seção 6: Controle de Placa / Biofilme e Higiene Bucal ──────────────
     'higiene.condicaoClinica4': {
       AnamneseClinicFilter.clinica4,
     },

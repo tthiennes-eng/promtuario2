@@ -1446,8 +1446,6 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
       'habitosBucais',
       'aparelhoProtese',
       'fatoresRetentivosPlaca',
-      'clinica4ExameEndo',
-      'clinica4AnaliseOclusal',
     ];
 
     final bocaSeca = _asMap('sintomasBocaSecaArdor');
@@ -1457,14 +1455,12 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     final hb = _asMap('habitosBucais');
     final ap = _asMap('aparelhoProtese');
     final retentivos = _asStringList(_data['fatoresRetentivosPlaca']);
-    final c4Endo = _asMap('clinica4ExameEndo');
-    final c4Ocl = _asMap('clinica4AnaliseOclusal');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSectionHeader(
-          '5. HISTÓRIA ODONTOLÓGICA, GENGIVAL, HÁBITOS BUCAIS E OCLUSÃO',
+          '5. HISTÓRIA ODONTOLÓGICA, GENGIVAL E HÁBITOS BUCAIS',
           fieldIds,
         ),
         _buildSectionCard([
@@ -1808,89 +1804,6 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                 );
               }).toList(),
             ),
-          ),
-          const SizedBox(height: 12),
-
-          // Exame Endodôntico + Análise Oclusal Inicial (Clínica IV)
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              SizedBox(
-                width: 350,
-                child: _buildFieldBlock(
-                  fieldId: 'clinica4ExameEndo',
-                  title: 'Exame Endodôntico — Tratamento Aprovado / Dente',
-                  child: (editable) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildTextField(
-                        ctrlKey: 'c4Endo.denteSim',
-                        label: 'Sim (Dente / Detalhe)',
-                        initial: c4Endo['denteSim'],
-                        editable: editable,
-                        onChanged: (v) => c4Endo['denteSim'] = v,
-                      ),
-                      const SizedBox(height: 6),
-                      _buildTextField(
-                        ctrlKey: 'c4Endo.denteNao',
-                        label: 'Não (Dente / Detalhe)',
-                        initial: c4Endo['denteNao'],
-                        editable: editable,
-                        onChanged: (v) => c4Endo['denteNao'] = v,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 420,
-                child: _buildFieldBlock(
-                  fieldId: 'clinica4AnaliseOclusal',
-                  title: 'Análise Oclusal — Inicial',
-                  child: (editable) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 12,
-                        children: [
-                          _buildInlineCheck(
-                            label: 'Estabilidade Oclusal',
-                            value: _asBool(c4Ocl['estabilidadeOclusal']),
-                            editable: editable,
-                            onChanged: (v) =>
-                                setState(() => c4Ocl['estabilidadeOclusal'] = v),
-                          ),
-                          _buildInlineCheck(
-                            label: 'Guia Anterior',
-                            value: _asBool(c4Ocl['guiaAnterior']),
-                            editable: editable,
-                            onChanged: (v) => setState(() => c4Ocl['guiaAnterior'] = v),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      _buildTextField(
-                        ctrlKey: 'c4Ocl.planoOclusal',
-                        label: 'Plano Oclusal',
-                        initial: c4Ocl['planoOclusal'],
-                        editable: editable,
-                        onChanged: (v) => c4Ocl['planoOclusal'] = v,
-                      ),
-                      const SizedBox(height: 6),
-                      _buildTextField(
-                        ctrlKey: 'c4Ocl.obsPertinentes',
-                        label: 'OBS Pertinentes (Histórico Odontológico)',
-                        initial: c4Ocl['obsPertinentes'],
-                        editable: editable,
-                        maxLines: 2,
-                        onChanged: (v) => c4Ocl['obsPertinentes'] = v,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
           ),
         ]),
       ],

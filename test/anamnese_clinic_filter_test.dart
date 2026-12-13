@@ -84,11 +84,11 @@ void main() {
       );
 
       expect(
-        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica4, 'clinica4AnaliseOclusal'),
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica4, 'medicamentosNaoContinuos'),
         isTrue,
       );
       expect(
-        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica1, 'clinica4AnaliseOclusal'),
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica1, 'medicamentosNaoContinuos'),
         isFalse,
       );
 
@@ -98,11 +98,13 @@ void main() {
       expect(AnamneseClinicSchema.fieldClinics.containsKey('dor.estimulo'), isFalse);
       expect(AnamneseClinicSchema.fieldClinics.containsKey('dor.provocadaPor'), isFalse);
 
-      // Campos de cabeçalho removidos (aluno, semestre, encaminhadoPor, responsavelMenor)
+      // Campos de cabeçalho e Clínica IV removidos
       expect(AnamneseClinicSchema.fieldClinics.containsKey('aluno'), isFalse);
       expect(AnamneseClinicSchema.fieldClinics.containsKey('semestre'), isFalse);
       expect(AnamneseClinicSchema.fieldClinics.containsKey('encaminhadoPor'), isFalse);
       expect(AnamneseClinicSchema.fieldClinics.containsKey('responsavelMenor'), isFalse);
+      expect(AnamneseClinicSchema.fieldClinics.containsKey('clinica4ExameEndo'), isFalse);
+      expect(AnamneseClinicSchema.fieldClinics.containsKey('clinica4AnaliseOclusal'), isFalse);
 
       expect(
         AnamneseClinicSchema.isEditable(AnamneseClinicFilter.fichaGeral, 'fatoresRetentivosPlaca'),
@@ -231,12 +233,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Campos removidos do cabeçalho não existem mais na tela
+      // Campos removidos não existem mais na tela
       expect(find.byKey(const Key('anamnese_field_aluno')), findsNothing);
       expect(find.byKey(const Key('anamnese_field_semestre')), findsNothing);
       expect(find.byKey(const Key('anamnese_field_encaminhadoPor')), findsNothing);
       expect(find.byKey(const Key('anamnese_field_responsavelMenor')), findsNothing);
       expect(find.textContaining('Responsável pelo Tratamento'), findsNothing);
+      expect(find.byKey(const Key('anamnese_field_clinica4ExameEndo')), findsNothing);
+      expect(find.byKey(const Key('anamnese_field_clinica4AnaliseOclusal')), findsNothing);
+      expect(find.textContaining('Exame Endodôntico'), findsNothing);
+      expect(find.textContaining('Análise Oclusal'), findsNothing);
 
       // Verifica que todos os 6 filtros de clínica estão visíveis
       for (final clinic in AnamneseClinicFilter.values) {
