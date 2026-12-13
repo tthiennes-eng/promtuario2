@@ -1,10 +1,50 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import '../viewmodels/endodontia_viewmodel.dart';
 import '../viewmodels/prontuario_viewmodel.dart';
 import '../viewmodels/treatment_plan_viewmodel.dart';
 import '../../domain/entities/odontogram.dart';
 import '../../domain/entities/treatment_plan.dart';
+
+/// Campos da seção "Dentes" da ficha clínica (acima de Prótese Dentária).
+const List<({String key, String label, String hint})> kOdontogramTeethFields = [
+  (
+    key: 'dentesExtruidos',
+    label: 'Dentes extruídos',
+    hint: 'Informe os dentes ou observações...',
+  ),
+  (
+    key: 'abfracoes',
+    label: 'Abfrações',
+    hint: 'Informe os dentes ou observações...',
+  ),
+  (
+    key: 'facetasDesgaste',
+    label: 'Facetas de desgaste',
+    hint: 'Informe os dentes ou observações...',
+  ),
+  (
+    key: 'diastemas',
+    label: 'Diastemas',
+    hint: 'Informe a localização ou observações...',
+  ),
+  (
+    key: 'fraturasTraumas',
+    label: 'Fraturas (Traumas)',
+    hint: 'Informe os dentes, tipo de fratura ou trauma...',
+  ),
+  (
+    key: 'mobilidade',
+    label: 'Mobilidade',
+    hint: 'Informe os dentes e grau de mobilidade...',
+  ),
+  (
+    key: 'apinhamento',
+    label: 'Apinhamento',
+    hint: 'Informe a região ou observações...',
+  ),
+];
 
 class OdontogramWidget extends ConsumerWidget {
   final String patientId;
@@ -60,8 +100,10 @@ class OdontogramWidget extends ConsumerWidget {
           _buildQuadrantRow(context, ref, [48, 47, 46, 45, 44, 43, 42, 41], [31, 32, 33, 34, 35, 36, 37, 38], odontogram),
           const SizedBox(height: 24),
           const Text('Arcada Inferior', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blueGrey, letterSpacing: 1.2)),
-          const SizedBox(height: 48),
+          const SizedBox(height: 32),
           _buildLegend(context),
+          const SizedBox(height: 28),
+          _OdontogramTeethQuestionsCard(patientId: patientId),
         ],
       ),
     );
@@ -362,6 +404,202 @@ class _FaceActionSheetState extends State<_FaceActionSheet> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _OdontogramTeethQuestionsCard extends ConsumerStatefulWidget {
+  final String patientId;
+
+  const _OdontogramTeethQuestionsCard({required this.patientId});
+
+  @override
+  ConsumerState<_OdontogramTeethQuestionsCard> createState() =>
+      _OdontogramTeethQuestionsCardState();
+}
+
+class _OdontogramTeethQuestionsCardState
+    extends ConsumerState<_OdontogramTeethQuestionsCard> {
+  static const _primaryColor = Color(0xFF006494);
+
+  final Map<String, TextEditingController> _controllers = {};
+  bool _initialized = false;
+  bool _isSaving = false;
+
+  String get _storageKey => 'odontograma_dentes_${widget.patientId}';
+
+  @override
+  void initState() {
+    super.initState();
+    for (final field in kOdontogramTeethFields) {
+      _controllers[field.key] = TextEditingController();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final ctrl in _controllers.values) {
+      ctrl.dispose();
+    }
+    super.dispose();
+  }
+
+  void _hydrate(Map<String, dynamic>? saved) {
+    for (final field in kOdontogramTeethFields) {
+      _controllers[field.key]!.text = (saved?[field.key] ?? '').toString();
+    }
+  }
+
+  Future<void> _save() async {
+    if (_isSaving) return;
+    setState(() => _isSaving = true);
+    try {
+      final payload = <String, dynamic>{
+        for (final field in kOdontogramTeethFields)
+          field.key: _controllers[field.key]!.text.trim(),
+      };
+      await ref
+          .read(endodontiaViewModelProvider(_storageKey).notifier)
+          .save(payload);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Campos de dentes do odontograma salvos com sucesso!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erro ao salvar campos de dentes: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notesAsync = ref.watch(endodontiaViewModelProvider(_storageKey));
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 960),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.grey.shade200),
+        ),
+        child: notesAsync.when(
+          data: (saved) {
+            if (!_initialized) {
+              _hydrate(saved);
+              _initialized = true;
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: _primaryColor.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(
+                        Icons.fact_check_outlined,
+                        color: _primaryColor,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Dentes',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF1E293B),
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Achados clínicos dentários observados no exame',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.blueGrey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                ...kOdontogramTeethFields.map(
+                  (field) => Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: TextFormField(
+                      key: Key('odontogram_field_${field.key}'),
+                      controller: _controllers[field.key],
+                      decoration: InputDecoration(
+                        labelText: field.label,
+                        hintText: field.hint,
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.icon(
+                    key: const Key('odontogram_save_teeth_fields_button'),
+                    onPressed: _isSaving ? null : _save,
+                    icon: _isSaving
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.save_outlined, size: 18),
+                    label: Text(
+                      _isSaving ? 'Salvando...' : 'Salvar Campos de Dentes',
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _primaryColor,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+          loading: () => const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+          error: (err, _) => Text('Erro ao carregar campos de dentes: $err'),
+        ),
       ),
     );
   }

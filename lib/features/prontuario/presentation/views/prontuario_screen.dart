@@ -56,6 +56,7 @@ class ProntuarioScreen extends ConsumerWidget {
       final certificates = await repo.getCertificateHistory(activePatient.id);
       final anamnese = await repo.getEndodontia('anamnese_${activePatient.id}');
       final bloodPressure = await repo.getEndodontia('pressao_arterial_${activePatient.id}');
+      final odontogramNotes = await repo.getEndodontia('odontograma_dentes_${activePatient.id}');
       final tcle = await repo.getEndodontia('tcle_${activePatient.id}');
       final dtm = await repo.getEndodontia('dtm_${activePatient.id}');
       final ppr = await repo.getEndodontia('ppr_${activePatient.id}');
@@ -68,6 +69,7 @@ class ProntuarioScreen extends ConsumerWidget {
         anamnese: anamnese,
         bloodPressure: bloodPressure,
         odontogram: odontogram,
+        odontogramNotes: odontogramNotes,
         evolutions: evolutions,
         plans: plans,
         prescriptions: prescriptions,

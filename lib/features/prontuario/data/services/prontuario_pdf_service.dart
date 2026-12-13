@@ -636,6 +636,7 @@ class ProntuarioPdfService {
     Map<String, dynamic>? anamnese,
     Map<String, dynamic>? bloodPressure,
     Odontogram? odontogram,
+    Map<String, dynamic>? odontogramNotes,
     List<Evolution> evolutions = const [],
     List<TreatmentPlan> plans = const [],
     List<Prescription> prescriptions = const [],
@@ -715,6 +716,23 @@ class ProntuarioPdfService {
       }
     }
 
+    final odontogramNoteLines = <String>[];
+    if (odontogramNotes != null && odontogramNotes.isNotEmpty) {
+      const labels = <String, String>{
+        'dentesExtruidos': 'Dentes extruídos',
+        'abfracoes': 'Abfrações',
+        'facetasDesgaste': 'Facetas de desgaste',
+        'diastemas': 'Diastemas',
+        'fraturasTraumas': 'Fraturas (Traumas)',
+        'mobilidade': 'Mobilidade',
+        'apinhamento': 'Apinhamento',
+      };
+      labels.forEach((key, label) {
+        final val = (odontogramNotes[key] ?? '').toString().trim();
+        if (val.isNotEmpty) odontogramNoteLines.add('$label: $val');
+      });
+    }
+
     final specialtyEntries = <(String, Map<String, dynamic>?)>[
       ('DTM', dtm),
       ('PPR', ppr),
@@ -754,13 +772,19 @@ class ProntuarioPdfService {
 
           pw.Text('1. ODONTOGRAMA (${odontogram?.teeth.length ?? 0} registros)', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 4),
-          if (odontogram == null || odontogram.teeth.isEmpty)
+          if ((odontogram == null || odontogram.teeth.isEmpty) && odontogramNoteLines.isEmpty)
             pw.Text('Nenhum registro no odontograma.', style: const pw.TextStyle(fontSize: 9))
-          else
-            ...odontogram.teeth.map((t) => pw.Text(
-                  '• Dente ${t.toothNumber}: ${t.condition.name} (${t.surfaces.map((s) => s.name).join(", ")}) ${t.observation ?? ""}',
-                  style: const pw.TextStyle(fontSize: 9),
-                )),
+          else ...[
+            if (odontogram != null && odontogram.teeth.isNotEmpty)
+              ...odontogram.teeth.map((t) => pw.Text(
+                    '• Dente ${t.toothNumber}: ${t.condition.name} (${t.surfaces.map((s) => s.name).join(", ")}) ${t.observation ?? ""}',
+                    style: const pw.TextStyle(fontSize: 9),
+                  )),
+            if (odontogramNoteLines.isNotEmpty) ...[
+              pw.SizedBox(height: 4),
+              ...odontogramNoteLines.map((line) => pw.Text('• $line', style: const pw.TextStyle(fontSize: 9))),
+            ],
+          ],
           pw.SizedBox(height: 12),
 
           pw.Text('2. PLANO DE TRATAMENTO', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),

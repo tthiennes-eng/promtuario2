@@ -19,6 +19,7 @@ class EndodontiaViewModel extends StateNotifier<AsyncValue<Map<String, dynamic>?
     'ppr_',
     'dtm_',
     'pressao_arterial_',
+    'odontograma_dentes_',
     'tcle_',
   ];
 
