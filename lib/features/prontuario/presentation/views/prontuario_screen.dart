@@ -496,10 +496,16 @@ class ProntuarioScreen extends ConsumerWidget {
         }
 
         addMapCondition('cardiacos', 'Problemas cardíacos');
+        addMapCondition('marcapassoValvula', 'Marca-passo / válvula cardíaca');
+        addMapCondition('febreReumatica', 'Febre reumática');
         addMapCondition('digestivos', 'Problemas digestivos');
         addMapCondition('figado', 'Problemas de fígado');
+        addMapCondition('renais', 'Problemas renais');
+        addMapCondition('respiratorios', 'Distúrbios respiratórios');
         addMapCondition('neurologicos', 'Problemas neurológicos');
         addMapCondition('coagulacao', 'Problemas de coagulação');
+        addMapCondition('hemorragia', 'História de hemorragia');
+        addMapCondition('osteoporose', 'Osteoporose');
 
         final sinusite = sistemico['sinusite'];
         if (sinusite is Map && sinusite['sim'] == true) {
