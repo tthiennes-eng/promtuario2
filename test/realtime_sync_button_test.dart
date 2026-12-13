@@ -11,6 +11,7 @@ import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/network/sync_service.dart';
 import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/core/widgets/sync_now_button.dart';
+import 'package:promt/features/audit/data/repositories/audit_repository.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 
@@ -288,6 +289,62 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Sincronizar'), findsNothing);
+    });
+  });
+
+  group('AuditRepository pending sync fix', () {
+    test('registerAccess sends directly when online without leaving a pending auditLocal row, and queues only on connectivity error', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final storage = StorageService(_MemorySecureStorage());
+
+      var shouldFailConnection = false;
+      var return404 = false;
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:5000/api/'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (shouldFailConnection) {
+              return handler.reject(
+                DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.connectionError,
+                ),
+              );
+            }
+            if (return404) {
+              return handler.reject(
+                DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.badResponse,
+                  response: Response(requestOptions: options, statusCode: 404),
+                ),
+              );
+            }
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 201, data: const {}),
+            );
+          },
+        ),
+      );
+
+      final repo = AuditRepository(_FakeApiClient(storage, dio), db);
+
+      // Online: envia direto sem criar pendência local
+      await repo.registerAccess('user-1', 'USER_LOGIN');
+      expect(await db.select(db.auditLocal).get(), isEmpty);
+
+      // Erro de conexão: enfileira localmente como pendente
+      shouldFailConnection = true;
+      await repo.registerAccess('user-1', 'USER_LOGIN');
+      final queued = await db.select(db.auditLocal).get();
+      expect(queued.length, 1);
+      expect(queued.first.isSynced, isFalse);
+
+      // Resposta 404 permanente no servidor: syncPendingAccess retorna true para descartar pendência presa
+      shouldFailConnection = false;
+      return404 = true;
+      expect(await repo.syncPendingAccess('user-1', 'USER_LOGIN'), isTrue);
     });
   });
 }

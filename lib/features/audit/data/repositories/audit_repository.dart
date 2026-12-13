@@ -1,4 +1,6 @@
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/features/audit/domain/entities/audit_log.dart';
@@ -12,9 +14,31 @@ class AuditRepository implements IAuditRepository {
 
   @override
   Future<void> registerAccess(String resourceId, String action) async {
-    int? localId;
+    if (OfflineDemoSession.isActive) return;
+
     try {
-      localId = await _localDb.into(_localDb.auditLocal).insert(
+      await _apiClient.instance.post('Logs/access', data: {
+        'resourceId': resourceId,
+        'action': action,
+      });
+      return;
+    } on DioException catch (e) {
+      final isConnectivityError =
+          e.type == DioExceptionType.connectionError ||
+          e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout;
+      if (!isConnectivityError) {
+        // Erros HTTP (401/403/404/400) não devem ficar presos como pendência eterna no SQLite.
+        return;
+      }
+    } catch (_) {
+      return;
+    }
+
+    // Somente enfileira localmente se houve falha real de rede/offline.
+    try {
+      await _localDb.into(_localDb.auditLocal).insert(
         AuditLocalCompanion(
           resourceId: Value(resourceId),
           action: Value(action),
@@ -22,18 +46,6 @@ class AuditRepository implements IAuditRepository {
           isSynced: const Value(false),
         ),
       );
-    } catch (_) {}
-
-    try {
-      await _apiClient.instance.post('Logs/access', data: {
-        'resourceId': resourceId,
-        'action': action,
-      });
-      final insertedId = localId;
-      if (insertedId != null) {
-        await (_localDb.update(_localDb.auditLocal)..where((t) => t.id.equals(insertedId)))
-            .write(const AuditLocalCompanion(isSynced: Value(true)));
-      }
     } catch (_) {}
   }
 
@@ -77,7 +89,16 @@ class AuditRepository implements IAuditRepository {
         'resourceId': resourceId,
         'action': action,
       });
-      return response.statusCode == 200 || response.statusCode == 201;
+      return response.statusCode == 200 ||
+          response.statusCode == 201 ||
+          response.statusCode == 204;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      // Descarta logs antigos irrecuperáveis (400/404/405) para não travar o contador de pendências.
+      if (status == 400 || status == 404 || status == 405) {
+        return true;
+      }
+      return false;
     } catch (_) {
       return false;
     }
