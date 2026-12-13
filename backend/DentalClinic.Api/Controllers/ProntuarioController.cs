@@ -377,6 +377,7 @@ public class ProntuarioController : ControllerBase
                 "ppr" => "Ficha PPR",
                 "dtm" => "Ficha DTM",
                 "odontopediatria" => "Odontopediatria",
+                "pressao_arterial" => "Pressão Arterial",
                 "tcle" => "Termo de Consentimento (TCLE)",
                 _ => s.SheetType.ToUpperInvariant()
             };

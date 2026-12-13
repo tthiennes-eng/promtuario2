@@ -634,6 +634,7 @@ class ProntuarioPdfService {
   static Future<File> generateFullProntuarioPdf({
     required Patient patient,
     Map<String, dynamic>? anamnese,
+    Map<String, dynamic>? bloodPressure,
     Odontogram? odontogram,
     List<Evolution> evolutions = const [],
     List<TreatmentPlan> plans = const [],
@@ -653,7 +654,7 @@ class ProntuarioPdfService {
     if (anamnese != null && anamnese.isNotEmpty) {
       final qp = (anamnese['queixaPrincipal'] ?? '').toString().trim();
       if (qp.isNotEmpty) anamneseLines.add('Queixa Principal: $qp');
-      final hda = (anamnese['hda'] ?? '').toString().trim();
+      final hda = (anamnese['hda'] ?? anamnese['historiaDoencaAtual'] ?? '').toString().trim();
       if (hda.isNotEmpty) anamneseLines.add('História da Doença Atual: $hda');
       final sistemico = anamnese['sistemico'];
       if (sistemico is Map) {
@@ -676,6 +677,20 @@ class ProntuarioPdfService {
             anamneseLines.add(detalhe.isEmpty ? 'Condição sistêmica ($k): Sim' : 'Condição sistêmica ($k): Sim ($detalhe)');
           }
         });
+      }
+    }
+
+    final bpLines = <String>[];
+    final rawBpEntries = bloodPressure?['entries'];
+    if (rawBpEntries is List) {
+      for (final item in rawBpEntries) {
+        if (item is! Map) continue;
+        final date = (item['date'] ?? item['data'] ?? '').toString().trim();
+        final time = (item['time'] ?? item['hora'] ?? '').toString().trim();
+        final val = (item['pressure'] ?? item['valor'] ?? '').toString().trim();
+        if (date.isEmpty && time.isEmpty && val.isEmpty) continue;
+        final when = [date, time].where((s) => s.isNotEmpty).join(' às ');
+        bpLines.add(when.isEmpty ? 'P.A.: $val mmHg' : '$when — P.A.: $val mmHg');
       }
     }
 
@@ -708,6 +723,13 @@ class ProntuarioPdfService {
           else
             ...anamneseLines.map((line) => pw.Text('• $line', style: const pw.TextStyle(fontSize: 9))),
           pw.SizedBox(height: 12),
+
+          if (bpLines.isNotEmpty) ...[
+            pw.Text('HISTÓRICO DE PRESSÃO ARTERIAL (${bpLines.length})', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            ...bpLines.map((line) => pw.Text('• $line', style: const pw.TextStyle(fontSize: 9))),
+            pw.SizedBox(height: 12),
+          ],
 
           pw.Text('1. ODONTOGRAMA (${odontogram?.teeth.length ?? 0} registros)', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 4),

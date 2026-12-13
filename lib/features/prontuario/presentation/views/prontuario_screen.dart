@@ -27,6 +27,7 @@ class ProntuarioScreen extends ConsumerWidget {
 
     switch (actionId) {
       case 'anamnese': context.push('$base/anamnese$query', extra: patient); break;
+      case 'blood_pressure': context.push('$base/blood-pressure$query', extra: patient); break;
       case 'extraoral': context.push('$base/extraoral$query', extra: patient); break;
       case 'intraoral': context.push('$base/intraoral$query', extra: patient); break;
       case 'periograma': context.push('$base/periograma$query', extra: patient); break;
@@ -54,6 +55,7 @@ class ProntuarioScreen extends ConsumerWidget {
       final prescriptions = await repo.getPrescriptionHistory(activePatient.id);
       final certificates = await repo.getCertificateHistory(activePatient.id);
       final anamnese = await repo.getEndodontia('anamnese_${activePatient.id}');
+      final bloodPressure = await repo.getEndodontia('pressao_arterial_${activePatient.id}');
       final tcle = await repo.getEndodontia('tcle_${activePatient.id}');
       final dtm = await repo.getEndodontia('dtm_${activePatient.id}');
       final ppr = await repo.getEndodontia('ppr_${activePatient.id}');
@@ -64,6 +66,7 @@ class ProntuarioScreen extends ConsumerWidget {
       final file = await ProntuarioPdfService.generateFullProntuarioPdf(
         patient: activePatient,
         anamnese: anamnese,
+        bloodPressure: bloodPressure,
         odontogram: odontogram,
         evolutions: evolutions,
         plans: plans,
@@ -214,6 +217,15 @@ class ProntuarioScreen extends ConsumerWidget {
                   '/dashboard/patients/prontuario/anamnese',
                   badge: sheetBadge('anamnese'),
                   isFilled: sheetFilled('anamnese'),
+                ),
+                _buildMenuCard(
+                  context,
+                  activePatient,
+                  'Pressão Arterial',
+                  Icons.favorite_outline,
+                  '/dashboard/patients/prontuario/blood-pressure',
+                  badge: sheetBadge('pressao_arterial'),
+                  isFilled: sheetFilled('pressao_arterial'),
                 ),
                 _buildMenuCard(
                   context,
