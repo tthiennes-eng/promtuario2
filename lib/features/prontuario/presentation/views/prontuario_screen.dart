@@ -27,7 +27,6 @@ class ProntuarioScreen extends ConsumerWidget {
 
     switch (actionId) {
       case 'anamnese': context.push('$base/anamnese$query', extra: patient); break;
-      case 'blood_pressure': context.push('$base/blood-pressure$query', extra: patient); break;
       case 'extraoral': context.push('$base/extraoral$query', extra: patient); break;
       case 'intraoral': context.push('$base/intraoral$query', extra: patient); break;
       case 'oclusal': context.push('$base/oclusal$query', extra: patient); break;
@@ -222,15 +221,6 @@ class ProntuarioScreen extends ConsumerWidget {
                   '/dashboard/patients/prontuario/anamnese',
                   badge: sheetBadge('anamnese'),
                   isFilled: sheetFilled('anamnese'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Pressão Arterial',
-                  Icons.favorite_outline,
-                  '/dashboard/patients/prontuario/blood-pressure',
-                  badge: sheetBadge('pressao_arterial'),
-                  isFilled: sheetFilled('pressao_arterial'),
                 ),
                 _buildMenuCard(
                   context,

@@ -21,7 +21,6 @@ import '../../features/procedures/domain/entities/clinic.dart';
 import '../../features/prontuario/presentation/views/prescription_screen.dart';
 import '../../features/prontuario/presentation/views/certificate_screen.dart';
 import '../../features/prontuario/presentation/views/anamnese_screen.dart';
-import '../../features/prontuario/presentation/views/blood_pressure_history_screen.dart';
 import '../../features/prontuario/presentation/views/treatment_plan_screen.dart';
 import '../../features/prontuario/presentation/views/endodontia_screen.dart';
 import '../../features/prontuario/presentation/views/odontogram_screen.dart';
@@ -108,7 +107,6 @@ final routerProvider = Provider<GoRouter>((ref) {
                   GoRoute(path: 'prescription', builder: (context, state) => PrescriptionScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                   GoRoute(path: 'certificate', builder: (context, state) => CertificateScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                   GoRoute(path: 'anamnese', builder: (context, state) => AnamneseScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'blood-pressure', builder: (context, state) => BloodPressureHistoryScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                   GoRoute(path: 'extraoral', builder: (context, state) => ExameExtraoralScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                   GoRoute(path: 'intraoral', builder: (context, state) => ExameIntraoralScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                   GoRoute(path: 'oclusal', builder: (context, state) => ExameOclusalScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),

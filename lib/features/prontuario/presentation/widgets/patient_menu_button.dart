@@ -21,7 +21,6 @@ class PatientMenuButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final clinicalActions = [
       MenuAction(icon: Icons.history, label: 'Ficha de Anamnese', actionId: 'anamnese'),
-      MenuAction(icon: Icons.favorite_outline, label: 'Pressão Arterial', actionId: 'blood_pressure'),
       MenuAction(icon: Icons.face_retouching_natural, label: 'Exame Extraoral', actionId: 'extraoral'),
       MenuAction(icon: Icons.medical_information, label: 'Exame Intraoral', actionId: 'intraoral'),
       MenuAction(icon: Icons.compare_arrows_outlined, label: 'Exame Oclusal', actionId: 'oclusal'),

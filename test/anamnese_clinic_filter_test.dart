@@ -400,6 +400,9 @@ void main() {
 
       expect(find.text('ALERTA DE SAÚDE / ALERGIA'), findsOneWidget);
       expect(find.textContaining('Problemas com anestésicos'), findsOneWidget);
+
+      // Card separado de Pressão Arterial foi removido do prontuário (mantido apenas dentro da Anamnese)
+      expect(find.text('Pressão Arterial'), findsNothing);
     });
   });
 }
