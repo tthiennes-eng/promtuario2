@@ -58,18 +58,15 @@ void main() {
         isTrue,
       );
       expect(
-        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.endodontia, 'clinica4AnaliseOclusal'),
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica1, 'clinica4AnaliseOclusal'),
         isFalse,
       );
 
-      expect(
-        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.endodontia, 'ultimoExameMedico'),
-        isTrue,
-      );
-      expect(
-        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica4, 'ultimoExameMedico'),
-        isFalse,
-      );
+      // Filtro Endodontia e campos exclusivos de Endodontia removidos da Anamnese
+      expect(AnamneseClinicFilter.values.any((c) => c.id == 'endodontia'), isFalse);
+      expect(AnamneseClinicSchema.fieldClinics.containsKey('ultimoExameMedico'), isFalse);
+      expect(AnamneseClinicSchema.fieldClinics.containsKey('dor.estimulo'), isFalse);
+      expect(AnamneseClinicSchema.fieldClinics.containsKey('dor.provocadaPor'), isFalse);
 
       expect(
         AnamneseClinicSchema.isEditable(AnamneseClinicFilter.fichaGeral, 'fatoresRetentivosPlaca'),
@@ -80,7 +77,7 @@ void main() {
         isFalse,
       );
 
-      // Perguntas compartilhadas (sem repetição) editáveis em todas as 5 clínicas
+      // Perguntas compartilhadas (sem repetição) editáveis em todas as 4 clínicas
       for (final shared in [
         'queixaPrincipal',
         'sistemico.cardiacos',

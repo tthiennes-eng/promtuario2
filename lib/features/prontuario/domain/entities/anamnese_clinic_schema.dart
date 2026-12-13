@@ -24,12 +24,6 @@ enum AnamneseClinicFilter {
     shortLabel: 'Clínica IV',
     subtitle: 'Clínica IV — Comorbidades, PA/Pulso, Medicamentos, Histórico Odontológico e Oclusão',
   ),
-  endodontia(
-    id: 'endodontia',
-    label: 'Endodontia',
-    shortLabel: 'Endodontia',
-    subtitle: 'Ficha de Endodontia — Último Exame, Sistêmico, História Dental e Semiologia da Dor',
-  ),
   fichaGeral(
     id: 'fichaGeral',
     label: 'Ficha Odontológica Geral',
@@ -53,7 +47,6 @@ enum AnamneseClinicFilter {
         clinica1,
         clinica2,
         clinica4,
-        endodontia,
         fichaGeral,
       ];
 }
@@ -61,11 +54,10 @@ enum AnamneseClinicFilter {
 /// Catálogo unificado e sem repetições de todas as perguntas de Anamnese
 /// das fichas clínicas da UFMA, com mapeamento exato de quais clínicas editam cada campo.
 class AnamneseClinicSchema {
-  static const _all5 = <AnamneseClinicFilter>{
+  static const _all4 = <AnamneseClinicFilter>{
     AnamneseClinicFilter.clinica1,
     AnamneseClinicFilter.clinica2,
     AnamneseClinicFilter.clinica4,
-    AnamneseClinicFilter.endodontia,
     AnamneseClinicFilter.fichaGeral,
   };
 
@@ -75,7 +67,6 @@ class AnamneseClinicSchema {
     'aluno': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.endodontia,
       AnamneseClinicFilter.fichaGeral,
     },
     'semestre': {
@@ -91,16 +82,11 @@ class AnamneseClinicSchema {
     },
 
     // ── Seção 2: Queixa Principal, HDA e História Familiar ─────────────────
-    'queixaPrincipal': _all5,
+    'queixaPrincipal': _all4,
     'historiaDoencaAtual': {
       AnamneseClinicFilter.clinica1,
     },
-    'historiaFamiliar': {
-      AnamneseClinicFilter.clinica1,
-      AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.fichaGeral,
-    },
+    'historiaFamiliar': _all4,
 
     // ── Seção 3: Cuidado Médico, Exames e Medicamentos ─────────────────────
     'tratamentoMedico': {
@@ -108,10 +94,7 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.fichaGeral,
     },
-    'ultimoExameMedico': {
-      AnamneseClinicFilter.endodontia,
-    },
-    'medicamentosContinuos': _all5,
+    'medicamentosContinuos': _all4,
     'medicamentosNaoContinuos': {
       AnamneseClinicFilter.clinica4,
     },
@@ -126,7 +109,7 @@ class AnamneseClinicSchema {
     },
 
     // ── Seção 4: Condições Sistêmicas e Comorbidades ───────────────────────
-    'sistemico.cardiacos': _all5,
+    'sistemico.cardiacos': _all4,
     'sistemico.marcapassoValvula': {
       AnamneseClinicFilter.clinica1,
     },
@@ -134,54 +117,40 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.fichaGeral,
     },
-    'sistemico.pressao': _all5,
-    'sistemico.diabetes': _all5,
+    'sistemico.pressao': _all4,
+    'sistemico.diabetes': _all4,
     'sistemico.digestivos': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.endodontia,
     },
     'sistemico.figado': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.endodontia,
     },
-    'sistemico.renais': {
-      AnamneseClinicFilter.clinica1,
-      AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.fichaGeral,
-    },
+    'sistemico.renais': _all4,
     'sistemico.respiratorios': {
       AnamneseClinicFilter.clinica4,
       AnamneseClinicFilter.fichaGeral,
     },
     'sistemico.sinusite': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.endodontia,
     },
-    'sistemico.neurologicos': _all5,
+    'sistemico.neurologicos': _all4,
     'sistemico.coagulacao': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.endodontia,
     },
     'sistemico.hemorragia': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.fichaGeral,
     },
-    'sistemico.alergia': _all5,
+    'sistemico.alergia': _all4,
     'sistemico.problemasAnestesicos': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.fichaGeral,
     },
-    'sistemico.cirurgias': {
-      AnamneseClinicFilter.clinica1,
-      AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.fichaGeral,
-    },
+    'sistemico.cirurgias': _all4,
     'sistemico.osteoporose': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.fichaGeral,
@@ -190,7 +159,7 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
     },
-    'sistemico.gravidez': _all5,
+    'sistemico.gravidez': _all4,
     'sistemico.hepatite': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
@@ -213,7 +182,7 @@ class AnamneseClinicSchema {
     'cefaleiaEnxaqueca': {
       AnamneseClinicFilter.clinica2,
     },
-    'outrasInfo': _all5,
+    'outrasInfo': _all4,
 
     // ── Seção 5: Hábitos de Vida, Tabagismo, Álcool, Drogas e Estresse ─────
     'tabagismo.fumante': {
@@ -247,16 +216,6 @@ class AnamneseClinicSchema {
     },
     'dentalPassada.tratamentoAnterior': {
       AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.endodontia,
-    },
-    'dentalPassada.dorPreTratamento': {
-      AnamneseClinicFilter.endodontia,
-    },
-    'dentalAtual.tratamentoRecente': {
-      AnamneseClinicFilter.endodontia,
-    },
-    'dentalAtual.dorAposTratamento': {
-      AnamneseClinicFilter.endodontia,
     },
     'dentalGengival.doencaGengival': {
       AnamneseClinicFilter.clinica2,
@@ -328,10 +287,9 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.fichaGeral,
     },
 
-    // ── Seção 8: Semiologia Subjetiva / Análise da Dor Atual ───────────────
+    // ── Seção 8: Avaliação da Dor (Clínica II) ─────────────────────────────
     'dor.presenca': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.endodontia,
     },
     'dor.intensidadeEscala': {
       AnamneseClinicFilter.clinica2,
@@ -339,29 +297,17 @@ class AnamneseClinicSchema {
     'dor.tiposClinica2': {
       AnamneseClinicFilter.clinica2,
     },
-    'dor.estimulo': {
-      AnamneseClinicFilter.endodontia,
-    },
     'dor.localizacao': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.endodontia,
     },
     'dor.frequencia': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.endodontia,
-    },
-    'dor.intensidadeEndo': {
-      AnamneseClinicFilter.endodontia,
-    },
-    'dor.provocadaPor': {
-      AnamneseClinicFilter.endodontia,
     },
     'dor.modificadores': {
       AnamneseClinicFilter.clinica2,
     },
     'dor.duracao': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.endodontia,
     },
   };
 
@@ -410,22 +356,6 @@ class AnamneseClinicSchema {
     'Choque',
     'Pulsátil',
     'Adormecimento',
-  ];
-
-  static const List<String> provocadaPorOptions = [
-    'Frio',
-    'Calor',
-    'Alimentos',
-    'Mastigação',
-    'Ar',
-    'Decúbito',
-  ];
-
-  static const List<String> duracaoEndoOptions = [
-    'Dias',
-    'Horas',
-    'Minutos',
-    'Segundos',
   ];
 
   static const List<String> frequenciaDentistaOptions = [

@@ -419,7 +419,6 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
   Widget _buildSection3MedicalCareAndMeds() {
     const fieldIds = [
       'tratamentoMedico',
-      'ultimoExameMedico',
       'medicamentosContinuos',
       'medicamentosNaoContinuos',
       'substanciasControladas',
@@ -435,7 +434,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('3. CUIDADO MÉDICO, EXAMES E USO DE MEDICAMENTOS', fieldIds),
+        _buildSectionHeader('3. CUIDADO MÉDICO E USO DE MEDICAMENTOS', fieldIds),
         _buildSectionCard([
           _buildFieldBlock(
             fieldId: 'tratamentoMedico',
@@ -474,37 +473,6 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                       ),
                     ),
                   ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          _buildFieldBlock(
-            fieldId: 'ultimoExameMedico',
-            title: 'Último exame médico',
-            child: (editable) => Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                SizedBox(
-                  width: 220,
-                  child: _buildTextField(
-                    ctrlKey: 'ultimoExameMedico',
-                    label: 'Data do último exame médico',
-                    initial: _data['ultimoExameMedico'],
-                    editable: editable,
-                    onChanged: (v) => _data['ultimoExameMedico'] = v,
-                  ),
-                ),
-                SizedBox(
-                  width: 340,
-                  child: _buildTextField(
-                    ctrlKey: 'motivoExame',
-                    label: 'Motivo do exame',
-                    initial: _data['motivoExame'],
-                    editable: editable,
-                    onChanged: (v) => _data['motivoExame'] = v,
-                  ),
                 ),
               ],
             ),
@@ -1574,9 +1542,6 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
       'frequenciaDentista',
       'sintomasBocaSecaArdor',
       'dentalPassada.tratamentoAnterior',
-      'dentalPassada.dorPreTratamento',
-      'dentalAtual.tratamentoRecente',
-      'dentalAtual.dorAposTratamento',
       'dentalGengival.doencaGengival',
       'dentalGengival.tratamentoGengival',
       'dentalGengival.sangraFacil',
@@ -1594,10 +1559,6 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     final bocaSeca = _asMap('sintomasBocaSecaArdor');
     final dentalPassada = _asMap('dentalPassada');
     final tratAnt = _asSubMap(dentalPassada, 'tratamentoAnterior');
-    final dorPre = _asSubMap(dentalPassada, 'dorPreTratamento');
-    final dentalAtual = _asMap('dentalAtual');
-    final tratRec = _asSubMap(dentalAtual, 'tratamentoRecente');
-    final dorPos = _asSubMap(dentalAtual, 'dorAposTratamento');
     final dg = _asMap('dentalGengival');
     final hb = _asMap('habitosBucais');
     final ap = _asMap('aparelhoProtese');
@@ -1667,100 +1628,31 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
           ),
           const SizedBox(height: 12),
 
-          // História Dental Passada & Atual (Endodontia + Clínica IV)
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              SizedBox(
-                width: 360,
-                child: _buildFieldBlock(
-                  fieldId: 'dentalPassada.tratamentoAnterior',
-                  title: 'Tratamento Odontológico Anterior',
-                  child: (editable) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildSimQualField(
-                        ctrlKey: 'dentalPassada.tratamentoAnterior.qual',
-                        value: _asBool(tratAnt['sim']),
-                        qual: tratAnt['qual'],
-                        editable: editable,
-                        onToggle: (v) => setState(() => tratAnt['sim'] = v),
-                        onQualChanged: (v) => tratAnt['qual'] = v,
-                      ),
-                      const SizedBox(height: 6),
-                      _buildTextField(
-                        ctrlKey: 'dentalPassada.tratamentoAnterior.tempo',
-                        label: 'Há quanto tempo?',
-                        initial: tratAnt['tempo'],
-                        editable: editable,
-                        onChanged: (v) => tratAnt['tempo'] = v,
-                      ),
-                    ],
-                  ),
+          // História Dental — Tratamentos Anteriores (Clínica IV)
+          _buildFieldBlock(
+            fieldId: 'dentalPassada.tratamentoAnterior',
+            title: 'História Dental (Tratamentos Anteriores)',
+            child: (editable) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildSimQualField(
+                  ctrlKey: 'dentalPassada.tratamentoAnterior.qual',
+                  value: _asBool(tratAnt['sim']),
+                  qual: tratAnt['qual'],
+                  editable: editable,
+                  onToggle: (v) => setState(() => tratAnt['sim'] = v),
+                  onQualChanged: (v) => tratAnt['qual'] = v,
                 ),
-              ),
-              SizedBox(
-                width: 360,
-                child: _buildFieldBlock(
-                  fieldId: 'dentalPassada.dorPreTratamento',
-                  title: 'Dor Pré-Tratamento Anterior',
-                  child: (editable) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildSimQualField(
-                        ctrlKey: 'dentalPassada.dorPreTratamento.comoEra',
-                        value: _asBool(dorPre['sim']),
-                        qual: dorPre['comoEra'],
-                        qualLabel: 'Como era?',
-                        editable: editable,
-                        onToggle: (v) => setState(() => dorPre['sim'] = v),
-                        onQualChanged: (v) => dorPre['comoEra'] = v,
-                      ),
-                      const SizedBox(height: 6),
-                      _buildTextField(
-                        ctrlKey: 'dentalPassada.dorPreTratamento.controlada',
-                        label: 'Foi controlada?',
-                        initial: dorPre['controlada'],
-                        editable: editable,
-                        onChanged: (v) => dorPre['controlada'] = v,
-                      ),
-                    ],
-                  ),
+                const SizedBox(height: 6),
+                _buildTextField(
+                  ctrlKey: 'dentalPassada.tratamentoAnterior.tempo',
+                  label: 'Há quanto tempo?',
+                  initial: tratAnt['tempo'],
+                  editable: editable,
+                  onChanged: (v) => tratAnt['tempo'] = v,
                 ),
-              ),
-              SizedBox(
-                width: 360,
-                child: _buildFieldBlock(
-                  fieldId: 'dentalAtual.tratamentoRecente',
-                  title: 'Tratamento Odontológico Recente',
-                  child: (editable) => _buildSimQualField(
-                    ctrlKey: 'dentalAtual.tratamentoRecente.qual',
-                    value: _asBool(tratRec['sim']),
-                    qual: tratRec['qual'],
-                    editable: editable,
-                    onToggle: (v) => setState(() => tratRec['sim'] = v),
-                    onQualChanged: (v) => tratRec['qual'] = v,
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 360,
-                child: _buildFieldBlock(
-                  fieldId: 'dentalAtual.dorAposTratamento',
-                  title: 'Dor Após Tratamento Atual',
-                  child: (editable) => _buildSimQualField(
-                    ctrlKey: 'dentalAtual.dorAposTratamento.controladaMeds',
-                    value: _asBool(dorPos['sim']),
-                    qual: dorPos['controladaMeds'],
-                    qualLabel: 'Controlada com medicação?',
-                    editable: editable,
-                    onToggle: (v) => setState(() => dorPos['sim'] = v),
-                    onQualChanged: (v) => dorPos['controladaMeds'] = v,
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 12),
 
@@ -2267,29 +2159,25 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
   }
 
-  // ── SEÇÃO 8: SEMIOLOGIA SUBJETIVA / ANÁLISE DA DOR ATUAL ───────────────────
+  // ── SEÇÃO 8: AVALIAÇÃO DA DOR (CLÍNICA II) ─────────────────────────────────
 
   Widget _buildSection8PainSemiology() {
     const fieldIds = [
       'dor.presenca',
       'dor.intensidadeEscala',
       'dor.tiposClinica2',
-      'dor.estimulo',
       'dor.localizacao',
       'dor.frequencia',
-      'dor.intensidadeEndo',
-      'dor.provocadaPor',
       'dor.modificadores',
       'dor.duracao',
     ];
 
     final dorTipos = _asStringList(_data['dorTipos']);
-    final provocadaPor = _asStringList(_data['provocadaPor']);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('8. SEMIOLOGIA SUBJETIVA / ANÁLISE DA DOR ATUAL', fieldIds),
+        _buildSectionHeader('8. AVALIAÇÃO DA DOR ATUAL', fieldIds),
         _buildSectionCard([
           Wrap(
             spacing: 12,
@@ -2330,40 +2218,26 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
               SizedBox(
                 width: 240,
                 child: _buildFieldBlock(
-                  fieldId: 'dor.estimulo',
-                  title: 'Estímulo',
-                  child: (editable) => Wrap(
-                    spacing: 8,
-                    children: ['Provocada', 'Espontânea'].map((opt) {
-                      return ChoiceChip(
-                        label: Text(opt, style: const TextStyle(fontSize: 12)),
-                        selected: _data['estimulo'] == opt,
-                        onSelected: editable
-                            ? (sel) =>
-                                setState(() => _data['estimulo'] = sel ? opt : '')
-                            : null,
-                      );
-                    }).toList(),
+                  fieldId: 'dor.duracao',
+                  child: (editable) => _buildTextField(
+                    ctrlKey: 'duracaoDorDetalhe',
+                    label: 'Duração da dor',
+                    initial: _data['duracaoDorDetalhe'],
+                    editable: editable,
+                    onChanged: (v) => _data['duracaoDorDetalhe'] = v,
                   ),
                 ),
               ),
               SizedBox(
-                width: 260,
+                width: 240,
                 child: _buildFieldBlock(
-                  fieldId: 'dor.intensidadeEndo',
-                  title: 'Intensidade Clínica (Endo)',
-                  child: (editable) => Wrap(
-                    spacing: 8,
-                    children: ['Aguda/Pulsátil', 'Latente'].map((opt) {
-                      return ChoiceChip(
-                        label: Text(opt, style: const TextStyle(fontSize: 12)),
-                        selected: _data['intensidade'] == opt,
-                        onSelected: editable
-                            ? (sel) =>
-                                setState(() => _data['intensidade'] = sel ? opt : '')
-                            : null,
-                      );
-                    }).toList(),
+                  fieldId: 'dor.frequencia',
+                  child: (editable) => _buildTextField(
+                    ctrlKey: 'frequenciaDorDetalhe',
+                    label: 'Frequência da dor',
+                    initial: _data['frequenciaDorDetalhe'],
+                    editable: editable,
+                    onChanged: (v) => _data['frequenciaDorDetalhe'] = v,
                   ),
                 ),
               ),
@@ -2398,101 +2272,18 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             runSpacing: 12,
             children: [
               SizedBox(
-                width: 360,
-                child: _buildFieldBlock(
-                  fieldId: 'dor.localizacao',
-                  title: 'Localização da dor',
-                  child: (editable) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        children: ['Localizada no dente', 'Irradiada na face'].map((opt) {
-                          return ChoiceChip(
-                            label: Text(opt, style: const TextStyle(fontSize: 11.5)),
-                            selected: _data['localizacao'] == opt,
-                            onSelected: editable
-                                ? (sel) => setState(
-                                    () => _data['localizacao'] = sel ? opt : '')
-                                : null,
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 6),
-                      _buildTextField(
-                        ctrlKey: 'localizacaoDorDetalhe',
-                        label: 'Detalhe da localização',
-                        initial: _data['localizacaoDorDetalhe'],
-                        editable: editable,
-                        onChanged: (v) => _data['localizacaoDorDetalhe'] = v,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              SizedBox(
                 width: 340,
                 child: _buildFieldBlock(
-                  fieldId: 'dor.frequencia',
-                  title: 'Frequência da dor',
-                  child: (editable) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        children: ['Contínua', 'Intermitente'].map((opt) {
-                          return ChoiceChip(
-                            label: Text(opt, style: const TextStyle(fontSize: 11.5)),
-                            selected: _data['frequencia'] == opt,
-                            onSelected: editable
-                                ? (sel) => setState(
-                                    () => _data['frequencia'] = sel ? opt : '')
-                                : null,
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 6),
-                      _buildTextField(
-                        ctrlKey: 'frequenciaDorDetalhe',
-                        label: 'Detalhe da frequência',
-                        initial: _data['frequenciaDorDetalhe'],
-                        editable: editable,
-                        onChanged: (v) => _data['frequenciaDorDetalhe'] = v,
-                      ),
-                    ],
+                  fieldId: 'dor.localizacao',
+                  child: (editable) => _buildTextField(
+                    ctrlKey: 'localizacaoDorDetalhe',
+                    label: 'Localização da dor',
+                    initial: _data['localizacaoDorDetalhe'],
+                    editable: editable,
+                    onChanged: (v) => _data['localizacaoDorDetalhe'] = v,
                   ),
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _buildFieldBlock(
-            fieldId: 'dor.provocadaPor',
-            title: 'Provocada / aumentada por',
-            child: (editable) => Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: AnamneseClinicSchema.provocadaPorOptions.map((opt) {
-                final checked = provocadaPor.contains(opt);
-                return FilterChip(
-                  label: Text(opt, style: const TextStyle(fontSize: 12)),
-                  selected: checked,
-                  onSelected: editable
-                      ? (v) => setState(() {
-                            final list = _asStringList(_data['provocadaPor']);
-                            v ? list.add(opt) : list.remove(opt);
-                            _data['provocadaPor'] = list;
-                          })
-                      : null,
-                );
-              }).toList(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
               SizedBox(
                 width: 360,
                 child: _buildFieldBlock(
@@ -2503,40 +2294,6 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                     initial: _data['dorModificadores'],
                     editable: editable,
                     onChanged: (v) => _data['dorModificadores'] = v,
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 380,
-                child: _buildFieldBlock(
-                  fieldId: 'dor.duracao',
-                  title: 'Duração da dor (Quando inicia dura)',
-                  child: (editable) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: AnamneseClinicSchema.duracaoEndoOptions.map((opt) {
-                          return ChoiceChip(
-                            label: Text(opt, style: const TextStyle(fontSize: 11.5)),
-                            selected: _data['duracao'] == opt,
-                            onSelected: editable
-                                ? (sel) => setState(
-                                    () => _data['duracao'] = sel ? opt : '')
-                                : null,
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 6),
-                      _buildTextField(
-                        ctrlKey: 'duracaoDorDetalhe',
-                        label: 'Detalhe da duração',
-                        initial: _data['duracaoDorDetalhe'],
-                        editable: editable,
-                        onChanged: (v) => _data['duracaoDorDetalhe'] = v,
-                      ),
-                    ],
                   ),
                 ),
               ),
