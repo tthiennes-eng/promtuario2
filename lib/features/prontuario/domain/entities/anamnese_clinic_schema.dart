@@ -20,9 +20,9 @@ enum AnamneseClinicFilter {
   ),
   clinica4(
     id: 'clinica4',
-    label: 'Clínica IV (Rest. Indiretas)',
+    label: 'Clínica IV',
     shortLabel: 'Clínica IV',
-    subtitle: 'Clínica IV — Comorbidades, PA/Pulso, Medicamentos, Histórico Odontológico e Oclusão',
+    subtitle: 'Clínica IV — Comorbidades, PA/Pulso, Medicamentos e Histórico Odontológico',
   ),
   fichaGeral(
     id: 'fichaGeral',

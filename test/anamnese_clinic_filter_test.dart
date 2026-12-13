@@ -279,7 +279,8 @@ void main() {
       );
       expect(estresseIgnore.ignoring, isTrue);
 
-      // Agora troca o filtro para "Clínica IV (Rest. Indiretas)"
+      // Agora troca o filtro para "Clínica IV"
+      expect(AnamneseClinicFilter.clinica4.label, 'Clínica IV');
       await tester.tap(find.byKey(const Key('anamnese_filter_clinica4')));
       await tester.pumpAndSettle();
 
