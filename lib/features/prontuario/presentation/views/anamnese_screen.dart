@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/entities/anamnese_clinic_schema.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
 import '../widgets/sheet_history_dialog.dart';
+import 'blood_pressure_history_screen.dart';
 
 class AnamneseScreen extends ConsumerStatefulWidget {
   final String patientId;
@@ -883,6 +884,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                 Wrap(
                   spacing: 12,
                   runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     SizedBox(
                       width: 200,
@@ -912,6 +914,31 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                         initial: pressao['data'],
                         editable: editable,
                         onChanged: (v) => pressao['data'] = v,
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('anamnese_open_bp_history_button'),
+                      onPressed: editable
+                          ? () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => BloodPressureHistoryScreen(
+                                    patientId: widget.patientId,
+                                    patientName: widget.patientName,
+                                  ),
+                                ),
+                              );
+                            }
+                          : null,
+                      icon: const Icon(Icons.add_circle_outline, size: 18),
+                      label: const Text('Adicionar Aferição'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF006494),
+                        side: const BorderSide(color: Color(0xFF006494)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                       ),
                     ),
                   ],

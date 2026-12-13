@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:promt/features/prontuario/domain/entities/blood_pressure_record.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/views/anamnese_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/blood_pressure_history_screen.dart';
 
 class _FakeBpNotifier extends EndodontiaViewModel {
@@ -124,6 +125,50 @@ void main() {
       expect(find.byKey(const Key('bp_entry_card_1')), findsNothing);
       expect(find.text('150/95'), findsOneWidget);
       expect(find.text('115/75'), findsNothing);
+    });
+
+    testWidgets('AnamneseScreen places Adicionar Aferição button inside Pressão Arterial / Hipertensão block and opens BloodPressureHistoryScreen', (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            endodontiaViewModelProvider('anamnese_p-bp-2').overrideWith(
+              (ref) => _FakeBpNotifier(ref, 'anamnese_p-bp-2', null),
+            ),
+            endodontiaViewModelProvider('pressao_arterial_p-bp-2').overrideWith(
+              (ref) => _FakeBpNotifier(ref, 'pressao_arterial_p-bp-2', null),
+            ),
+          ],
+          child: const MaterialApp(
+            home: AnamneseScreen(
+              patientId: 'p-bp-2',
+              patientName: 'João Pressão',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verifica que o botão está dentro do bloco sistemico.pressao
+      final pressaoBlock = find.byKey(const Key('anamnese_field_sistemico.pressao'));
+      final openBtn = find.descendant(
+        of: pressaoBlock,
+        matching: find.byKey(const Key('anamnese_open_bp_history_button')),
+      );
+      await tester.ensureVisible(openBtn);
+      await tester.pumpAndSettle();
+      expect(openBtn, findsOneWidget);
+
+      await tester.tap(openBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Histórico de Pressão Arterial'), findsOneWidget);
+      expect(find.byKey(const Key('bp_entry_card_0')), findsOneWidget);
+      expect(find.byKey(const Key('bp_entry_card_1')), findsNothing);
     });
   });
 }
