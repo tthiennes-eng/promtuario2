@@ -8,6 +8,7 @@ import 'package:promt/core/providers/providers.dart';
 /// Estado do ViewModel de Relatórios.
 class ReportsState {
   final AsyncValue<ClinicPerformanceMetrics?> metrics;
+  final AsyncValue<List<AcademicProductionItem>> academicProduction;
   final DateTime startDate;
   final DateTime endDate;
   final Clinic? selectedClinic;
@@ -15,6 +16,7 @@ class ReportsState {
 
   ReportsState({
     required this.metrics,
+    this.academicProduction = const AsyncValue.data([]),
     required this.startDate,
     required this.endDate,
     this.selectedClinic,
@@ -23,6 +25,7 @@ class ReportsState {
 
   ReportsState copyWith({
     AsyncValue<ClinicPerformanceMetrics?>? metrics,
+    AsyncValue<List<AcademicProductionItem>>? academicProduction,
     DateTime? startDate,
     DateTime? endDate,
     Clinic? selectedClinic,
@@ -31,6 +34,7 @@ class ReportsState {
   }) {
     return ReportsState(
       metrics: metrics ?? this.metrics,
+      academicProduction: academicProduction ?? this.academicProduction,
       startDate: startDate ?? this.startDate,
       endDate: endDate ?? this.endDate,
       selectedClinic: clearClinic ? null : (selectedClinic ?? this.selectedClinic),
@@ -44,6 +48,7 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
   ReportsViewModel(this.ref)
       : super(ReportsState(
           metrics: const AsyncValue.loading(),
+          academicProduction: const AsyncValue.loading(),
           startDate: DateTime(DateTime.now().year, DateTime.now().month, 1),
           endDate: DateTime.now(),
         )) {
@@ -86,21 +91,31 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
 
   Future<void> refresh() async {
     if (!mounted) return;
-    state = state.copyWith(metrics: const AsyncValue.loading());
+    state = state.copyWith(
+      metrics: const AsyncValue.loading(),
+      academicProduction: const AsyncValue.loading(),
+    );
     if (state.clinics.isEmpty) {
       await _loadClinics();
       if (!mounted) return;
     }
-    final result = await AsyncValue.guard(() async {
-      final repo = ref.read(reportsRepositoryProvider);
-      return await repo.getClinicMetrics(
-        start: state.startDate,
-        end: state.endDate,
-        clinicId: state.selectedClinic?.id,
-      );
-    });
+    final repo = ref.read(reportsRepositoryProvider);
+    final metricsFuture = AsyncValue.guard(() => repo.getClinicMetrics(
+          start: state.startDate,
+          end: state.endDate,
+          clinicId: state.selectedClinic?.id,
+        ));
+    final academicFuture = AsyncValue.guard(() => repo.getAcademicProduction(
+          start: state.startDate,
+          end: state.endDate,
+          clinicId: state.selectedClinic?.id,
+        ));
+    final results = await Future.wait([metricsFuture, academicFuture]);
     if (!mounted) return;
-    state = state.copyWith(metrics: result);
+    state = state.copyWith(
+      metrics: results[0] as AsyncValue<ClinicPerformanceMetrics?>,
+      academicProduction: results[1] as AsyncValue<List<AcademicProductionItem>>,
+    );
   }
 }
 

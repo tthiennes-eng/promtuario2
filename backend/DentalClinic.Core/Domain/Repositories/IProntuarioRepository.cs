@@ -11,6 +11,7 @@ public interface IProntuarioRepository
     // Evoluções
     Task<Evolution> AddEvolutionAsync(Guid patientId, string description, Guid professorId, Guid studentId, Guid? clinicId = null);
     Task<IEnumerable<Evolution>> GetEvolutionHistoryAsync(Guid patientId);
+    Task<IEnumerable<Evolution>> GetPendingEvolutionsAsync(Guid? clinicId = null);
     Task<Evolution?> GetEvolutionByIdAsync(Guid id);
     Task UpdateEvolutionAsync(Evolution evolution);
 

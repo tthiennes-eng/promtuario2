@@ -156,6 +156,88 @@ public class ReportRepository : IReportRepository
         );
     }
 
+    public async Task<List<AcademicProductionItemDto>> GetAcademicProductionAsync(DateTime start, DateTime end, Guid? clinicId)
+    {
+        var startUtc = NormalizeUtc(start);
+        var endUtc = NormalizeUtc(end);
+        if (endUtc <= startUtc)
+            endUtc = startUtc.AddMonths(1);
+
+        var apptsQuery = _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.StartTime >= startUtc && a.StartTime <= endUtc);
+        if (clinicId.HasValue && clinicId.Value != Guid.Empty)
+            apptsQuery = apptsQuery.Where(a => a.ClinicId == clinicId.Value);
+
+        var appointments = await SafeLoadAsync(() => apptsQuery.ToListAsync());
+
+        var evosQuery = _context.Evolutions
+            .AsNoTracking()
+            .Include(e => e.Student)
+            .Include(e => e.Professor)
+            .Where(e => e.CreatedAt >= startUtc && e.CreatedAt <= endUtc);
+        if (clinicId.HasValue && clinicId.Value != Guid.Empty)
+            evosQuery = evosQuery.Where(e => e.ClinicId == clinicId.Value);
+
+        var evolutions = await SafeLoadAsync(() => evosQuery.ToListAsync());
+
+        var buckets = new Dictionary<string, (string Name, string Role, int TotalAppts, int DoneAppts, int SignedEvos, int PendingEvos, int DoneProcs)>(
+            StringComparer.OrdinalIgnoreCase);
+
+        void AddEntry(string? rawName, string role, int totalAppt = 0, int doneAppt = 0, int signedEvo = 0, int pendingEvo = 0, int doneProc = 0)
+        {
+            var name = rawName?.Trim();
+            if (string.IsNullOrWhiteSpace(name) ||
+                string.Equals(name, "Não informado", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "Não atribuído", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            var key = $"{role}:{name}";
+            buckets.TryGetValue(key, out var cur);
+            if (string.IsNullOrEmpty(cur.Name)) cur.Name = name;
+            cur.Role = role;
+            cur.TotalAppts += totalAppt;
+            cur.DoneAppts += doneAppt;
+            cur.SignedEvos += signedEvo;
+            cur.PendingEvos += pendingEvo;
+            cur.DoneProcs += doneProc;
+            buckets[key] = cur;
+        }
+
+        foreach (var appt in appointments)
+        {
+            var isCompleted = appt.Status == AppointmentStatus.Completed;
+            var procCount = isCompleted && !string.IsNullOrWhiteSpace(appt.ProcedureName) ? 1 : 0;
+            AddEntry(appt.StudentName, "Aluno", totalAppt: 1, doneAppt: isCompleted ? 1 : 0, doneProc: procCount);
+            AddEntry(appt.ProfessorName, "Professor", totalAppt: 1, doneAppt: isCompleted ? 1 : 0, doneProc: procCount);
+        }
+
+        foreach (var evo in evolutions)
+        {
+            var signed = evo.IsSignedByProfessor ? 1 : 0;
+            var pending = evo.IsSignedByProfessor ? 0 : 1;
+            AddEntry(evo.Student?.Name, "Aluno", signedEvo: signed, pendingEvo: pending);
+            if (evo.Professor != null && evo.ProfessorId != evo.StudentId)
+            {
+                AddEntry(evo.Professor.Name, "Professor", signedEvo: signed, pendingEvo: pending);
+            }
+        }
+
+        return buckets.Values
+            .Select(v => new AcademicProductionItemDto(
+                v.Name,
+                v.Role,
+                v.TotalAppts,
+                v.DoneAppts,
+                v.SignedEvos,
+                v.PendingEvos,
+                v.DoneProcs > 0 ? v.DoneProcs : v.SignedEvos))
+            .OrderByDescending(x => x.CompletedAppointments + x.SignedEvolutions)
+            .ThenBy(x => x.PersonName)
+            .ToList();
+    }
+
     public async Task<Dictionary<string, object>> GetStatisticalStudiesAsync(DateTime? start, DateTime? end, Guid? clinicId)
     {
         DateTime? startUtc = start.HasValue ? NormalizeUtc(start.Value) : null;

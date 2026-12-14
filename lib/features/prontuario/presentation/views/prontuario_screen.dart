@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
+import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
@@ -14,6 +16,7 @@ import 'package:promt/features/prontuario/domain/entities/anamnese_clinic_schema
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import 'package:promt/core/theme/app_theme.dart';
+import '../widgets/clinic_referral_dialog.dart';
 import '../widgets/patient_menu_button.dart';
 
 class ProntuarioScreen extends ConsumerWidget {
@@ -173,6 +176,15 @@ class ProntuarioScreen extends ConsumerWidget {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.swap_horiz_rounded),
+            tooltip: 'Encaminhar para outra Clínica',
+            onPressed: () => showClinicReferralDialog(
+              context: context,
+              ref: ref,
+              patient: activePatient,
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined),
             tooltip: 'Exportar Prontuário Completo (PDF)',
@@ -388,6 +400,17 @@ class ProntuarioScreen extends ConsumerWidget {
                       badge: sheetFilled('tcle') ? 'Assinado' : 'Pendente',
                       isFilled: sheetFilled('tcle'),
                     ),
+                    _buildActionCard(
+                      context,
+                      title: 'Encaminhar Clínica',
+                      icon: Icons.swap_horiz_rounded,
+                      badge: 'Fila + Guia PDF',
+                      onTap: () => showClinicReferralDialog(
+                        context: context,
+                        ref: ref,
+                        patient: activePatient,
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -473,14 +496,30 @@ class ProntuarioScreen extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          activePatient.fullName,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 17,
-                            color: cs.onSurface,
-                            letterSpacing: -0.2,
-                          ),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              activePatient.fullName,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 17,
+                                color: cs.onSurface,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            Builder(
+                              builder: (context) {
+                                final absence = computePatientAbsenceMap(allAppointments)[activePatient.id];
+                                if (absence == null || !absence.hasAbsences) {
+                                  return const SizedBox.shrink();
+                                }
+                                return AbsenceBadge(summary: absence);
+                              },
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 4),
                         Wrap(
@@ -804,6 +843,70 @@ class ProntuarioScreen extends ConsumerWidget {
                       fontSize: 10,
                       fontWeight: FontWeight.w700,
                       color: isFilled ? successColor : cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionCard(
+    BuildContext context, {
+    required String title,
+    required IconData icon,
+    required VoidCallback onTap,
+    String? badge,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: cs.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, size: 26, color: cs.primary),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurface,
+                ),
+              ),
+              if (badge != null) ...[
+                const SizedBox(height: 7),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    badge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: cs.primary,
                     ),
                   ),
                 ),

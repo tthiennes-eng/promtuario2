@@ -15,4 +15,11 @@ abstract class IReportsRepository {
     required DateTime end,
     String? clinicId,
   });
+
+  /// Recupera produção acadêmica agrupada por aluno e professor supervisor.
+  Future<List<AcademicProductionItem>> getAcademicProduction({
+    required DateTime start,
+    required DateTime end,
+    String? clinicId,
+  });
 }

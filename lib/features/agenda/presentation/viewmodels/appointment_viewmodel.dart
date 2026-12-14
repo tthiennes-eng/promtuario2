@@ -9,6 +9,7 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 
 enum AgendaDayPeriod { all, morning, afternoon, night }
+enum AgendaViewMode { day, week }
 
 class TimeSlot {
   final DateTime startTime;
@@ -30,6 +31,7 @@ class AppointmentState {
   final DateTime selectedDate;
   final Clinic? selectedClinic;
   final List<Clinic> clinics;
+  final AgendaViewMode viewMode;
 
   final AgendaDayPeriod period;
   final String? filterStudent;
@@ -43,6 +45,7 @@ class AppointmentState {
     required this.selectedDate,
     this.selectedClinic,
     this.clinics = const [],
+    this.viewMode = AgendaViewMode.day,
     this.period = AgendaDayPeriod.all,
     this.filterStudent,
     this.filterProfessor,
@@ -129,6 +132,7 @@ class AppointmentState {
     Clinic? selectedClinic,
     bool clearClinic = false,
     List<Clinic>? clinics,
+    AgendaViewMode? viewMode,
     AgendaDayPeriod? period,
     String? filterStudent,
     String? filterProfessor,
@@ -141,6 +145,7 @@ class AppointmentState {
       selectedDate: selectedDate ?? this.selectedDate,
       selectedClinic: clearClinic ? null : (selectedClinic ?? this.selectedClinic),
       clinics: clinics ?? this.clinics,
+      viewMode: viewMode ?? this.viewMode,
       period: period ?? this.period,
       filterStudent: filterStudent ?? this.filterStudent,
       filterProfessor: filterProfessor ?? this.filterProfessor,
@@ -179,6 +184,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   void _attachRealtime(RealtimeService realtime) {
     realtime.on('AppointmentUpdated', (args) => refresh());
     realtime.on('AppointmentCreated', (args) => refresh());
+    realtime.on('PatientArrived', (args) => refresh());
   }
 
   Future<void> _loadInitialData() async {
@@ -224,6 +230,18 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     await refresh();
   }
 
+  Future<void> setViewMode(AgendaViewMode mode) async {
+    if (!mounted || state.viewMode == mode) return;
+    state = state.copyWith(viewMode: mode);
+    await refresh();
+  }
+
+  /// Retorna a segunda-feira da semana correspondente a [date].
+  static DateTime startOfWeek(DateTime date) {
+    final normalized = DateTime(date.year, date.month, date.day);
+    return normalized.subtract(Duration(days: normalized.weekday - DateTime.monday));
+  }
+
   Future<void> refresh() async {
     if (!mounted) return;
     state = state.copyWith(appointments: const AsyncValue.loading());
@@ -243,6 +261,15 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     final result = await AsyncValue.guard(() async {
       final repository = ref.read(appointmentRepositoryProvider);
       final date = state.selectedDate;
+      if (state.viewMode == AgendaViewMode.week) {
+        final monday = startOfWeek(date);
+        final sunday = monday.add(const Duration(days: 6));
+        return await repository.getAppointments(
+          start: DateTime(monday.year, monday.month, monday.day, 0, 0),
+          end: DateTime(sunday.year, sunday.month, sunday.day, 23, 59, 59),
+          clinicId: state.selectedClinic?.id,
+        );
+      }
       return await repository.getAppointments(
         start: DateTime(date.year, date.month, date.day, 0, 0),
         end: DateTime(date.year, date.month, date.day, 23, 59, 59),

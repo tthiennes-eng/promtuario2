@@ -136,6 +136,25 @@ public class ReportsController : ControllerBase
     }
 
     /// <summary>
+    /// Obtém relatório de produção acadêmica agrupada por aluno e professor supervisor.
+    /// </summary>
+    [HttpGet("academic-production")]
+    [Authorize(Roles = "Admin,Coordinator,Professor")]
+    public async Task<IActionResult> GetAcademicProduction(
+        [FromQuery] DateTime? startDate,
+        [FromQuery] DateTime? endDate,
+        [FromQuery] DateTime? start,
+        [FromQuery] DateTime? end,
+        [FromQuery] Guid? clinicId)
+    {
+        var effectiveStart = startDate ?? start ?? new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var effectiveEnd = endDate ?? end ?? DateTime.UtcNow;
+        var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
+        var items = await _reportRepository.GetAcademicProductionAsync(effectiveStart, effectiveEnd, resolvedClinicId);
+        return Ok(items);
+    }
+
+    /// <summary>
     /// Consolida todos os indicadores dos 5 grupos de estudos estatísticos (Epidemiológico,
     /// Associações/Risco, Longitudinal, Gestão/Fluxo e Qualidade/LGPD) + base anonimizada.
     /// </summary>

@@ -36,6 +36,7 @@ import '../../features/prontuario/presentation/views/exame_oclusal_screen.dart';
 import '../../features/prontuario/presentation/views/exams_screen.dart';
 import '../../features/prontuario/presentation/views/tcle_screen.dart';
 import '../../features/prontuario/presentation/views/clinical_timeline_screen.dart';
+import '../../features/prontuario/presentation/views/pending_approvals_screen.dart';
 import '../../features/reports/presentation/views/reports_screen.dart';
 import '../../features/settings/presentation/views/settings_screen.dart';
 import '../../features/notifications/presentation/views/notification_list_screen.dart';
@@ -84,6 +85,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         }
         final isAdminOrCoordinator =
             role == UserRole.admin || role == UserRole.coordenador;
+        final isSupervisor = isAdminOrCoordinator || role == UserRole.professor;
+        if (location.startsWith('/dashboard/pending-approvals') && !isSupervisor) {
+          return '/dashboard';
+        }
         if ((location.startsWith('/dashboard/users') ||
                 location.startsWith('/dashboard/reports') ||
                 location.startsWith('/dashboard/clinics')) &&
@@ -181,6 +186,7 @@ final routerProvider = Provider<GoRouter>((ref) {
               ),
               GoRoute(path: 'clinics', builder: (context, state) => const ClinicManagementScreen()),
               GoRoute(path: 'reports', builder: (context, state) => const ReportsScreen()),
+              GoRoute(path: 'pending-approvals', builder: (context, state) => const PendingApprovalsScreen()),
               GoRoute(path: 'settings', builder: (context, state) => const SettingsScreen()),
               GoRoute(path: 'notifications', builder: (context, state) => const NotificationListScreen()),
               GoRoute(path: 'audit-logs', builder: (context, state) => const AuditLogScreen()),

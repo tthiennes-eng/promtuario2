@@ -78,6 +78,26 @@ public class ProntuarioRepository : IProntuarioRepository
             .ToListAsync();
     }
 
+    public async Task<IEnumerable<Evolution>> GetPendingEvolutionsAsync(Guid? clinicId = null)
+    {
+        var query = _context.Evolutions
+            .AsNoTracking()
+            .Include(e => e.Patient)
+            .Include(e => e.Professor)
+            .Include(e => e.Student)
+            .Include(e => e.Clinic)
+            .Where(e => !e.IsSignedByProfessor);
+
+        if (clinicId.HasValue && clinicId.Value != Guid.Empty)
+        {
+            query = query.Where(e => e.ClinicId == clinicId.Value);
+        }
+
+        return await query
+            .OrderByDescending(e => e.CreatedAt)
+            .ToListAsync();
+    }
+
     public async Task<Evolution?> GetEvolutionByIdAsync(Guid id)
     {
         return await _context.Evolutions

@@ -46,6 +46,32 @@ public class EvolutionsController : ControllerBase
     }
 
     /// <summary>
+    /// Lista todas as evoluções clínicas pendentes de assinatura docente.
+    /// </summary>
+    [HttpGet("pending")]
+    [Authorize(Roles = "Professor,Admin,Coordinator")]
+    public async Task<IActionResult> GetPending([FromQuery] Guid? clinicId = null)
+    {
+        var pending = await _prontuarioRepository.GetPendingEvolutionsAsync(clinicId);
+        return Ok(pending.Select(e => new
+        {
+            id = e.Id,
+            patientId = e.PatientId,
+            patientName = e.Patient?.FullName ?? "Paciente",
+            studentId = e.StudentId,
+            studentName = e.Student?.Name ?? "Aluno",
+            professorId = e.ProfessorId,
+            professorName = e.Professor?.Name ?? "Professor",
+            clinicId = e.ClinicId,
+            clinicName = e.Clinic?.Name ?? "Clínica Geral",
+            description = e.Description,
+            isSignedByProfessor = e.IsSignedByProfessor,
+            signedAt = e.SignedAt,
+            createdAt = e.CreatedAt
+        }));
+    }
+
+    /// <summary>
     /// Adiciona uma nova evolução ao prontuário do paciente.
     /// </summary>
     [HttpPost]

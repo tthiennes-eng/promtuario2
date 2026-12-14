@@ -6,6 +6,8 @@ import 'package:intl/intl.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
+import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
@@ -253,13 +255,29 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            patient.fullName,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15.5,
-                              color: cs.onSurface,
-                            ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                patient.fullName,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15.5,
+                                  color: cs.onSurface,
+                                ),
+                              ),
+                              Builder(
+                                builder: (context) {
+                                  final absence = ref.watch(patientAbsenceMapProvider)[patient.id];
+                                  if (absence == null || !absence.hasAbsences) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return AbsenceBadge(summary: absence);
+                                },
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 2),
                           Text(

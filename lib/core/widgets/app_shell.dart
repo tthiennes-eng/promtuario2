@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/theme/theme_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -39,10 +40,55 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   bool _collapsed = false;
+  RealtimeService? _attachedRealtime;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (!mounted) return;
+      _attachArrivalListener(ref.read(realtimeServiceProvider));
+    });
+  }
+
+  void _attachArrivalListener(RealtimeService realtime) {
+    if (identical(_attachedRealtime, realtime)) return;
+    _attachedRealtime = realtime;
+    realtime.on('PatientArrived', (args) {
+      if (!mounted) return;
+      final payload = (args != null && args.isNotEmpty && args.first is Map)
+          ? Map<String, dynamic>.from(args.first as Map)
+          : const <String, dynamic>{};
+      final patientName = (payload['patientName'] ?? 'Paciente').toString();
+      final clinicName = (payload['clinicName'] ?? 'Clínica').toString();
+      final studentName = (payload['studentName'] ?? '').toString().trim();
+      final suffix = studentName.isNotEmpty ? ' • Dupla/Aluno: $studentName' : '';
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Theme.of(context).colorScheme.primary,
+          duration: const Duration(seconds: 6),
+          content: Row(
+            children: [
+              const Icon(Icons.hail_rounded, color: Colors.white),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Recepção: $patientName chegou para $clinicName$suffix',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
 
   List<_NavItem> _itemsForRole(UserRole? role) {
     final isAdminOrCoord =
         role == UserRole.admin || role == UserRole.coordenador;
+    final isSupervisor = isAdminOrCoord || role == UserRole.professor;
 
     return [
       const _NavItem(
@@ -66,6 +112,14 @@ class _AppShellState extends ConsumerState<AppShell> {
         route: '/dashboard/patients',
         section: 'PRINCIPAL',
       ),
+      if (isSupervisor)
+        const _NavItem(
+          label: 'Assinaturas',
+          icon: Icons.draw_outlined,
+          selectedIcon: Icons.draw_rounded,
+          route: '/dashboard/pending-approvals',
+          section: 'GESTÃO',
+        ),
       if (isAdminOrCoord) ...[
         const _NavItem(
           label: 'Relatórios',

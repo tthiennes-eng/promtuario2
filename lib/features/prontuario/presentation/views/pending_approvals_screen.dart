@@ -1,0 +1,608 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
+import 'package:promt/core/providers/providers.dart';
+import 'package:promt/core/theme/app_theme.dart';
+import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
+import 'package:promt/features/patients/domain/entities/patient.dart';
+import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+
+class PendingEvolutionItem {
+  final String id;
+  final String patientId;
+  final String patientName;
+  final String studentName;
+  final String professorName;
+  final String clinicName;
+  final String description;
+  final DateTime createdAt;
+
+  const PendingEvolutionItem({
+    required this.id,
+    required this.patientId,
+    required this.patientName,
+    required this.studentName,
+    required this.professorName,
+    required this.clinicName,
+    required this.description,
+    required this.createdAt,
+  });
+
+  factory PendingEvolutionItem.fromJson(Map<String, dynamic> json) {
+    return PendingEvolutionItem(
+      id: (json['id'] ?? '').toString(),
+      patientId: (json['patientId'] ?? '').toString(),
+      patientName: (json['patientName'] ?? 'Paciente').toString(),
+      studentName: (json['studentName'] ?? 'Aluno').toString(),
+      professorName: (json['professorName'] ?? 'Professor').toString(),
+      clinicName: (json['clinicName'] ?? 'Clínica Geral').toString(),
+      description: (json['description'] ?? '').toString(),
+      createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString())?.toLocal() ?? DateTime.now(),
+    );
+  }
+}
+
+class PendingTreatmentPlanItem {
+  final String id;
+  final String patientId;
+  final String patientName;
+  final String description;
+  final String createdByName;
+  final DateTime createdAt;
+  final int itemsCount;
+  final List<String> procedureSummaries;
+
+  const PendingTreatmentPlanItem({
+    required this.id,
+    required this.patientId,
+    required this.patientName,
+    required this.description,
+    required this.createdByName,
+    required this.createdAt,
+    required this.itemsCount,
+    required this.procedureSummaries,
+  });
+
+  factory PendingTreatmentPlanItem.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] is List ? json['items'] as List : const [];
+    final summaries = rawItems.whereType<Map>().map((item) {
+      final name = (item['procedureName'] ?? item['ProcedureName'] ?? 'Procedimento').toString();
+      final tooth = item['toothNumber'] ?? item['ToothNumber'];
+      return tooth != null ? '$name (Dente $tooth)' : name;
+    }).toList();
+
+    return PendingTreatmentPlanItem(
+      id: (json['id'] ?? '').toString(),
+      patientId: (json['patientId'] ?? '').toString(),
+      patientName: (json['patientName'] ?? 'Paciente').toString(),
+      description: (json['description'] ?? 'Plano de tratamento').toString(),
+      createdByName: (json['createdByName'] ?? 'Aluno').toString(),
+      createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString())?.toLocal() ?? DateTime.now(),
+      itemsCount: (json['itemsCount'] as num?)?.toInt() ?? summaries.length,
+      procedureSummaries: summaries,
+    );
+  }
+}
+
+class PendingApprovalsData {
+  final List<PendingEvolutionItem> evolutions;
+  final List<PendingTreatmentPlanItem> plans;
+
+  const PendingApprovalsData({
+    required this.evolutions,
+    required this.plans,
+  });
+
+  int get totalPending => evolutions.length + plans.length;
+}
+
+final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData>((ref) async {
+  final api = ref.read(apiClientProvider);
+  final db = ref.read(databaseProvider);
+
+  List<PendingEvolutionItem> evolutions = [];
+  List<PendingTreatmentPlanItem> plans = [];
+
+  if (!OfflineDemoSession.isActive) {
+    try {
+      final responses = await Future.wait([
+        api.instance.get('/evolutions/pending'),
+        api.instance.get('/treatmentplans/pending'),
+      ]);
+      final rawEvos = responses[0].data is List ? responses[0].data as List : const [];
+      evolutions = rawEvos
+          .whereType<Map>()
+          .map((e) => PendingEvolutionItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+
+      final rawPlans = responses[1].data is List ? responses[1].data as List : const [];
+      plans = rawPlans
+          .whereType<Map>()
+          .map((e) => PendingTreatmentPlanItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+
+      return PendingApprovalsData(evolutions: evolutions, plans: plans);
+    } catch (_) {
+      // Fallback para cache local SQLite quando offline
+    }
+  }
+
+  final localPatients = await db.select(db.patientsLocal).get();
+  final patientNames = <String, String>{for (final p in localPatients) p.id: p.fullName};
+
+  final localEvos = await db.select(db.evolutionsLocal).get();
+  evolutions = localEvos
+      .where((e) =>
+          !e.isSignedByProfessor &&
+          (!OfflineDemoSession.isActive || OfflineDemoSession.isDemoId(e.patientId)))
+      .map(
+        (e) => PendingEvolutionItem(
+          id: e.id,
+          patientId: e.patientId,
+          patientName: patientNames[e.patientId] ?? 'Paciente',
+          studentName: e.studentName ?? 'Aluno',
+          professorName: e.professorName ?? 'Professor',
+          clinicName: e.clinicName ?? 'Clínica Geral',
+          description: e.description,
+          createdAt: e.createdAt.toLocal(),
+        ),
+      )
+      .toList()
+    ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  return PendingApprovalsData(evolutions: evolutions, plans: plans);
+});
+
+/// Painel centralizado de Pendências para Assinatura e Aprovação Docente.
+class PendingApprovalsScreen extends ConsumerStatefulWidget {
+  const PendingApprovalsScreen({super.key});
+
+  @override
+  ConsumerState<PendingApprovalsScreen> createState() => _PendingApprovalsScreenState();
+}
+
+class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen> {
+  String _search = '';
+  String _selectedClinic = 'Todas';
+  final Set<String> _busyIds = {};
+
+  bool _matchesQuery(String text) {
+    if (_search.trim().isEmpty) return true;
+    return text.toLowerCase().contains(_search.trim().toLowerCase());
+  }
+
+  void _openProntuario(String patientId, String patientName) {
+    final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+    final matched = patients.where((p) => p.id == patientId).firstOrNull;
+    final patient = matched ??
+        Patient(
+          id: patientId,
+          fullName: patientName,
+          cpf: '',
+          birthDate: DateTime(2000, 1, 1),
+          createdAt: DateTime.now(),
+        );
+    context.push('/dashboard/patients/prontuario', extra: patient);
+  }
+
+  Future<void> _signEvolution(PendingEvolutionItem item) async {
+    setState(() => _busyIds.add(item.id));
+    try {
+      await ref.read(prontuarioRepositoryProvider).signEvolution(item.id);
+      ref.invalidate(pendingApprovalsProvider);
+      ref.invalidate(dashboardSummaryProvider);
+      ref.invalidate(prontuarioSummaryProvider(item.patientId));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Evolução de ${item.patientName} assinada com sucesso!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao assinar evolução: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(item.id));
+    }
+  }
+
+  Future<void> _approvePlan(PendingTreatmentPlanItem item) async {
+    setState(() => _busyIds.add(item.id));
+    try {
+      await ref.read(prontuarioRepositoryProvider).approveTreatmentPlan(item.id);
+      ref.invalidate(pendingApprovalsProvider);
+      ref.invalidate(dashboardSummaryProvider);
+      ref.invalidate(prontuarioSummaryProvider(item.patientId));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Plano de tratamento de ${item.patientName} aprovado!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao aprovar plano: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(item.id));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final asyncData = ref.watch(pendingApprovalsProvider);
+
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Pendências para Assinatura'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Atualizar pendências',
+              onPressed: () => ref.invalidate(pendingApprovalsProvider),
+            ),
+          ],
+          bottom: asyncData.whenOrNull(
+                data: (data) => TabBar(
+                  labelColor: cs.primary,
+                  unselectedLabelColor: cs.onSurfaceVariant,
+                  indicatorColor: cs.primary,
+                  tabs: [
+                    Tab(
+                      icon: const Icon(Icons.draw_outlined, size: 18),
+                      text: 'Evoluções (${data.evolutions.length})',
+                    ),
+                    Tab(
+                      icon: const Icon(Icons.assignment_turned_in_outlined, size: 18),
+                      text: 'Planos de Tratamento (${data.plans.length})',
+                    ),
+                  ],
+                ),
+              ) ??
+              TabBar(
+                labelColor: cs.primary,
+                unselectedLabelColor: cs.onSurfaceVariant,
+                indicatorColor: cs.primary,
+                tabs: const [
+                  Tab(icon: Icon(Icons.draw_outlined, size: 18), text: 'Evoluções'),
+                  Tab(icon: Icon(Icons.assignment_turned_in_outlined, size: 18), text: 'Planos de Tratamento'),
+                ],
+              ),
+        ),
+        body: asyncData.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (err, _) => Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline, size: 44, color: Colors.redAccent),
+                const SizedBox(height: 12),
+                Text('Erro ao carregar pendências: $err'),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () => ref.invalidate(pendingApprovalsProvider),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Tentar novamente'),
+                ),
+              ],
+            ),
+          ),
+          data: (data) {
+            final clinicOptions = <String>{
+              'Todas',
+              ...data.evolutions.map((e) => e.clinicName).where((c) => c.trim().isNotEmpty),
+            }.toList();
+            if (!clinicOptions.contains(_selectedClinic)) {
+              _selectedClinic = 'Todas';
+            }
+
+            final filteredEvos = data.evolutions.where((e) {
+              if (_selectedClinic != 'Todas' && e.clinicName != _selectedClinic) return false;
+              return _matchesQuery('${e.patientName} ${e.studentName} ${e.clinicName} ${e.description}');
+            }).toList();
+
+            final filteredPlans = data.plans.where((p) {
+              return _matchesQuery(
+                '${p.patientName} ${p.createdByName} ${p.description} ${p.procedureSummaries.join(" ")}',
+              );
+            }).toList();
+
+            return Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: cs.surface,
+                    border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          decoration: const InputDecoration(
+                            hintText: 'Filtrar por paciente, aluno ou procedimento...',
+                            prefixIcon: Icon(Icons.search),
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          onChanged: (v) => setState(() => _search = v),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 1,
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _selectedClinic,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Clínica',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: clinicOptions
+                              .map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)))
+                              .toList(),
+                          onChanged: (v) => setState(() => _selectedClinic = v ?? 'Todas'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: TabBarView(
+                    children: [
+                      _buildEvolutionsList(context, filteredEvos),
+                      _buildPlansList(context, filteredPlans),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEvolutionsList(BuildContext context, List<PendingEvolutionItem> items) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
+    final warningColor = AppTheme.warningColor(context);
+
+    if (items.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.verified_outlined, size: 52, color: successColor),
+            const SizedBox(height: 12),
+            Text(
+              'Nenhuma evolução pendente de assinatura!',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: cs.onSurface),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        final isBusy = _busyIds.contains(item.id);
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: cs.outlineVariant),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.patientName,
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: cs.onSurface),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${item.clinicName} • Aluno: ${item.studentName} • ${DateFormat('dd/MM/yyyy HH:mm').format(item.createdAt)}',
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: warningColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'AGUARDANDO ASSINATURA',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: warningColor),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  item.description,
+                  style: TextStyle(fontSize: 13, color: cs.onSurface),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _openProntuario(item.patientId, item.patientName),
+                    icon: const Icon(Icons.folder_shared_outlined, size: 17),
+                    label: const Text('Prontuário'),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    onPressed: isBusy ? null : () => _signEvolution(item),
+                    icon: isBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.draw, size: 17),
+                    label: const Text('Assinar Evolução'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPlansList(BuildContext context, List<PendingTreatmentPlanItem> items) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
+    final warningColor = AppTheme.warningColor(context);
+
+    if (items.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.assignment_turned_in_outlined, size: 52, color: successColor),
+            const SizedBox(height: 12),
+            Text(
+              'Nenhum plano de tratamento aguardando aprovação!',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: cs.onSurface),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        final isBusy = _busyIds.contains(item.id);
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: cs.outlineVariant),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.patientName,
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: cs.onSurface),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Criado por: ${item.createdByName} • ${item.itemsCount} procedimento(s) • ${DateFormat('dd/MM/yyyy').format(item.createdAt)}',
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: warningColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'RASCUNHO',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: warningColor),
+                    ),
+                  ),
+                ],
+              ),
+              if (item.procedureSummaries.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: item.procedureSummaries
+                      .map(
+                        (s) => Chip(
+                          label: Text(s, style: const TextStyle(fontSize: 11.5)),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      )
+                      .toList(),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _openProntuario(item.patientId, item.patientName),
+                    icon: const Icon(Icons.folder_shared_outlined, size: 17),
+                    label: const Text('Prontuário'),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    onPressed: isBusy ? null : () => _approvePlan(item),
+                    icon: isBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.check_circle_outline, size: 17),
+                    label: const Text('Aprovar Plano'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

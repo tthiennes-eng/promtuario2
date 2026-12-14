@@ -8,7 +8,10 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/procedures_viewmodel.dart';
+import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
+import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
@@ -309,7 +312,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                                   child: Material(
                                     elevation: 6,
                                     borderRadius: BorderRadius.circular(10),
-                                    color: Colors.white,
+                                    color: Theme.of(context).colorScheme.surface,
                                     child: ConstrainedBox(
                                       constraints: BoxConstraints(
                                         maxHeight: 260,
@@ -329,10 +332,10 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                                           ];
                                           return ListTile(
                                             dense: true,
-                                            leading: const Icon(
+                                            leading: Icon(
                                               Icons.person_outline,
                                               size: 20,
-                                              color: Color(0xFF006494),
+                                              color: Theme.of(context).colorScheme.primary,
                                             ),
                                             title: Text(
                                               p.fullName,
@@ -413,6 +416,20 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                   ),
                 ],
               ),
+
+              if (_selectedPatientId != null)
+                Builder(
+                  builder: (context) {
+                    final absence = ref.watch(patientAbsenceMapProvider)[_selectedPatientId!];
+                    if (absence == null || !absence.hasAbsences) {
+                      return const SizedBox.shrink();
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: AbsenceBadge(summary: absence, detailed: true),
+                    );
+                  },
+                ),
 
               const SizedBox(height: 32),
               const Text(
@@ -642,7 +659,58 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                 ),
                 maxLines: 2,
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 18),
+
+              Builder(
+                builder: (context) {
+                  final conflicts = _currentConflicts(watch: true);
+                  if (conflicts.isEmpty) return const SizedBox.shrink();
+                  final danger = AppTheme.dangerColor(context);
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 18),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: danger.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: danger.withValues(alpha: 0.5)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.event_busy_rounded, color: danger, size: 20),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Conflito de Horário Detectado (${conflicts.length})',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13.5,
+                                color: danger,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ...conflicts.map(
+                          (c) => Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              '• ${c.message}',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Theme.of(context).colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 8),
 
               FilledButton.icon(
                 onPressed: _saveAppointment,
@@ -662,9 +730,109 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
     );
   }
 
+  List<ScheduleConflict> _currentConflicts({required bool watch}) {
+    if (_selectedClinicId == null && (_selectedClinicName == null || _selectedClinicName!.isEmpty)) {
+      return const [];
+    }
+    final allAppts = (watch
+            ? ref.watch(allAppointmentsProvider)
+            : ref.read(allAppointmentsProvider))
+        .valueOrNull ??
+        const <Appointment>[];
+    final availableClinics = <Clinic>[
+      ...((watch
+              ? ref.watch(clinicsViewModelProvider)
+              : ref.read(clinicsViewModelProvider))
+          .valueOrNull ??
+          const <Clinic>[]),
+      ...(watch
+          ? ref.watch(appointmentViewModelProvider)
+          : ref.read(appointmentViewModelProvider))
+          .clinics,
+    ];
+    final targetKey = Clinic.normalizeName(_selectedClinicName ?? '');
+    Clinic? matchedClinic;
+    for (final c in availableClinics) {
+      if (c.id == _selectedClinicId ||
+          (targetKey.isNotEmpty && Clinic.normalizeName(c.name) == targetKey)) {
+        matchedClinic = c;
+        break;
+      }
+    }
+    final start = DateTime(
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.day,
+      _startTime.hour,
+      _startTime.minute,
+    );
+    final slotMinutes = matchedClinic?.slotDurationMinutesSafe ?? 60;
+    final end = start.add(Duration(minutes: slotMinutes));
+
+    return detectScheduleConflicts(
+      start: start,
+      end: end,
+      clinicId: matchedClinic?.id ?? _selectedClinicId ?? '',
+      clinicName: _selectedClinicName,
+      clinicCapacity: matchedClinic?.capacity ?? 1,
+      existingAppointments: allAppts,
+      patientId: _selectedPatientId,
+      studentId: _selectedStudentId,
+      studentName: _selectedStudentName,
+      professorId: _selectedProfessorId,
+      professorName: _selectedProfessorName,
+    );
+  }
+
   void _saveAppointment() async {
     if (_isSaving) return;
     if (_formKey.currentState!.validate()) {
+      final conflicts = _currentConflicts(watch: false);
+      if (conflicts.isNotEmpty) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (dialogCtx) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Colors.orange),
+                SizedBox(width: 8),
+                Expanded(child: Text('Conflito de Horário')),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Foram detectados os seguintes conflitos neste horário:'),
+                const SizedBox(height: 10),
+                ...conflicts.map(
+                  (c) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text('• ${c.message}', style: const TextStyle(fontSize: 13)),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Escolha outro horário ou clique em "Tentar mesmo assim" para enviar ao servidor.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, false),
+                child: const Text('Escolher Outro Horário'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogCtx, true),
+                child: const Text('Tentar mesmo assim'),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
+
       setState(() => _isSaving = true);
       final start = DateTime(
         _selectedDate.year,

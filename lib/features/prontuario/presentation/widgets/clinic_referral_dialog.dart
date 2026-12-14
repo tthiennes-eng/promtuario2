@@ -1,0 +1,321 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
+import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/patients/domain/entities/patient.dart';
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
+import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+
+/// Abre o diálogo de Encaminhamento Interno entre Clínicas.
+/// Insere automaticamente o paciente na Fila de Espera da clínica destino,
+/// registra histórico no prontuário e permite gerar a Guia de Encaminhamento em PDF.
+Future<void> showClinicReferralDialog({
+  required BuildContext context,
+  required WidgetRef ref,
+  required Patient patient,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => _ClinicReferralDialog(patient: patient),
+  );
+}
+
+class _ClinicReferralDialog extends ConsumerStatefulWidget {
+  final Patient patient;
+
+  const _ClinicReferralDialog({required this.patient});
+
+  @override
+  ConsumerState<_ClinicReferralDialog> createState() => _ClinicReferralDialogState();
+}
+
+class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _toothController = TextEditingController();
+  final _reasonController = TextEditingController();
+
+  String? _originClinicName;
+  Clinic? _destinationClinic;
+  String _specialty = 'Endodontia';
+  String _priority = 'Normal';
+  bool _generatePdf = true;
+  bool _isSaving = false;
+
+  static const _specialties = [
+    'Clínica Integrada',
+    'Endodontia',
+    'Periodontia',
+    'Dentística',
+    'Cirurgia',
+    'Prótese',
+    'Odontopediatria',
+    'DTM / Oclusão',
+    'Ortodontia',
+    'Implantodontia',
+    'Urgência / Emergência',
+  ];
+
+  static const _priorities = ['Normal', 'Alta', 'Urgência'];
+
+  @override
+  void dispose() {
+    _toothController.dispose();
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving || !_formKey.currentState!.validate() || _destinationClinic == null) {
+      return;
+    }
+    setState(() => _isSaving = true);
+    try {
+      final user = ref.read(authViewModelProvider).user;
+      final requester = user?.name ?? 'Profissional Responsável';
+      final dest = _destinationClinic!;
+      final origin = _originClinicName?.trim().isNotEmpty == true
+          ? _originClinicName!.trim()
+          : 'Triagem / Clínica Geral';
+      final tooth = _toothController.text.trim();
+      final reason = _reasonController.text.trim();
+
+      final obsBuffer = StringBuffer('[Encaminhamento de $origin]');
+      if (tooth.isNotEmpty) obsBuffer.write(' Dente/Região: $tooth.');
+      obsBuffer.write(' Motivo: $reason (Solicitante: $requester)');
+
+      final entry = WaitListEntry(
+        id: const Uuid().v4(),
+        patientId: widget.patient.id,
+        patientName: widget.patient.fullName,
+        clinicId: dest.id,
+        priority: _priority,
+        specialty: _specialty,
+        observation: obsBuffer.toString(),
+        createdAt: DateTime.now(),
+      );
+
+      await ref.read(waitListRepositoryProvider).addToWaitList(entry);
+
+      // Registra também no histórico de fichas do paciente
+      final prontRepo = ref.read(prontuarioRepositoryProvider);
+      final sheetKey = 'encaminhamentos_${widget.patient.id}';
+      final existing = await prontRepo.getEndodontia(sheetKey);
+      final history = existing != null && existing['registros'] is List
+          ? List<Map<String, dynamic>>.from(
+              (existing['registros'] as List).whereType<Map>().map((m) => Map<String, dynamic>.from(m)),
+            )
+          : <Map<String, dynamic>>[];
+
+      history.insert(0, {
+        'id': entry.id,
+        'data': DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now()),
+        'origem': origin,
+        'destino': dest.name,
+        'destinoId': dest.id,
+        'especialidade': _specialty,
+        'prioridade': _priority,
+        'denteRegiao': tooth,
+        'motivo': reason,
+        'solicitante': requester,
+      });
+
+      await prontRepo.saveEndodontia(sheetKey, {'registros': history});
+      ref.invalidate(prontuarioSummaryProvider(widget.patient.id));
+      ref.invalidate(clinicalTimelineProvider(widget.patient.id));
+
+      String? pdfPath;
+      if (_generatePdf) {
+        final file = await ProntuarioPdfService.generateReferralGuidePdf(
+          patient: widget.patient,
+          originClinic: origin,
+          destinationClinic: dest.name,
+          specialty: _specialty,
+          priority: _priority,
+          reason: reason,
+          toothOrRegion: tooth,
+          requestedBy: requester,
+        );
+        pdfPath = file.path;
+      }
+
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              pdfPath != null
+                  ? 'Encaminhado para ${dest.name} (Fila de Espera) e Guia PDF salva em: $pdfPath'
+                  : 'Paciente encaminhado para a Fila de Espera de ${dest.name}!',
+            ),
+            backgroundColor: Colors.green,
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao encaminhar paciente: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? Clinic.defaultClinics())
+        .where((c) => c.isActive)
+        .toList();
+    final safeDest = _destinationClinic != null && clinics.contains(_destinationClinic)
+        ? _destinationClinic
+        : null;
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(Icons.swap_horiz_rounded, color: cs.primary),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Encaminhar entre Clínicas')),
+        ],
+      ),
+      content: SizedBox(
+        width: 480,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Paciente: ${widget.patient.fullName}',
+                  style: TextStyle(fontWeight: FontWeight.w600, color: cs.onSurfaceVariant, fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: _originClinicName,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Clínica de Origem (opcional)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: clinics
+                      .map((c) => DropdownMenuItem(value: c.name, child: Text(c.name)))
+                      .toList(),
+                  onChanged: (v) => setState(() => _originClinicName = v),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<Clinic>(
+                  initialValue: safeDest,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Clínica de Destino *',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    prefixIcon: Icon(Icons.local_hospital_outlined),
+                  ),
+                  items: clinics
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c.name)))
+                      .toList(),
+                  onChanged: (v) => setState(() => _destinationClinic = v),
+                  validator: (v) => v == null ? 'Selecione a clínica de destino' : null,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _specialty,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Especialidade',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: _specialties
+                            .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                            .toList(),
+                        onChanged: (v) => setState(() => _specialty = v ?? _specialty),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _priority,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Prioridade',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: _priorities
+                            .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                            .toList(),
+                        onChanged: (v) => setState(() => _priority = v ?? 'Normal'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _toothController,
+                  decoration: const InputDecoration(
+                    labelText: 'Dente / Região (opcional)',
+                    hintText: 'Ex.: Dente 26, Sextante 2',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _reasonController,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Motivo do Encaminhamento / Conduta *',
+                    hintText: 'Descreva o diagnóstico provável e o procedimento solicitado...',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().length < 5) ? 'Descreva o motivo do encaminhamento' : null,
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _generatePdf,
+                  onChanged: (v) => setState(() => _generatePdf = v ?? true),
+                  title: const Text('Gerar Guia de Encaminhamento em PDF', style: TextStyle(fontSize: 13)),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  dense: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton.icon(
+          onPressed: _isSaving ? null : _submit,
+          icon: _isSaving
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.send_outlined, size: 18),
+          label: const Text('Confirmar Encaminhamento'),
+        ),
+      ],
+    );
+  }
+}

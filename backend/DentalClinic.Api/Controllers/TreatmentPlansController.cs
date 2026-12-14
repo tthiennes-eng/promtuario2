@@ -61,6 +61,40 @@ public class TreatmentPlansController : ControllerBase
     }
 
     /// <summary>
+    /// Lista planos de tratamento em rascunho aguardando aprovação docente.
+    /// </summary>
+    [HttpGet("pending")]
+    [Authorize(Roles = "Professor,Admin,Coordinator")]
+    public async Task<IActionResult> GetPending()
+    {
+        var plans = await _repository.GetPendingApprovalPlansAsync();
+        return Ok(plans.Select(p => new
+        {
+            id = p.Id,
+            patientId = p.PatientId,
+            patientName = p.Patient?.FullName ?? "Paciente",
+            description = p.Description,
+            status = p.Status.ToString(),
+            createdByUserId = p.CreatedByUserId,
+            createdByName = p.CreatedBy?.Name ?? "Aluno",
+            createdAt = p.CreatedAt,
+            updatedAt = p.UpdatedAt,
+            itemsCount = p.Items.Count,
+            totalValue = p.Items.Sum(i => i.Value),
+            items = p.Items.Select(i => new
+            {
+                id = i.Id,
+                procedureId = i.ProcedureId,
+                procedureName = i.ProcedureName,
+                toothNumber = i.ToothNumber,
+                value = i.Value,
+                status = i.Status.ToString(),
+                observation = i.Observation
+            })
+        }));
+    }
+
+    /// <summary>
     /// Cria um novo plano de tratamento ou adiciona itens ao plano ativo existente.
     /// </summary>
     [HttpPost]

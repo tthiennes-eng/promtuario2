@@ -949,4 +949,114 @@ class ProntuarioPdfService {
     );
     return _saveDocument(doc, 'prontuario_completo', patient.fullName);
   }
+
+  /// Gera guia em PDF de Encaminhamento Interno entre Clínicas da Clínica Escola.
+  static Future<File> generateReferralGuidePdf({
+    required Patient patient,
+    required String originClinic,
+    required String destinationClinic,
+    required String specialty,
+    required String priority,
+    required String reason,
+    String? toothOrRegion,
+    required String requestedBy,
+  }) async {
+    final doc = pw.Document();
+    final nowStr = _dateTimeFmt.format(DateTime.now());
+    final age = SafeDateParser.calculateAge(patient.birthDate);
+
+    doc.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(28),
+        build: (_) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            _header(
+              'Guia de Encaminhamento Interno',
+              patient.fullName,
+              subtitle: 'Clínica Escola Odontológica • Emitido em $nowStr',
+            ),
+            pw.SizedBox(height: 16),
+            pw.Container(
+              padding: const pw.EdgeInsets.all(12),
+              decoration: pw.BoxDecoration(
+                border: pw.Border.all(color: PdfColors.grey400),
+                borderRadius: pw.BorderRadius.circular(6),
+              ),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('DADOS DO PACIENTE', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                  pw.SizedBox(height: 6),
+                  pw.Text('Nome: ${patient.fullName}', style: const pw.TextStyle(fontSize: 10)),
+                  pw.Text(
+                    'CPF: ${patient.cpf.isEmpty ? "N/I" : patient.cpf}  |  Idade: $age anos  |  Telefone: ${patient.phone ?? "N/I"}',
+                    style: const pw.TextStyle(fontSize: 9.5),
+                  ),
+                ],
+              ),
+            ),
+            pw.SizedBox(height: 16),
+            pw.Container(
+              padding: const pw.EdgeInsets.all(12),
+              decoration: pw.BoxDecoration(
+                color: PdfColors.teal50,
+                border: pw.Border.all(color: PdfColors.teal300),
+                borderRadius: pw.BorderRadius.circular(6),
+              ),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('DADOS DO ENCAMINHAMENTO', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                  pw.SizedBox(height: 8),
+                  pw.Text('Clínica de Origem: $originClinic', style: const pw.TextStyle(fontSize: 10)),
+                  pw.Text('Clínica de Destino: $destinationClinic', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+                  pw.Text('Especialidade: $specialty  |  Prioridade: $priority', style: const pw.TextStyle(fontSize: 10)),
+                  if (toothOrRegion != null && toothOrRegion.trim().isNotEmpty)
+                    pw.Text('Dente / Região: ${toothOrRegion.trim()}', style: const pw.TextStyle(fontSize: 10)),
+                ],
+              ),
+            ),
+            pw.SizedBox(height: 16),
+            pw.Text('MOTIVO CLÍNICO / CONDUTA SOLICITADA', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 6),
+            pw.Container(
+              width: double.infinity,
+              padding: const pw.EdgeInsets.all(12),
+              decoration: pw.BoxDecoration(
+                border: pw.Border.all(color: PdfColors.grey400),
+                borderRadius: pw.BorderRadius.circular(6),
+              ),
+              child: pw.Text(reason, style: const pw.TextStyle(fontSize: 10)),
+            ),
+            pw.Spacer(),
+            pw.Divider(color: PdfColors.grey400),
+            pw.SizedBox(height: 8),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text('Solicitante: $requestedBy', style: const pw.TextStyle(fontSize: 9.5)),
+                    pw.Text('Inserido automaticamente na Fila de Espera da clínica destino.', style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700)),
+                  ],
+                ),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text('_______________________________', style: const pw.TextStyle(fontSize: 9)),
+                    pw.Text('Assinatura / Carimbo Docente', style: const pw.TextStyle(fontSize: 8.5)),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return _saveDocument(doc, 'guia_encaminhamento', patient.fullName);
+  }
 }
