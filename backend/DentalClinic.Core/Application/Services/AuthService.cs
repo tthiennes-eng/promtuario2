@@ -41,18 +41,25 @@ public class AuthService : IAuthService
             return Result<TokenDto>.Failure("Credenciais inválidas.");
         }
 
+        if (!user.IsActive) // Sincronizado: IsActive em vez de Status
+        {
+            _logger.LogWarning(">>> Falha: Conta inativa.");
+            return Result<TokenDto>.Failure("Sua conta está bloqueada.");
+        }
+
+        if (user.IsLockedOut)
+        {
+            var remaining = Math.Max(1, (int)Math.Ceiling((user.BlockedAt!.Value - DateTime.UtcNow).TotalMinutes));
+            _logger.LogWarning(">>> Falha: Conta temporariamente bloqueada por excesso de tentativas ({Remaining} min).", remaining);
+            return Result<TokenDto>.Failure($"Conta temporariamente bloqueada por excesso de tentativas. Tente novamente em {remaining} minuto(s).");
+        }
+
         if (!_passwordHasher.VerifyPassword(loginDto.Password, user.PasswordHash))
         {
             _logger.LogWarning(">>> Falha: Senha incorreta.");
             user.IncrementFailedLogin();
             await _userRepository.UpdateAsync(user);
             return Result<TokenDto>.Failure("Credenciais inválidas.");
-        }
-
-        if (!user.IsActive) // Sincronizado: IsActive em vez de Status
-        {
-            _logger.LogWarning(">>> Falha: Conta inativa.");
-            return Result<TokenDto>.Failure("Sua conta está bloqueada.");
         }
 
         var accessToken = _tokenService.GenerateAccessToken(user);

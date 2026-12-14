@@ -34,9 +34,9 @@ public sealed class TreatmentPlan : Entity
         };
     }
 
-    public void AddItem(Guid procedureId, string procedureName, decimal value, int? toothNumber, string? observation = null)
+    public void AddItem(Guid procedureId, string procedureName, decimal value, int? toothNumber, string? observation = null, Guid? itemId = null)
     {
-        Items.Add(TreatmentItem.Create(Id, procedureId, procedureName, value, toothNumber, observation));
+        Items.Add(TreatmentItem.Create(Id, procedureId, procedureName, value, toothNumber, observation, itemId));
         UpdatedAt = DateTime.UtcNow;
     }
 

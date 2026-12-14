@@ -156,18 +156,18 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.amber.shade50,
+                    color: Colors.amber.shade700.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.amber.shade400),
+                    border: Border.all(color: Colors.amber.shade700.withValues(alpha: 0.5)),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.lock_outline, color: Colors.amber.shade900),
+                      Icon(Icons.lock_outline, color: Colors.amber.shade700),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
                           'Apenas Professores, Coordenadores ou Administradores podem emitir atestados. Você pode consultar e exportar o histórico abaixo.',
-                          style: TextStyle(color: Colors.amber.shade900, fontSize: 13),
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 13),
                         ),
                       ),
                     ],
@@ -233,7 +233,6 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
                       : const Icon(Icons.save_outlined),
                   label: const Text('Gerar e Salvar Atestado'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF006494),
                     padding: const EdgeInsets.all(16),
                   ),
                 ),

@@ -100,8 +100,9 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         ? (attachment.isTextFile ? 'TXT' : 'DOC')
         : attachment.fileExtension.toUpperCase();
     final isText = attachment.isTextFile;
-    final bgColor = isText ? Colors.blue.shade50 : Colors.amber.shade50;
-    final fgColor = isText ? const Color(0xFF006494) : Colors.amber.shade900;
+    final cs = Theme.of(context).colorScheme;
+    final fgColor = isText ? cs.primary : Colors.amber.shade700;
+    final bgColor = fgColor.withValues(alpha: 0.12);
     final icon = isText ? Icons.description_outlined : Icons.picture_as_pdf_outlined;
 
     return Container(
@@ -570,6 +571,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                   onPressed: () => _openExternally(attachment),
                 ),
               if (ref.read(authViewModelProvider).user?.role == UserRole.admin ||
+                  ref.read(authViewModelProvider).user?.role == UserRole.coordenador ||
                   ref.read(authViewModelProvider).user?.role == UserRole.professor)
                 IconButton(
                   icon: const Icon(Icons.delete_outline, color: Colors.red),
@@ -617,7 +619,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                             decoration: BoxDecoration(
                               color: Theme.of(context).colorScheme.surface,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey.shade300),
+                              border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
                             ),
                             child: SelectableText(
                               snapshot.data ?? '',

@@ -18,7 +18,7 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
 
   Future<void> refresh() async => _init();
 
-  Future<void> addItem(TreatmentItem item) async {
+  Future<TreatmentItem> addItem(TreatmentItem item) async {
     final currentState = state.value ?? [];
     state = const AsyncValue.loading();
 
@@ -46,9 +46,26 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
     if (result is AsyncError) {
       state = AsyncValue.data(currentState);
       throw result.error!;
-    } else {
-      state = result;
     }
+    state = result;
+    final plans = result.valueOrNull ?? const <TreatmentPlan>[];
+    if (plans.isNotEmpty) {
+      final savedItems = plans.first.items;
+      for (final saved in savedItems) {
+        if (saved.id == item.id) return saved;
+      }
+      final prevIds = currentState.isNotEmpty
+          ? currentState.first.items.map((i) => i.id).toSet()
+          : const <String>{};
+      for (final saved in savedItems.reversed) {
+        if (!prevIds.contains(saved.id) &&
+            saved.procedureName.trim().toLowerCase() == item.procedureName.trim().toLowerCase() &&
+            saved.toothNumber == item.toothNumber) {
+          return saved;
+        }
+      }
+    }
+    return item;
   }
 
   Future<void> updateItemStatus(String planId, String itemId, TreatmentItemStatus status) async {

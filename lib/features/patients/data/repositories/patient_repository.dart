@@ -189,6 +189,10 @@ class PatientRepository implements IPatientRepository {
       return;
     }
 
+    final previousLocal = await (_localDb.select(_localDb.patientsLocal)
+          ..where((t) => t.id.equals(patient.id)))
+        .getSingleOrNull();
+
     await _saveLocal(patient, false);
     try {
       final response = await _apiClient.instance.put(
@@ -202,6 +206,14 @@ class PatientRepository implements IPatientRepository {
       }
     } on DioException catch (e) {
       if (e.response != null) {
+        // Reverte cache local para o estado anterior para não manter dados rejeitados nem travar a fila de sync
+        if (previousLocal != null) {
+          await _localDb.into(_localDb.patientsLocal).insertOnConflictUpdate(previousLocal);
+        } else {
+          await (_localDb.delete(_localDb.patientsLocal)
+                ..where((t) => t.id.equals(patient.id)))
+              .go();
+        }
         final data = e.response?.data;
         String? message;
         if (data is Map) {
@@ -245,6 +257,24 @@ class PatientRepository implements IPatientRepository {
           await (_localDb.update(_localDb.patientsLocal)
                 ..where((t) => t.id.equals(row.id)))
               .write(const drift_db.PatientsLocalCompanion(isSynced: Value(true)));
+        }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 400 || status == 404 || status == 409) {
+          // Restaura a versão oficial do servidor (ou remove se órfão) para não travar a fila de sync
+          try {
+            final serverRes = await _apiClient.instance.get('patients/${row.id}');
+            if (serverRes.data is Map) {
+              await _saveLocal(_mapJsonToEntity(Map<String, dynamic>.from(serverRes.data as Map)), true);
+            } else {
+              await _deleteLocalPatientData(row.id);
+            }
+          } catch (_) {
+            await _deleteLocalPatientData(row.id);
+          }
+          debugPrint('Pendência de paciente rejeitada pelo servidor (HTTP $status) reconciliada: ${row.id}');
+        } else {
+          debugPrint('Falha ao sincronizar paciente: $e');
         }
       } catch (e) {
         debugPrint('Falha ao sincronizar paciente: $e');

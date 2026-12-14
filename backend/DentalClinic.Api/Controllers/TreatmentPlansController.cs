@@ -113,24 +113,39 @@ public class TreatmentPlansController : ControllerBase
         {
             if (request.Items != null && request.Items.Count > 0)
             {
+                var existingIds = existing.Items.Select(i => i.Id).ToHashSet();
                 var existingKeys = existing.Items
                     .Select(i => $"{i.ProcedureName}|{i.ToothNumber}|{i.Observation}")
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var addedAny = false;
 
                 foreach (var item in request.Items)
                 {
                     if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
                     var procName = item.ProcedureName.Trim();
-                    var key = $"{procName}|{item.ToothNumber}|{item.Observation}";
-                    if (!existingKeys.Contains(key))
+                    var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
+
+                    if (item.Id.HasValue && item.Id.Value != Guid.Empty)
                     {
-                        var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
+                        if (existingIds.Contains(item.Id.Value)) continue;
+                        existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation, item.Id.Value);
+                        existingIds.Add(item.Id.Value);
+                        addedAny = true;
+                    }
+                    else
+                    {
+                        var key = $"{procName}|{item.ToothNumber}|{item.Observation}";
+                        if (existingKeys.Contains(key)) continue;
                         existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation);
                         existingKeys.Add(key);
+                        addedAny = true;
                     }
                 }
-                await _repository.UpdateAsync(existing);
-                await NotifyProntuarioUpdatedAsync(existing.PatientId);
+                if (addedAny)
+                {
+                    await _repository.UpdateAsync(existing);
+                    await NotifyProntuarioUpdatedAsync(existing.PatientId);
+                }
             }
             return Ok(existing);
         }
@@ -142,7 +157,7 @@ public class TreatmentPlansController : ControllerBase
             {
                 if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
                 var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
-                plan.AddItem(procId, item.ProcedureName.Trim(), item.Value ?? 0, item.ToothNumber, item.Observation);
+                plan.AddItem(procId, item.ProcedureName.Trim(), item.Value ?? 0, item.ToothNumber, item.Observation, item.Id);
             }
         }
         await _repository.AddAsync(plan);
@@ -165,7 +180,7 @@ public class TreatmentPlansController : ControllerBase
         if (plan == null) return NotFound();
 
         var procId = request.ProcedureId == Guid.Empty ? Guid.NewGuid() : request.ProcedureId;
-        plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation);
+        plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation, request.Id);
         await _repository.UpdateAsync(plan);
         await NotifyProntuarioUpdatedAsync(plan.PatientId);
 
@@ -249,7 +264,7 @@ public class TreatmentPlansController : ControllerBase
     }
 }
 
-public record TreatmentPlanItemInput(Guid ProcedureId, string ProcedureName, decimal? Value, int? ToothNumber, string? Observation);
+public record TreatmentPlanItemInput(Guid ProcedureId, string ProcedureName, decimal? Value, int? ToothNumber, string? Observation, Guid? Id = null);
 public record CreateTreatmentPlanRequest(Guid PatientId, string? Description, List<TreatmentPlanItemInput>? Items);
-public record AddTreatmentItemRequest(Guid ProcedureId, string ProcedureName, decimal? Value, int? ToothNumber, string? Observation);
+public record AddTreatmentItemRequest(Guid ProcedureId, string ProcedureName, decimal? Value, int? ToothNumber, string? Observation, Guid? Id = null);
 public record UpdateTreatmentItemStatusRequest(string Status);

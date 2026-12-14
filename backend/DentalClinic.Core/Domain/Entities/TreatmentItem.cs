@@ -21,9 +21,10 @@ public sealed class TreatmentItem : Entity
         string procedureName,
         decimal value,
         int? toothNumber,
-        string? observation = null)
+        string? observation = null,
+        Guid? id = null)
     {
-        return new TreatmentItem
+        var item = new TreatmentItem
         {
             TreatmentPlanId = treatmentPlanId,
             ProcedureId = procedureId,
@@ -33,6 +34,11 @@ public sealed class TreatmentItem : Entity
             Observation = observation,
             Status = TreatmentItemStatus.Pending
         };
+        if (id.HasValue && id.Value != Guid.Empty)
+        {
+            item.Id = id.Value;
+        }
+        return item;
     }
 
     public void UpdateStatus(TreatmentItemStatus status)

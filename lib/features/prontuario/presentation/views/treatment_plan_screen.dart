@@ -148,6 +148,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
       _matchEvolutionsToItems(List<TreatmentItem> items, List<Evolution> evolutions) {
     final linked = <String, Evolution>{};
     final usedEvoIds = <String>{};
+    final currentItemIds = items.map((i) => i.id).toSet();
 
     // Passagem 1: vínculo explícito por TreatmentItem.id (imune a procedimentos repetidos)
     for (final item in items) {
@@ -161,7 +162,12 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
       }
     }
 
-    // Passagem 2: fallback legado somente para evoluções antigas sem tag [item:...]
+    // Passagem 2: fallback para evoluções antigas sem tag ou geradas com ID cliente antes do servidor
+    bool isReservedForAnotherItem(Evolution evo) {
+      final tagId = evo.linkedTreatmentItemId;
+      return tagId != null && currentItemIds.contains(tagId);
+    }
+
     for (final item in items) {
       if (linked.containsKey(item.id)) continue;
       final procLower = item.procedureName.trim().toLowerCase();
@@ -169,7 +175,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
 
       Evolution? best;
       for (final evo in evolutions) {
-        if (usedEvoIds.contains(evo.id) || evo.linkedTreatmentItemId != null) continue;
+        if (usedEvoIds.contains(evo.id) || isReservedForAnotherItem(evo)) continue;
         final descLower = evo.displayDescription.toLowerCase();
         if (!descLower.contains(procLower)) continue;
         if (toothToken != null && !descLower.contains(toothToken)) continue;
@@ -178,7 +184,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
       }
       if (best == null) {
         for (final evo in evolutions) {
-          if (usedEvoIds.contains(evo.id) || evo.linkedTreatmentItemId != null) continue;
+          if (usedEvoIds.contains(evo.id) || isReservedForAnotherItem(evo)) continue;
           if (evo.displayDescription.toLowerCase().contains(procLower)) {
             best = evo;
             break;
@@ -207,14 +213,14 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
         options: options,
         initialObservation: initialObservation,
         onSave: (newItem, professorId, clinicId) async {
-          await ref
+          final savedItem = await ref
               .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
               .addItem(newItem);
 
           // Registra automaticamente a evolução/pendência de assinatura docente
-          // para este procedimento assim que o aluno adiciona o item.
+          // vinculada ao ID persistido do procedimento assim que o aluno adiciona o item.
           try {
-            final description = _buildEvolutionTextForItem(newItem);
+            final description = _buildEvolutionTextForItem(savedItem);
             await ref
                 .read(evolutionViewModelProvider(widget.patientId).notifier)
                 .addEvolution(

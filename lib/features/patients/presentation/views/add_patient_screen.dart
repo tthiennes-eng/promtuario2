@@ -48,11 +48,18 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
       _selectedBirthDate = p.birthDate;
       _birthDateController.text = DateFormat('dd/MM/yyyy').format(p.birthDate);
       final normalizedGender = (p.gender ?? '').trim().toLowerCase();
-      _selectedGender = (normalizedGender == 'f' ||
-              normalizedGender == 'feminino' ||
-              normalizedGender == 'fem')
-          ? 'F'
-          : 'M';
+      if (normalizedGender == 'f' ||
+          normalizedGender == 'feminino' ||
+          normalizedGender == 'fem' ||
+          normalizedGender == 'female') {
+        _selectedGender = 'F';
+      } else if (normalizedGender == 'o' ||
+          normalizedGender == 'outro' ||
+          normalizedGender == 'other') {
+        _selectedGender = 'O';
+      } else {
+        _selectedGender = 'M';
+      }
 
       if (p.address != null) {
         _streetController.text = p.address!.street;
@@ -263,6 +270,7 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                       items: const [
                         DropdownMenuItem(value: 'M', child: Text('Masc.')),
                         DropdownMenuItem(value: 'F', child: Text('Fem.')),
+                        DropdownMenuItem(value: 'O', child: Text('Outro')),
                       ],
                       onChanged: (v) => setState(() => _selectedGender = v!),
                     ),
@@ -278,13 +286,17 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                       controller: _birthDateController,
                       readOnly: true,
                       onTap: () async {
+                        final now = DateTime.now();
+                        final initial = _selectedBirthDate != null &&
+                                !_selectedBirthDate!.isAfter(now) &&
+                                !_selectedBirthDate!.isBefore(DateTime(1900))
+                            ? _selectedBirthDate!
+                            : now.subtract(const Duration(days: 365 * 20));
                         final date = await showDatePicker(
                           context: context,
-                          initialDate: DateTime.now().subtract(
-                            const Duration(days: 365 * 20),
-                          ),
+                          initialDate: initial,
                           firstDate: DateTime(1900),
-                          lastDate: DateTime.now(),
+                          lastDate: now,
                         );
                         if (date != null) {
                           setState(() {

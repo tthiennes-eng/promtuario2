@@ -166,7 +166,7 @@ public class AnexosController : ControllerBase
     }
 
     [HttpDelete("{id}")]
-    [Authorize(Roles = "Admin,Professor")]
+    [Authorize(Roles = "Admin,Coordinator,Professor")]
     public async Task<IActionResult> Delete(Guid id)
     {
         var anexo = await _anexoRepository.GetByIdAsync(id);

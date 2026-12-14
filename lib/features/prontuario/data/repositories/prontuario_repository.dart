@@ -200,6 +200,11 @@ class ProntuarioRepository implements IProntuarioRepository {
               'Prontuario/$realId/fichas/periograma',
               data: jsonDecode(row.dataJson),
             );
+          } else if (row.patientId.startsWith('rx_') || row.patientId.startsWith('cert_')) {
+            await (_localDb.update(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(row.patientId)))
+                .write(const drift_db.OdontogramLocalCompanion(isSynced: Value(true)));
+            continue;
           } else if (row.patientId.startsWith('tp_')) {
             final realId = row.patientId.substring('tp_'.length);
             if (!_isValidGuid(realId)) {
@@ -215,6 +220,7 @@ class ProntuarioRepository implements IProntuarioRepository {
                 'patientId': plan.patientId,
                 'description': plan.description,
                 'items': plan.items.map((i) => {
+                  'id': i.id,
                   'procedureId': i.procedureId,
                   'procedureName': i.procedureName,
                   'toothNumber': i.toothNumber,
@@ -428,6 +434,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       'patientId': plan.patientId,
       'description': plan.description,
       'items': plan.items.map((i) => {
+        'id': i.id,
         'procedureId': i.procedureId,
         'procedureName': i.procedureName,
         'toothNumber': i.toothNumber,
@@ -436,8 +443,13 @@ class ProntuarioRepository implements IProntuarioRepository {
       }).toList(),
     };
     try {
-      await _apiClient.instance.post('TreatmentPlans', data: data);
-      await _saveLocalTreatmentPlan(plan, isSynced: true);
+      final response = await _apiClient.instance.post('TreatmentPlans', data: data);
+      if (response.data is Map) {
+        final saved = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data as Map));
+        await _saveLocalTreatmentPlan(saved, isSynced: true);
+      } else {
+        await _saveLocalTreatmentPlan(plan, isSynced: true);
+      }
     } on DioException catch (e) {
       final isConnectivityError = e.response == null ||
           e.type == DioExceptionType.connectionTimeout ||
@@ -527,8 +539,81 @@ class ProntuarioRepository implements IProntuarioRepository {
     return null;
   }
 
+  Future<List<Prescription>> _getLocalPrescriptions(String patientId) async {
+    try {
+      final row = await (_localDb.select(_localDb.odontogramLocal)
+            ..where((t) => t.patientId.equals('rx_$patientId')))
+          .getSingleOrNull();
+      if (row == null) return [];
+      final decoded = jsonDecode(row.dataJson);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => Prescription.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> _saveLocalPrescriptions(String patientId, List<Prescription> items) async {
+    await _localDb.into(_localDb.odontogramLocal).insertOnConflictUpdate(
+      drift_db.OdontogramLocalCompanion(
+        patientId: Value('rx_$patientId'),
+        dataJson: Value(jsonEncode(items.map((e) => e.toJson()).toList())),
+        lastUpdated: Value(DateTime.now()),
+        isSynced: const Value(true),
+      ),
+    );
+  }
+
+  Future<List<MedicalCertificate>> _getLocalCertificates(String patientId) async {
+    try {
+      final row = await (_localDb.select(_localDb.odontogramLocal)
+            ..where((t) => t.patientId.equals('cert_$patientId')))
+          .getSingleOrNull();
+      if (row == null) return [];
+      final decoded = jsonDecode(row.dataJson);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => MedicalCertificate.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> _saveLocalCertificates(String patientId, List<MedicalCertificate> items) async {
+    await _localDb.into(_localDb.odontogramLocal).insertOnConflictUpdate(
+      drift_db.OdontogramLocalCompanion(
+        patientId: Value('cert_$patientId'),
+        dataJson: Value(jsonEncode(items.map((e) => e.toJson()).toList())),
+        lastUpdated: Value(DateTime.now()),
+        isSynced: const Value(true),
+      ),
+    );
+  }
+
   @override
   Future<Prescription> createPrescription(Prescription prescription) async {
+    if (OfflineDemoSession.isActive) {
+      final demoRx = Prescription(
+        id: OfflineDemoSession.isDemoId(prescription.id)
+            ? prescription.id
+            : OfflineDemoSession.newDemoUuid(),
+        patientId: prescription.patientId,
+        clinicId: prescription.clinicId,
+        items: prescription.items,
+        doctorId: prescription.doctorId,
+        doctorName: prescription.doctorName,
+        observations: prescription.observations,
+        date: prescription.createdAt,
+      );
+      final existing = await _getLocalPrescriptions(prescription.patientId);
+      await _saveLocalPrescriptions(prescription.patientId, [demoRx, ...existing]);
+      return demoRx;
+    }
     final clinicId = await _resolveClinicId(prescription.clinicId);
     final data = {
       'patientId': prescription.patientId,
@@ -546,6 +631,23 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<MedicalCertificate> createCertificate(MedicalCertificate certificate) async {
+    if (OfflineDemoSession.isActive) {
+      final demoCert = MedicalCertificate(
+        id: OfflineDemoSession.isDemoId(certificate.id)
+            ? certificate.id
+            : OfflineDemoSession.newDemoUuid(),
+        patientId: certificate.patientId,
+        doctorId: certificate.doctorId,
+        doctorName: certificate.doctorName,
+        content: certificate.content,
+        daysOfRest: certificate.daysOfRest,
+        cid: certificate.cid,
+        date: certificate.createdAt,
+      );
+      final existing = await _getLocalCertificates(certificate.patientId);
+      await _saveLocalCertificates(certificate.patientId, [demoCert, ...existing]);
+      return demoCert;
+    }
     final clinicId = await _resolveClinicId(null);
     final data = {
       'patientId': certificate.patientId,
@@ -560,27 +662,37 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<List<Prescription>> getPrescriptionHistory(String patientId) async {
+    if (OfflineDemoSession.isActive) {
+      return _getLocalPrescriptions(patientId);
+    }
     try {
       final response = await _apiClient.instance.get('Documentos/receitas/$patientId');
-      return (response.data as List)
+      final list = (response.data as List)
           .whereType<Map>()
           .map((json) => Prescription.fromJson(Map<String, dynamic>.from(json)))
           .toList();
+      await _saveLocalPrescriptions(patientId, list);
+      return list;
     } catch (_) {
-      return [];
+      return _getLocalPrescriptions(patientId);
     }
   }
 
   @override
   Future<List<MedicalCertificate>> getCertificateHistory(String patientId) async {
+    if (OfflineDemoSession.isActive) {
+      return _getLocalCertificates(patientId);
+    }
     try {
       final response = await _apiClient.instance.get('Documentos/atestados/$patientId');
-      return (response.data as List)
+      final list = (response.data as List)
           .whereType<Map>()
           .map((json) => MedicalCertificate.fromJson(Map<String, dynamic>.from(json)))
           .toList();
+      await _saveLocalCertificates(patientId, list);
+      return list;
     } catch (_) {
-      return [];
+      return _getLocalCertificates(patientId);
     }
   }
 
@@ -1044,12 +1156,17 @@ class ProntuarioRepository implements IProntuarioRepository {
         .where((i) => i.status.toLowerCase() == 'completed')
         .length;
 
+    final prescriptions = await _getLocalPrescriptions(patientId);
+    final certificates = await _getLocalCertificates(patientId);
+
     return {
       'sheets': sheets,
       'evolutionsCount': evolutions.length,
       'pendingSignaturesCount': pendingSigs,
       'odontogramTeethCount': odontogramTeethCount,
       'attachmentsCount': attachments.length,
+      'prescriptionsCount': prescriptions.length,
+      'certificatesCount': certificates.length,
       'treatmentPlanTotalItems': treatmentItems.length,
       'treatmentPlanCompletedItems': completedItems,
     };

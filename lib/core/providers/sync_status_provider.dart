@@ -6,6 +6,7 @@ import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewm
 import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/views/pending_approvals_screen.dart';
 import 'package:promt/features/reports/presentation/viewmodels/reports_viewmodel.dart';
 import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 
@@ -122,6 +123,7 @@ Future<SyncNowOutcome> syncWithServerNow(WidgetRef ref) async {
       ref.invalidate(allAppointmentsProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(statisticalStudiesProvider);
+      ref.invalidate(pendingApprovalsProvider);
       await Future.wait([
         ref.read(patientViewModelProvider.notifier).refresh().catchError((_) {}),
         ref.read(appointmentViewModelProvider.notifier).refresh().catchError((_) {}),
@@ -147,6 +149,7 @@ Future<void> discardPendingLocalRecords(WidgetRef ref) async {
   await (db.delete(db.odontogramLocal)..where((t) => t.isSynced.equals(false))).go();
   await (db.delete(db.anamneseLocal)..where((t) => t.isSynced.equals(false))).go();
   await (db.delete(db.evolutionsLocal)..where((t) => t.isSynced.equals(false))).go();
+  await (db.delete(db.treatmentItemsLocal)..where((t) => t.isSynced.equals(false))).go();
   await (db.delete(db.patientsLocal)..where((t) => t.isSynced.equals(false))).go();
   await (db.delete(db.appointmentsLocal)..where((t) => t.isSynced.equals(false))).go();
   await (db.delete(db.waitListLocal)..where((t) => t.isSynced.equals(false))).go();

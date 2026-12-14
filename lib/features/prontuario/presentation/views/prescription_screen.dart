@@ -265,6 +265,9 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
         currentRole == UserRole.coordenador ||
         currentRole == UserRole.professor;
 
+    final cs = Theme.of(context).colorScheme;
+    final warningBannerColor = Colors.amber.shade700;
+    final dangerBannerColor = cs.error;
     final hasLiveConflict = _matchesAllergy(_medicineController.text, allergyText) ||
         _items.any((i) => _matchesAllergy(i.medicineName, allergyText));
 
@@ -290,18 +293,18 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.amber.shade50,
+                    color: warningBannerColor.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.amber.shade400),
+                    border: Border.all(color: warningBannerColor.withValues(alpha: 0.5)),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.lock_outline, color: Colors.amber.shade900),
+                      Icon(Icons.lock_outline, color: warningBannerColor),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
                           'Apenas Professores, Coordenadores ou Administradores podem emitir receitas. Você pode consultar e exportar o histórico abaixo.',
-                          style: TextStyle(color: Colors.amber.shade900, fontSize: 13),
+                          style: TextStyle(color: cs.onSurface, fontSize: 13),
                         ),
                       ),
                     ],
@@ -312,13 +315,13 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: hasLiveConflict ? Colors.red.shade100 : Colors.red.shade50,
+                    color: dangerBannerColor.withValues(alpha: hasLiveConflict ? 0.22 : 0.12),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.red.shade400, width: 1.5),
+                    border: Border.all(color: dangerBannerColor.withValues(alpha: 0.6), width: 1.5),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.warning_amber_rounded, color: Colors.red.shade900),
+                      Icon(Icons.warning_amber_rounded, color: dangerBannerColor),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
@@ -326,7 +329,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                               ? 'ATENÇÃO: Possível alergia detectada! Paciente alérgico a: $allergyText'
                               : 'ALERTA DE ALERGIA (Anamnese): $allergyText',
                           style: TextStyle(
-                            color: Colors.red.shade900,
+                            color: dangerBannerColor,
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
                           ),
@@ -359,7 +362,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                   ),
                   const SizedBox(height: 16),
                 ],
-                const Text('Protocolos Rápidos', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF006494))),
+                Text('Protocolos Rápidos', style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary)),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,

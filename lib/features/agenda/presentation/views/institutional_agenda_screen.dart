@@ -123,8 +123,10 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
           headingRowHeight: 60,
           dataRowMinHeight: 76,
           dataRowMaxHeight: 84,
-          headingRowColor: WidgetStateProperty.all(const Color(0xFF006494).withValues(alpha: 0.05)),
-          border: TableBorder.all(color: Colors.grey.shade100),
+          headingRowColor: WidgetStateProperty.all(
+            Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
+          ),
+          border: TableBorder.all(color: Theme.of(context).colorScheme.outlineVariant),
           columns: [
             const DataColumn(label: Text('Horário', style: TextStyle(fontWeight: FontWeight.bold))),
             ...clinics.map(

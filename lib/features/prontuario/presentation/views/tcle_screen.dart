@@ -179,19 +179,19 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
                       margin: const EdgeInsets.only(bottom: 16),
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.green.shade50,
+                        color: Colors.green.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.green.shade300),
+                        border: Border.all(color: Colors.green.withValues(alpha: 0.45)),
                       ),
                       child: Row(
                         children: [
-                          Icon(Icons.verified_outlined, color: Colors.green.shade800),
+                          Icon(Icons.verified_outlined, color: Colors.green.shade600),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               'Consentimento registrado em $_acceptedAt',
                               style: TextStyle(
-                                color: Colors.green.shade900,
+                                color: Theme.of(context).colorScheme.onSurface,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),

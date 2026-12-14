@@ -12,9 +12,13 @@ import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/patients/data/repositories/patient_repository.dart';
+import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/prontuario/data/repositories/prontuario_repository.dart';
 import 'package:promt/features/prontuario/domain/entities/evolution.dart';
+import 'package:promt/features/prontuario/domain/entities/prescription.dart';
+import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/presentation/views/pending_approvals_screen.dart';
 
 class _RecordingAdapter implements HttpClientAdapter {
@@ -295,5 +299,143 @@ void main() {
     expect(find.textContaining('[item:'), findsNothing);
     expect(find.text('Assinar Evolução'), findsNothing);
     expect(find.text('Vinculada a Prof. Responsável'), findsOneWidget);
+  });
+
+  test('PatientRepository.updatePatient rolls back local SQLite row on server HTTP 409 rejection', () async {
+    OfflineDemoSession.isActive = false;
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final api = ApiClient(StorageService(), '127.0.0.1');
+    final adapter = _RecordingAdapter((options) async {
+      if (options.method == 'POST') {
+        return ResponseBody.fromString(
+          '{"id":"44444444-4444-4444-8444-444444444444","fullName":"Original Name","cpf":"12345678901","birthDate":"2000-01-01T00:00:00Z","createdAt":"2026-12-18T00:00:00Z"}',
+          201,
+          headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+        );
+      }
+      return ResponseBody.fromString(
+        '{"message":"Já existe outro paciente cadastrado com este CPF."}',
+        409,
+        headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+      );
+    });
+    api.instance.httpClientAdapter = adapter;
+
+    final repo = PatientRepository(api, db);
+    final original = Patient(
+      id: '44444444-4444-4444-8444-444444444444',
+      fullName: 'Original Name',
+      cpf: '12345678901',
+      birthDate: DateTime(2000, 1, 1),
+      createdAt: DateTime(2026, 12, 18),
+    );
+    await repo.createPatient(original);
+
+    await expectLater(
+      repo.updatePatient(original.copyWith(fullName: 'Rejected Name', cpf: '99999999999')),
+      throwsException,
+    );
+
+    final rows = await db.select(db.patientsLocal).get();
+    expect(rows.length, 1);
+    expect(rows.single.fullName, 'Original Name');
+    expect(rows.single.cpf, '12345678901');
+    expect(rows.single.isSynced, isTrue);
+  });
+
+  test('ProntuarioRepository supports creating and listing prescriptions and certificates in Offline Demo mode', () async {
+    OfflineDemoSession.isActive = true;
+    addTearDown(() => OfflineDemoSession.isActive = false);
+
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final api = ApiClient(StorageService(), '127.0.0.1');
+    final repo = ProntuarioRepository(api, db);
+    final demoPatientId = OfflineDemoSession.newDemoUuid();
+
+    await repo.createPrescription(
+      Prescription(
+        id: '',
+        patientId: demoPatientId,
+        clinicId: 'c1',
+        items: const [
+          PrescriptionItem(
+            medicineName: 'Amoxicilina 500mg',
+            dosage: '8/8h por 7 dias',
+            instructions: 'Uso oral',
+          ),
+        ],
+        doctorId: kDemoOfflineUserId,
+        doctorName: 'Usuário Demo',
+        date: DateTime(2026, 12, 18),
+      ),
+    );
+    await repo.createCertificate(
+      MedicalCertificate(
+        id: '',
+        patientId: demoPatientId,
+        doctorId: kDemoOfflineUserId,
+        doctorName: 'Usuário Demo',
+        content: 'Atesto 2 dias de repouso.',
+        daysOfRest: 2,
+        cid: 'K04.0',
+        date: DateTime(2026, 12, 18),
+      ),
+    );
+
+    final rxList = await repo.getPrescriptionHistory(demoPatientId);
+    final certList = await repo.getCertificateHistory(demoPatientId);
+    expect(rxList.length, 1);
+    expect(rxList.first.items.first.medicineName, 'Amoxicilina 500mg');
+    expect(certList.length, 1);
+    expect(certList.first.daysOfRest, 2);
+
+    final summary = await repo.getProntuarioSummary(demoPatientId);
+    expect(summary['prescriptionsCount'], 1);
+    expect(summary['certificatesCount'], 1);
+  });
+
+  test('ProntuarioRepository.saveTreatmentPlan sends client item.id in payload', () async {
+    OfflineDemoSession.isActive = false;
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final api = ApiClient(StorageService(), '127.0.0.1');
+    final adapter = _RecordingAdapter((options) async {
+      return ResponseBody.fromString(
+        '{"id":"plan-1","patientId":"pat-1","description":"Plano","status":1,"createdAt":"2026-12-18T00:00:00Z","items":[{"id":"55555555-5555-4555-8555-555555555555","procedureId":"proc-1","procedureName":"Restauração","toothNumber":16,"status":1}]}',
+        200,
+        headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+      );
+    });
+    api.instance.httpClientAdapter = adapter;
+
+    final repo = ProntuarioRepository(api, db);
+    const itemId = '55555555-5555-4555-8555-555555555555';
+    await repo.saveTreatmentPlan(
+      TreatmentPlan(
+        id: 'plan-1',
+        patientId: 'pat-1',
+        description: 'Plano',
+        status: TreatmentPlanStatus.draft,
+        items: const [
+          TreatmentItem(
+            id: itemId,
+            procedureId: 'proc-1',
+            procedureName: 'Restauração',
+            toothNumber: 16,
+            status: TreatmentItemStatus.pending,
+          ),
+        ],
+        createdAt: DateTime(2026, 12, 18),
+      ),
+    );
+
+    expect(adapter.requests.length, 1);
+    final sentItems = adapter.requests.first.data['items'] as List;
+    expect(sentItems.first['id'], itemId);
   });
 }

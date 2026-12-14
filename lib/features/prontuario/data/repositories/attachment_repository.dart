@@ -157,6 +157,20 @@ class AttachmentRepository implements IAttachmentRepository {
         await _saveLocal(uploaded);
         return uploaded;
       }
+    } on DioException catch (e) {
+      if (e.response != null) {
+        final data = e.response?.data;
+        String? message;
+        if (data is String && data.trim().isNotEmpty) {
+          message = data.trim();
+        } else if (data is Map) {
+          message = (data['message'] ?? data['title'] ?? data['error'])?.toString();
+        }
+        throw Exception(
+          message ?? 'O servidor rejeitou o anexo (HTTP ${e.response?.statusCode}).',
+        );
+      }
+      _logger.warning('Sem conexão no upload de anexo; salvando localmente para sincronizar: $e');
     } catch (e) {
       _logger.warning('Upload remoto de anexo falhou, salvando localmente: $e');
     }
@@ -234,7 +248,10 @@ class AttachmentRepository implements IAttachmentRepository {
       final localPath = row?.localPath;
       if (row == null || row.isSynced || localPath == null || localPath.isEmpty) return true;
       final file = File(localPath);
-      if (!file.existsSync()) return false;
+      if (!file.existsSync()) {
+        await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+        return true;
+      }
       final type = AttachmentType.values.firstWhere(
         (e) => e.name == row.type,
         orElse: () => AttachmentType.other,
@@ -246,13 +263,23 @@ class AttachmentRepository implements IAttachmentRepository {
       if (p.extension(fileName).isEmpty && fileExt.isNotEmpty) {
         fileName = '$fileName$fileExt';
       }
-      final uploaded = await _tryUploadRemote(row.patientId, file, type, fileName);
-      if (uploaded != null && uploaded.isSynced) {
-        await _saveLocal(uploaded);
-        if (uploaded.id != id) {
-          await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+      try {
+        final uploaded = await _tryUploadRemote(row.patientId, file, type, fileName);
+        if (uploaded != null && uploaded.isSynced) {
+          await _saveLocal(uploaded);
+          if (uploaded.id != id) {
+            await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+          }
+          return true;
         }
-        return true;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 400 || status == 403 || status == 404) {
+          await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+          _logger.info('Anexo pendente rejeitado pelo servidor (HTTP $status) removido da fila: $id');
+          return true;
+        }
+        rethrow;
       }
       return false;
     } catch (e) {

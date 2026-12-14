@@ -88,12 +88,28 @@ public class User : Entity
     }
     public void SetPasswordHash(string hash) => PasswordHash = hash;
     public void ConfirmEmail() => EmailConfirmed = true;
-    public void IncrementFailedLogin() => FailedLoginAttempts++;
-    public void ResetFailedLogin() => FailedLoginAttempts = 0;
+    [NotMapped]
+    public bool IsLockedOut => BlockedAt.HasValue && BlockedAt.Value > DateTime.UtcNow;
+
+    public void IncrementFailedLogin(int maxAttempts = 5, int lockoutMinutes = 15)
+    {
+        FailedLoginAttempts++;
+        if (FailedLoginAttempts >= maxAttempts)
+        {
+            BlockedAt = DateTime.UtcNow.AddMinutes(lockoutMinutes);
+        }
+    }
+
+    public void ResetFailedLogin()
+    {
+        FailedLoginAttempts = 0;
+        BlockedAt = null;
+    }
 
     public void UpdateLoginInfo()
     {
         LastLoginAt = DateTime.UtcNow;
         FailedLoginAttempts = 0;
+        BlockedAt = null;
     }
 }
