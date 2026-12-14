@@ -1,6 +1,13 @@
+import 'dart:convert';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/storage_service.dart';
+import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
 import 'package:promt/features/dashboard/domain/services/statistical_engine.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/widgets/statistical_panel_widget.dart';
@@ -245,6 +252,8 @@ void main() {
     // Aba 1: Epidemiológico
     expect(find.text('Painel Estatístico de Estudos Clínicos'), findsOneWidget);
     expect(find.text('Distribuição por Faixa Etária'), findsOneWidget);
+    expect(find.text('Achados Adicionais do Odontograma'), findsOneWidget);
+    expect(find.text('Alterações no Exame Oclusal'), findsOneWidget);
     expect(find.text('Avaliação de Risco Clínico (Ficha DTM)'), findsOneWidget);
 
     // Aba 2: Associações (2x2)
@@ -272,5 +281,152 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Completude do Prontuário por Ficha Clínica (% de Pacientes)'), findsOneWidget);
     expect(find.text('91.7%'), findsAtLeastNWidgets(1));
+  });
+
+  test('StatisticalStudiesRepository aggregates Periograma IPV/ISG, new Anamnese diseases/afericoes, Exame Oclusal and Odontograma findings', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    const pid = '11111111-1111-4111-8111-111111111111';
+    await db.into(db.patientsLocal).insert(
+      PatientsLocalCompanion.insert(
+        id: pid,
+        fullName: 'Paciente Teste Estatística',
+        cpf: '12345678901',
+        birthDate: DateTime(1990, 5, 10),
+        gender: const Value('F'),
+        city: const Value('São Luís'),
+        createdAt: DateTime(2026, 1, 1),
+      ),
+    );
+
+    // Periograma com 1 dente avaliado (6 sítios: 3 com placa = 50% IPV, 2 com sangramento = 33.3% ISG) e 1 dente não avaliado
+    final periogramaJson = jsonEncode({
+      'dentes': [
+        {
+          'toothNumber': 16,
+          'mobilidade': 0,
+          'furca': 'N/A',
+          'pontos': [
+            {'profundidade': 3, 'recessao': 0, 'placa': true, 'sangramento': true, 'supuracao': false},
+            {'profundidade': 3, 'recessao': 0, 'placa': true, 'sangramento': true, 'supuracao': false},
+            {'profundidade': 2, 'recessao': 0, 'placa': true, 'sangramento': false, 'supuracao': false},
+            {'profundidade': 2, 'recessao': 0, 'placa': false, 'sangramento': false, 'supuracao': false},
+            {'profundidade': 2, 'recessao': 0, 'placa': false, 'sangramento': false, 'supuracao': false},
+            {'profundidade': 2, 'recessao': 0, 'placa': false, 'sangramento': false, 'supuracao': false},
+          ],
+        },
+        {
+          'toothNumber': 17,
+          'mobilidade': 0,
+          'furca': 'N/A',
+          'pontos': List.generate(
+            6,
+            (_) => {'profundidade': 0, 'recessao': 0, 'placa': false, 'sangramento': false, 'supuracao': false},
+          ),
+        },
+      ],
+    });
+
+    final anamneseJson = jsonEncode({
+      'sistemico': {
+        'hiv': {'sim': true, 'resultado': 'Reagente'},
+        'hepatite': {'sim': true, 'resultado': 'Positivo'},
+        'tuberculoseHanseniase': {'sim': true},
+        'pressao': {
+          'sim': true,
+          'usaMeds': true,
+          'afericoes': [
+            {'qual': '130/85', 'pulso': '76', 'data': '10/12/2026', 'hora': '09:00'},
+            {'qual': '140/90', 'pulso': '80', 'data': '12/12/2026', 'hora': '10:30'},
+          ],
+        },
+      },
+      'tabagismo': {'fumante': true},
+    });
+
+    final oclusalJson = jsonEncode({
+      'curvaSpee': 'alterada',
+      'mordidaCruzada': 'posterior',
+      'contatoPrematuro': 'sim',
+    });
+
+    final odoNotesJson = jsonEncode({
+      'abfracoes': 'Dentes 14 e 24',
+      'mobilidade': 'Dente 31 grau I',
+    });
+
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'peri_$pid',
+        dataJson: periogramaJson,
+        lastUpdated: DateTime.now(),
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_anamnese_$pid',
+        dataJson: anamneseJson,
+        lastUpdated: DateTime.now(),
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_oclusal_$pid',
+        dataJson: oclusalJson,
+        lastUpdated: DateTime.now(),
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_odontograma_dentes_$pid',
+        dataJson: odoNotesJson,
+        lastUpdated: DateTime.now(),
+      ),
+    );
+
+    final api = ApiClient(StorageService(), '127.0.0.1:1'); // Força fallback SQLite local
+    final repo = StatisticalStudiesRepository(api, db);
+    final payload = await repo.getStatisticalStudies();
+
+    final epi = payload['epidemiological'] as Map<String, dynamic>;
+    final ped = epi['pediatric'] as Map<String, dynamic>;
+    final odo = epi['odontogram'] as Map<String, dynamic>;
+    final comorbidities = epi['comorbidities'] as Map<String, dynamic>;
+    final occlusalFindings = epi['occlusalFindings'] as Map<String, dynamic>;
+    final odoAdditional = odo['additionalFindings'] as Map<String, dynamic>;
+    final completeness = (payload['quality'] as Map<String, dynamic>)['completeness'] as Map<String, dynamic>;
+    final dataset = (payload['patientDataset'] as List).cast<Map<String, dynamic>>();
+
+    // Periograma IPV = 50.0% e ISG = 33.3%
+    expect(ped['ipvMean'], closeTo(50.0, 0.1));
+    expect(ped['isgMean'], closeTo(33.3, 0.1));
+
+    // Novas doenças e aferições de PA da Anamnese
+    expect(comorbidities['HIV / AIDS'], 1);
+    expect(comorbidities['Hepatite'], 1);
+    expect(comorbidities['Tuberculose / Hanseníase'], 1);
+    expect(comorbidities['Hipertensão / Pressão Arterial'], 1);
+    expect(comorbidities['Tabagismo (Fumante)'], 1);
+    expect(epi['bloodPressureReadingsTotal'], 2);
+
+    // Exame Oclusal
+    expect(occlusalFindings['Curva de Spee Alterada'], 1);
+    expect(occlusalFindings['Mordida Cruzada'], 1);
+    expect(occlusalFindings['Contato Prematuro'], 1);
+    expect((completeness['oclusal'] as Map)['count'], 1);
+
+    // Odontograma campos adicionais
+    expect(odoAdditional['Abfrações'], 1);
+    expect(odoAdditional['Mobilidade'], 1);
+
+    // Dataset anonimizado (CSV)
+    expect(dataset.length, 1);
+    expect(dataset.first['ipvPercent'], closeTo(50.0, 0.1));
+    expect(dataset.first['isgPercent'], closeTo(33.3, 0.1));
+    expect(dataset.first['hasOclusal'], isTrue);
+    expect(dataset.first['hasOdontogramFindings'], isTrue);
+    expect(dataset.first['hasMalocclusion'], isTrue);
+    expect(dataset.first['bloodPressureReadings'], 2);
   });
 }

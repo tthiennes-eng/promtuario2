@@ -425,8 +425,11 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     final genderDist = _asMap(epi['genderDistribution']);
     final cityDist = _asMap(epi['cityDistribution']);
     final conditions = _asMap(odo['conditions']);
+    final odoAdditional = _asMap(odo['additionalFindings']);
     final topTeeth = _asListOfMaps(odo['topAffectedTeeth']);
     final comorbidities = _asMap(epi['comorbidities']);
+    final occlusalFindings = _asMap(epi['occlusalFindings']);
+    final bpReadingsTotal = _asNum(epi['bloodPressureReadingsTotal']).toInt();
     final angleOcclusion = _asMap(ped['angleOcclusion']);
     final facialProfile = _asMap(ped['facialProfile']);
     final cariesProfile = _asMap(ped['cariesProfile']);
@@ -460,8 +463,10 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           _kpiCard('Pacientes (N)', '${epi['totalPatients'] ?? 0}', 'Base analisada', Icons.groups_outlined, Colors.blue),
           _kpiCard('Idade Média', '${epi['averageAge'] ?? 0} anos', 'DP ±${epi['stdDevAge'] ?? 0} • Med ${epi['medianAge'] ?? 0}', Icons.cake_outlined, Colors.indigo),
           _kpiCard('CPO-D Médio', '${odo['cpodMean'] ?? 0}', 'Mediana ${odo['cpodMedian'] ?? 0} (${odo['evaluatedPatients'] ?? 0} aval.)', Icons.medical_services_outlined, Colors.teal),
-          _kpiCard('IPV Médio', '${ped['ipvMean'] ?? 0}%', 'Mediana ${ped['ipvMedian'] ?? 0}%', Icons.cleaning_services_outlined, Colors.orange),
-          _kpiCard('ISG Médio', '${ped['isgMean'] ?? 0}%', 'Mediana ${ped['isgMedian'] ?? 0}%', Icons.water_drop_outlined, Colors.red),
+          _kpiCard('IPV Médio', '${ped['ipvMean'] ?? 0}%', 'Med ${ped['ipvMedian'] ?? 0}% • Perio + Ped', Icons.cleaning_services_outlined, Colors.orange),
+          _kpiCard('ISG Médio', '${ped['isgMean'] ?? 0}%', 'Med ${ped['isgMedian'] ?? 0}% • Perio + Ped', Icons.water_drop_outlined, Colors.red),
+          if (bpReadingsTotal > 0)
+            _kpiCard('Aferições de P.A.', '$bpReadingsTotal', 'Registradas na Anamnese', Icons.favorite_outline, Colors.pink),
         ]),
         const SizedBox(height: 16),
         _twoColResponsive(
@@ -477,6 +482,11 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             {for (final t in topTeeth) 'Dente ${t['tooth']}': t['count']},
             Colors.deepOrange,
           ),
+        ),
+        const SizedBox(height: 14),
+        _twoColResponsive(
+          _distributionCard('Achados Adicionais do Odontograma', Icons.fact_check_outlined, odoAdditional, Colors.cyan.shade700),
+          _distributionCard('Alterações no Exame Oclusal', Icons.straighten_outlined, occlusalFindings, Colors.deepPurple),
         ),
         const SizedBox(height: 14),
         _twoColResponsive(
@@ -1111,6 +1121,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
       'tcleLgpd': 'TCLE / Consentimento LGPD',
       'extraoral': 'Exame Extraoral',
       'intraoral': 'Exame Intraoral',
+      'oclusal': 'Exame Oclusal',
       'periograma': 'Periograma',
       'endodontia': 'Endodontia',
       'ppr': 'PPR',

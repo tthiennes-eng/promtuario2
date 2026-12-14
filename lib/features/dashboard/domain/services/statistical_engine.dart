@@ -86,6 +86,8 @@ class StatisticalEngine {
     StatisticalVariableSpec(key: 'hasMissedAppointment', label: 'Absenteísmo (ao menos 1 falta)', group: 'Gestão'),
     StatisticalVariableSpec(key: 'hasAnamnese', label: 'Anamnese preenchida', group: 'Qualidade'),
     StatisticalVariableSpec(key: 'hasOdontogram', label: 'Odontograma preenchido', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasOdontogramFindings', label: 'Achados adicionais no Odontograma', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasOclusal', label: 'Exame Oclusal preenchido', group: 'Qualidade'),
     StatisticalVariableSpec(key: 'hasLgpdConsent', label: 'TCLE / Consentimento LGPD assinado', group: 'Qualidade'),
   ];
 
@@ -249,6 +251,9 @@ class StatisticalEngine {
       'completedProcedures',
       'hasAnamnese',
       'hasOdontogram',
+      'hasOdontogramFindings',
+      'hasOclusal',
+      'bloodPressureReadings',
       'hasTreatmentPlan',
       'hasEvolution',
       'hasLgpdConsent',
@@ -288,14 +293,31 @@ class StatisticalEngine {
     final epi = _asMap(payload['epidemiological']);
     final odo = _asMap(epi['odontogram']);
     final ped = _asMap(epi['pediatric']);
+    final comorbidities = _asMap(epi['comorbidities']);
+    final odoAdditional = _asMap(odo['additionalFindings']);
+    final occlusalFindings = _asMap(epi['occlusalFindings']);
+    final bpReadingsTotal = epi['bloodPressureReadingsTotal'] ?? 0;
     final lon = _asMap(payload['longitudinal']);
     final plans = _asMap(lon['treatmentPlans']);
     final mgmt = _asMap(payload['management']);
     final timing = _asMap(mgmt['timing']);
     final qual = _asMap(payload['quality']);
+    final completeness = _asMap(qual['completeness']);
+    final oclusalComp = _asMap(completeness['oclusal']);
     final gov = _asMap(qual['governance']);
     final lgpd = _asMap(qual['lgpd']);
     final dataset = _asListOfMaps(payload['patientDataset']);
+
+    String formatTopMap(Map<String, dynamic> map, {int limit = 8}) {
+      if (map.isEmpty) return 'Nenhum registro';
+      final entries = map.entries
+          .map((e) => MapEntry(e.key, (e.value is num) ? (e.value as num).toInt() : int.tryParse('${e.value}') ?? 0))
+          .where((e) => e.value > 0)
+          .toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      if (entries.isEmpty) return 'Nenhum registro';
+      return entries.take(limit).map((e) => '${e.key} (${e.value})').join(' • ');
+    }
 
     final primary = PdfColor.fromHex('#006494');
     final nowStr = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
@@ -342,8 +364,23 @@ class StatisticalEngine {
           pw.Text('1. Estudo Epidemiológico Descritivo', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: primary)),
           pw.SizedBox(height: 4),
           pw.Text(
-            'Pacientes: ${epi['totalPatients'] ?? 0} | Idade média: ${epi['averageAge'] ?? 0} ± ${epi['stdDevAge'] ?? 0} anos (mediana ${epi['medianAge'] ?? 0}) | CPO-D médio: ${odo['cpodMean'] ?? 0} | IPV médio: ${ped['ipvMean'] ?? 0}% | ISG médio: ${ped['isgMean'] ?? 0}%',
+            'Pacientes: ${epi['totalPatients'] ?? 0} | Idade média: ${epi['averageAge'] ?? 0} ± ${epi['stdDevAge'] ?? 0} anos (mediana ${epi['medianAge'] ?? 0}) | CPO-D médio: ${odo['cpodMean'] ?? 0} | IPV médio (Periograma + Odontopediatria): ${ped['ipvMean'] ?? 0}% | ISG médio (Periograma + Odontopediatria): ${ped['isgMean'] ?? 0}% | Aferições de P.A.: $bpReadingsTotal',
             style: const pw.TextStyle(fontSize: 9),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text(
+            'Comorbidades / Hábitos (Anamnese): ${formatTopMap(comorbidities, limit: 10)}',
+            style: const pw.TextStyle(fontSize: 8.5),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            'Achados Adicionais do Odontograma: ${formatTopMap(odoAdditional)}',
+            style: const pw.TextStyle(fontSize: 8.5),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            'Alterações no Exame Oclusal: ${formatTopMap(occlusalFindings)}',
+            style: const pw.TextStyle(fontSize: 8.5),
           ),
           pw.SizedBox(height: 12),
           pw.Text('2. Estudos Analíticos de Associação (2×2)', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: primary)),
@@ -373,7 +410,7 @@ class StatisticalEngine {
           pw.Text('5. Qualidade do Prontuário e Conformidade LGPD', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: primary)),
           pw.SizedBox(height: 4),
           pw.Text(
-            'Evoluções assinadas: ${gov['signedEvolutions'] ?? 0}/${gov['totalEvolutions'] ?? 0} (${gov['signedRate'] ?? 0}%) | Pendentes: ${gov['pendingSignatures'] ?? 0} | Adesão TCLE/LGPD: ${lgpd['adherenceRate'] ?? 0}%',
+            'Evoluções assinadas: ${gov['signedEvolutions'] ?? 0}/${gov['totalEvolutions'] ?? 0} (${gov['signedRate'] ?? 0}%) | Pendentes: ${gov['pendingSignatures'] ?? 0} | Exame Oclusal: ${oclusalComp['count'] ?? 0} (${oclusalComp['percent'] ?? 0}%) | Adesão TCLE/LGPD: ${lgpd['adherenceRate'] ?? 0}%',
             style: const pw.TextStyle(fontSize: 9),
           ),
         ],

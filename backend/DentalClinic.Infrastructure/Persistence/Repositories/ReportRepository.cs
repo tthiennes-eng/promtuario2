@@ -339,8 +339,11 @@ public class ReportRepository : IReportRepository
             }
         }
 
-        // Comorbidades, DTM, Odontopediatria, Fichas Clínicas
+        // Comorbidades, DTM, Odontopediatria, Periograma, Exame Oclusal, Odontograma Adicional
         var comorbiditiesCount = new Dictionary<string, int>();
+        var odontogramAdditionalFindings = new Dictionary<string, int>();
+        var occlusalFindings = new Dictionary<string, int>();
+        int totalBloodPressureReadings = 0;
         var dtmRisks = new Dictionary<string, Dictionary<string, int>>
         {
             ["carie"] = new() { ["baixo"] = 0, ["moderado"] = 0, ["alto"] = 0 },
@@ -353,13 +356,13 @@ public class ReportRepository : IReportRepository
         var facialProfileCounts = new Dictionary<string, int>();
         var cariesProfileCounts = new Dictionary<string, int>();
 
-        // Evolução longitudinal de IPV/ISG (v1 -> vN)
+        // Evolução longitudinal de IPV/ISG (v1 -> vN) considerando Odontopediatria e Periograma
         var ipvV1List = new List<double>();
         var ipvVNList = new List<double>();
         var isgV1List = new List<double>();
         var isgVNList = new List<double>();
 
-        var sheetTypes = new[] { "anamnese", "extraoral", "intraoral", "periograma", "endodontia", "ppr", "dtm", "odontopediatria", "tcle" };
+        var sheetTypes = new[] { "anamnese", "extraoral", "intraoral", "oclusal", "periograma", "endodontia", "ppr", "dtm", "odontopediatria", "tcle" };
         var sheetPatientCounts = sheetTypes.ToDictionary(t => t, _ => 0);
 
         // Dataset anonimizado para cruzamentos 2x2 e exportação CSV
@@ -382,6 +385,8 @@ public class ReportRepository : IReportRepository
             bool hasMalocclusion = false;
             bool hasCaries = false;
             bool highDtmRisk = false;
+            bool hasOdontogramFindings = false;
+            int patientBpReadings = 0;
             double? latestIpv = null;
             double? latestIsg = null;
 
@@ -399,7 +404,14 @@ public class ReportRepository : IReportRepository
 
             if (!string.IsNullOrWhiteSpace(anamneseJson))
             {
-                ParseAnamnese(anamneseJson, comorbiditiesCount, ref hasComorbidity, ref hasAllergy);
+                ParseAnamnese(
+                    anamneseJson,
+                    comorbiditiesCount,
+                    ref hasComorbidity,
+                    ref hasAllergy,
+                    ref hasDeleteriousHabit,
+                    ref patientBpReadings);
+                totalBloodPressureReadings += patientBpReadings;
             }
 
             // Analisa DTM
@@ -408,10 +420,24 @@ public class ReportRepository : IReportRepository
                 ParseDtm(dtmList.Last().DataJson, dtmRisks, ref highDtmRisk);
             }
 
+            // Analisa Exame Oclusal
+            bool hasOclusalSheet = sheetsByPatientAndType.TryGetValue((p.Id, "oclusal"), out var oclusalList);
+            if (hasOclusalSheet && oclusalList != null && oclusalList.Count > 0)
+            {
+                ParseExameOclusal(oclusalList.Last().DataJson, occlusalFindings, ref hasMalocclusion);
+            }
+
             // Analisa Odontopediatria (versão inicial vs mais recente)
+            double? pedIpv = null;
+            double? pedIsg = null;
+            DateTime? pedDate = null;
+            bool pairedIpvAdded = false;
+            bool pairedIsgAdded = false;
+
             if (sheetsByPatientAndType.TryGetValue((p.Id, "odontopediatria"), out var pedList))
             {
                 var latestPed = pedList.Last().DataJson;
+                pedDate = pedList.Last().CreatedAt;
                 ParseOdontopediatria(
                     latestPed,
                     comorbiditiesCount,
@@ -424,11 +450,8 @@ public class ReportRepository : IReportRepository
                     ref hasDeleteriousHabit,
                     ref hasMalocclusion,
                     ref hasCaries,
-                    out latestIpv,
-                    out latestIsg);
-
-                if (latestIpv.HasValue) ipvValues.Add(latestIpv.Value);
-                if (latestIsg.HasValue) isgValues.Add(latestIsg.Value);
+                    out pedIpv,
+                    out pedIsg);
 
                 if (pedList.Count >= 2)
                 {
@@ -438,6 +461,7 @@ public class ReportRepository : IReportRepository
                     {
                         ipvV1List.Add(firstIpv.Value);
                         ipvVNList.Add(lastIpv.Value);
+                        pairedIpvAdded = true;
                     }
 
                     var firstIsg = ComputeBinaryGridPercent(pedList.First().DataJson, "t7_isg_grid");
@@ -446,11 +470,45 @@ public class ReportRepository : IReportRepository
                     {
                         isgV1List.Add(firstIsg.Value);
                         isgVNList.Add(lastIsg.Value);
+                        pairedIsgAdded = true;
                     }
                 }
             }
 
-            // Odontograma do paciente
+            // Analisa Periograma para IPV (placa) e ISG (sangramento) — último e longitudinal
+            double? periIpv = null;
+            double? periIsg = null;
+            DateTime? periDate = null;
+            if (sheetsByPatientAndType.TryGetValue((p.Id, "periograma"), out var periList) && periList.Count > 0)
+            {
+                periDate = periList.Last().CreatedAt;
+                (periIpv, periIsg) = ComputePeriogramaIpvIsg(periList.Last().DataJson);
+
+                if (periList.Count >= 2)
+                {
+                    var (firstPeriIpv, firstPeriIsg) = ComputePeriogramaIpvIsg(periList.First().DataJson);
+                    var (lastPeriIpv, lastPeriIsg) = ComputePeriogramaIpvIsg(periList.Last().DataJson);
+                    if (!pairedIpvAdded && firstPeriIpv.HasValue && lastPeriIpv.HasValue)
+                    {
+                        ipvV1List.Add(firstPeriIpv.Value);
+                        ipvVNList.Add(lastPeriIpv.Value);
+                    }
+                    if (!pairedIsgAdded && firstPeriIsg.HasValue && lastPeriIsg.HasValue)
+                    {
+                        isgV1List.Add(firstPeriIsg.Value);
+                        isgVNList.Add(lastPeriIsg.Value);
+                    }
+                }
+            }
+
+            // Consolida IPV e ISG entre Periograma e Odontopediatria (prioriza o mais recente quando ambos existem)
+            bool preferPeri = periDate.HasValue && (!pedDate.HasValue || periDate.Value >= pedDate.Value);
+            latestIpv = preferPeri ? (periIpv ?? pedIpv) : (pedIpv ?? periIpv);
+            latestIsg = preferPeri ? (periIsg ?? pedIsg) : (pedIsg ?? periIsg);
+            if (latestIpv.HasValue) ipvValues.Add(latestIpv.Value);
+            if (latestIsg.HasValue) isgValues.Add(latestIsg.Value);
+
+            // Odontograma do paciente + perguntas adicionais (odontograma_dentes)
             int patientCpod = 0;
             bool hasExtractionOrEndo = false;
             if (latestOdontogramByPatient.TryGetValue(p.Id, out var pOdo))
@@ -464,6 +522,14 @@ public class ReportRepository : IReportRepository
                     if (t.Condition is ConditionType.Missing or ConditionType.Endodontic)
                         hasExtractionOrEndo = true;
                 }
+            }
+
+            if (sheetsByPatientAndType.TryGetValue((p.Id, "odontograma_dentes"), out var odoNotesList) && odoNotesList.Count > 0)
+            {
+                ParseOdontogramAdditionalFields(
+                    odoNotesList.Last().DataJson,
+                    odontogramAdditionalFindings,
+                    ref hasOdontogramFindings);
             }
 
             // Planos de tratamento do paciente
@@ -519,7 +585,10 @@ public class ReportRepository : IReportRepository
                 ["totalAppointments"] = totalApptsPatient,
                 ["completedProcedures"] = completedProcs,
                 ["hasAnamnese"] = !string.IsNullOrWhiteSpace(anamneseJson),
-                ["hasOdontogram"] = latestOdontogramByPatient.ContainsKey(p.Id),
+                ["hasOdontogram"] = latestOdontogramByPatient.ContainsKey(p.Id) || hasOdontogramFindings,
+                ["hasOdontogramFindings"] = hasOdontogramFindings,
+                ["hasOclusal"] = hasOclusalSheet,
+                ["bloodPressureReadings"] = patientBpReadings,
                 ["hasTreatmentPlan"] = hasTreatmentPlan,
                 ["hasEvolution"] = evolutionsByPatient.ContainsKey(p.Id),
                 ["hasLgpdConsent"] = hasTcleSigned,
@@ -735,15 +804,18 @@ public class ReportRepository : IReportRepository
 
         double Pct(int num, int den) => den > 0 ? Math.Round((double)num / den * 100.0, 1) : 0.0;
 
+        var odontogramEvaluatedCount = patientDataset.Count(r => r["hasOdontogram"] is true);
+
         var completeness = new Dictionary<string, object>
         {
             ["anamnese"] = new Dictionary<string, object> { ["count"] = sheetPatientCounts["anamnese"], ["percent"] = Pct(sheetPatientCounts["anamnese"], scopedCount) },
-            ["odontograma"] = new Dictionary<string, object> { ["count"] = latestOdontogramByPatient.Count, ["percent"] = Pct(latestOdontogramByPatient.Count, scopedCount) },
+            ["odontograma"] = new Dictionary<string, object> { ["count"] = odontogramEvaluatedCount, ["percent"] = Pct(odontogramEvaluatedCount, scopedCount) },
             ["planoTratamento"] = new Dictionary<string, object> { ["count"] = patientDataset.Count(r => r["hasTreatmentPlan"] is true), ["percent"] = Pct(patientDataset.Count(r => r["hasTreatmentPlan"] is true), scopedCount) },
             ["evolucao"] = new Dictionary<string, object> { ["count"] = patientDataset.Count(r => r["hasEvolution"] is true), ["percent"] = Pct(patientDataset.Count(r => r["hasEvolution"] is true), scopedCount) },
             ["tcleLgpd"] = new Dictionary<string, object> { ["count"] = lgpdAdherent, ["percent"] = Pct(lgpdAdherent, scopedCount) },
             ["extraoral"] = new Dictionary<string, object> { ["count"] = sheetPatientCounts["extraoral"], ["percent"] = Pct(sheetPatientCounts["extraoral"], scopedCount) },
             ["intraoral"] = new Dictionary<string, object> { ["count"] = sheetPatientCounts["intraoral"], ["percent"] = Pct(sheetPatientCounts["intraoral"], scopedCount) },
+            ["oclusal"] = new Dictionary<string, object> { ["count"] = sheetPatientCounts["oclusal"], ["percent"] = Pct(sheetPatientCounts["oclusal"], scopedCount) },
             ["periograma"] = new Dictionary<string, object> { ["count"] = sheetPatientCounts["periograma"], ["percent"] = Pct(sheetPatientCounts["periograma"], scopedCount) },
             ["endodontia"] = new Dictionary<string, object> { ["count"] = sheetPatientCounts["endodontia"], ["percent"] = Pct(sheetPatientCounts["endodontia"], scopedCount) },
             ["ppr"] = new Dictionary<string, object> { ["count"] = sheetPatientCounts["ppr"], ["percent"] = Pct(sheetPatientCounts["ppr"], scopedCount) },
@@ -769,10 +841,13 @@ public class ReportRepository : IReportRepository
                     .ToDictionary(kv => kv.Key, kv => kv.Value),
                 ["odontogram"] = new Dictionary<string, object>
                 {
-                    ["evaluatedPatients"] = latestOdontogramByPatient.Count,
+                    ["evaluatedPatients"] = odontogramEvaluatedCount,
                     ["cpodMean"] = Mean(cpodValues),
                     ["cpodMedian"] = Median(cpodValues),
                     ["conditions"] = conditionCounts,
+                    ["additionalFindings"] = odontogramAdditionalFindings
+                        .OrderByDescending(kv => kv.Value)
+                        .ToDictionary(kv => kv.Key, kv => kv.Value),
                     ["topAffectedTeeth"] = toothCounts
                         .OrderByDescending(kv => kv.Value)
                         .Take(10)
@@ -782,10 +857,14 @@ public class ReportRepository : IReportRepository
                 ["comorbidities"] = comorbiditiesCount
                     .OrderByDescending(kv => kv.Value)
                     .ToDictionary(kv => kv.Key, kv => kv.Value),
+                ["occlusalFindings"] = occlusalFindings
+                    .OrderByDescending(kv => kv.Value)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value),
+                ["bloodPressureReadingsTotal"] = totalBloodPressureReadings,
                 ["dtmRisks"] = dtmRisks,
                 ["pediatric"] = new Dictionary<string, object>
                 {
-                    ["evaluatedSheets"] = sheetPatientCounts["odontopediatria"],
+                    ["evaluatedSheets"] = sheetPatientCounts["odontopediatria"] + sheetPatientCounts["periograma"],
                     ["ipvMean"] = Mean(ipvValues),
                     ["ipvMedian"] = Median(ipvValues),
                     ["isgMean"] = Mean(isgValues),
@@ -951,56 +1030,360 @@ public class ReportRepository : IReportRepository
         return Math.Round(Math.Sqrt(sumSq / (values.Count - 1)), 1);
     }
 
+    private static bool IsTruthyJson(JsonElement el) =>
+        el.ValueKind == JsonValueKind.True ||
+        (el.ValueKind == JsonValueKind.String &&
+         (el.GetString()?.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) == true ||
+          el.GetString()?.Trim().Equals("sim", StringComparison.OrdinalIgnoreCase) == true ||
+          el.GetString()?.Trim() == "1"));
+
+    private static bool IsPositiveTestResult(string? raw)
+    {
+        var norm = (raw ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(norm)) return false;
+        if (norm.Contains("negativ") || norm.Contains("não reag") || norm.Contains("nao reag") || norm == "não" || norm == "nao")
+            return false;
+        return norm.Contains("positiv") || norm.Contains("reagent") || norm.Contains('+') || norm == "sim";
+    }
+
     private static void ParseAnamnese(
         string json,
         Dictionary<string, int> comorbiditiesCount,
         ref bool hasComorbidity,
-        ref bool hasAllergy)
+        ref bool hasAllergy,
+        ref bool hasDeleteriousHabit,
+        ref int bloodPressureReadings)
     {
         bool localComorb = hasComorbidity;
         bool localAllergy = hasAllergy;
+        bool localHabit = hasDeleteriousHabit;
+        int localBpReadings = bloodPressureReadings;
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("sistemico", out var sis) || sis.ValueKind != JsonValueKind.Object)
-                return;
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return;
 
-            void CheckFlag(string prop, string label)
+            void RecordComorb(string label, bool isAllergy = false)
             {
-                if (sis.TryGetProperty(prop, out var node) && node.ValueKind == JsonValueKind.Object &&
-                    node.TryGetProperty("sim", out var simVal) &&
-                    (simVal.ValueKind == JsonValueKind.True || (simVal.ValueKind == JsonValueKind.String && simVal.GetString()?.Equals("true", StringComparison.OrdinalIgnoreCase) == true)))
+                comorbiditiesCount[label] = comorbiditiesCount.GetValueOrDefault(label) + 1;
+                if (isAllergy) localAllergy = true;
+                else localComorb = true;
+            }
+
+            if (root.TryGetProperty("sistemico", out var sis) && sis.ValueKind == JsonValueKind.Object)
+            {
+                void CheckFlag(string prop, string label, bool isAllergy = false)
                 {
-                    comorbiditiesCount[label] = comorbiditiesCount.GetValueOrDefault(label) + 1;
-                    if (prop == "alergia") localAllergy = true;
-                    else localComorb = true;
+                    if (sis.TryGetProperty(prop, out var node) && node.ValueKind == JsonValueKind.Object &&
+                        node.TryGetProperty("sim", out var simVal) && IsTruthyJson(simVal))
+                    {
+                        RecordComorb(label, isAllergy);
+                    }
+                }
+
+                CheckFlag("cardiacos", "Problemas Cardíacos");
+                CheckFlag("marcapassoValvula", "Marca-passo / Válvula Cardíaca");
+                CheckFlag("febreReumatica", "Febre Reumática");
+                CheckFlag("diabetes", "Diabetes");
+                CheckFlag("alergia", "Alergias", isAllergy: true);
+                CheckFlag("problemasAnestesicos", "Problemas com Anestésicos", isAllergy: true);
+                CheckFlag("digestivos", "Problemas Digestivos");
+                CheckFlag("figado", "Problemas Hepáticos");
+                CheckFlag("renais", "Problemas Renais");
+                CheckFlag("respiratorios", "Distúrbios Respiratórios");
+                CheckFlag("sinusite", "Sinusite");
+                CheckFlag("neurologicos", "Problemas Neurológicos");
+                CheckFlag("coagulacao", "Distúrbios de Coagulação");
+                CheckFlag("hemorragia", "História de Hemorragia");
+                CheckFlag("cirurgias", "Cirurgias / Enfermidade Grave");
+                CheckFlag("osteoporose", "Osteoporose");
+                CheckFlag("doencaVenerea", "Doença Venérea (IST)");
+                CheckFlag("tuberculoseHanseniase", "Tuberculose / Hanseníase");
+
+                if (sis.TryGetProperty("inflamatorias", out var inf) && inf.ValueKind == JsonValueKind.Object)
+                {
+                    bool sim = inf.TryGetProperty("sim", out var s) && IsTruthyJson(s);
+                    bool reum = inf.TryGetProperty("reumatismo", out var r) && IsTruthyJson(r);
+                    bool artr = inf.TryGetProperty("artriteReumatoide", out var a) && IsTruthyJson(a);
+                    bool qual = inf.TryGetProperty("qual", out var q) && q.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(q.GetString());
+                    if (sim || reum || artr || qual) RecordComorb("Enfermidades Inflamatórias");
+                }
+
+                if (sis.TryGetProperty("gravidez", out var grav) && grav.ValueKind == JsonValueKind.Object)
+                {
+                    if (grav.TryGetProperty("sim", out var gs) && IsTruthyJson(gs)) RecordComorb("Gestante");
+                    if (grav.TryGetProperty("amamentando", out var ga) && IsTruthyJson(ga)) RecordComorb("Amamentando");
+                }
+
+                if (sis.TryGetProperty("hepatite", out var hep) && hep.ValueKind == JsonValueKind.Object)
+                {
+                    bool sim = hep.TryGetProperty("sim", out var hs) && IsTruthyJson(hs);
+                    string? res = hep.TryGetProperty("resultado", out var hr) && hr.ValueKind == JsonValueKind.String ? hr.GetString() : null;
+                    if (sim || IsPositiveTestResult(res)) RecordComorb("Hepatite");
+                }
+
+                if (sis.TryGetProperty("hiv", out var hiv) && hiv.ValueKind == JsonValueKind.Object)
+                {
+                    bool sim = hiv.TryGetProperty("sim", out var hs) && IsTruthyJson(hs);
+                    string? res = hiv.TryGetProperty("resultado", out var hr) && hr.ValueKind == JsonValueKind.String ? hr.GetString() : null;
+                    if (sim || IsPositiveTestResult(res)) RecordComorb("HIV / AIDS");
+                }
+
+                if (sis.TryGetProperty("pressao", out var pr) && pr.ValueKind == JsonValueKind.Object)
+                {
+                    bool sim = pr.TryGetProperty("sim", out var ps) && IsTruthyJson(ps);
+                    bool usaMeds = pr.TryGetProperty("usaMeds", out var um) && IsTruthyJson(um);
+                    bool hasQual = pr.TryGetProperty("qual", out var q) && q.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(q.GetString());
+                    string tipo = pr.TryGetProperty("tipoPressao", out var tp) && tp.ValueKind == JsonValueKind.String ? (tp.GetString() ?? "").Trim() : "";
+                    bool tipoAlterado = !string.IsNullOrEmpty(tipo) && !tipo.Equals("normal", StringComparison.OrdinalIgnoreCase);
+
+                    int afericoesCount = 0;
+                    if (pr.TryGetProperty("afericoes", out var afArr) && afArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in afArr.EnumerateArray())
+                        {
+                            if (item.ValueKind != JsonValueKind.Object) continue;
+                            bool hasValue =
+                                (item.TryGetProperty("qual", out var iq) && iq.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(iq.GetString())) ||
+                                (item.TryGetProperty("pressure", out var ip) && ip.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ip.GetString())) ||
+                                (item.TryGetProperty("pulso", out var ipu) && ipu.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ipu.GetString()));
+                            if (hasValue) afericoesCount++;
+                        }
+                    }
+                    else if (hasQual)
+                    {
+                        afericoesCount = 1;
+                    }
+
+                    localBpReadings += afericoesCount;
+
+                    if (sim || usaMeds || tipoAlterado || hasQual || afericoesCount > 0)
+                    {
+                        RecordComorb("Hipertensão / Pressão Arterial");
+                    }
                 }
             }
 
-            CheckFlag("cardiacos", "Problemas Cardíacos");
-            CheckFlag("diabetes", "Diabetes");
-            CheckFlag("alergia", "Alergias");
-            CheckFlag("digestivos", "Problemas Digestivos");
-            CheckFlag("figado", "Problemas Hepáticos");
-            CheckFlag("neurologicos", "Problemas Neurológicos");
-            CheckFlag("coagulacao", "Distúrbios de Coagulação");
-            CheckFlag("sinusite", "Sinusite");
+            if (root.TryGetProperty("radiacaoQuimio", out var rq) && rq.ValueKind == JsonValueKind.Object &&
+                rq.TryGetProperty("sim", out var rqs) && IsTruthyJson(rqs))
+                RecordComorb("Radiação / Quimioterapia");
 
-            if (sis.TryGetProperty("pressao", out var pr) && pr.ValueKind == JsonValueKind.Object)
+            if (root.TryGetProperty("tratamentoPsiquiatrico", out var psi) && psi.ValueKind == JsonValueKind.Object &&
+                psi.TryGetProperty("sim", out var psis) && IsTruthyJson(psis))
+                RecordComorb("Tratamento Psiquiátrico");
+
+            if (root.TryGetProperty("substanciasControladas", out var sc) && sc.ValueKind == JsonValueKind.Object &&
+                sc.TryGetProperty("sim", out var scs) && IsTruthyJson(scs))
+                RecordComorb("Substâncias Controladas");
+
+            if (root.TryGetProperty("clinica2Comorbidades", out var c2) && c2.ValueKind == JsonValueKind.Array)
             {
-                bool usaMeds = pr.TryGetProperty("usaMeds", out var um) && um.ValueKind == JsonValueKind.True;
-                bool hasQual = pr.TryGetProperty("qual", out var q) && !string.IsNullOrWhiteSpace(q.GetString());
-                if (usaMeds || hasQual)
+                foreach (var item in c2.EnumerateArray())
                 {
-                    comorbiditiesCount["Hipertensão / Pressão Arterial"] =
-                        comorbiditiesCount.GetValueOrDefault("Hipertensão / Pressão Arterial") + 1;
-                    localComorb = true;
+                    if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                        RecordComorb(item.GetString()!.Trim());
+                }
+            }
+
+            if (root.TryGetProperty("cefaleiaEnxaqueca", out var cef) && cef.ValueKind == JsonValueKind.Object)
+            {
+                if (cef.TryGetProperty("cefaleiaSim", out var cs) && IsTruthyJson(cs)) RecordComorb("Cefaleia");
+                if (cef.TryGetProperty("tratamentoEnxaqueca", out var te) && IsTruthyJson(te)) RecordComorb("Enxaqueca");
+            }
+
+            if (root.TryGetProperty("tabagismo", out var tab) && tab.ValueKind == JsonValueKind.Object)
+            {
+                if (tab.TryGetProperty("fumante", out var tf) && IsTruthyJson(tf))
+                {
+                    comorbiditiesCount["Tabagismo (Fumante)"] = comorbiditiesCount.GetValueOrDefault("Tabagismo (Fumante)") + 1;
+                    localHabit = true;
+                }
+                if (tab.TryGetProperty("exFumante", out var tef) && IsTruthyJson(tef))
+                {
+                    comorbiditiesCount["Ex-fumante"] = comorbiditiesCount.GetValueOrDefault("Ex-fumante") + 1;
+                }
+            }
+
+            if (root.TryGetProperty("alcool", out var alc) && alc.ValueKind == JsonValueKind.Object &&
+                alc.TryGetProperty("sim", out var asim) && IsTruthyJson(asim))
+            {
+                comorbiditiesCount["Etilismo / Álcool"] = comorbiditiesCount.GetValueOrDefault("Etilismo / Álcool") + 1;
+                localHabit = true;
+            }
+
+            if (root.TryGetProperty("drogas", out var drg) && drg.ValueKind == JsonValueKind.Object &&
+                drg.TryGetProperty("sim", out var dsim) && IsTruthyJson(dsim))
+            {
+                comorbiditiesCount["Uso de Drogas"] = comorbiditiesCount.GetValueOrDefault("Uso de Drogas") + 1;
+                localHabit = true;
+            }
+
+            if (root.TryGetProperty("habitosBucais", out var hb) && hb.ValueKind == JsonValueKind.Object)
+            {
+                if (hb.TryGetProperty("respiradorBucal", out var rb) && IsTruthyJson(rb))
+                {
+                    comorbiditiesCount["Respiração Bucal"] = comorbiditiesCount.GetValueOrDefault("Respiração Bucal") + 1;
+                    localHabit = true;
+                }
+                foreach (var hKey in new[] { "bruxismo", "apertaDia", "apertaNoite", "roerUnhas", "chuparDedo", "morderObjetos" })
+                {
+                    if (hb.TryGetProperty(hKey, out var hv) && IsTruthyJson(hv)) localHabit = true;
                 }
             }
         }
         catch { }
         hasComorbidity = localComorb;
         hasAllergy = localAllergy;
+        hasDeleteriousHabit = localHabit;
+        bloodPressureReadings = localBpReadings;
+    }
+
+    private static (double? Ipv, double? Isg) ComputePeriogramaIpvIsg(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("dentes", out var dentes) && !root.TryGetProperty("Dentes", out dentes))
+                return (null, null);
+            if (dentes.ValueKind != JsonValueKind.Array) return (null, null);
+
+            int totalSites = 0;
+            int plaqueSites = 0;
+            int bleedingSites = 0;
+
+            foreach (var tooth in dentes.EnumerateArray())
+            {
+                if (tooth.ValueKind != JsonValueKind.Object) continue;
+                if (!tooth.TryGetProperty("pontos", out var pontos) && !tooth.TryGetProperty("Pontos", out pontos))
+                    continue;
+                if (pontos.ValueKind != JsonValueKind.Array) continue;
+
+                int mob = tooth.TryGetProperty("mobilidade", out var mEl) && mEl.ValueKind == JsonValueKind.Number ? mEl.GetInt32() : 0;
+                string furca = tooth.TryGetProperty("furca", out var fEl) && fEl.ValueKind == JsonValueKind.String ? (fEl.GetString() ?? "N/A").Trim() : "N/A";
+                bool toothEvaluated = mob > 0 || (!string.IsNullOrEmpty(furca) && !furca.Equals("N/A", StringComparison.OrdinalIgnoreCase));
+
+                int toothSites = 0;
+                int toothPlaque = 0;
+                int toothBleeding = 0;
+
+                foreach (var site in pontos.EnumerateArray())
+                {
+                    if (site.ValueKind != JsonValueKind.Object) continue;
+                    toothSites++;
+
+                    int prof = site.TryGetProperty("profundidade", out var pEl) && pEl.ValueKind == JsonValueKind.Number ? pEl.GetInt32() : 0;
+                    int rec = site.TryGetProperty("recessao", out var rEl) && rEl.ValueKind == JsonValueKind.Number ? rEl.GetInt32() : 0;
+                    bool pl = site.TryGetProperty("placa", out var plEl) && IsTruthyJson(plEl);
+                    bool ss = site.TryGetProperty("sangramento", out var ssEl) && IsTruthyJson(ssEl);
+                    bool sup = site.TryGetProperty("supuracao", out var supEl) && IsTruthyJson(supEl);
+
+                    if (prof > 0 || rec != 0 || pl || ss || sup) toothEvaluated = true;
+                    if (pl) toothPlaque++;
+                    if (ss) toothBleeding++;
+                }
+
+                if (toothEvaluated && toothSites > 0)
+                {
+                    totalSites += toothSites;
+                    plaqueSites += toothPlaque;
+                    bleedingSites += toothBleeding;
+                }
+            }
+
+            if (totalSites == 0) return (null, null);
+            return ((double)plaqueSites / totalSites * 100.0, (double)bleedingSites / totalSites * 100.0);
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static void ParseExameOclusal(
+        string json,
+        Dictionary<string, int> occlusalFindings,
+        ref bool hasMalocclusion)
+    {
+        bool localMalocclusion = hasMalocclusion;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return;
+
+            string GetVal(string key) =>
+                root.TryGetProperty(key, out var el) && el.ValueKind == JsonValueKind.String
+                    ? (el.GetString() ?? "").Trim().ToLowerInvariant()
+                    : "";
+
+            void Record(string label)
+            {
+                occlusalFindings[label] = occlusalFindings.GetValueOrDefault(label) + 1;
+                localMalocclusion = true;
+            }
+
+            if (GetVal("curvaSpee") == "alterada") Record("Curva de Spee Alterada");
+            if (GetVal("estabilidadeMandibular") == "nao") Record("Sem Estabilidade Mandibular");
+            var dvo = GetVal("dimensaoVerticalOclusao");
+            if (dvo is "diminuida" or "aumentada") Record("DVO Alterada");
+            if (GetVal("mordidaAbertaAnterior") == "presente") Record("Mordida Aberta Anterior");
+            var mc = GetVal("mordidaCruzada");
+            if (mc is "anterior" or "posterior") Record("Mordida Cruzada");
+            if (GetVal("oclusaoAtipica") == "presente") Record("Oclusão Atípica");
+            if (GetVal("colapsoOclusal") == "presente") Record("Colapso Oclusal");
+            if (GetVal("contatoPrematuro") == "sim") Record("Contato Prematuro");
+            var prot = GetVal("protrusao");
+            if (prot is "anteriores_com_interferencia" or "somente_posteriores") Record("Interferência em Protrusão");
+            if (GetVal("latDireitaInterfTrabalho") == "sim" ||
+                GetVal("latDireitaInterfBalanceio") == "sim" ||
+                GetVal("latEsquerdaInterfTrabalho") == "sim" ||
+                GetVal("latEsquerdaInterfBalanceio") == "sim")
+            {
+                Record("Interferência em Lateralidade");
+            }
+        }
+        catch { }
+        hasMalocclusion = localMalocclusion;
+    }
+
+    private static void ParseOdontogramAdditionalFields(
+        string json,
+        Dictionary<string, int> additionalFindings,
+        ref bool hasAnyFinding)
+    {
+        bool localHasAny = hasAnyFinding;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return;
+
+            var fields = new (string Key, string Label)[]
+            {
+                ("dentesExtruidos", "Dentes extruídos"),
+                ("abfracoes", "Abfrações"),
+                ("facetasDesgaste", "Facetas de desgaste"),
+                ("diastemas", "Diastemas"),
+                ("fraturasTraumas", "Fraturas (Traumas)"),
+                ("mobilidade", "Mobilidade"),
+                ("apinhamento", "Apinhamento"),
+            };
+
+            foreach (var (key, label) in fields)
+            {
+                if (root.TryGetProperty(key, out var el) &&
+                    el.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(el.GetString()))
+                {
+                    additionalFindings[label] = additionalFindings.GetValueOrDefault(label) + 1;
+                    localHasAny = true;
+                }
+            }
+        }
+        catch { }
+        hasAnyFinding = localHasAny;
     }
 
     private static void ParseDtm(

@@ -137,6 +137,9 @@ class StatisticalStudiesRepository {
     final toothCounts = <int, int>{};
     final cpodValues = <double>[];
     final comorbidities = <String, int>{};
+    final odontogramAdditionalFindings = <String, int>{};
+    final occlusalFindings = <String, int>{};
+    int totalBloodPressureReadings = 0;
     final dtmRisks = <String, Map<String, int>>{
       'carie': {'baixo': 0, 'moderado': 0, 'alto': 0},
       'oclusal': {'baixo': 0, 'moderado': 0, 'alto': 0},
@@ -152,6 +155,7 @@ class StatisticalStudiesRepository {
       'anamnese',
       'extraoral',
       'intraoral',
+      'oclusal',
       'periograma',
       'endodontia',
       'ppr',
@@ -186,12 +190,15 @@ class StatisticalStudiesRepository {
       bool hasCaries = false;
       bool highDtmRisk = false;
       bool hasExtractionOrEndo = false;
+      bool hasOdontogramFindings = false;
+      int patientBpReadings = 0;
       double? latestIpv;
       double? latestIsg;
 
       final anam = sheetsByKey['endo_anamnese_${p.id}'] ?? anamneseByPatient[p.id];
       final extraoral = sheetsByKey['endo_extraoral_${p.id}'];
       final intraoral = sheetsByKey['endo_intraoral_${p.id}'];
+      final oclusal = sheetsByKey['endo_oclusal_${p.id}'];
       final periograma = sheetsByKey['peri_${p.id}'] ?? sheetsByKey['endo_periograma_${p.id}'];
       final endodontia = sheetsByKey['endo_${p.id}'];
       final ppr = sheetsByKey['endo_ppr_${p.id}'];
@@ -199,10 +206,12 @@ class StatisticalStudiesRepository {
       final ped = sheetsByKey['endo_odontopediatria_${p.id}'];
       final tcle = sheetsByKey['endo_tcle_${p.id}'];
       final odo = sheetsByKey[p.id];
+      final odoNotes = sheetsByKey['endo_odontograma_dentes_${p.id}'];
 
       if (anam != null) sheetCounts['anamnese'] = sheetCounts['anamnese']! + 1;
       if (extraoral != null) sheetCounts['extraoral'] = sheetCounts['extraoral']! + 1;
       if (intraoral != null) sheetCounts['intraoral'] = sheetCounts['intraoral']! + 1;
+      if (oclusal != null) sheetCounts['oclusal'] = sheetCounts['oclusal']! + 1;
       if (periograma != null) sheetCounts['periograma'] = sheetCounts['periograma']! + 1;
       if (endodontia != null) sheetCounts['endodontia'] = sheetCounts['endodontia']! + 1;
       if (ppr != null) sheetCounts['ppr'] = sheetCounts['ppr']! + 1;
@@ -210,34 +219,14 @@ class StatisticalStudiesRepository {
       if (ped != null) sheetCounts['odontopediatria'] = sheetCounts['odontopediatria']! + 1;
       if (tcle != null) sheetCounts['tcle'] = sheetCounts['tcle']! + 1;
 
-      // Parse Anamnese
-      if (anam != null && anam['sistemico'] is Map) {
-        final sis = Map<String, dynamic>.from(anam['sistemico'] as Map);
-        void check(String k, String label) {
-          final n = sis[k];
-          if (n is Map && (n['sim'] == true || n['sim'] == 'true')) {
-            comorbidities[label] = (comorbidities[label] ?? 0) + 1;
-            if (k == 'alergia') {
-              hasAllergy = true;
-            } else {
-              hasComorb = true;
-            }
-          }
-        }
-        check('cardiacos', 'Problemas Cardíacos');
-        check('diabetes', 'Diabetes');
-        check('alergia', 'Alergias');
-        check('digestivos', 'Problemas Digestivos');
-        check('figado', 'Problemas Hepáticos');
-        check('neurologicos', 'Problemas Neurológicos');
-        check('coagulacao', 'Distúrbios de Coagulação');
-        check('sinusite', 'Sinusite');
-        final pr = sis['pressao'];
-        if (pr is Map && (pr['usaMeds'] == true || (pr['qual']?.toString().trim().isNotEmpty ?? false))) {
-          comorbidities['Hipertensão / Pressão Arterial'] =
-              (comorbidities['Hipertensão / Pressão Arterial'] ?? 0) + 1;
-          hasComorb = true;
-        }
+      // Parse Anamnese (todas as doenças, hábitos e múltiplas aferições de PA)
+      if (anam != null) {
+        final anamResult = _parseAnamnese(anam, comorbidities);
+        if (anamResult.hasComorbidity) hasComorb = true;
+        if (anamResult.hasAllergy) hasAllergy = true;
+        if (anamResult.hasDeleteriousHabit) hasDeleteriousHabit = true;
+        patientBpReadings += anamResult.bloodPressureReadings;
+        totalBloodPressureReadings += anamResult.bloodPressureReadings;
       }
 
       // Parse DTM
@@ -251,19 +240,28 @@ class StatisticalStudiesRepository {
         }
       }
 
+      // Parse Exame Oclusal
+      if (oclusal != null) {
+        if (_parseExameOclusal(oclusal, occlusalFindings)) {
+          hasMalocclusion = true;
+        }
+      }
+
       // Parse Odontopediatria
+      double? pedIpv;
+      double? pedIsg;
       if (ped != null) {
-        latestIpv = _computeGridPercent(ped['t7_ipv_grid']);
-        latestIsg = _computeGridPercent(ped['t7_isg_grid']);
-        if (latestIpv != null) ipvValues.add(latestIpv);
-        if (latestIsg != null) isgValues.add(latestIsg);
+        pedIpv = _computeGridPercent(ped['t7_ipv_grid']);
+        pedIsg = _computeGridPercent(ped['t7_isg_grid']);
 
         String s(String k) => (ped[k] ?? '').toString().trim();
         if (s('t3_q1_liquidos_acucar').contains('Sim') ||
             s('t3_q2_refrigerantes').contains('Sim') ||
             s('t3_q5_doces').contains('Sim') ||
             s('t6_2m_bebidas_adocadas') == 'Sim' ||
-            s('t6_2m_doces_guloseimas') == 'Sim') {
+            s('t6_2m_doces_guloseimas') == 'Sim' ||
+            s('t6_6a23_bebidas_adocadas') == 'Sim' ||
+            s('t6_6a23_doces_guloseimas') == 'Sim') {
           hasSugaryDiet = true;
         }
         if (s('t5_hd_chupeta').contains('Sim') ||
@@ -298,7 +296,22 @@ class StatisticalStudiesRepository {
         }
       }
 
-      // Parse Odontograma
+      // Parse Periograma para IPV (placa) e ISG (sangramento)
+      double? periIpv;
+      double? periIsg;
+      if (periograma != null) {
+        final periMetrics = _computePeriogramaIpvIsg(periograma);
+        periIpv = periMetrics.ipv;
+        periIsg = periMetrics.isg;
+      }
+
+      // Consolida IPV/ISG (Periograma + Odontopediatria)
+      latestIpv = periIpv ?? pedIpv;
+      latestIsg = periIsg ?? pedIsg;
+      if (latestIpv != null) ipvValues.add(latestIpv);
+      if (latestIsg != null) isgValues.add(latestIsg);
+
+      // Parse Odontograma + perguntas adicionais (odontograma_dentes)
       int pCpod = 0;
       if (odo != null && odo['teeth'] is List) {
         final teeth = odo['teeth'] as List;
@@ -314,6 +327,13 @@ class StatisticalStudiesRepository {
           if (lc == 'missing' || lc == 'endodontic') hasExtractionOrEndo = true;
         }
         if (teeth.isNotEmpty) cpodValues.add(pCpod.toDouble());
+      }
+
+      if (odoNotes != null) {
+        hasOdontogramFindings = _parseOdontogramAdditionalFields(
+          odoNotes,
+          odontogramAdditionalFindings,
+        );
       }
 
       final pAppts = filteredAppts.where((a) => a.patientId == p.id).toList();
@@ -355,7 +375,10 @@ class StatisticalStudiesRepository {
         'totalAppointments': pAppts.length,
         'completedProcedures': completedProcs,
         'hasAnamnese': anam != null,
-        'hasOdontogram': odo != null,
+        'hasOdontogram': odo != null || hasOdontogramFindings,
+        'hasOdontogramFindings': hasOdontogramFindings,
+        'hasOclusal': oclusal != null,
+        'bloodPressureReadings': patientBpReadings,
         'hasTreatmentPlan': pItems.isNotEmpty,
         'hasEvolution': pEvos.isNotEmpty,
         'hasLgpdConsent': hasLgpd,
@@ -485,12 +508,15 @@ class StatisticalStudiesRepository {
           'cpodMean': _round1(StatisticalEngine.mean(cpodValues)),
           'cpodMedian': _round1(StatisticalEngine.median(cpodValues)),
           'conditions': conditionCounts,
+          'additionalFindings': odontogramAdditionalFindings,
           'topAffectedTeeth': topTeeth.take(10).map((e) => {'tooth': e.key, 'count': e.value}).toList(),
         },
         'comorbidities': comorbidities,
+        'occlusalFindings': occlusalFindings,
+        'bloodPressureReadingsTotal': totalBloodPressureReadings,
         'dtmRisks': dtmRisks,
         'pediatric': {
-          'evaluatedSheets': sheetCounts['odontopediatria'],
+          'evaluatedSheets': (sheetCounts['odontopediatria'] ?? 0) + (sheetCounts['periograma'] ?? 0),
           'ipvMean': _round1(StatisticalEngine.mean(ipvValues)),
           'ipvMedian': _round1(StatisticalEngine.median(ipvValues)),
           'isgMean': _round1(StatisticalEngine.mean(isgValues)),
@@ -578,6 +604,7 @@ class StatisticalStudiesRepository {
           'tcleLgpd': {'count': lgpdCount, 'percent': _pct(lgpdCount, scopedCount)},
           'extraoral': {'count': sheetCounts['extraoral'], 'percent': _pct(sheetCounts['extraoral']!, scopedCount)},
           'intraoral': {'count': sheetCounts['intraoral'], 'percent': _pct(sheetCounts['intraoral']!, scopedCount)},
+          'oclusal': {'count': sheetCounts['oclusal'], 'percent': _pct(sheetCounts['oclusal']!, scopedCount)},
           'periograma': {'count': sheetCounts['periograma'], 'percent': _pct(sheetCounts['periograma']!, scopedCount)},
           'endodontia': {'count': sheetCounts['endodontia'], 'percent': _pct(sheetCounts['endodontia']!, scopedCount)},
           'ppr': {'count': sheetCounts['ppr'], 'percent': _pct(sheetCounts['ppr']!, scopedCount)},
@@ -602,6 +629,311 @@ class StatisticalStudiesRepository {
       },
       'patientDataset': patientDataset,
     };
+  }
+
+  static bool _isTruthy(dynamic value) {
+    if (value is bool) return value;
+    if (value is String) {
+      final norm = value.trim().toLowerCase();
+      return norm == 'true' || norm == 'sim' || norm == '1';
+    }
+    return false;
+  }
+
+  static bool _isPositiveTestResult(String? raw) {
+    final norm = (raw ?? '').trim().toLowerCase();
+    if (norm.isEmpty) return false;
+    if (norm.contains('negativ') ||
+        norm.contains('não reag') ||
+        norm.contains('nao reag') ||
+        norm == 'não' ||
+        norm == 'nao') {
+      return false;
+    }
+    return norm.contains('positiv') ||
+        norm.contains('reagent') ||
+        norm.contains('+') ||
+        norm == 'sim';
+  }
+
+  static ({
+    bool hasComorbidity,
+    bool hasAllergy,
+    bool hasDeleteriousHabit,
+    int bloodPressureReadings,
+  }) _parseAnamnese(
+    Map<String, dynamic> anam,
+    Map<String, int> comorbidities,
+  ) {
+    bool hasComorb = false;
+    bool hasAllergy = false;
+    bool hasHabit = false;
+    int bpReadings = 0;
+
+    void record(String label, {bool isAllergy = false}) {
+      comorbidities[label] = (comorbidities[label] ?? 0) + 1;
+      if (isAllergy) {
+        hasAllergy = true;
+      } else {
+        hasComorb = true;
+      }
+    }
+
+    if (anam['sistemico'] is Map) {
+      final sis = Map<String, dynamic>.from(anam['sistemico'] as Map);
+      void check(String k, String label, {bool isAllergy = false}) {
+        final n = sis[k];
+        if (n is Map && _isTruthy(n['sim'])) {
+          record(label, isAllergy: isAllergy);
+        }
+      }
+
+      check('cardiacos', 'Problemas Cardíacos');
+      check('marcapassoValvula', 'Marca-passo / Válvula Cardíaca');
+      check('febreReumatica', 'Febre Reumática');
+      check('diabetes', 'Diabetes');
+      check('alergia', 'Alergias', isAllergy: true);
+      check('problemasAnestesicos', 'Problemas com Anestésicos', isAllergy: true);
+      check('digestivos', 'Problemas Digestivos');
+      check('figado', 'Problemas Hepáticos');
+      check('renais', 'Problemas Renais');
+      check('respiratorios', 'Distúrbios Respiratórios');
+      check('sinusite', 'Sinusite');
+      check('neurologicos', 'Problemas Neurológicos');
+      check('coagulacao', 'Distúrbios de Coagulação');
+      check('hemorragia', 'História de Hemorragia');
+      check('cirurgias', 'Cirurgias / Enfermidade Grave');
+      check('osteoporose', 'Osteoporose');
+      check('doencaVenerea', 'Doença Venérea (IST)');
+      check('tuberculoseHanseniase', 'Tuberculose / Hanseníase');
+
+      final inf = sis['inflamatorias'];
+      if (inf is Map) {
+        if (_isTruthy(inf['sim']) ||
+            _isTruthy(inf['reumatismo']) ||
+            _isTruthy(inf['artriteReumatoide']) ||
+            (inf['qual']?.toString().trim().isNotEmpty ?? false)) {
+          record('Enfermidades Inflamatórias');
+        }
+      }
+
+      final grav = sis['gravidez'];
+      if (grav is Map) {
+        if (_isTruthy(grav['sim'])) record('Gestante');
+        if (_isTruthy(grav['amamentando'])) record('Amamentando');
+      }
+
+      final hep = sis['hepatite'];
+      if (hep is Map &&
+          (_isTruthy(hep['sim']) || _isPositiveTestResult(hep['resultado']?.toString()))) {
+        record('Hepatite');
+      }
+
+      final hiv = sis['hiv'];
+      if (hiv is Map &&
+          (_isTruthy(hiv['sim']) || _isPositiveTestResult(hiv['resultado']?.toString()))) {
+        record('HIV / AIDS');
+      }
+
+      final pr = sis['pressao'];
+      if (pr is Map) {
+        final sim = _isTruthy(pr['sim']);
+        final usaMeds = _isTruthy(pr['usaMeds']);
+        final hasQual = pr['qual']?.toString().trim().isNotEmpty ?? false;
+        final tipo = (pr['tipoPressao'] ?? '').toString().trim();
+        final tipoAlterado = tipo.isNotEmpty && tipo.toLowerCase() != 'normal';
+
+        int count = 0;
+        if (pr['afericoes'] is List) {
+          for (final item in pr['afericoes'] as List) {
+            if (item is! Map) continue;
+            final hasVal =
+                (item['qual']?.toString().trim().isNotEmpty ?? false) ||
+                (item['pressure']?.toString().trim().isNotEmpty ?? false) ||
+                (item['pulso']?.toString().trim().isNotEmpty ?? false);
+            if (hasVal) count++;
+          }
+        } else if (hasQual) {
+          count = 1;
+        }
+        bpReadings += count;
+
+        if (sim || usaMeds || tipoAlterado || hasQual || count > 0) {
+          record('Hipertensão / Pressão Arterial');
+        }
+      }
+    }
+
+    if (anam['radiacaoQuimio'] is Map && _isTruthy((anam['radiacaoQuimio'] as Map)['sim'])) {
+      record('Radiação / Quimioterapia');
+    }
+    if (anam['tratamentoPsiquiatrico'] is Map &&
+        _isTruthy((anam['tratamentoPsiquiatrico'] as Map)['sim'])) {
+      record('Tratamento Psiquiátrico');
+    }
+    if (anam['substanciasControladas'] is Map &&
+        _isTruthy((anam['substanciasControladas'] as Map)['sim'])) {
+      record('Substâncias Controladas');
+    }
+    if (anam['clinica2Comorbidades'] is List) {
+      for (final item in anam['clinica2Comorbidades'] as List) {
+        final label = (item ?? '').toString().trim();
+        if (label.isNotEmpty) record(label);
+      }
+    }
+    if (anam['cefaleiaEnxaqueca'] is Map) {
+      final cef = anam['cefaleiaEnxaqueca'] as Map;
+      if (_isTruthy(cef['cefaleiaSim'])) record('Cefaleia');
+      if (_isTruthy(cef['tratamentoEnxaqueca'])) record('Enxaqueca');
+    }
+    if (anam['tabagismo'] is Map) {
+      final tab = anam['tabagismo'] as Map;
+      if (_isTruthy(tab['fumante'])) {
+        comorbidities['Tabagismo (Fumante)'] = (comorbidities['Tabagismo (Fumante)'] ?? 0) + 1;
+        hasHabit = true;
+      }
+      if (_isTruthy(tab['exFumante'])) {
+        comorbidities['Ex-fumante'] = (comorbidities['Ex-fumante'] ?? 0) + 1;
+      }
+    }
+    if (anam['alcool'] is Map && _isTruthy((anam['alcool'] as Map)['sim'])) {
+      comorbidities['Etilismo / Álcool'] = (comorbidities['Etilismo / Álcool'] ?? 0) + 1;
+      hasHabit = true;
+    }
+    if (anam['drogas'] is Map && _isTruthy((anam['drogas'] as Map)['sim'])) {
+      comorbidities['Uso de Drogas'] = (comorbidities['Uso de Drogas'] ?? 0) + 1;
+      hasHabit = true;
+    }
+    if (anam['habitosBucais'] is Map) {
+      final hb = anam['habitosBucais'] as Map;
+      if (_isTruthy(hb['respiradorBucal'])) {
+        comorbidities['Respiração Bucal'] = (comorbidities['Respiração Bucal'] ?? 0) + 1;
+        hasHabit = true;
+      }
+      for (final k in const [
+        'bruxismo',
+        'apertaDia',
+        'apertaNoite',
+        'roerUnhas',
+        'chuparDedo',
+        'morderObjetos',
+      ]) {
+        if (_isTruthy(hb[k])) hasHabit = true;
+      }
+    }
+
+    return (
+      hasComorbidity: hasComorb,
+      hasAllergy: hasAllergy,
+      hasDeleteriousHabit: hasHabit,
+      bloodPressureReadings: bpReadings,
+    );
+  }
+
+  static ({double? ipv, double? isg}) _computePeriogramaIpvIsg(Map<String, dynamic> peri) {
+    final rawDentes = peri['dentes'] is List
+        ? peri['dentes'] as List
+        : (peri['Dentes'] is List ? peri['Dentes'] as List : const []);
+    int totalSites = 0;
+    int plaqueSites = 0;
+    int bleedingSites = 0;
+
+    for (final tooth in rawDentes) {
+      if (tooth is! Map) continue;
+      final rawPontos = tooth['pontos'] is List
+          ? tooth['pontos'] as List
+          : (tooth['Pontos'] is List ? tooth['Pontos'] as List : const []);
+      final mob = int.tryParse((tooth['mobilidade'] ?? '0').toString()) ?? 0;
+      final furca = (tooth['furca'] ?? 'N/A').toString().trim();
+      bool evaluated = mob > 0 || (furca.isNotEmpty && furca.toUpperCase() != 'N/A');
+
+      int toothSites = 0;
+      int toothPlaque = 0;
+      int toothBleeding = 0;
+
+      for (final site in rawPontos) {
+        if (site is! Map) continue;
+        toothSites++;
+        final prof = int.tryParse((site['profundidade'] ?? '0').toString()) ?? 0;
+        final rec = int.tryParse((site['recessao'] ?? '0').toString()) ?? 0;
+        final pl = _isTruthy(site['placa']);
+        final ss = _isTruthy(site['sangramento']);
+        final sup = _isTruthy(site['supuracao']);
+        if (prof > 0 || rec != 0 || pl || ss || sup) evaluated = true;
+        if (pl) toothPlaque++;
+        if (ss) toothBleeding++;
+      }
+
+      if (evaluated && toothSites > 0) {
+        totalSites += toothSites;
+        plaqueSites += toothPlaque;
+        bleedingSites += toothBleeding;
+      }
+    }
+
+    if (totalSites == 0) return (ipv: null, isg: null);
+    return (
+      ipv: (plaqueSites / totalSites) * 100.0,
+      isg: (bleedingSites / totalSites) * 100.0,
+    );
+  }
+
+  static bool _parseExameOclusal(
+    Map<String, dynamic> data,
+    Map<String, int> occlusalFindings,
+  ) {
+    String v(String k) => (data[k] ?? '').toString().trim().toLowerCase();
+    bool hasAlteration = false;
+    void record(String label) {
+      occlusalFindings[label] = (occlusalFindings[label] ?? 0) + 1;
+      hasAlteration = true;
+    }
+
+    if (v('curvaSpee') == 'alterada') record('Curva de Spee Alterada');
+    if (v('estabilidadeMandibular') == 'nao') record('Sem Estabilidade Mandibular');
+    final dvo = v('dimensaoVerticalOclusao');
+    if (dvo == 'diminuida' || dvo == 'aumentada') record('DVO Alterada');
+    if (v('mordidaAbertaAnterior') == 'presente') record('Mordida Aberta Anterior');
+    final mc = v('mordidaCruzada');
+    if (mc == 'anterior' || mc == 'posterior') record('Mordida Cruzada');
+    if (v('oclusaoAtipica') == 'presente') record('Oclusão Atípica');
+    if (v('colapsoOclusal') == 'presente') record('Colapso Oclusal');
+    if (v('contatoPrematuro') == 'sim') record('Contato Prematuro');
+    final prot = v('protrusao');
+    if (prot == 'anteriores_com_interferencia' || prot == 'somente_posteriores') {
+      record('Interferência em Protrusão');
+    }
+    if (v('latDireitaInterfTrabalho') == 'sim' ||
+        v('latDireitaInterfBalanceio') == 'sim' ||
+        v('latEsquerdaInterfTrabalho') == 'sim' ||
+        v('latEsquerdaInterfBalanceio') == 'sim') {
+      record('Interferência em Lateralidade');
+    }
+    return hasAlteration;
+  }
+
+  static bool _parseOdontogramAdditionalFields(
+    Map<String, dynamic> data,
+    Map<String, int> findings,
+  ) {
+    const fields = <String, String>{
+      'dentesExtruidos': 'Dentes extruídos',
+      'abfracoes': 'Abfrações',
+      'facetasDesgaste': 'Facetas de desgaste',
+      'diastemas': 'Diastemas',
+      'fraturasTraumas': 'Fraturas (Traumas)',
+      'mobilidade': 'Mobilidade',
+      'apinhamento': 'Apinhamento',
+    };
+    bool hasAny = false;
+    fields.forEach((key, label) {
+      final val = (data[key] ?? '').toString().trim();
+      if (val.isNotEmpty) {
+        findings[label] = (findings[label] ?? 0) + 1;
+        hasAny = true;
+      }
+    });
+    return hasAny;
   }
 
   static double? _computeGridPercent(dynamic grid) {
