@@ -244,25 +244,34 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF006494),
         onPressed: _isUploading ? null : _showUploadOptions,
         label: Text(
           _isUploading ? 'Enviando...' : 'Anexar Exame / Arquivo',
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         icon: _isUploading
-            ? const SizedBox(
+            ? SizedBox(
                 width: 18,
                 height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Theme.of(context).colorScheme.onPrimary,
+                ),
               )
-            : const Icon(Icons.upload_file, color: Colors.white),
+            : const Icon(Icons.upload_file),
       ),
       body: Column(
         children: [
           Container(
             width: double.infinity,
-            color: Colors.white,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              border: Border(
+                bottom: BorderSide(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+              ),
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Wrap(
               spacing: 8,

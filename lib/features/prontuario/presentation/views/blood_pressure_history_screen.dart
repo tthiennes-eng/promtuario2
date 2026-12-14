@@ -39,7 +39,6 @@ class BloodPressureHistoryScreen extends ConsumerStatefulWidget {
 
 class _BloodPressureHistoryScreenState
     extends ConsumerState<BloodPressureHistoryScreen> {
-  static const _primaryColor = Color(0xFF006494);
   static const _dateFmt = 'dd/MM/yyyy';
 
   final List<BloodPressureEntry> _entries = [];
@@ -266,17 +265,16 @@ class _BloodPressureHistoryScreenState
               key: const Key('save_bp_appbar_button'),
               onPressed: _isSaving ? null : _save,
               icon: _isSaving
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 14,
                       height: 14,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: Colors.white,
+                        color: Theme.of(context).colorScheme.onPrimary,
                       ),
                     )
                   : const Icon(Icons.save_outlined, size: 18),
               label: const Text('Salvar'),
-              style: FilledButton.styleFrom(backgroundColor: _primaryColor),
             ),
           ),
         ],
@@ -296,6 +294,7 @@ class _BloodPressureHistoryScreenState
   }
 
   Widget _buildBody() {
+    final cs = Theme.of(context).colorScheme;
     final filledEntries = _entries.where((e) => e.hasValue).toList();
     final latestEntry = filledEntries.isNotEmpty ? filledEntries.last : null;
 
@@ -311,9 +310,9 @@ class _BloodPressureHistoryScreenState
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: cs.surface,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.grey.shade200),
+                  border: Border.all(color: cs.outlineVariant),
                 ),
                 child: Wrap(
                   spacing: 16,
@@ -327,12 +326,12 @@ class _BloodPressureHistoryScreenState
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: _primaryColor.withValues(alpha: 0.1),
+                            color: cs.primary.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.favorite_outline,
-                            color: _primaryColor,
+                            color: cs.primary,
                             size: 24,
                           ),
                         ),
@@ -340,11 +339,12 @@ class _BloodPressureHistoryScreenState
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
+                            Text(
                               'Aferições de Pressão Arterial por Consulta',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 15,
+                                color: cs.onSurface,
                               ),
                             ),
                             const SizedBox(height: 2),
@@ -352,7 +352,7 @@ class _BloodPressureHistoryScreenState
                               '${_entries.length} campo(s) na tela • ${filledEntries.length} aferição(ões) preenchida(s)',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.grey.shade700,
+                                color: cs.onSurfaceVariant,
                               ),
                             ),
                           ],
@@ -366,17 +366,17 @@ class _BloodPressureHistoryScreenState
                           vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
+                          color: cs.surfaceContainerHigh,
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.grey.shade300),
+                          border: Border.all(color: cs.outlineVariant),
                         ),
                         child: Text(
                           'Última P.A.: ${latestEntry.pressure} mmHg'
                           '${latestEntry.date.isNotEmpty ? ' (${latestEntry.date}${latestEntry.time.isNotEmpty ? ' ${latestEntry.time}' : ''})' : ''}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFF1E293B),
+                            color: cs.onSurface,
                           ),
                         ),
                       ),
@@ -402,8 +402,8 @@ class _BloodPressureHistoryScreenState
                     icon: const Icon(Icons.add_circle_outline),
                     label: const Text('Adicionar Aferição'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: _primaryColor,
-                      side: const BorderSide(color: _primaryColor, width: 1.4),
+                      foregroundColor: cs.primary,
+                      side: BorderSide(color: cs.primary, width: 1.4),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 18,
                         vertical: 14,
@@ -418,7 +418,6 @@ class _BloodPressureHistoryScreenState
                       _isSaving ? 'Salvando...' : 'Salvar Histórico de Pressão',
                     ),
                     style: FilledButton.styleFrom(
-                      backgroundColor: _primaryColor,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
                         vertical: 14,
@@ -435,6 +434,7 @@ class _BloodPressureHistoryScreenState
   }
 
   Widget _buildEntryCard(int index) {
+    final cs = Theme.of(context).colorScheme;
     final entry = _entries[index];
     final ctrls = _controllers[entry.id]!;
     final classification = BloodPressureRecord.classifyReading(entry.pressure);
@@ -445,10 +445,10 @@ class _BloodPressureHistoryScreenState
       key: Key('bp_entry_card_$index'),
       margin: const EdgeInsets.only(bottom: 12),
       elevation: 0,
-      color: Colors.white,
+      color: cs.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: cs.outlineVariant),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -459,13 +459,13 @@ class _BloodPressureHistoryScreenState
               children: [
                 CircleAvatar(
                   radius: 13,
-                  backgroundColor: _primaryColor.withValues(alpha: 0.12),
+                  backgroundColor: cs.primary.withValues(alpha: 0.14),
                   child: Text(
                     '${index + 1}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
-                      color: _primaryColor,
+                      color: cs.primary,
                     ),
                   ),
                 ),

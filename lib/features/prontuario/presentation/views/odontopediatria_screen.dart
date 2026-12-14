@@ -193,12 +193,14 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
               onPressed: _isSaving ? null : _save,
-              style: FilledButton.styleFrom(backgroundColor: kOdontoPrimary),
               icon: _isSaving
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                      ),
                     )
                   : const Icon(Icons.save_outlined, size: 18),
               label: const Text('Salvar'),
@@ -241,11 +243,12 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
   }
 
   Widget _buildTopicBar(List<OdontopediatriaTopicSpec> topics) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+        color: cs.surface,
+        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: SingleChildScrollView(
@@ -263,6 +266,9 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
   }
 
   Widget _buildTopicPill(int index, OdontopediatriaTopicSpec topic) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final successColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
     final selected = index == _selectedTopicIndex;
     final filledCount = _model.countFilledByPrefix(_prefixForTopic(index));
     return InkWell(
@@ -272,12 +278,12 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: selected ? kOdontoPrimary : const Color(0xFFF1F5F9),
+          color: selected ? cs.primary : cs.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
             color: selected
-                ? kOdontoPrimary
-                : (filledCount > 0 ? Colors.green.shade400 : Colors.grey.shade300),
+                ? cs.primary
+                : (filledCount > 0 ? successColor.withValues(alpha: 0.6) : cs.outlineVariant),
           ),
         ),
         child: Row(
@@ -288,7 +294,7 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: selected ? Colors.white : const Color(0xFF334155),
+                color: selected ? cs.onPrimary : cs.onSurface,
               ),
             ),
             if (filledCount > 0) ...[
@@ -296,7 +302,9 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
-                  color: selected ? Colors.white.withValues(alpha: 0.22) : Colors.green.shade100,
+                  color: selected
+                      ? cs.onPrimary.withValues(alpha: 0.18)
+                      : successColor.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
@@ -304,7 +312,7 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.bold,
-                    color: selected ? Colors.white : Colors.green.shade800,
+                    color: selected ? cs.onPrimary : successColor,
                   ),
                 ),
               ),
@@ -316,11 +324,14 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
   }
 
   Widget _buildTopicBanner(OdontopediatriaTopicSpec topic, int index, int total) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF006494), Color(0xFF004E75)],
+        gradient: LinearGradient(
+          colors: isDark
+              ? const [Color(0xFF123334), Color(0xFF0D2425)]
+              : const [Color(0xFF0F766E), Color(0xFF115E59)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -333,7 +344,7 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
             height: 38,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.18),
+              color: Colors.white.withValues(alpha: 0.16),
               shape: BoxShape.circle,
             ),
             child: Text(

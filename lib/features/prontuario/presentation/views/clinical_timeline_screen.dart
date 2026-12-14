@@ -92,8 +92,15 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
                     return ExpansionTile(
                       leading: CircleAvatar(
                         radius: 16,
-                        backgroundColor: Colors.teal.shade50,
-                        child: Text('v$ver', style: TextStyle(fontSize: 11, color: Colors.teal.shade900, fontWeight: FontWeight.bold)),
+                        backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.14),
+                        child: Text(
+                          'v$ver',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                       title: Text('Versão $ver'),
                       subtitle: Text('Salvo em $formattedDate'),
@@ -101,7 +108,7 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(10),
-                          color: Colors.grey.shade100,
+                          color: Theme.of(context).colorScheme.surfaceContainerHigh,
                           child: SelectableText(
                             preview.length > 1500 ? '${preview.substring(0, 1500)}...' : preview,
                             style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
@@ -121,6 +128,7 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final timelineAsync = ref.watch(clinicalTimelineProvider(widget.patientId));
 
     return Scaffold(
@@ -129,7 +137,7 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text('Linha do Tempo Clínica'),
-            Text(widget.patientName, style: const TextStyle(fontSize: 12)),
+            Text(widget.patientName, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
           ],
         ),
         actions: [
@@ -143,7 +151,10 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
         children: [
           Container(
             width: double.infinity,
-            color: Colors.white,
+            decoration: BoxDecoration(
+              color: cs.surface,
+              border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Wrap(
               spacing: 8,

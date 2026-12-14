@@ -134,9 +134,14 @@ class OdontogramWidget extends ConsumerWidget {
   }
 
   Widget _buildLegend(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade200)),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant),
+      ),
       child: Wrap(
         spacing: 24,
         runSpacing: 12,
@@ -145,9 +150,9 @@ class OdontogramWidget extends ConsumerWidget {
           return Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 14, height: 14, decoration: BoxDecoration(color: _getConditionColor(type), border: Border.all(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(2))),
+              Container(width: 14, height: 14, decoration: BoxDecoration(color: _getConditionColor(type), border: Border.all(color: cs.outline), borderRadius: BorderRadius.circular(2))),
               const SizedBox(width: 8),
-              Text(_getConditionLabel(type), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+              Text(_getConditionLabel(type), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: cs.onSurface)),
             ],
           );
         }).toList(),
@@ -421,8 +426,6 @@ class _OdontogramTeethQuestionsCard extends ConsumerStatefulWidget {
 
 class _OdontogramTeethQuestionsCardState
     extends ConsumerState<_OdontogramTeethQuestionsCard> {
-  static const _primaryColor = Color(0xFF006494);
-
   final Map<String, TextEditingController> _controllers = {};
   bool _initialized = false;
   bool _isSaving = false;
@@ -486,6 +489,7 @@ class _OdontogramTeethQuestionsCardState
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final notesAsync = ref.watch(endodontiaViewModelProvider(_storageKey));
 
     return ConstrainedBox(
@@ -494,9 +498,9 @@ class _OdontogramTeethQuestionsCardState
         width: double.infinity,
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: cs.surface,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.grey.shade200),
+          border: Border.all(color: cs.outlineVariant),
         ),
         child: notesAsync.when(
           data: (saved) {
@@ -512,17 +516,17 @@ class _OdontogramTeethQuestionsCardState
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: _primaryColor.withValues(alpha: 0.1),
+                        color: cs.primary.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.fact_check_outlined,
-                        color: _primaryColor,
+                        color: cs.primary,
                         size: 20,
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -531,15 +535,15 @@ class _OdontogramTeethQuestionsCardState
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.bold,
-                              color: Color(0xFF1E293B),
+                              color: cs.onSurface,
                             ),
                           ),
-                          SizedBox(height: 2),
+                          const SizedBox(height: 2),
                           Text(
                             'Achados clínicos dentários observados no exame',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Colors.blueGrey,
+                              color: cs.onSurfaceVariant,
                             ),
                           ),
                         ],
@@ -570,24 +574,17 @@ class _OdontogramTeethQuestionsCardState
                     key: const Key('odontogram_save_teeth_fields_button'),
                     onPressed: _isSaving ? null : _save,
                     icon: _isSaving
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 14,
                             height: 14,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: Colors.white,
+                              color: cs.onPrimary,
                             ),
                           )
                         : const Icon(Icons.save_outlined, size: 18),
                     label: Text(
                       _isSaving ? 'Salvando...' : 'Salvar Campos de Dentes',
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _primaryColor,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 12,
-                      ),
                     ),
                   ),
                 ),

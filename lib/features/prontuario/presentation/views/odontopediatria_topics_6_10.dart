@@ -19,11 +19,12 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                       ? _model.getString('t6_local')
                       : null,
                   isExpanded: true,
+                  dropdownColor: Theme.of(context).colorScheme.surface,
                   decoration: InputDecoration(
                     labelText: 'Local de Atendimento',
                     isDense: true,
                     filled: true,
-                    fillColor: const Color(0xFFF8FAFC),
+                    fillColor: Theme.of(context).colorScheme.surfaceContainerHigh,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                   items: OdontopediatriaConstants.localAtendimentoOptions
@@ -231,18 +232,19 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
   // TÓPICO 9 — PARTE 4 E 5: ANOMALIAS DENTÁRIAS E AVALIAÇÃO ORTODÔNTICA (PÁGS 11–13)
   // ---------------------------------------------------------------------------
   Widget _buildTopic9AnomaliasEOrto() {
+    final cs = Theme.of(context).colorScheme;
     Widget sideSelector(String label, String keyPrefix, List<String> rows, List<String> sides) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1E293B))),
+            Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface)),
             const SizedBox(height: 8),
             Container(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.grey.shade200),
+                border: Border.all(color: cs.outlineVariant),
               ),
               child: Column(
                 children: [
@@ -250,9 +252,9 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
-                        color: i.isEven ? Colors.white : const Color(0xFFFAFBFD),
+                        color: i.isEven ? cs.surface : cs.surfaceContainer,
                         border: i < rows.length - 1
-                            ? Border(bottom: BorderSide(color: Colors.grey.shade200))
+                            ? Border(bottom: BorderSide(color: cs.outlineVariant))
                             : null,
                       ),
                       child: Wrap(
@@ -262,15 +264,15 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                         children: [
                           SizedBox(
                             width: 240,
-                            child: Text(rows[i], style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
+                            child: Text(rows[i], style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: cs.onSurface)),
                           ),
                           for (final side in sides)
                             FilterChip(
                               visualDensity: VisualDensity.compact,
                               label: Text(side, style: const TextStyle(fontSize: 11.5)),
                               selected: _model.getStringList('${keyPrefix}_$i').contains(side),
-                              selectedColor: kOdontoPrimary.withValues(alpha: 0.16),
-                              checkmarkColor: kOdontoPrimary,
+                              selectedColor: cs.primary.withValues(alpha: 0.16),
+                              checkmarkColor: cs.primary,
                               onSelected: (_) => _updateState(() => _model.toggleInList('${keyPrefix}_$i', side)),
                             ),
                         ],
@@ -471,7 +473,7 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Text(
                   'Nota: Quando os molares de um lado apresentam relação de Classe I e o outro lado Classe II, recebe a denominação de subdivisão direita ou esquerda, conforme a chave de oclusão de Classe II esteja do lado direito ou esquerdo.',
-                  style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600, fontStyle: FontStyle.italic),
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant, fontStyle: FontStyle.italic),
                 ),
               ),
             ],
@@ -510,17 +512,17 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                 ),
               ],
             ),
-            const Text(
+            Text(
               'Indicação ao Tratamento Ortodôntico',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: cs.onSurface),
             ),
             const SizedBox(height: 8),
             OdontoTextField(label: 'Diagnóstico', controller: _ctrl('t9_orto_diagnostico'), maxLines: 3),
             OdontoTextField(label: 'Tipo de Aparelho', controller: _ctrl('t9_orto_aparelho'), maxLines: 2),
             const Divider(height: 24),
-            const Text(
+            Text(
               'Exames Complementares',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: cs.onSurface),
             ),
             const SizedBox(height: 8),
             for (final exam in OdontopediatriaConstants.examesComplementares)
@@ -528,9 +530,9 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
+                  color: cs.surfaceContainer,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.grey.shade200),
+                  border: Border.all(color: cs.outlineVariant),
                 ),
                 child: Material(
                   color: Colors.transparent,
@@ -541,7 +543,7 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         controlAffinity: ListTileControlAffinity.leading,
-                        title: Text(exam['label']!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                        title: Text(exam['label']!, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface)),
                         value: _model.getBool('t9_ex_${exam['key']}_sel'),
                         onChanged: (v) => _updateState(() => _model.setBool('t9_ex_${exam['key']}_sel', v ?? false)),
                       ),
@@ -563,9 +565,9 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                 ),
               ),
             const Divider(height: 24),
-            const Text(
+            Text(
               'Indicação ao Tratamento Endodôntico de dente permanente jovem',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: cs.onSurface),
             ),
             const SizedBox(height: 8),
             OdontoResponsiveRow(
@@ -590,6 +592,7 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
   // TÓPICO 10 — PROCEDIMENTOS INVASIVOS E PLANEJAMENTO POR CONSULTA (PÁGINA 14)
   // ---------------------------------------------------------------------------
   Widget _buildTopic10Planejamento() {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       children: [
         OdontoSectionCard(
@@ -602,7 +605,7 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                 padding: const EdgeInsets.only(top: 6, bottom: 8),
                 child: Text(
                   entry.key,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant),
                 ),
               ),
               for (final tooth in entry.value)
@@ -614,16 +617,16 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                         width: 72,
                         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
                         decoration: BoxDecoration(
-                          color: kOdontoPrimary.withValues(alpha: 0.08),
+                          color: cs.primary.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         alignment: Alignment.center,
                         child: Text(
                           tooth.displayLabel,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
-                            color: kOdontoPrimary,
+                            color: cs.primary,
                           ),
                         ),
                       ),
@@ -631,19 +634,19 @@ extension _OdontopediatriaTopics6To10 on _OdontopediatriaScreenState {
                       Expanded(
                         child: TextField(
                           controller: _ctrl('t10_inv_${tooth.key}'),
-                          style: const TextStyle(fontSize: 13),
+                          style: TextStyle(fontSize: 13, color: cs.onSurface),
                           decoration: InputDecoration(
                             isDense: true,
                             hintText: 'Ex.: Restauração, Exodontia, Pulpotomia...',
                             filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
+                            fillColor: cs.surfaceContainerHigh,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: Colors.grey.shade300),
+                              borderSide: BorderSide(color: cs.outlineVariant),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: Colors.grey.shade300),
+                              borderSide: BorderSide(color: cs.outlineVariant),
                             ),
                           ),
                         ),

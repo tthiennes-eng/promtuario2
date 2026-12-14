@@ -627,10 +627,10 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
       padding: const EdgeInsets.only(bottom: 10, left: 4),
       child: Text(
         title,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.bold,
-          color: Color(0xFF334155),
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
           letterSpacing: 0.8,
         ),
       ),

@@ -202,10 +202,9 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
       ),
       floatingActionButton: _canEditPlan(currentUser)
           ? FloatingActionButton.extended(
-              backgroundColor: const Color(0xFF006494),
               onPressed: _showAddProcedureDialog,
-              icon: const Icon(Icons.add, color: Colors.white),
-              label: const Text('Adicionar Procedimento', style: TextStyle(color: Colors.white)),
+              icon: const Icon(Icons.add),
+              label: const Text('Adicionar Procedimento', style: TextStyle(fontWeight: FontWeight.bold)),
             )
           : null,
       body: planAsync.when(

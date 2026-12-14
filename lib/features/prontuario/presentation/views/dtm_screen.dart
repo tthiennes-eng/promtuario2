@@ -145,7 +145,6 @@ class DtmScreen extends ConsumerStatefulWidget {
 }
 
 class _DtmScreenState extends ConsumerState<DtmScreen> {
-  static const Color _primaryColor = Color(0xFF006494);
   static const List<String> _riskOptions = ['alto', 'moderado', 'baixo'];
 
   FichaDtmModel _model = FichaDtmModel();
@@ -373,12 +372,14 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
               onPressed: _saving ? null : _saveForm,
-              style: FilledButton.styleFrom(backgroundColor: _primaryColor),
               icon: _saving
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                      ),
                     )
                   : const Icon(Icons.save_outlined, size: 18),
               label: const Text('Salvar'),
@@ -389,6 +390,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
       body: asyncData.when(
         data: (saved) {
           _hydrate(saved);
+          final cs = Theme.of(context).colorScheme;
           return SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Center(
@@ -397,16 +399,9 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
                 child: Container(
                   padding: const EdgeInsets.all(24),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: cs.surface,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.grey.shade300),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.04),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
+                    border: Border.all(color: cs.outlineVariant),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -432,13 +427,14 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
   }
 
   Widget _buildHeader() {
+    final cs = Theme.of(context).colorScheme;
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       runSpacing: 12,
       spacing: 16,
       children: [
-        const Column(
+        Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
@@ -447,12 +443,12 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
                 letterSpacing: 0.8,
-                color: Color(0xFF0F172A),
+                color: cs.onSurface,
               ),
             ),
             Text(
               'Avaliação de Risco, Cor dos Dentes e Tratamento Realizado (DTM)',
-              style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
             ),
           ],
         ),
@@ -503,22 +499,23 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
   }
 
   Widget _buildRiskAssessmentSection() {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
+        color: cs.surfaceContainer,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.grey.shade300),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'AVALIAÇÃO DE RISCO (avaliado pela sua dentista)',
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
-              color: Color(0xFF006494),
+              color: cs.primary,
             ),
           ),
           const SizedBox(height: 12),
@@ -549,6 +546,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
     required String value,
     required ValueChanged<String> onChanged,
   }) {
+    final cs = Theme.of(context).colorScheme;
     Color chipColor(String option) {
       return switch (option) {
         'alto' => Colors.red.shade700,
@@ -566,7 +564,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
           width: 150,
           child: Text(
             label,
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: cs.onSurface),
           ),
         ),
         ..._riskOptions.map((opt) {
@@ -577,7 +575,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
               opt,
               style: TextStyle(
                 fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                color: selected ? Colors.white : Colors.black87,
+                color: selected ? Colors.white : cs.onSurface,
               ),
             ),
             selected: selected,
@@ -590,22 +588,23 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
   }
 
   Widget _buildToothColorSection() {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
+        color: cs.surfaceContainer,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.grey.shade300),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'COR DOS DENTES',
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
-              color: Color(0xFF006494),
+              color: cs.primary,
             ),
           ),
           const SizedBox(height: 12),
@@ -640,22 +639,23 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
     required TextEditingController canino,
     required TextEditingController posterior,
   }) {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Text(label, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: cs.onSurface)),
         const SizedBox(height: 6),
         Row(
           children: [
             Expanded(
               child: TextField(
                 controller: anterior,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'anterior',
                   isDense: true,
-                  fillColor: Colors.white,
+                  fillColor: cs.surface,
                   filled: true,
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ),
@@ -663,12 +663,12 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
             Expanded(
               child: TextField(
                 controller: canino,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'canino',
                   isDense: true,
-                  fillColor: Colors.white,
+                  fillColor: cs.surface,
                   filled: true,
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ),
@@ -676,12 +676,12 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
             Expanded(
               child: TextField(
                 controller: posterior,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'posterior',
                   isDense: true,
-                  fillColor: Colors.white,
+                  fillColor: cs.surface,
                   filled: true,
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ),
@@ -692,18 +692,19 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
   }
 
   Widget _buildTreatmentTableSection() {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
+            Text(
               'TRATAMENTO REALIZADO',
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.bold,
-                color: Color(0xFF006494),
+                color: cs.primary,
               ),
             ),
             OutlinedButton.icon(
@@ -715,7 +716,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
         ),
         const SizedBox(height: 10),
         Table(
-          border: TableBorder.all(color: Colors.grey.shade400, width: 1),
+          border: TableBorder.all(color: cs.outlineVariant, width: 1),
           columnWidths: const {
             0: FixedColumnWidth(115),
             1: FixedColumnWidth(85),
@@ -723,30 +724,30 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
           },
           children: [
             TableRow(
-              decoration: const BoxDecoration(color: Color(0xFFE2E8F0)),
-              children: const [
+              decoration: BoxDecoration(color: cs.surfaceContainerHigh),
+              children: [
                 Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
                   child: Text(
                     'data',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cs.onSurface),
                   ),
                 ),
                 Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
                   child: Text(
                     'dente',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cs.onSurface),
                   ),
                 ),
                 Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                   child: Text(
                     'TRATAMENTO REALIZADO',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cs.onSurface),
                   ),
                 ),
               ],
@@ -757,12 +758,15 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
                   TextField(
                     controller: ctrls.data,
                     textAlign: TextAlign.center,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       border: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                       isDense: true,
                       hintText: 'dd/mm/aa',
-                      hintStyle: TextStyle(fontSize: 11, color: Colors.black26),
+                      hintStyle: TextStyle(fontSize: 11, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
                     ),
                     style: const TextStyle(fontSize: 12.5),
                   ),
@@ -771,6 +775,9 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
                     textAlign: TextAlign.center,
                     decoration: const InputDecoration(
                       border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
                       contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                       isDense: true,
                     ),
@@ -780,6 +787,9 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
                     controller: ctrls.tratamento,
                     decoration: const InputDecoration(
                       border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
                       contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                       isDense: true,
                     ),

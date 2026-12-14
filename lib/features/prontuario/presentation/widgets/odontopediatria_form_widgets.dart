@@ -247,6 +247,7 @@ class OdontoMultiChoice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -254,10 +255,10 @@ class OdontoMultiChoice extends StatelessWidget {
         children: [
           Text(
             question,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF1E293B),
+              color: cs.onSurface,
             ),
           ),
           const SizedBox(height: 8),
@@ -271,16 +272,16 @@ class OdontoMultiChoice extends StatelessWidget {
                   opt,
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: isSelected ? kOdontoPrimary : const Color(0xFF334155),
+                    color: isSelected ? cs.primary : cs.onSurface,
                     fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
                   ),
                 ),
                 selected: isSelected,
-                selectedColor: kOdontoPrimary.withValues(alpha: 0.14),
-                checkmarkColor: kOdontoPrimary,
-                backgroundColor: const Color(0xFFF8FAFC),
+                selectedColor: cs.primary.withValues(alpha: 0.16),
+                checkmarkColor: cs.primary,
+                backgroundColor: cs.surfaceContainerHigh,
                 side: BorderSide(
-                  color: isSelected ? kOdontoPrimary : Colors.grey.shade300,
+                  color: isSelected ? cs.primary : cs.outlineVariant,
                 ),
                 onSelected: (_) => onToggle(opt),
               );
@@ -310,11 +311,12 @@ class OdontoTriStateTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Column(
         children: [
@@ -323,22 +325,22 @@ class OdontoTriStateTable extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
+                color: cs.surfaceContainerHigh,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
-                border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+                border: Border(bottom: BorderSide(color: cs.outlineVariant)),
               ),
               child: Text(
                 headerLabel!,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant),
               ),
             ),
           for (int i = 0; i < items.length; i++)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: i.isEven ? Colors.white : const Color(0xFFFAFBFD),
+                color: i.isEven ? cs.surface : cs.surfaceContainer,
                 border: i < items.length - 1
-                    ? Border(bottom: BorderSide(color: Colors.grey.shade200))
+                    ? Border(bottom: BorderSide(color: cs.outlineVariant))
                     : null,
               ),
               child: LayoutBuilder(
@@ -358,14 +360,14 @@ class OdontoTriStateTable extends StatelessWidget {
                           c,
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: active ? Colors.white : const Color(0xFF334155),
+                            color: active ? cs.onPrimary : cs.onSurface,
                           ),
                         ),
                         selected: active,
-                        selectedColor: kOdontoPrimary,
-                        backgroundColor: Colors.white,
+                        selectedColor: cs.primary,
+                        backgroundColor: cs.surfaceContainerHigh,
                         side: BorderSide(
-                          color: active ? kOdontoPrimary : Colors.grey.shade300,
+                          color: active ? cs.primary : cs.outlineVariant,
                         ),
                         onSelected: (_) => onChanged(key, active ? '' : c),
                       );
@@ -375,7 +377,7 @@ class OdontoTriStateTable extends StatelessWidget {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(label, style: const TextStyle(fontSize: 12.5, color: Color(0xFF1E293B))),
+                        Text(label, style: TextStyle(fontSize: 12.5, color: cs.onSurface)),
                         const SizedBox(height: 6),
                         chips,
                       ],
@@ -384,7 +386,7 @@ class OdontoTriStateTable extends StatelessWidget {
                   return Row(
                     children: [
                       Expanded(
-                        child: Text(label, style: const TextStyle(fontSize: 12.5, color: Color(0xFF1E293B))),
+                        child: Text(label, style: TextStyle(fontSize: 12.5, color: cs.onSurface)),
                       ),
                       const SizedBox(width: 12),
                       chips,
@@ -430,7 +432,15 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final successColor = isDark ? const Color(0xFF34D399) : Colors.green.shade800;
+    final dangerColor = isDark ? const Color(0xFFF87171) : Colors.red.shade800;
     final percent = model.computeBinaryIndexPercent(gridKey);
+    final percentColor = percent == null
+        ? cs.onSurfaceVariant
+        : (percent >= 20 ? dangerColor : successColor);
+
     return OdontoSectionCard(
       title: title,
       subtitle: 'Toque em cada célula para alternar: vazio → 0 ($legendZero) → 1 ($legendOne)',
@@ -441,9 +451,9 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: kOdontoPrimary.withValues(alpha: 0.06),
+            color: cs.primary.withValues(alpha: 0.10),
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: kOdontoPrimary.withValues(alpha: 0.2)),
+            border: Border.all(color: cs.primary.withValues(alpha: 0.25)),
           ),
           child: Wrap(
             spacing: 16,
@@ -453,14 +463,14 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
             children: [
               Text(
                 'Códigos:  0 — $legendZero   |   1 — $legendOne',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: cs.onSurface),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                 decoration: BoxDecoration(
                   color: percent == null
-                      ? Colors.grey.shade200
-                      : (percent >= 20 ? Colors.red.shade100 : Colors.green.shade100),
+                      ? cs.surfaceContainerHigh
+                      : percentColor.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
@@ -470,9 +480,7 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.bold,
-                    color: percent == null
-                        ? Colors.grey.shade700
-                        : (percent >= 20 ? Colors.red.shade900 : Colors.green.shade900),
+                    color: percentColor,
                   ),
                 ),
               ),
@@ -484,7 +492,7 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
             padding: const EdgeInsets.only(top: 6, bottom: 6),
             child: Text(
               entry.key,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant),
             ),
           ),
           SingleChildScrollView(
@@ -492,17 +500,17 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
             child: Table(
               defaultColumnWidth: const FixedColumnWidth(54),
               columnWidths: const {0: FixedColumnWidth(84)},
-              border: TableBorder.all(color: Colors.grey.shade300),
+              border: TableBorder.all(color: cs.outlineVariant),
               children: [
                 TableRow(
-                  decoration: const BoxDecoration(color: Color(0xFFF1F5F9)),
+                  decoration: BoxDecoration(color: cs.surfaceContainerHigh),
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.all(6),
+                    Padding(
+                      padding: const EdgeInsets.all(6),
                       child: Text(
                         'Dente',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: cs.onSurface),
                       ),
                     ),
                     ...surfaces.map(
@@ -511,7 +519,7 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
                         child: Text(
                           s,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: cs.onSurface),
                         ),
                       ),
                     ),
@@ -522,11 +530,11 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
                     children: [
                       Container(
                         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                        color: const Color(0xFFF8FAFC),
+                        color: cs.surfaceContainer,
                         child: Text(
                           tooth.displayLabel,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: cs.onSurface),
                         ),
                       ),
                       ...surfaces.map((s) {
@@ -534,20 +542,20 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
                         if (disabled) {
                           return Container(
                             height: 34,
-                            color: Colors.grey.shade300,
+                            color: cs.surfaceContainerHighest,
                             alignment: Alignment.center,
-                            child: const Text('—', style: TextStyle(color: Colors.grey, fontSize: 11)),
+                            child: Text('—', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11)),
                           );
                         }
                         final val = model.getGridCell(gridKey, tooth.key, s);
-                        Color bg = Colors.white;
-                        Color fg = const Color(0xFF334155);
+                        Color bg = cs.surface;
+                        Color fg = cs.onSurface;
                         if (val == '0') {
-                          bg = Colors.green.shade50;
-                          fg = Colors.green.shade800;
+                          bg = successColor.withValues(alpha: 0.16);
+                          fg = successColor;
                         } else if (val == '1') {
-                          bg = Colors.red.shade50;
-                          fg = Colors.red.shade800;
+                          bg = dangerColor.withValues(alpha: 0.18);
+                          fg = dangerColor;
                         }
                         return InkWell(
                           onTap: () {
@@ -563,7 +571,7 @@ class OdontoBinarySurfaceGrid extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: val.isEmpty ? FontWeight.normal : FontWeight.bold,
-                                color: val.isEmpty ? Colors.grey.shade400 : fg,
+                                color: val.isEmpty ? cs.onSurfaceVariant.withValues(alpha: 0.5) : fg,
                               ),
                             ),
                           ),
@@ -611,6 +619,7 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
   });
 
   Future<void> _pickCode(BuildContext context, ToothPairSpec tooth, String surface, String current) async {
+    final cs = Theme.of(context).colorScheme;
     final chosen = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -635,7 +644,7 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
                     code < legendCodes.length ? legendCodes[code] : '$code',
                     style: const TextStyle(fontSize: 13),
                   ),
-                  trailing: current == '$code' ? const Icon(Icons.check, color: kOdontoPrimary, size: 18) : null,
+                  trailing: current == '$code' ? Icon(Icons.check, color: cs.primary, size: 18) : null,
                   onTap: () => Navigator.pop(ctx, '$code'),
                 ),
             ],
@@ -651,6 +660,11 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final successColor = isDark ? const Color(0xFF34D399) : Colors.green.shade800;
+    final warningColor = isDark ? const Color(0xFFFBBF24) : Colors.deepOrange.shade800;
+
     return OdontoSectionCard(
       title: title,
       subtitle: subtitle,
@@ -661,15 +675,15 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: const Color(0xFFF8FAFC),
+            color: cs.surfaceContainer,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: Colors.grey.shade200),
+            border: Border.all(color: cs.outlineVariant),
           ),
           child: Wrap(
             spacing: 12,
             runSpacing: 4,
             children: legendCodes
-                .map((c) => Text(c, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155))))
+                .map((c) => Text(c, style: TextStyle(fontSize: 11.5, color: cs.onSurface)))
                 .toList(),
           ),
         ),
@@ -678,7 +692,7 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4, bottom: 6),
             child: Text(
               entry.key,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant),
             ),
           ),
           SingleChildScrollView(
@@ -691,30 +705,30 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
                 if (includeObservationField)
                   (surfaces.length + (includePresentToggle ? 2 : 1)): const FixedColumnWidth(200),
               },
-              border: TableBorder.all(color: Colors.grey.shade300),
+              border: TableBorder.all(color: cs.outlineVariant),
               children: [
                 TableRow(
-                  decoration: const BoxDecoration(color: Color(0xFFF1F5F9)),
+                  decoration: BoxDecoration(color: cs.surfaceContainerHigh),
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.all(6),
-                      child: Text('Dente', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Text('Dente', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: cs.onSurface)),
                     ),
                     if (includePresentToggle)
-                      const Padding(
-                        padding: EdgeInsets.all(6),
-                        child: Text('Presente', textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold)),
+                      Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Text('Presente', textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: cs.onSurface)),
                       ),
                     ...surfaces.map(
                       (s) => Padding(
                         padding: const EdgeInsets.all(6),
-                        child: Text(s, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        child: Text(s, textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: cs.onSurface)),
                       ),
                     ),
                     if (includeObservationField)
-                      const Padding(
-                        padding: EdgeInsets.all(6),
-                        child: Text('Observações clínicas', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                      Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Text('Observações clínicas', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: cs.onSurface)),
                       ),
                   ],
                 ),
@@ -723,11 +737,11 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
                     children: [
                       Container(
                         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                        color: const Color(0xFFF8FAFC),
+                        color: cs.surfaceContainer,
                         alignment: Alignment.center,
                         child: Text(
                           tooth.displayLabel,
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: cs.onSurface),
                         ),
                       ),
                       if (includePresentToggle)
@@ -744,26 +758,30 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
                       ...surfaces.map((s) {
                         final val = model.getGridCell(gridKey, tooth.key, s);
                         final isPathology = val.isNotEmpty && val != '0' && val != '5';
+                        final cellColor = val.isEmpty
+                            ? cs.surface
+                            : (val == '0'
+                                ? successColor.withValues(alpha: 0.16)
+                                : (isPathology
+                                    ? warningColor.withValues(alpha: 0.18)
+                                    : cs.tertiary.withValues(alpha: 0.18)));
+                        final textColor = val.isEmpty
+                            ? cs.onSurfaceVariant.withValues(alpha: 0.5)
+                            : (val == '0'
+                                ? successColor
+                                : (isPathology ? warningColor : cs.tertiary));
                         return InkWell(
                           onTap: () => _pickCode(context, tooth, s, val),
                           child: Container(
                             height: 36,
                             alignment: Alignment.center,
-                            color: val.isEmpty
-                                ? Colors.white
-                                : (val == '0'
-                                    ? Colors.green.shade50
-                                    : (isPathology ? Colors.orange.shade50 : Colors.blue.shade50)),
+                            color: cellColor,
                             child: Text(
                               val.isEmpty ? '·' : val,
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: val.isEmpty ? FontWeight.normal : FontWeight.bold,
-                                color: val.isEmpty
-                                    ? Colors.grey.shade400
-                                    : (val == '0'
-                                        ? Colors.green.shade800
-                                        : (isPathology ? Colors.deepOrange.shade800 : Colors.blue.shade800)),
+                                color: textColor,
                               ),
                             ),
                           ),
@@ -774,10 +792,13 @@ class OdontoCodedSurfaceGrid extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                           child: TextField(
                             controller: controllerFor('t8_obs_${tooth.key}'),
-                            style: const TextStyle(fontSize: 12),
+                            style: TextStyle(fontSize: 12, color: cs.onSurface),
                             decoration: const InputDecoration(
                               isDense: true,
+                              filled: false,
                               border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
                               hintText: 'Obs...',
                             ),
                           ),

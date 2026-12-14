@@ -182,10 +182,9 @@ class _EvolutionScreenState extends ConsumerState<EvolutionScreen> {
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF006494),
         onPressed: () => _showAddEvolutionDialog(),
-        icon: const Icon(Icons.add, color: Colors.white),
-        label: const Text('Nova Evolução', style: TextStyle(color: Colors.white)),
+        icon: const Icon(Icons.add),
+        label: const Text('Nova Evolução', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
     );
   }

@@ -106,19 +106,24 @@ extension _OdontopediatriaTopics1To5 on _OdontopediatriaScreenState {
                 OdontoTextField(label: 'Paciente', controller: _ctrl('t1_termo_paciente')),
               ],
             ),
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.grey.shade200),
-              ),
-              child: const Text(
-                OdontopediatriaConstants.termoAutorizacaoTexto,
-                style: TextStyle(fontSize: 12.5, height: 1.45, color: Color(0xFF334155)),
-              ),
+            Builder(
+              builder: (context) {
+                final cs = Theme.of(context).colorScheme;
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainer,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: cs.outlineVariant),
+                  ),
+                  child: Text(
+                    OdontopediatriaConstants.termoAutorizacaoTexto,
+                    style: TextStyle(fontSize: 12.5, height: 1.45, color: cs.onSurface),
+                  ),
+                );
+              },
             ),
             OdontoResponsiveRow(
               children: [

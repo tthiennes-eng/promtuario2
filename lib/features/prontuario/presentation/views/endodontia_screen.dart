@@ -537,7 +537,24 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
         ..._model.historico.asMap().entries.map((entry) {
           int idx = entry.key;
           return Padding(padding: const EdgeInsets.only(bottom: 8.0), child: Row(children: [
-            Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(8)), child: Text(DateFormat('dd/MM/yy').format(entry.value.data), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+              ),
+              child: Text(
+                DateFormat('dd/MM/yy').format(entry.value.data),
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ),
             const SizedBox(width: 8),
             Expanded(flex: 4, child: _smallTextField(entry.value.intervencao, (v) => entry.value.intervencao = v, hint: "Intervenção", width: double.infinity, key: 'hist_int_$idx')),
             const SizedBox(width: 8),

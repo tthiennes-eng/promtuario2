@@ -84,19 +84,26 @@ Future<void> showSheetHistoryDialog({
                     backgroundColor: const Color(0xFF006494).withValues(alpha: 0.12),
                     child: Text(
                       'v$ver',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF006494)),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(dialogCtx).colorScheme.primary,
+                      ),
                     ),
                   ),
                   title: Text('Versão $ver', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                   subtitle: Text(
                     '$formattedDate • ${changes.length} campo(s) ${previousData == null ? "registrado(s)" : "alterado(s)"}',
-                    style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+                    style: TextStyle(fontSize: 12, color: Theme.of(dialogCtx).colorScheme.onSurfaceVariant),
                   ),
                   children: [
                     if (changes.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Text('Sem diferenças em relação à versão anterior.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                      Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          'Sem diferenças em relação à versão anterior.',
+                          style: TextStyle(fontSize: 12, color: Theme.of(dialogCtx).colorScheme.onSurfaceVariant),
+                        ),
                       )
                     else
                       Padding(
@@ -108,7 +115,7 @@ Future<void> showSheetHistoryDialog({
                               padding: const EdgeInsets.only(bottom: 4),
                               child: Text(
                                 '• $c',
-                                style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
+                                style: TextStyle(fontSize: 12, color: Theme.of(dialogCtx).colorScheme.onSurface),
                               ),
                             );
                           }).toList(),

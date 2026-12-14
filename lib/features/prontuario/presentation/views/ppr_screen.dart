@@ -424,6 +424,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
   }
 
   Widget _buildSheet() {
+    final cs = Theme.of(context).colorScheme;
     return LayoutBuilder(
       builder: (context, constraints) {
         final bool isWide = constraints.maxWidth >= 900;
@@ -436,29 +437,22 @@ class _PprScreenState extends ConsumerState<PprScreen> {
               child: Container(
                 padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey.shade300),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
+                  color: cs.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: cs.outlineVariant),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     // TÍTULO PRINCIPAL
-                    const Text(
+                    Text(
                       'FICHA DE PLANEJAMENTO e DELINEAMENTO – PPR',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.4,
-                        color: Colors.black,
+                        color: cs.onSurface,
                       ),
                     ),
                     const SizedBox(height: 18),
@@ -496,23 +490,23 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                     const SizedBox(height: 24),
 
                     // SEÇÃO 1
-                    const Text(
+                    Text(
                       '1. Determinação da trajetória de Inserção',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
-                        color: Colors.black,
+                        color: cs.onSurface,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
+                    Text(
                       '1.a Avaliar Rebordo Residual / Áreas Estéticas',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
-                        color: Colors.black,
+                        color: cs.onSurface,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -536,23 +530,23 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                     const SizedBox(height: 24),
 
                     // SEÇÕES 2 e 3
-                    const Text(
+                    Text(
                       '2. Fixar trajetória de inserção e traçar equador protético',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
-                        color: Colors.black,
+                        color: cs.onSurface,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
+                    Text(
                       '3. Mapear adequações e preparos de nicho',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
-                        color: Colors.black,
+                        color: cs.onSurface,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -568,6 +562,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                         onPressed: _saving ? null : _saveForm,
                         style: FilledButton.styleFrom(
                           backgroundColor: _headerGreen,
+                          foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
@@ -709,6 +704,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
   // ==========================================
 
   Widget _buildArchAndClassificationColumn() {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -727,9 +723,10 @@ class _PprScreenState extends ConsumerState<PprScreen> {
           onClear: () => setState(() => _model.desenhoArcada.clear()),
         ),
         const SizedBox(height: 6),
-        const Text.rich(
+        Text.rich(
           TextSpan(
-            children: [
+            style: TextStyle(color: cs.onSurfaceVariant),
+            children: const [
               TextSpan(
                 text: 'Fonte: ',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
@@ -780,13 +777,13 @@ class _PprScreenState extends ConsumerState<PprScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Classificação de Kennedy',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: Colors.black87,
+                  color: cs.onSurface,
                 ),
               ),
               const SizedBox(height: 4),
@@ -798,10 +795,13 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                 minLines: 2,
                 maxLines: 3,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13),
+                style: TextStyle(fontSize: 13, color: cs.onSurface),
                 decoration: const InputDecoration(
                   isDense: true,
+                  filled: false,
                   border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
                   contentPadding: EdgeInsets.symmetric(vertical: 4),
                 ),
                 onChanged: (v) => _model.classificacaoKennedy = v,
@@ -818,6 +818,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
     required bool checked,
     required VoidCallback onTap,
   }) {
+    final cs = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(4),
@@ -831,16 +832,16 @@ class _PprScreenState extends ConsumerState<PprScreen> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
-                color: checked ? _headerGreen : Colors.black87,
+                color: checked ? cs.primary : cs.onSurface,
               ),
             ),
             const SizedBox(width: 4),
             Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                color: Colors.black87,
+                color: cs.onSurface,
               ),
             ),
           ],
@@ -889,6 +890,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
     required String prefix,
     required List<TrajetoriaRow> rows,
   }) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: _borderGreen, width: 1.5),
@@ -910,9 +912,9 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 1.5),
                       child: Text(
                         line,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: Colors.black87,
+                          color: cs.onSurface,
                           height: 1.25,
                         ),
                       ),
@@ -990,6 +992,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
   // ==========================================
 
   Widget _buildPreparosTable() {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: _borderGreen, width: 1.5),
@@ -1042,10 +1045,10 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                   child: Text(
                     FichaPprModel.tiposDePreparo[i],
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.bold,
-                      color: Colors.black87,
+                      color: cs.onSurface,
                     ),
                   ),
                 ),
@@ -1095,15 +1098,19 @@ class _PprScreenState extends ConsumerState<PprScreen> {
     int maxLines = 1,
     double verticalPadding = 7,
   }) {
+    final cs = Theme.of(context).colorScheme;
     return TextField(
       controller: _controllerFor(controllerKey, initialValue),
       textAlign: textAlign,
       minLines: minLines,
       maxLines: maxLines,
-      style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+      style: TextStyle(fontSize: 12.5, color: cs.onSurface),
       decoration: InputDecoration(
         isDense: true,
+        filled: false,
         border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
         contentPadding: EdgeInsets.symmetric(
           horizontal: 6,
           vertical: verticalPadding,
@@ -1125,10 +1132,10 @@ class _TableHeaderCell extends StatelessWidget {
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.bold,
-          color: Colors.black87,
+          color: Theme.of(context).colorScheme.onSurface,
         ),
       ),
     );
