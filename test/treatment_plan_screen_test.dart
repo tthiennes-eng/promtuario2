@@ -7,6 +7,7 @@ import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart'
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
+import 'package:promt/features/prontuario/domain/entities/evolution.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/domain/repositories/i_prontuario_repository.dart';
 import 'package:promt/features/prontuario/presentation/views/treatment_plan_screen.dart';
@@ -28,6 +29,7 @@ class _FakeProceduresRepo implements IProceduresRepository {
 
 class _FakeProntuarioRepo implements IProntuarioRepository {
   final List<TreatmentPlan> plans = [];
+  final List<Evolution> evolutions = [];
 
   @override
   Future<List<TreatmentPlan>> getTreatmentPlans(String patientId) async =>
@@ -39,6 +41,21 @@ class _FakeProntuarioRepo implements IProntuarioRepository {
     plans
       ..clear()
       ..add(plan);
+  }
+
+  @override
+  Future<List<Evolution>> getEvolutions(String patientId) async =>
+      List<Evolution>.from(evolutions);
+
+  @override
+  Future<void> signEvolution(String evolutionId) async {
+    final idx = evolutions.indexWhere((e) => e.id == evolutionId);
+    if (idx != -1) {
+      evolutions[idx] = evolutions[idx].copyWith(
+        isSignedByProfessor: true,
+        signedAt: DateTime.now(),
+      );
+    }
   }
 
   @override
@@ -120,5 +137,58 @@ void main() {
     expect(fakeRepo.plans.length, 1);
     expect(fakeRepo.plans.first.items.length, 1);
     expect(fakeRepo.plans.first.items.first.toothNumber, 16);
+    expect(find.text('Assinar / Aprovar Plano'), findsOneWidget);
+  });
+
+  testWidgets('Unified Plano de Tratamento e Evolução enables professor signature on pending evolutions',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final fakeRepo = _FakeProntuarioRepo();
+    fakeRepo.evolutions.add(
+      Evolution(
+        id: 'evo-sign-1',
+        patientId: 'pat-tp-1',
+        studentId: 'stu-1',
+        studentName: 'Aluno Lucas',
+        professorId: 'u-1',
+        professorName: 'Prof. Teste',
+        clinicName: 'Clinica I',
+        description: 'Restauração dente 16 realizada sob supervisão.',
+        isSignedByProfessor: false,
+        createdAt: DateTime(2026, 12, 14, 9, 30),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          prontuarioRepositoryProvider.overrideWithValue(fakeRepo),
+          proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepo()),
+          authViewModelProvider.overrideWith((ref) => _FakeAuthNotifier(ref)),
+        ],
+        child: const MaterialApp(
+          home: TreatmentPlanScreen(
+            patientId: 'pat-tp-1',
+            patientName: 'Paciente Plano',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Plano de Tratamento e Evolução'), findsOneWidget);
+    expect(find.text('Aguardando Assinatura'), findsOneWidget);
+    expect(find.text('Assinar Evolução'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Assinar Evolução'));
+    await tester.tap(find.text('Assinar Evolução'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.evolutions.first.isSignedByProfessor, isTrue);
+    expect(find.text('Assinado'), findsOneWidget);
   });
 }

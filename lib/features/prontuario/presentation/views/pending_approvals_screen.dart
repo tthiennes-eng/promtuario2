@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +9,7 @@ import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 
 class PendingEvolutionItem {
@@ -152,6 +154,38 @@ final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData
       )
       .toList()
     ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  final localSheets = await db.select(db.odontogramLocal).get();
+  for (final row in localSheets) {
+    if (!row.patientId.startsWith('tp_')) continue;
+    final patId = row.patientId.substring(3);
+    if (OfflineDemoSession.isActive && !OfflineDemoSession.isDemoId(patId)) continue;
+    try {
+      final decoded = jsonDecode(row.dataJson);
+      if (decoded is Map) {
+        final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(decoded));
+        if (plan.status == TreatmentPlanStatus.draft && plan.items.isNotEmpty) {
+          plans.add(
+            PendingTreatmentPlanItem(
+              id: plan.id,
+              patientId: patId,
+              patientName: patientNames[patId] ?? 'Paciente',
+              description: plan.description.isEmpty ? 'Plano de tratamento' : plan.description,
+              createdByName: 'Aluno',
+              createdAt: row.lastUpdated.toLocal(),
+              itemsCount: plan.items.length,
+              procedureSummaries: plan.items
+                  .map((i) => i.toothNumber != null
+                      ? '${i.procedureName} (Dente ${i.toothNumber})'
+                      : i.procedureName)
+                  .toList(),
+            ),
+          );
+        }
+      }
+    } catch (_) {}
+  }
+  plans.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
   return PendingApprovalsData(evolutions: evolutions, plans: plans);
 });

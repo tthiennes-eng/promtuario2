@@ -29,7 +29,6 @@ import '../../features/prontuario/presentation/views/periograma_screen.dart';
 import '../../features/prontuario/presentation/views/ppr_screen.dart';
 import '../../features/prontuario/presentation/views/dtm_screen.dart';
 import '../../features/prontuario/presentation/views/odontopediatria_screen.dart';
-import '../../features/prontuario/presentation/views/evolution_screen.dart';
 import '../../features/prontuario/presentation/views/exame_extraoral_screen.dart';
 import '../../features/prontuario/presentation/views/exame_intraoral_screen.dart';
 import '../../features/prontuario/presentation/views/exame_oclusal_screen.dart';
@@ -131,7 +130,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                     },
                     routes: [
                       GoRoute(path: 'odontogram', builder: (context, state) => OdontogramScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                      GoRoute(path: 'evolution', builder: (context, state) => EvolutionScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente', initialDescription: state.uri.queryParameters['initialDescription'])),
+                      GoRoute(path: 'evolution', builder: (context, state) => TreatmentPlanScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente', initialEvolutionDescription: state.uri.queryParameters['initialDescription'])),
                       GoRoute(path: 'exams', builder: (context, state) => ExamsScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                       GoRoute(path: 'prescription', builder: (context, state) => PrescriptionScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                       GoRoute(path: 'certificate', builder: (context, state) => CertificateScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
@@ -144,7 +143,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                       GoRoute(path: 'ppr', builder: (context, state) => PprScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                       GoRoute(path: 'dtm', builder: (context, state) => DtmScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                       GoRoute(path: 'odontopediatria', builder: (context, state) => OdontopediatriaScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                      GoRoute(path: 'treatment-plan', builder: (context, state) => TreatmentPlanScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'treatment-plan', builder: (context, state) => TreatmentPlanScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente', initialEvolutionDescription: state.uri.queryParameters['initialDescription'])),
                       GoRoute(path: 'tcle', builder: (context, state) => TcleScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                       GoRoute(path: 'timeline', builder: (context, state) => ClinicalTimelineScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
                       GoRoute(path: 'history', builder: (context, state) => PatientHistoryScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),

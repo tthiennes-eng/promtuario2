@@ -29,7 +29,7 @@ class PatientMenuButton extends StatelessWidget {
       MenuAction(icon: Icons.architecture_outlined, label: 'PPR', actionId: 'ppr'),
       MenuAction(icon: Icons.monitor_heart_outlined, label: 'DTM', actionId: 'dtm'),
       MenuAction(icon: Icons.child_care_outlined, label: 'Odontopediatria', actionId: 'odontopediatria'),
-      MenuAction(icon: Icons.assignment_outlined, label: 'Plano de Tratamento', actionId: 'plano'),
+      MenuAction(icon: Icons.history_edu_outlined, label: 'Plano de Tratamento e Evolução', actionId: 'plano'),
       MenuAction(icon: Icons.timeline_outlined, label: 'Linha do Tempo Clínica', actionId: 'timeline'),
     ];
 
@@ -39,37 +39,39 @@ class PatientMenuButton extends StatelessWidget {
       MenuAction(icon: Icons.verified_user_outlined, label: 'TCLE / Consentimento (LGPD)', actionId: 'tcle'),
     ];
 
+    final cs = Theme.of(context).colorScheme;
+
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.add_circle_outline, size: 28, color: Color(0xFF006494)),
+      icon: Icon(Icons.add_circle_outline, size: 28, color: cs.primary),
       tooltip: 'Ações e Fichas',
       offset: const Offset(0, 50),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       onSelected: onActionSelected,
       itemBuilder: (context) => [
-        const PopupMenuItem(
+        PopupMenuItem(
           enabled: false,
-          child: Text("FICHAS CLÍNICAS", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+          child: Text("FICHAS CLÍNICAS", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant)),
         ),
         ...clinicalActions.map((a) => PopupMenuItem(
           value: a.actionId,
           child: Row(
             children: [
-              Icon(a.icon, color: const Color(0xFF2D3748), size: 20),
+              Icon(a.icon, color: cs.onSurfaceVariant, size: 20),
               const SizedBox(width: 12),
               Text(a.label, style: const TextStyle(fontSize: 14)),
             ],
           ),
         )),
         const PopupMenuDivider(),
-        const PopupMenuItem(
+        PopupMenuItem(
           enabled: false,
-          child: Text("DOCUMENTOS", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+          child: Text("DOCUMENTOS", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant)),
         ),
         ...documentActions.map((a) => PopupMenuItem(
           value: a.actionId,
           child: Row(
             children: [
-              Icon(a.icon, color: const Color(0xFF2D3748), size: 20),
+              Icon(a.icon, color: cs.onSurfaceVariant, size: 20),
               const SizedBox(width: 12),
               Text(a.label, style: const TextStyle(fontSize: 14)),
             ],

@@ -236,13 +236,15 @@ class ProntuarioScreen extends ConsumerWidget {
                     _buildMenuCard(
                       context,
                       activePatient,
-                      'Evolução Clínica',
+                      'Plano de Tratamento e Evolução',
                       Icons.history_edu_outlined,
-                      '/dashboard/patients/prontuario/evolution',
+                      '/dashboard/patients/prontuario/treatment-plan',
                       badge: pendingSigs > 0
-                          ? '$evoCount ($pendingSigs pend.)'
-                          : '$evoCount reg.',
-                      isFilled: evoCount > 0,
+                          ? '$pendingSigs pend. assinatura'
+                          : (planTotal > 0 || evoCount > 0
+                              ? '$planDone/$planTotal proc. • $evoCount evol.'
+                              : 'Pendente'),
+                      isFilled: planTotal > 0 || evoCount > 0,
                     ),
                     _buildMenuCard(
                       context,
@@ -324,15 +326,6 @@ class ProntuarioScreen extends ConsumerWidget {
                       '/dashboard/patients/prontuario/odontopediatria',
                       badge: sheetBadge('odontopediatria'),
                       isFilled: sheetFilled('odontopediatria'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Plano de Tratamento',
-                      Icons.assignment_outlined,
-                      '/dashboard/patients/prontuario/treatment-plan',
-                      badge: planTotal > 0 ? '$planDone/$planTotal concl.' : 'Pendente',
-                      isFilled: planTotal > 0,
                     ),
                     _buildMenuCard(
                       context,
@@ -455,8 +448,8 @@ class ProntuarioScreen extends ConsumerWidget {
     }
 
     final encodedName = Uri.encodeQueryComponent(activePatient.fullName);
-    final evolutionRoute =
-        '/dashboard/patients/prontuario/evolution?patientId=${activePatient.id}&patientName=$encodedName';
+    final planEvolutionRoute =
+        '/dashboard/patients/prontuario/treatment-plan?patientId=${activePatient.id}&patientName=$encodedName';
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -566,9 +559,9 @@ class ProntuarioScreen extends ConsumerWidget {
                     label: const Text('Editar'),
                   ),
                   FilledButton.icon(
-                    onPressed: () => context.push(evolutionRoute, extra: activePatient),
-                    icon: const Icon(Icons.add, size: 17),
-                    label: const Text('Nova Evolução'),
+                    onPressed: () => context.push(planEvolutionRoute, extra: activePatient),
+                    icon: const Icon(Icons.history_edu_outlined, size: 17),
+                    label: const Text('Plano e Evolução'),
                   ),
                 ],
               ),
