@@ -48,6 +48,40 @@ class _FakeProntuarioRepo implements IProntuarioRepository {
       List<Evolution>.from(evolutions);
 
   @override
+  Future<void> addEvolution(
+    String patientId,
+    String description,
+    String professorId, {
+    String? clinicId,
+  }) async {
+    evolutions.insert(
+      0,
+      Evolution(
+        id: 'evo-${evolutions.length + 1}',
+        patientId: patientId,
+        studentId: 'stu-1',
+        studentName: 'Aluno Teste',
+        professorId: professorId.isEmpty ? 'u-1' : professorId,
+        professorName: 'Prof. Teste',
+        clinicName: 'Clinica I',
+        description: description,
+        isSignedByProfessor: false,
+        createdAt: DateTime.now(),
+      ),
+    );
+  }
+
+  @override
+  Future<TreatmentPlan?> approveTreatmentPlan(String planId) async {
+    final idx = plans.indexWhere((p) => p.id == planId);
+    if (idx != -1) {
+      plans[idx] = plans[idx].copyWith(status: TreatmentPlanStatus.approved);
+      return plans[idx];
+    }
+    return null;
+  }
+
+  @override
   Future<void> signEvolution(String evolutionId) async {
     final idx = evolutions.indexWhere((e) => e.id == evolutionId);
     if (idx != -1) {
@@ -80,7 +114,8 @@ class _FakeAuthNotifier extends AuthViewModel {
 }
 
 void main() {
-  testWidgets('Adding a procedure in TreatmentPlanScreen succeeds without framework assertion errors', (tester) async {
+  testWidgets('Adding a procedure in TreatmentPlanScreen automatically creates pending professor signature',
+      (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -110,7 +145,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Seleciona um procedimento no dropdown
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Restauração de Resina').last);
     await tester.pumpAndSettle();
@@ -137,58 +172,19 @@ void main() {
     expect(fakeRepo.plans.length, 1);
     expect(fakeRepo.plans.first.items.length, 1);
     expect(fakeRepo.plans.first.items.first.toothNumber, 16);
-    expect(find.text('Assinar / Aprovar Plano'), findsOneWidget);
-  });
 
-  testWidgets('Unified Plano de Tratamento e Evolução enables professor signature on pending evolutions',
-      (tester) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    final fakeRepo = _FakeProntuarioRepo();
-    fakeRepo.evolutions.add(
-      Evolution(
-        id: 'evo-sign-1',
-        patientId: 'pat-tp-1',
-        studentId: 'stu-1',
-        studentName: 'Aluno Lucas',
-        professorId: 'u-1',
-        professorName: 'Prof. Teste',
-        clinicName: 'Clinica I',
-        description: 'Restauração dente 16 realizada sob supervisão.',
-        isSignedByProfessor: false,
-        createdAt: DateTime(2026, 12, 14, 9, 30),
-      ),
-    );
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          prontuarioRepositoryProvider.overrideWithValue(fakeRepo),
-          proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepo()),
-          authViewModelProvider.overrideWith((ref) => _FakeAuthNotifier(ref)),
-        ],
-        child: const MaterialApp(
-          home: TreatmentPlanScreen(
-            patientId: 'pat-tp-1',
-            patientName: 'Paciente Plano',
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Plano de Tratamento e Evolução'), findsOneWidget);
+    // Já gera automaticamente pendência de assinatura docente no mesmo card
+    expect(fakeRepo.evolutions.length, 1);
+    expect(fakeRepo.evolutions.first.isSignedByProfessor, isFalse);
     expect(find.text('Aguardando Assinatura'), findsOneWidget);
-    expect(find.text('Assinar Evolução'), findsOneWidget);
+    expect(find.text('Assinar Procedimento'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Assinar Evolução'));
-    await tester.tap(find.text('Assinar Evolução'));
+    // Professor assina direto no card do procedimento
+    await tester.tap(find.text('Assinar Procedimento'));
     await tester.pumpAndSettle();
 
     expect(fakeRepo.evolutions.first.isSignedByProfessor, isTrue);
-    expect(find.text('Assinado'), findsOneWidget);
+    expect(fakeRepo.plans.first.status, TreatmentPlanStatus.approved);
+    expect(find.text('Assinado pelo Professor'), findsOneWidget);
   });
 }

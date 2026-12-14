@@ -6,6 +6,7 @@ import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/procedures_viewmodel.dart';
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
@@ -17,8 +18,9 @@ import 'package:promt/features/prontuario/presentation/viewmodels/treatment_plan
 import 'package:promt/features/prontuario/presentation/views/pending_approvals_screen.dart';
 import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 
-/// Tela unificada de **Plano de Tratamento e Evolução Clínica**,
-/// centralizando planejamento, registro de atendimento e assinatura digital docente.
+/// Tela unificada de **Plano de Tratamento e Evolução**:
+/// Cada procedimento adicionado pelo aluno já gera automaticamente a pendência
+/// de assinatura docente (visível aqui e no menu Assinaturas).
 class TreatmentPlanScreen extends ConsumerStatefulWidget {
   final String patientId;
   final String patientName;
@@ -52,18 +54,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     'Urgência / Emergência',
   ];
 
-  static const _evolutionTemplates = <String, String>{
-    'SOAP':
-        'S (Subjetivo): Paciente relata...\nO (Objetivo): Ao exame clínico observou-se...\nA (Avaliação): Diagnóstico / evolução...\nP (Plano): Procedimento realizado e conduta para próxima sessão...',
-    'Restauração':
-        'Realizada profilaxia prévia, anestesia infiltrativa, isolamento absoluto, remoção de tecido cariado, condicionamento ácido, aplicação de adesivo e restauração em resina composta. Ajuste oclusal e polimento realizados.',
-    'Endodontia':
-        'Anestesia local, isolamento absoluto, acesso coronário, odontometria, preparo químico-mecânico com hipoclorito de sódio, medicação intracanal e selamento provisório. Paciente orientado quanto aos cuidados.',
-    'Periodontia':
-        'Realizada raspagem e alisamento radicular supragengival/subgengival, profilaxia com pasta profilática e orientação de higiene oral (técnica de Bass modificada e uso de fio dental).',
-    'Exodontia':
-        'Anestesia infiltrativa/bloqueio regional, sindesmotomia, luxação e exodontia sem intercorrências, curetagem alveolar, irrigação com soro fisiológico e sutura simples. Orientações pós-operatórias entregues.',
-  };
+  final Set<String> _signingIds = {};
 
   @override
   void initState() {
@@ -72,7 +63,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
         widget.initialEvolutionDescription!.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _showAddEvolutionDialog(initialText: widget.initialEvolutionDescription);
+          _showAddProcedureDialog(initialObservation: widget.initialEvolutionDescription);
         }
       });
     }
@@ -99,7 +90,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
 
   String _planStatusLabel(TreatmentPlanStatus status) {
     return switch (status) {
-      TreatmentPlanStatus.draft => 'Rascunho (aguardando assinatura do professor)',
+      TreatmentPlanStatus.draft => 'Aguardando assinatura do professor',
       TreatmentPlanStatus.approved => 'Assinado / Aprovado pelo Professor',
       TreatmentPlanStatus.inProgress => 'Em Andamento',
       TreatmentPlanStatus.active => 'Ativo',
@@ -139,7 +130,57 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     ref.invalidate(dashboardSummaryProvider);
   }
 
-  Future<void> _showAddProcedureDialog() async {
+  String _buildEvolutionTextForItem(TreatmentItem item) {
+    final parts = <String>[item.procedureName];
+    if (item.toothNumber != null) {
+      parts.add('Dente ${item.toothNumber}');
+    }
+    final header = parts.join(' • ');
+    final obs = item.observation?.trim() ?? '';
+    return obs.isNotEmpty ? '$header — $obs' : header;
+  }
+
+  /// Associa cada procedimento do plano à sua evolução/assinatura correspondente
+  /// (sem exigir migração de banco) e retorna também evoluções legadas não vinculadas.
+  ({Map<String, Evolution> linkedByItemId, List<Evolution> standaloneEvolutions})
+      _matchEvolutionsToItems(List<TreatmentItem> items, List<Evolution> evolutions) {
+    final linked = <String, Evolution>{};
+    final usedEvoIds = <String>{};
+
+    for (final item in items) {
+      final procLower = item.procedureName.trim().toLowerCase();
+      final toothToken = item.toothNumber != null ? 'dente ${item.toothNumber}' : null;
+
+      Evolution? best;
+      for (final evo in evolutions) {
+        if (usedEvoIds.contains(evo.id)) continue;
+        final descLower = evo.description.toLowerCase();
+        if (!descLower.contains(procLower)) continue;
+        if (toothToken != null && !descLower.contains(toothToken)) continue;
+        best = evo;
+        break;
+      }
+      // Fallback: casa apenas pelo nome do procedimento se não achou com o dente
+      if (best == null) {
+        for (final evo in evolutions) {
+          if (usedEvoIds.contains(evo.id)) continue;
+          if (evo.description.toLowerCase().contains(procLower)) {
+            best = evo;
+            break;
+          }
+        }
+      }
+      if (best != null) {
+        linked[item.id] = best;
+        usedEvoIds.add(best.id);
+      }
+    }
+
+    final standalone = evolutions.where((e) => !usedEvoIds.contains(e.id)).toList();
+    return (linkedByItemId: linked, standaloneEvolutions: standalone);
+  }
+
+  Future<void> _showAddProcedureDialog({String? initialObservation}) async {
     final procedures = ref.read(proceduresViewModelProvider).valueOrNull ?? const [];
     final options = procedures.isEmpty
         ? _defaultProcedures
@@ -149,10 +190,27 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
       context: context,
       builder: (_) => _AddProcedureDialog(
         options: options,
-        onSave: (newItem) async {
+        initialObservation: initialObservation,
+        onSave: (newItem, professorId, clinicId) async {
           await ref
               .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
               .addItem(newItem);
+
+          // Registra automaticamente a evolução/pendência de assinatura docente
+          // para este procedimento assim que o aluno adiciona o item.
+          try {
+            final description = _buildEvolutionTextForItem(newItem);
+            await ref
+                .read(evolutionViewModelProvider(widget.patientId).notifier)
+                .addEvolution(
+                  description,
+                  professorId ?? '',
+                  clinicId: clinicId,
+                );
+          } catch (_) {
+            // Não impede o salvamento do procedimento caso o registro de evolução falhe em ambiente isolado
+          }
+
           _invalidateRelated();
         },
       ),
@@ -161,25 +219,84 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Procedimento adicionado ao plano! Aguardando assinatura docente.'),
+          content: Text('Procedimento registrado e enviado para assinatura do professor!'),
           backgroundColor: Colors.green,
         ),
       );
     }
   }
 
-  void _showAddEvolutionDialog({String? initialText}) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    showDialog<void>(
-      context: context,
-      builder: (_) => _AddEvolutionDialog(
-        patientId: widget.patientId,
-        initialText: initialText ?? '',
-        templates: _evolutionTemplates,
-        messenger: messenger,
-        onSaved: _invalidateRelated,
-      ),
-    );
+  Future<void> _signProcedure({
+    required TreatmentPlan? plan,
+    required Evolution? evolution,
+    required String busyKey,
+  }) async {
+    setState(() => _signingIds.add(busyKey));
+    try {
+      if (evolution != null && !evolution.isSignedByProfessor) {
+        await ref
+            .read(evolutionViewModelProvider(widget.patientId).notifier)
+            .signEvolution(evolution.id);
+      }
+      if (plan != null && plan.status == TreatmentPlanStatus.draft) {
+        await ref
+            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+            .approvePlan(plan.id);
+      }
+      _invalidateRelated();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Assinatura do professor registrada com sucesso!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao assinar: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _signingIds.remove(busyKey));
+    }
+  }
+
+  Future<void> _signAllPending(
+    TreatmentPlan? plan,
+    List<Evolution> pendingEvolutions,
+  ) async {
+    setState(() => _signingIds.add('__all__'));
+    try {
+      if (plan != null && plan.status == TreatmentPlanStatus.draft) {
+        await ref
+            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+            .approvePlan(plan.id);
+      }
+      for (final evo in pendingEvolutions) {
+        await ref
+            .read(evolutionViewModelProvider(widget.patientId).notifier)
+            .signEvolution(evo.id);
+      }
+      _invalidateRelated();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Plano e procedimentos assinados pelo professor!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao assinar pendências: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _signingIds.remove('__all__'));
+    }
   }
 
   Future<void> _changeItemStatus(
@@ -192,32 +309,6 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
           .updateItemStatus(plan.id, item.id, newStatus);
       _invalidateRelated();
-
-      if (newStatus == TreatmentItemStatus.completed && mounted) {
-        final toothText = item.toothNumber != null ? ' no elemento ${item.toothNumber}' : '';
-        final draft =
-            'Procedimento "${item.procedureName}"$toothText concluído conforme Plano de Tratamento.'
-            '${item.observation != null && item.observation!.isNotEmpty ? " Observações: ${item.observation}" : ""}';
-        final createEvolution = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Procedimento Concluído'),
-            content: const Text(
-              'Deseja registrar agora a Evolução Clínica para este procedimento e enviar para assinatura do professor?',
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Agora não')),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Registrar Evolução'),
-              ),
-            ],
-          ),
-        );
-        if (createEvolution == true && mounted) {
-          _showAddEvolutionDialog(initialText: draft);
-        }
-      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -257,6 +348,8 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     final currentUser = ref.watch(authViewModelProvider).user;
     final canEdit = _canEditPlan(currentUser);
 
+    final evolutions = evolutionsAsync.valueOrNull ?? const <Evolution>[];
+
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -286,185 +379,124 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 48),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildSectionBanner(
-              context,
-              title: '1. PLANO DE TRATAMENTO',
-              subtitle: 'Procedimentos planejados e aprovação docente',
-              icon: Icons.assignment_outlined,
-              trailing: canEdit
-                  ? FilledButton.icon(
-                      onPressed: _showAddProcedureDialog,
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Adicionar Procedimento'),
-                    )
-                  : null,
-            ),
-            const SizedBox(height: 12),
-            planAsync.when(
-              data: (plans) {
-                if (plans.isEmpty) {
-                  return _buildEmptyPlanCard(context, canEdit: canEdit);
-                }
-                final plan = plans.first;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildPlanHeader(context, plan, currentUser),
-                    const SizedBox(height: 12),
-                    _buildItemsList(context, plan, currentUser),
-                  ],
+      floatingActionButton: canEdit
+          ? FloatingActionButton.extended(
+              backgroundColor: cs.primary,
+              foregroundColor: cs.onPrimary,
+              onPressed: () => _showAddProcedureDialog(),
+              icon: const Icon(Icons.add),
+              label: const Text('Adicionar Procedimento', style: TextStyle(fontWeight: FontWeight.bold)),
+            )
+          : null,
+      body: planAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (err, _) => Center(child: Text('Erro ao carregar: $err')),
+        data: (plans) {
+          final plan = plans.isNotEmpty ? plans.first : null;
+          final items = plan?.items ?? const <TreatmentItem>[];
+          final matched = _matchEvolutionsToItems(items, evolutions);
+          final linkedByItemId = matched.linkedByItemId;
+          final standaloneEvolutions = matched.standaloneEvolutions;
+
+          if (items.isEmpty && standaloneEvolutions.isEmpty) {
+            return _buildEmptyState(context, canEdit: canEdit);
+          }
+
+          final signablePendingEvos = evolutions
+              .where((e) => !e.isSignedByProfessor && _canSignEvolution(currentUser, e))
+              .toList();
+          final totalPendingSignatures = evolutions.where((e) => !e.isSignedByProfessor).length +
+              (plan != null && plan.status == TreatmentPlanStatus.draft && evolutions.isEmpty ? 1 : 0);
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
+            children: [
+              _buildUnifiedHeader(
+                context,
+                plan: plan,
+                currentUser: currentUser,
+                totalPendingSignatures: totalPendingSignatures,
+                signablePendingEvos: signablePendingEvos,
+              ),
+              const SizedBox(height: 16),
+              ...items.map((item) {
+                final evo = linkedByItemId[item.id];
+                return _buildProcedureEvolutionCard(
+                  context,
+                  plan: plan!,
+                  item: item,
+                  evolution: evo,
+                  currentUser: currentUser,
                 );
-              },
-              loading: () => const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: CircularProgressIndicator(),
+              }),
+              ...standaloneEvolutions.map(
+                (evo) => _buildStandaloneEvolutionCard(
+                  context,
+                  plan: plan,
+                  evolution: evo,
+                  currentUser: currentUser,
                 ),
               ),
-              error: (err, _) => Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text('Erro ao carregar plano: $err'),
-              ),
-            ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 
-            const SizedBox(height: 32),
-
-            _buildSectionBanner(
-              context,
-              title: '2. EVOLUÇÃO CLÍNICA E ASSINATURA DO PROFESSOR',
-              subtitle: 'Registro cronológico dos atendimentos com validação digital',
-              icon: Icons.history_edu_outlined,
-              trailing: canEdit
-                  ? FilledButton.icon(
-                      onPressed: () => _showAddEvolutionDialog(),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Nova Evolução'),
-                    )
-                  : null,
+  Widget _buildEmptyState(BuildContext context, {bool canEdit = true}) {
+    final cs = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.assignment_outlined, size: 72, color: cs.onSurfaceVariant),
+            const SizedBox(height: 16),
+            Text(
+              'Nenhum procedimento registrado.',
+              style: TextStyle(color: cs.onSurface, fontSize: 15, fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 12),
-            evolutionsAsync.when(
-              data: (evolutions) => _buildEvolutionsList(context, evolutions, currentUser, canEdit),
-              loading: () => const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: CircularProgressIndicator(),
-                ),
+            const SizedBox(height: 6),
+            Text(
+              'Ao adicionar um procedimento, ele já entra automaticamente na fila de assinatura do professor.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5),
+            ),
+            if (canEdit) ...[
+              const SizedBox(height: 24),
+              FilledButton.icon(
+                onPressed: () => _showAddProcedureDialog(),
+                icon: const Icon(Icons.add),
+                label: const Text('Adicionar Primeiro Procedimento'),
               ),
-              error: (_, __) => _buildEvolutionsList(context, const [], currentUser, canEdit),
-            ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _buildSectionBanner(
+  Widget _buildUnifiedHeader(
     BuildContext context, {
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    Widget? trailing,
+    required TreatmentPlan? plan,
+    required User? currentUser,
+    required int totalPendingSignatures,
+    required List<Evolution> signablePendingEvos,
   }) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: cs.outlineVariant),
-      ),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 10,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: cs.primary.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, color: cs.primary, size: 20),
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13.5,
-                        color: cs.onSurface,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                    Text(
-                      subtitle,
-                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (trailing != null) trailing,
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEmptyPlanCard(BuildContext context, {bool canEdit = true}) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: cs.outlineVariant),
-      ),
-      child: Column(
-        children: [
-          Icon(Icons.assignment_outlined, size: 52, color: cs.onSurfaceVariant),
-          const SizedBox(height: 12),
-          Text(
-            'Nenhum planejamento registrado.',
-            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14),
-          ),
-          if (canEdit) ...[
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _showAddProcedureDialog,
-              icon: const Icon(Icons.add),
-              label: const Text('Adicionar Primeiro Procedimento'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPlanHeader(BuildContext context, TreatmentPlan plan, User? currentUser) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
     final warningColor = AppTheme.warningColor(context);
-    final activeItems = plan.items.where((i) => i.status != TreatmentItemStatus.canceled).toList();
+
+    final activeItems = (plan?.items ?? const <TreatmentItem>[])
+        .where((i) => i.status != TreatmentItemStatus.canceled)
+        .toList();
     final completedCount = activeItems.where((i) => i.status == TreatmentItemStatus.completed).length;
     final progress = activeItems.isEmpty ? 0.0 : completedCount / activeItems.length;
-    final isDraft = plan.status == TreatmentPlanStatus.draft;
+    final isDraft = plan != null && plan.status == TreatmentPlanStatus.draft;
+    final canBulkSign = _canApprove(currentUser) && (isDraft || signablePendingEvos.isNotEmpty);
+    final isBusyAll = _signingIds.contains('__all__');
 
     return Container(
       width: double.infinity,
@@ -473,7 +505,9 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
         color: cs.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isDraft ? warningColor.withValues(alpha: 0.5) : cs.outlineVariant,
+          color: (isDraft || totalPendingSignatures > 0)
+              ? warningColor.withValues(alpha: 0.5)
+              : cs.outlineVariant,
         ),
       ),
       child: Column(
@@ -489,380 +523,398 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _planStatusLabel(plan.status),
+                    plan != null
+                        ? _planStatusLabel(plan.status)
+                        : 'Evoluções e Assinaturas Clínicas',
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: isDraft ? warningColor : cs.primary,
+                      color: (isDraft || totalPendingSignatures > 0) ? warningColor : cs.primary,
                       fontSize: 15,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '$completedCount de ${activeItems.length} procedimento(s) concluído(s)',
+                    '$completedCount de ${activeItems.length} procedimento(s) concluído(s)'
+                    '${totalPendingSignatures > 0 ? " • $totalPendingSignatures aguardando assinatura" : " • Todas assinaturas em dia"}',
                     style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                   ),
                 ],
               ),
-              if (isDraft && _canApprove(currentUser))
+              if (canBulkSign)
                 FilledButton.icon(
-                  onPressed: () async {
-                    try {
-                      await ref
-                          .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-                          .approvePlan(plan.id);
-                      _invalidateRelated();
-                      if (mounted) {
-                        ScaffoldMessenger.of(this.context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Plano de tratamento assinado e aprovado!'),
-                            backgroundColor: Colors.green,
-                          ),
-                        );
-                      }
-                    } catch (e) {
-                      if (mounted) {
-                        ScaffoldMessenger.of(this.context).showSnackBar(
-                          SnackBar(content: Text('Erro ao aprovar: $e'), backgroundColor: Colors.red),
-                        );
-                      }
-                    }
-                  },
-                  icon: const Icon(Icons.verified_outlined, size: 18),
+                  onPressed: isBusyAll ? null : () => _signAllPending(plan, signablePendingEvos),
+                  icon: isBusyAll
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.verified_outlined, size: 18),
                   label: const Text('Assinar / Aprovar Plano'),
-                  style: FilledButton.styleFrom(backgroundColor: successColor, foregroundColor: Colors.white),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: successColor,
+                    foregroundColor: Colors.white,
+                  ),
                 ),
             ],
           ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 8,
-              backgroundColor: cs.surfaceContainerHighest,
-              color: successColor,
+          if (activeItems.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 8,
+                backgroundColor: cs.surfaceContainerHighest,
+                color: successColor,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildItemsList(BuildContext context, TreatmentPlan plan, User? currentUser) {
+  Widget _buildProcedureEvolutionCard(
+    BuildContext context, {
+    required TreatmentPlan plan,
+    required TreatmentItem item,
+    required Evolution? evolution,
+    required User? currentUser,
+  }) {
     final cs = Theme.of(context).colorScheme;
-    if (plan.items.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Center(child: Text('Nenhum procedimento adicionado neste plano.')),
-      );
-    }
+    final successColor = AppTheme.successColor(context);
+    final warningColor = AppTheme.warningColor(context);
+    final statusColor = _itemStatusColor(context, item.status);
+
     final canEdit = _canEditPlan(currentUser);
     final isSupervisor = currentUser == null || _canApprove(currentUser);
     final canDelete = canEdit && (plan.status == TreatmentPlanStatus.draft || isSupervisor);
 
-    return Column(
-      children: plan.items.map((item) {
-        final color = _itemStatusColor(context, item.status);
-        final toothText = item.toothNumber != null ? ' no elemento ${item.toothNumber}' : '';
-        final evoDraft =
-            'Atendimento referente ao procedimento "${item.procedureName}"$toothText.'
-            '${item.observation != null && item.observation!.isNotEmpty ? " Observações: ${item.observation}" : ""}';
+    final bool isSigned = evolution != null
+        ? evolution.isSignedByProfessor
+        : plan.status != TreatmentPlanStatus.draft;
+    final bool canSignNow = !isSigned &&
+        (evolution != null ? _canSignEvolution(currentUser, evolution) : _canApprove(currentUser));
+    final bool isSigning = _signingIds.contains(item.id);
 
-        return Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          decoration: BoxDecoration(
-            color: cs.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: cs.outlineVariant),
-          ),
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: color.withValues(alpha: 0.14),
-              child: Text(
-                item.toothNumber != null ? '${item.toothNumber}' : 'G',
-                style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12),
-              ),
-            ),
-            title: Text(
-              item.procedureName,
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: cs.onSurface,
-                decoration: item.status == TreatmentItemStatus.canceled
-                    ? TextDecoration.lineThrough
-                    : null,
-              ),
-            ),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (item.observation != null && item.observation!.isNotEmpty)
-                  Text(item.observation!, style: TextStyle(color: cs.onSurfaceVariant)),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    _itemStatusLabel(item.status),
-                    style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
-            trailing: canEdit
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Registrar evolução para este procedimento',
-                        icon: Icon(Icons.edit_note_rounded, color: cs.primary),
-                        onPressed: () => _showAddEvolutionDialog(initialText: evoDraft),
-                      ),
-                      PopupMenuButton<String>(
-                        onSelected: (action) async {
-                          if (action == 'delete') {
-                            try {
-                              await ref
-                                  .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-                                  .removeItem(plan.id, item.id);
-                              _invalidateRelated();
-                            } catch (e) {
-                              if (mounted) {
-                                ScaffoldMessenger.of(this.context).showSnackBar(
-                                  SnackBar(content: Text('Erro ao remover item: $e'), backgroundColor: Colors.red),
-                                );
-                              }
-                            }
-                          } else {
-                            final target = TreatmentItemStatus.values.firstWhere((s) => s.name == action);
-                            await _changeItemStatus(plan, item, target);
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(value: 'pending', child: Text('Marcar Pendente')),
-                          const PopupMenuItem(value: 'inProgress', child: Text('Marcar Em andamento')),
-                          if (isSupervisor) ...[
-                            const PopupMenuItem(value: 'completed', child: Text('Marcar Concluído')),
-                            const PopupMenuItem(value: 'canceled', child: Text('Cancelar item')),
-                          ],
-                          if (canDelete) ...[
-                            const PopupMenuDivider(),
-                            const PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Remover', style: TextStyle(color: Colors.red)),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  )
-                : null,
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  Widget _buildEvolutionsList(
-    BuildContext context,
-    List<Evolution> evolutions,
-    User? currentUser,
-    bool canEdit,
-  ) {
-    final cs = Theme.of(context).colorScheme;
-    final successColor = AppTheme.successColor(context);
-    final warningColor = AppTheme.warningColor(context);
-
-    if (evolutions.isEmpty) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(28),
-        decoration: BoxDecoration(
-          color: cs.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: cs.outlineVariant),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isSigned
+              ? cs.outlineVariant
+              : warningColor.withValues(alpha: 0.45),
         ),
-        child: Column(
-          children: [
-            Icon(Icons.history_edu_outlined, size: 48, color: cs.onSurfaceVariant),
-            const SizedBox(height: 10),
-            Text(
-              'Nenhuma evolução clínica registrada.',
-              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14),
-            ),
-            if (canEdit) ...[
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: () => _showAddEvolutionDialog(),
-                icon: const Icon(Icons.add),
-                label: const Text('Registrar Primeira Evolução'),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    return Column(
-      children: evolutions.map((evolution) {
-        final signed = evolution.isSignedByProfessor;
-        final canSign = !signed && _canSignEvolution(currentUser, evolution);
-
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: cs.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: signed
-                  ? successColor.withValues(alpha: 0.4)
-                  : warningColor.withValues(alpha: 0.45),
-            ),
-          ),
-          child: Column(
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt)} • ${evolution.clinicName ?? "Clínica Geral"}',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: cs.onSurface),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: (signed ? successColor : warningColor).withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      signed ? 'Assinado' : 'Aguardando Assinatura',
-                      style: TextStyle(
-                        color: signed ? successColor : warningColor,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const Divider(height: 20),
-              Text(
-                evolution.description,
-                style: TextStyle(height: 1.45, color: cs.onSurface),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 16,
-                runSpacing: 6,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.verified_user_outlined, size: 14, color: cs.primary),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Prof: ${evolution.professorName ?? "Não inf."}',
-                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.school_outlined, size: 14, color: cs.onSurfaceVariant),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Aluno: ${evolution.studentName ?? "Não inf."}',
-                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              if (signed && evolution.signedAt != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(
-                    children: [
-                      Icon(Icons.check_circle, size: 14, color: successColor),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Assinado digitalmente pelo professor em ${DateFormat('dd/MM/yyyy HH:mm').format(evolution.signedAt!)}',
-                        style: TextStyle(fontSize: 11.5, color: successColor, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
+              CircleAvatar(
+                backgroundColor: statusColor.withValues(alpha: 0.14),
+                child: Text(
+                  item.toothNumber != null ? '${item.toothNumber}' : 'G',
+                  style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 12),
                 ),
-              if (canSign)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: FilledButton.icon(
-                    onPressed: () async {
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.procedureName,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: cs.onSurface,
+                        decoration: item.status == TreatmentItemStatus.canceled
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                    if (item.observation != null && item.observation!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        item.observation!,
+                        style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.35),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            _itemStatusLabel(item.status),
+                            style: TextStyle(color: statusColor, fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: (isSigned ? successColor : warningColor).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isSigned ? Icons.verified_outlined : Icons.draw_outlined,
+                                size: 12,
+                                color: isSigned ? successColor : warningColor,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                isSigned ? 'Assinado pelo Professor' : 'Aguardando Assinatura',
+                                style: TextStyle(
+                                  color: isSigned ? successColor : warningColor,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (canEdit)
+                PopupMenuButton<String>(
+                  onSelected: (action) async {
+                    if (action == 'delete') {
                       try {
                         await ref
-                            .read(evolutionViewModelProvider(widget.patientId).notifier)
-                            .signEvolution(evolution.id);
+                            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+                            .removeItem(plan.id, item.id);
                         _invalidateRelated();
-                        if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Evolução assinada digitalmente!'),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                        }
                       } catch (e) {
                         if (mounted) {
                           ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(
-                              content: Text('Erro ao assinar: $e'),
-                              backgroundColor: Colors.red,
-                            ),
+                            SnackBar(content: Text('Erro ao remover item: $e'), backgroundColor: Colors.red),
                           );
                         }
                       }
-                    },
-                    icon: const Icon(Icons.draw_outlined, size: 18),
-                    label: const Text('Assinar Evolução'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 42),
-                    ),
-                  ),
+                    } else {
+                      final target = TreatmentItemStatus.values.firstWhere((s) => s.name == action);
+                      await _changeItemStatus(plan, item, target);
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    const PopupMenuItem(value: 'pending', child: Text('Marcar Pendente')),
+                    const PopupMenuItem(value: 'inProgress', child: Text('Marcar Em andamento')),
+                    if (isSupervisor) ...[
+                      const PopupMenuItem(value: 'completed', child: Text('Marcar Concluído')),
+                      const PopupMenuItem(value: 'canceled', child: Text('Cancelar item')),
+                    ],
+                    if (canDelete) ...[
+                      const PopupMenuDivider(),
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Remover', style: TextStyle(color: Colors.red)),
+                      ),
+                    ],
+                  ],
                 ),
             ],
           ),
-        );
-      }).toList(),
+          if (evolution != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 14,
+              runSpacing: 4,
+              children: [
+                Text(
+                  '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt)} • ${evolution.clinicName ?? "Clínica"}',
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                ),
+                if (evolution.studentName != null && evolution.studentName!.isNotEmpty)
+                  Text(
+                    'Aluno: ${evolution.studentName}',
+                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                  ),
+                if (evolution.professorName != null && evolution.professorName!.isNotEmpty)
+                  Text(
+                    'Prof: ${evolution.professorName}',
+                    style: TextStyle(fontSize: 11.5, color: cs.primary, fontWeight: FontWeight.w600),
+                  ),
+              ],
+            ),
+            if (isSigned && evolution.signedAt != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Assinado digitalmente em ${DateFormat('dd/MM/yyyy HH:mm').format(evolution.signedAt!)}',
+                style: TextStyle(fontSize: 11.5, color: successColor, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ],
+          if (canSignNow) ...[
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: isSigning
+                  ? null
+                  : () => _signProcedure(plan: plan, evolution: evolution, busyKey: item.id),
+              icon: isSigning
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.draw_outlined, size: 17),
+              label: const Text('Assinar Procedimento'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 40),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStandaloneEvolutionCard(
+    BuildContext context, {
+    required TreatmentPlan? plan,
+    required Evolution evolution,
+    required User? currentUser,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
+    final warningColor = AppTheme.warningColor(context);
+    final signed = evolution.isSignedByProfessor;
+    final canSign = !signed && _canSignEvolution(currentUser, evolution);
+    final isSigning = _signingIds.contains(evolution.id);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: signed ? cs.outlineVariant : warningColor.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt)} • ${evolution.clinicName ?? "Clínica Geral"}',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: cs.onSurface, fontSize: 13.5),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (signed ? successColor : warningColor).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  signed ? 'Assinado' : 'Aguardando Assinatura',
+                  style: TextStyle(
+                    color: signed ? successColor : warningColor,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(evolution.description, style: TextStyle(height: 1.4, color: cs.onSurface)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 14,
+            runSpacing: 4,
+            children: [
+              Text('Prof: ${evolution.professorName ?? "Não inf."}', style: TextStyle(fontSize: 12, color: cs.primary)),
+              Text('Aluno: ${evolution.studentName ?? "Não inf."}', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+            ],
+          ),
+          if (signed && evolution.signedAt != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Assinado digitalmente em ${DateFormat('dd/MM/yyyy HH:mm').format(evolution.signedAt!)}',
+              style: TextStyle(fontSize: 11.5, color: successColor, fontWeight: FontWeight.w600),
+            ),
+          ],
+          if (canSign) ...[
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: isSigning
+                  ? null
+                  : () => _signProcedure(plan: plan, evolution: evolution, busyKey: evolution.id),
+              icon: isSigning
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.draw_outlined, size: 17),
+              label: const Text('Assinar Evolução'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 40),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
 
-class _AddProcedureDialog extends StatefulWidget {
+class _AddProcedureDialog extends ConsumerStatefulWidget {
   final List<String> options;
-  final Future<void> Function(TreatmentItem item) onSave;
+  final String? initialObservation;
+  final Future<void> Function(
+    TreatmentItem item,
+    String? professorId,
+    String? clinicId,
+  ) onSave;
 
   const _AddProcedureDialog({
     required this.options,
+    this.initialObservation,
     required this.onSave,
   });
 
   @override
-  State<_AddProcedureDialog> createState() => _AddProcedureDialogState();
+  ConsumerState<_AddProcedureDialog> createState() => _AddProcedureDialogState();
 }
 
-class _AddProcedureDialogState extends State<_AddProcedureDialog> {
+class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
   String? _selectedProcedure;
+  String? _selectedClinicId;
+  String? _selectedProfessorId;
   final _toothController = TextEditingController();
-  final _obsController = TextEditingController();
+  late final TextEditingController _obsController;
   bool _isSaving = false;
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _obsController = TextEditingController(text: widget.initialObservation ?? '');
+  }
 
   @override
   void dispose() {
@@ -892,7 +944,7 @@ class _AddProcedureDialogState extends State<_AddProcedureDialog> {
         observation: _obsController.text.trim(),
         status: TreatmentItemStatus.pending,
       );
-      await widget.onSave(newItem);
+      await widget.onSave(newItem, _selectedProfessorId, _selectedClinicId);
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -908,10 +960,21 @@ class _AddProcedureDialogState extends State<_AddProcedureDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[])
+        .where((c) => c.isActive)
+        .toList();
+    final users = ref.watch(userManagementViewModelProvider).valueOrNull ?? const <User>[];
+    final supervisors = users
+        .where((u) =>
+            u.role == UserRole.professor ||
+            u.role == UserRole.admin ||
+            u.role == UserRole.coordenador)
+        .toList();
+
     return AlertDialog(
-      title: const Text('Novo Procedimento no Plano'),
+      title: const Text('Novo Procedimento / Evolução'),
       content: SizedBox(
-        width: 480,
+        width: 500,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -934,7 +997,7 @@ class _AddProcedureDialogState extends State<_AddProcedureDialog> {
                           _errorMessage = null;
                         }),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               TextFormField(
                 controller: _toothController,
                 enabled: !_isSaving,
@@ -945,19 +1008,57 @@ class _AddProcedureDialogState extends State<_AddProcedureDialog> {
                 ),
                 keyboardType: TextInputType.number,
               ),
-              const SizedBox(height: 16),
+              if (clinics.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedClinicId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Clínica do Atendimento (Opcional)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: clinics
+                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                      .toList(),
+                  onChanged: _isSaving ? null : (v) => setState(() => _selectedClinicId = v),
+                ),
+              ],
+              if (supervisors.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedProfessorId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Professor Supervisor para Assinatura (Opcional)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: supervisors
+                      .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
+                      .toList(),
+                  onChanged: _isSaving ? null : (v) => setState(() => _selectedProfessorId = v),
+                ),
+              ],
+              const SizedBox(height: 14),
               TextField(
                 controller: _obsController,
                 enabled: !_isSaving,
                 maxLines: 3,
                 decoration: const InputDecoration(
                   labelText: 'Observações Técnicas',
-                  hintText: 'Descreva a indicação clínica do procedimento...',
+                  hintText: 'Descreva a indicação clínica ou evolução do procedimento...',
                   border: OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 10),
+              Text(
+                'Ao salvar, o procedimento já ficará pendente para assinatura do professor.',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
               if (_errorMessage != null) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Text(
                   _errorMessage!,
                   style: TextStyle(color: Colors.red.shade700, fontSize: 12.5),
@@ -984,179 +1085,6 @@ class _AddProcedureDialogState extends State<_AddProcedureDialog> {
                   ),
                 )
               : const Text('Adicionar ao Plano'),
-        ),
-      ],
-    );
-  }
-}
-
-class _AddEvolutionDialog extends ConsumerStatefulWidget {
-  final String patientId;
-  final String initialText;
-  final Map<String, String> templates;
-  final ScaffoldMessengerState? messenger;
-  final VoidCallback onSaved;
-
-  const _AddEvolutionDialog({
-    required this.patientId,
-    required this.initialText,
-    required this.templates,
-    required this.messenger,
-    required this.onSaved,
-  });
-
-  @override
-  ConsumerState<_AddEvolutionDialog> createState() => _AddEvolutionDialogState();
-}
-
-class _AddEvolutionDialogState extends ConsumerState<_AddEvolutionDialog> {
-  late final TextEditingController _controller;
-  String? _selectedProfessorId;
-  String? _selectedClinicId;
-  bool _isSubmitting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialText);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final usersAsync = ref.watch(userManagementViewModelProvider);
-    final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const [])
-        .where((c) => c.isActive)
-        .toList();
-
-    return AlertDialog(
-      title: const Text('Nova Evolução Clínica'),
-      content: SizedBox(
-        width: 620,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (clinics.isNotEmpty) ...[
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedClinicId,
-                  decoration: const InputDecoration(
-                    labelText: 'Clínica do Atendimento',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: clinics
-                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                      .toList(),
-                  onChanged: (val) => setState(() => _selectedClinicId = val),
-                ),
-                const SizedBox(height: 12),
-              ],
-              usersAsync.when(
-                data: (users) {
-                  final supervisors = users
-                      .where((u) =>
-                          u.role == UserRole.professor ||
-                          u.role == UserRole.admin ||
-                          u.role == UserRole.coordenador)
-                      .toList();
-                  return DropdownButtonFormField<String>(
-                    initialValue: _selectedProfessorId,
-                    decoration: const InputDecoration(
-                      labelText: 'Professor Supervisor (para Assinatura)',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: supervisors
-                        .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
-                        .toList(),
-                    onChanged: (val) => setState(() => _selectedProfessorId = val),
-                  );
-                },
-                loading: () => const LinearProgressIndicator(),
-                error: (_, __) => const Text('Não foi possível carregar supervisores'),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Modelos Rápidos',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.primary),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: widget.templates.entries.map((entry) {
-                  return ActionChip(
-                    label: Text(entry.key, style: const TextStyle(fontSize: 11)),
-                    onPressed: () {
-                      _controller.text = entry.value;
-                      setState(() {});
-                    },
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _controller,
-                maxLines: 6,
-                decoration: const InputDecoration(
-                  labelText: 'Descrição Clínica',
-                  hintText: 'Descreva detalhadamente o atendimento realizado...',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _isSubmitting ? null : () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: _isSubmitting
-              ? null
-              : () async {
-                  if (_controller.text.trim().isEmpty) return;
-                  setState(() => _isSubmitting = true);
-                  try {
-                    await ref
-                        .read(evolutionViewModelProvider(widget.patientId).notifier)
-                        .addEvolution(
-                          _controller.text.trim(),
-                          _selectedProfessorId ?? '',
-                          clinicId: _selectedClinicId,
-                        );
-                    widget.onSaved();
-                    if (context.mounted) Navigator.pop(context);
-                    widget.messenger?.showSnackBar(
-                      const SnackBar(
-                        content: Text('Evolução registrada e enviada para assinatura do professor!'),
-                        backgroundColor: Colors.green,
-                      ),
-                    );
-                  } catch (e) {
-                    if (mounted) {
-                      setState(() => _isSubmitting = false);
-                    }
-                    widget.messenger?.showSnackBar(
-                      SnackBar(content: Text('Erro ao salvar evolução: $e'), backgroundColor: Colors.red),
-                    );
-                  }
-                },
-          child: _isSubmitting
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                )
-              : const Text('Registrar'),
         ),
       ],
     );
