@@ -115,9 +115,14 @@ class SyncNowButton extends ConsumerWidget {
         ? 'Pendente de envio: ${pendingSummary.breakdown}. $lastSyncLabel'
         : lastSyncLabel;
 
-    final accentColor = pendingCount > 0 ? Colors.orange.shade800 : const Color(0xFF006494);
-    final bgColor = pendingCount > 0 ? Colors.orange.shade50 : const Color(0xFFE0F2FE);
-    final borderColor = pendingCount > 0 ? Colors.orange.shade300 : const Color(0xFF7DD3FC);
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final warningAccent =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+
+    final accentColor = pendingCount > 0 ? warningAccent : cs.primary;
+    final bgColor = accentColor.withValues(alpha: isDark ? 0.14 : 0.10);
+    final borderColor = accentColor.withValues(alpha: isDark ? 0.42 : 0.35);
 
     final labelText = isSyncing
         ? 'Sincronizando...'

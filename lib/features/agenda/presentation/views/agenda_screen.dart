@@ -7,6 +7,7 @@ import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
+import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:intl/intl.dart';
 
@@ -28,12 +29,13 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final state = ref.watch(appointmentViewModelProvider);
     final notifier = ref.read(appointmentViewModelProvider.notifier);
     final stats = notifier.getDayStats();
-    
-    final List<dynamic> displayItems = state.selectedClinic == null 
-        ? (state.appointments.value ?? []) 
+
+    final List<dynamic> displayItems = state.selectedClinic == null
+        ? (state.appointments.value ?? [])
         : state.timeSlots;
 
     return Scaffold(
@@ -57,8 +59,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)],
+              color: cs.surface,
+              border: Border(bottom: BorderSide(color: cs.outlineVariant)),
             ),
             child: Column(
               children: [
@@ -79,14 +81,14 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       thumbVisibility: true,
                       child: ListView.builder(
                         controller: _scrollController,
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                         itemCount: displayItems.length,
                         itemBuilder: (context, index) {
                           final item = displayItems[index];
                           if (item is Appointment) {
                             return _buildAppointmentCard(item, showClinic: state.selectedClinic == null);
                           } else if (item is TimeSlot) {
-                            return item.isFree 
+                            return item.isFree
                                 ? _buildFreeSlotCard(item, state.selectedClinic)
                                 : _buildAppointmentCard(item.appointment!, showClinic: false);
                           }
@@ -101,7 +103,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF006494),
+        backgroundColor: cs.primary,
+        foregroundColor: cs.onPrimary,
         onPressed: () {
           final freeSlots = state.timeSlots.where((s) => s.isFree);
           final defaultTime = freeSlots.isNotEmpty
@@ -118,13 +121,14 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             extra: {'clinic': state.selectedClinic, 'time': defaultTime},
           );
         },
-        label: const Text('NOVO AGENDAMENTO', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        icon: const Icon(Icons.add, color: Colors.white),
+        label: const Text('NOVO AGENDAMENTO', style: TextStyle(fontWeight: FontWeight.bold)),
+        icon: const Icon(Icons.add),
       ),
     );
   }
 
   Widget _buildClinicSelector(AppointmentState state, AppointmentViewModel notifier) {
+    final cs = Theme.of(context).colorScheme;
     final vmClinics = ref.watch(clinicsViewModelProvider).valueOrNull
         ?.where((c) => c.isActive)
         .toList();
@@ -136,19 +140,44 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         ? state.selectedClinic
         : null;
     return Container(
-      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE2E8F0))),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant),
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<Clinic?>(
           value: safeSelectedClinic,
           isExpanded: true,
-          icon: const Icon(Icons.expand_more, color: Color(0xFF006494)),
+          dropdownColor: cs.surface,
+          icon: Icon(Icons.expand_more, color: cs.primary),
           items: [
-            const DropdownMenuItem<Clinic?>(
+            DropdownMenuItem<Clinic?>(
               value: null,
-              child: Row(children: [Icon(Icons.auto_awesome_motion, size: 20, color: Color(0xFF006494)), SizedBox(width: 12), Text('VISÃO GERAL (TODAS AS CLÍNICAS)', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF006494)))]),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome_motion, size: 20, color: cs.primary),
+                  const SizedBox(width: 12),
+                  Text(
+                    'VISÃO GERAL (TODAS AS CLÍNICAS)',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary),
+                  ),
+                ],
+              ),
             ),
-            ...effectiveClinics.map((clinic) => DropdownMenuItem<Clinic?>(value: clinic, child: Row(children: [const Icon(Icons.local_hospital_outlined, size: 20, color: Colors.blueGrey), const SizedBox(width: 12), Text(clinic.name)]))),
+            ...effectiveClinics.map(
+              (clinic) => DropdownMenuItem<Clinic?>(
+                value: clinic,
+                child: Row(
+                  children: [
+                    Icon(Icons.local_hospital_outlined, size: 20, color: cs.onSurfaceVariant),
+                    const SizedBox(width: 12),
+                    Text(clinic.name, style: TextStyle(color: cs.onSurface)),
+                  ],
+                ),
+              ),
+            ),
           ],
           onChanged: (clinic) => notifier.selectClinic(clinic),
         ),
@@ -157,6 +186,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   Widget _buildDateNavigator(DateTime selectedDate, AppointmentViewModel notifier) {
+    final cs = Theme.of(context).colorScheme;
     final dayOfWeek = DateFormat('EEEE', 'pt_BR').format(selectedDate);
     final monthName = DateFormat('MMMM', 'pt_BR').format(selectedDate);
     final formattedDate = "${dayOfWeek[0].toUpperCase()}${dayOfWeek.substring(1)}, ${selectedDate.day} de ${monthName[0].toUpperCase()}${monthName.substring(1)}";
@@ -166,8 +196,23 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
       children: [
         IconButton.filledTonal(icon: const Icon(Icons.arrow_back_ios_new, size: 18), onPressed: () => notifier.selectDate(selectedDate.subtract(const Duration(days: 1)))),
         InkWell(
+          borderRadius: BorderRadius.circular(10),
           onTap: () => _selectDate(context, selectedDate, notifier),
-          child: Column(children: [Text(formattedDate, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFF1E293B))), const Text('Toque para escolher outra data', style: TextStyle(fontSize: 10, color: Colors.blueGrey))]),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Column(
+              children: [
+                Text(
+                  formattedDate,
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5, color: cs.onSurface),
+                ),
+                Text(
+                  'Toque para escolher outra data',
+                  style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
         ),
         IconButton.filledTonal(icon: const Icon(Icons.arrow_forward_ios, size: 18), onPressed: () => notifier.selectDate(selectedDate.add(const Duration(days: 1)))),
       ],
@@ -175,32 +220,56 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   Widget _buildSummaryDashboard(Map<String, dynamic> stats) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
+    final dangerColor = AppTheme.dangerColor(context);
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
-          _StatTile(label: 'Agendados', value: '${stats['total']}', color: Colors.blue, icon: Icons.people_outline),
+          _StatTile(label: 'Agendados', value: '${stats['total']}', color: cs.primary, icon: Icons.people_outline),
           const SizedBox(width: 8),
-          _StatTile(label: 'Atendidos', value: '${stats['completed']}', color: Colors.green, icon: Icons.task_alt),
+          _StatTile(label: 'Atendidos', value: '${stats['completed']}', color: successColor, icon: Icons.task_alt),
           const SizedBox(width: 8),
-          _StatTile(label: 'Faltas', value: '${stats['missed']}', color: Colors.red, icon: Icons.person_off_outlined),
+          _StatTile(label: 'Faltas', value: '${stats['missed']}', color: dangerColor, icon: Icons.person_off_outlined),
         ],
       ),
     );
   }
 
   Widget _buildFreeSlotCard(TimeSlot slot, Clinic? selectedClinic) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.green.withValues(alpha: 0.15))),
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: successColor.withValues(alpha: 0.28)),
+      ),
       child: Material(
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: ListTile(
-          leading: Container(width: 50, alignment: Alignment.center, decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)), child: Text(DateFormat('HH:mm').format(slot.startTime), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green))),
-          title: const Text('Horário Disponível', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 13)),
-          trailing: const Icon(Icons.add_circle_outline, color: Colors.green, size: 20),
+          leading: Container(
+            width: 52,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: successColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              DateFormat('HH:mm').format(slot.startTime),
+              style: TextStyle(fontWeight: FontWeight.bold, color: successColor),
+            ),
+          ),
+          title: Text(
+            'Horário Disponível',
+            style: TextStyle(color: successColor, fontWeight: FontWeight.bold, fontSize: 13),
+          ),
+          trailing: Icon(Icons.add_circle_outline, color: successColor, size: 20),
           onTap: () => context.push(
             '/dashboard/agenda/add',
             extra: {'clinic': selectedClinic, 'time': slot.startTime},
@@ -211,6 +280,9 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   Widget _buildAppointmentCard(Appointment appt, {required bool showClinic}) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
+    final dangerColor = AppTheme.dangerColor(context);
     final now = DateTime.now();
     final bool isLate = appt.status == AppointmentStatus.scheduled && appt.startTime.isBefore(now);
     final clinics = ref.read(appointmentViewModelProvider).clinics;
@@ -222,7 +294,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final displayPatient = appt.patientName.trim().isNotEmpty
         ? appt.patientName.toUpperCase()
         : 'PACIENTE NÃO INFORMADO';
-    
+
     int? delayMinutes;
     if (appt.actualStartTime != null) {
       delayMinutes = appt.actualStartTime!.difference(appt.startTime).inMinutes;
@@ -230,43 +302,72 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
       delayMinutes = appt.arrivalTime!.difference(appt.startTime).inMinutes;
     }
 
+    final leadColor = isLate ? dangerColor : cs.primary;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white, 
-        borderRadius: BorderRadius.circular(12), 
-        border: Border.all(color: isLate ? Colors.red.shade200 : Colors.grey.shade200, width: isLate ? 2 : 1)
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isLate ? dangerColor.withValues(alpha: 0.6) : cs.outlineVariant,
+          width: isLate ? 1.5 : 1,
+        ),
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: ListTile(
           contentPadding: const EdgeInsets.all(12),
           leading: Container(
-            width: 52,
+            width: 54,
             padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: (isLate ? Colors.red : const Color(0xFF006494)).withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
+            decoration: BoxDecoration(
+              color: leadColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(9),
+            ),
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(DateFormat('HH:mm').format(appt.startTime), style: TextStyle(fontWeight: FontWeight.bold, color: isLate ? Colors.red : const Color(0xFF006494), fontSize: 14)),
-                  Text(DateFormat('HH:mm').format(appt.endTime), style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                  Text(
+                    DateFormat('HH:mm').format(appt.startTime),
+                    style: TextStyle(fontWeight: FontWeight.bold, color: leadColor, fontSize: 14),
+                  ),
+                  Text(
+                    DateFormat('HH:mm').format(appt.endTime),
+                    style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant),
+                  ),
                 ],
               ),
             ),
           ),
           title: Row(
             children: [
-              Expanded(child: Text(displayPatient, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)))),
+              Expanded(
+                child: Text(
+                  displayPatient,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: cs.onSurface,
+                  ),
+                ),
+              ),
               if (delayMinutes != null && delayMinutes > 0)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(4)),
-                  child: Text('+$delayMinutes min', style: TextStyle(color: Colors.red.shade900, fontSize: 10, fontWeight: FontWeight.bold)),
+                  decoration: BoxDecoration(
+                    color: dangerColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '+$delayMinutes min',
+                    style: TextStyle(color: dangerColor, fontSize: 10, fontWeight: FontWeight.bold),
+                  ),
                 ),
             ],
           ),
@@ -274,11 +375,23 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: 4),
-              Text(appt.procedureName ?? 'Avaliação', style: const TextStyle(color: Colors.blueGrey, fontSize: 12)),
-              Text('Local: $clinicLabel', style: const TextStyle(fontSize: 11, color: Color(0xFF006494), fontWeight: FontWeight.bold)),
-              Text('Responsável: ${appt.studentName ?? "Não inf."}', style: const TextStyle(fontSize: 11)),
-              if (appt.arrivalTime != null) 
-                Text('Chegada: ${DateFormat('HH:mm').format(appt.arrivalTime!)}', style: const TextStyle(fontSize: 10, color: Colors.green, fontWeight: FontWeight.bold)),
+              Text(
+                appt.procedureName ?? 'Avaliação',
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+              ),
+              Text(
+                'Local: $clinicLabel',
+                style: TextStyle(fontSize: 11.5, color: cs.primary, fontWeight: FontWeight.w700),
+              ),
+              Text(
+                'Responsável: ${appt.studentName ?? "Não inf."}',
+                style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+              ),
+              if (appt.arrivalTime != null)
+                Text(
+                  'Chegada: ${DateFormat('HH:mm').format(appt.arrivalTime!)}',
+                  style: TextStyle(fontSize: 10.5, color: successColor, fontWeight: FontWeight.bold),
+                ),
             ],
           ),
           trailing: _buildStatusChip(appt.status),
@@ -289,6 +402,10 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   void _showAppointmentDetails(Appointment appt) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
+    final warningColor = AppTheme.warningColor(context);
+    final dangerColor = AppTheme.dangerColor(context);
     final notifier = ref.read(appointmentViewModelProvider.notifier);
     final clinics = ref.read(appointmentViewModelProvider).clinics;
     final clinicLabel = Clinic.resolveDisplayName(
@@ -299,7 +416,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final displayPatient = appt.patientName.trim().isNotEmpty
         ? appt.patientName.toUpperCase()
         : 'PACIENTE NÃO INFORMADO';
-    
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -313,19 +430,24 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Expanded(child: Text(displayPatient, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF006494)))),
+                Expanded(
+                  child: Text(
+                    displayPatient,
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: cs.primary),
+                  ),
+                ),
                 _buildStatusChip(appt.status),
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 22),
             _infoRow(Icons.local_hospital_outlined, 'Local (Clínica)', clinicLabel),
             _infoRow(Icons.access_time, 'Horário', '${DateFormat('HH:mm').format(appt.startTime)} às ${DateFormat('HH:mm').format(appt.endTime)}'),
             _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
             _infoRow(Icons.school_outlined, 'Responsável (Aluno)', appt.studentName ?? 'Não atribuído'),
             _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),
             if (appt.notes != null && appt.notes!.isNotEmpty) _infoRow(Icons.notes, 'Observações', appt.notes!),
-            const SizedBox(height: 32),
-            const Text('Ações do Agendamento', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+            const SizedBox(height: 24),
+            Text('Ações do Agendamento', style: TextStyle(fontWeight: FontWeight.bold, color: cs.onSurfaceVariant)),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -334,7 +456,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 _ActionBtn(
                   icon: Icons.folder_shared_outlined,
                   label: 'Abrir Prontuário',
-                  color: const Color(0xFF006494),
+                  color: cs.primary,
                   onPressed: () {
                     Navigator.pop(context);
                     _openPatientProntuario(appt);
@@ -346,7 +468,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   _ActionBtn(
                     icon: Icons.edit_calendar_outlined,
                     label: 'Reagendar',
-                    color: Colors.purple,
+                    color: const Color(0xFFA78BFA),
                     onPressed: () {
                       Navigator.pop(context);
                       _showRescheduleDialog(appt, notifier);
@@ -361,7 +483,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   _ActionBtn(
                     icon: Icons.hail,
                     label: 'Registrar Chegada',
-                    color: Colors.indigo,
+                    color: cs.tertiary,
                     onPressed: () => _runAppointmentAction(
                       sheetContext: context,
                       action: () => notifier.registerArrival(appt.id),
@@ -375,7 +497,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   _ActionBtn(
                     icon: Icons.play_arrow,
                     label: 'Iniciar Atendimento',
-                    color: Colors.orange,
+                    color: warningColor,
                     onPressed: () => _runAppointmentAction(
                       sheetContext: context,
                       action: () => notifier.registerStart(appt.id),
@@ -387,7 +509,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   _ActionBtn(
                     icon: Icons.done_all,
                     label: 'Finalizar Atendimento',
-                    color: Colors.green,
+                    color: successColor,
                     onPressed: () => _runAppointmentAction(
                       sheetContext: context,
                       action: () => notifier.registerFinish(appt.id),
@@ -399,7 +521,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   _ActionBtn(
                     icon: Icons.check_circle,
                     label: 'Confirmar',
-                    color: Colors.teal,
+                    color: cs.secondary,
                     onPressed: () => _runAppointmentAction(
                       sheetContext: context,
                       action: () => notifier.updateStatus(appt.id, AppointmentStatus.confirmed),
@@ -413,7 +535,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   _ActionBtn(
                     icon: Icons.person_off,
                     label: 'Falta',
-                    color: Colors.red,
+                    color: dangerColor,
                     onPressed: () => _runAppointmentAction(
                       sheetContext: context,
                       action: () => notifier.updateStatus(appt.id, AppointmentStatus.noShow),
@@ -426,7 +548,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   _ActionBtn(
                     icon: Icons.cancel,
                     label: 'Cancelar',
-                    color: Colors.grey,
+                    color: cs.onSurfaceVariant,
                     onPressed: () => _runAppointmentAction(
                       sheetContext: context,
                       action: () => notifier.updateStatus(appt.id, AppointmentStatus.cancelled),
@@ -533,54 +655,95 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   Widget _infoRow(IconData icon, String label, String value) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 20, color: Colors.blueGrey),
+          Icon(icon, size: 20, color: cs.onSurfaceVariant),
           const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)), Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500))])),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant, fontWeight: FontWeight.bold)),
+                Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: cs.onSurface)),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 
   Widget _buildStatusChip(AppointmentStatus status) {
+    final cs = Theme.of(context).colorScheme;
     final Color color;
     switch (status) {
       case AppointmentStatus.scheduled:
-        color = Colors.blue;
+        color = cs.tertiary;
         break;
       case AppointmentStatus.confirmed:
-        color = Colors.teal;
+        color = cs.primary;
         break;
       case AppointmentStatus.arrived:
-        color = Colors.indigo;
+        color = const Color(0xFF818CF8);
         break;
       case AppointmentStatus.inProgress:
-        color = Colors.orange;
+        color = AppTheme.warningColor(context);
         break;
       case AppointmentStatus.completed:
-        color = Colors.green;
+        color = AppTheme.successColor(context);
         break;
       case AppointmentStatus.cancelled:
-        color = Colors.grey;
+        color = cs.onSurfaceVariant;
         break;
       case AppointmentStatus.noShow:
       case AppointmentStatus.missed:
-        color = Colors.red;
+        color = AppTheme.dangerColor(context);
         break;
     }
-    return Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)), child: Text(status.displayName, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold)));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        status.displayName,
+        style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold),
+      ),
+    );
   }
 
   Widget _buildEmptyState() {
-    return Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.event_note, size: 64, color: Colors.grey.shade300), const SizedBox(height: 16), const Text('Nenhum agendamento para este dia.', style: TextStyle(color: Colors.grey, fontSize: 15))]));
+    final cs = Theme.of(context).colorScheme;
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.event_note, size: 64, color: cs.outlineVariant),
+          const SizedBox(height: 16),
+          Text('Nenhum agendamento para este dia.', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 15)),
+        ],
+      ),
+    );
   }
 
   Widget _buildErrorState(String error, AppointmentViewModel notifier) {
-    return Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [const Icon(Icons.cloud_off, color: Colors.red, size: 48), const SizedBox(height: 16), Text('Erro na conexão: $error', style: const TextStyle(color: Colors.red)), TextButton(onPressed: () => notifier.refresh(), child: const Text('Tentar Novamente'))]));
+    final cs = Theme.of(context).colorScheme;
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.cloud_off, color: cs.error, size: 48),
+          const SizedBox(height: 16),
+          Text('Erro na conexão: $error', style: TextStyle(color: cs.error)),
+          TextButton(onPressed: () => notifier.refresh(), child: const Text('Tentar Novamente')),
+        ],
+      ),
+    );
   }
 
   Future<void> _selectDate(BuildContext context, DateTime selectedDate, AppointmentViewModel notifier) async {
@@ -597,7 +760,25 @@ class _StatTile extends StatelessWidget {
   const _StatTile({required this.label, required this.value, required this.color, required this.icon});
   @override
   Widget build(BuildContext context) {
-    return Expanded(child: Container(padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.1))), child: Column(children: [Icon(icon, size: 14, color: color), const SizedBox(height: 4), Text(value, style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 16)), Text(label, style: const TextStyle(color: Colors.blueGrey, fontSize: 8, fontWeight: FontWeight.bold))])));
+    final cs = Theme.of(context).colorScheme;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        decoration: BoxDecoration(
+          color: cs.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: cs.outlineVariant),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(height: 4),
+            Text(value, style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 17)),
+            Text(label, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 9.5, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
   }
 }
 

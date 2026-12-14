@@ -41,6 +41,7 @@ import '../../features/settings/presentation/views/settings_screen.dart';
 import '../../features/notifications/presentation/views/notification_list_screen.dart';
 import '../../features/audit/presentation/views/audit_log_screen.dart';
 import '../../features/patients/presentation/views/patient_history_screen.dart';
+import '../widgets/app_shell.dart';
 
 /// Adaptador para converter o stream do Riverpod em um Listenable para o GoRouter.
 class RouterRefreshStream extends ChangeNotifier {
@@ -96,87 +97,95 @@ final routerProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: '/splash', builder: (context, state) => const SplashScreen()),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
-      GoRoute(
-        path: '/dashboard',
-        builder: (context, state) => const DashboardScreen(),
+      ShellRoute(
+        builder: (context, state, child) => AppShell(
+          location: state.matchedLocation,
+          child: child,
+        ),
         routes: [
           GoRoute(
-            path: 'patients',
-            builder: (context, state) => const PatientListScreen(),
+            path: '/dashboard',
+            builder: (context, state) => const DashboardScreen(),
             routes: [
               GoRoute(
-                path: 'add',
-                builder: (context, state) => AddPatientScreen(
-                  patient: state.extra is Patient ? state.extra as Patient : null,
-                ),
-              ),
-              GoRoute(
-                path: 'prontuario',
-                builder: (context, state) {
-                  final patient = state.extra is Patient ? state.extra as Patient : null;
-                  if (patient == null) return const PatientListScreen();
-                  return ProntuarioScreen(patient: patient);
-                },
+                path: 'patients',
+                builder: (context, state) => const PatientListScreen(),
                 routes: [
-                  GoRoute(path: 'odontogram', builder: (context, state) => OdontogramScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'evolution', builder: (context, state) => EvolutionScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente', initialDescription: state.uri.queryParameters['initialDescription'])),
-                  GoRoute(path: 'exams', builder: (context, state) => ExamsScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'prescription', builder: (context, state) => PrescriptionScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'certificate', builder: (context, state) => CertificateScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'anamnese', builder: (context, state) => AnamneseScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'extraoral', builder: (context, state) => ExameExtraoralScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'intraoral', builder: (context, state) => ExameIntraoralScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'oclusal', builder: (context, state) => ExameOclusalScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'periograma', builder: (context, state) => PeriogramaScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'endodontia', builder: (context, state) => EndodontiaScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'ppr', builder: (context, state) => PprScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'dtm', builder: (context, state) => DtmScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'odontopediatria', builder: (context, state) => OdontopediatriaScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'treatment-plan', builder: (context, state) => TreatmentPlanScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'tcle', builder: (context, state) => TcleScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'timeline', builder: (context, state) => ClinicalTimelineScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
-                  GoRoute(path: 'history', builder: (context, state) => PatientHistoryScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                  GoRoute(
+                    path: 'add',
+                    builder: (context, state) => AddPatientScreen(
+                      patient: state.extra is Patient ? state.extra as Patient : null,
+                    ),
+                  ),
+                  GoRoute(
+                    path: 'prontuario',
+                    builder: (context, state) {
+                      final patient = state.extra is Patient ? state.extra as Patient : null;
+                      if (patient == null) return const PatientListScreen();
+                      return ProntuarioScreen(patient: patient);
+                    },
+                    routes: [
+                      GoRoute(path: 'odontogram', builder: (context, state) => OdontogramScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'evolution', builder: (context, state) => EvolutionScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente', initialDescription: state.uri.queryParameters['initialDescription'])),
+                      GoRoute(path: 'exams', builder: (context, state) => ExamsScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'prescription', builder: (context, state) => PrescriptionScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'certificate', builder: (context, state) => CertificateScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'anamnese', builder: (context, state) => AnamneseScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'extraoral', builder: (context, state) => ExameExtraoralScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'intraoral', builder: (context, state) => ExameIntraoralScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'oclusal', builder: (context, state) => ExameOclusalScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'periograma', builder: (context, state) => PeriogramaScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'endodontia', builder: (context, state) => EndodontiaScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'ppr', builder: (context, state) => PprScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'dtm', builder: (context, state) => DtmScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'odontopediatria', builder: (context, state) => OdontopediatriaScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'treatment-plan', builder: (context, state) => TreatmentPlanScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'tcle', builder: (context, state) => TcleScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'timeline', builder: (context, state) => ClinicalTimelineScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                      GoRoute(path: 'history', builder: (context, state) => PatientHistoryScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
+                    ],
+                  ),
                 ],
               ),
+              GoRoute(
+                path: 'users',
+                builder: (context, state) => const UserListScreen(),
+                routes: [GoRoute(path: 'add', builder: (context, state) => const AddUserScreen())],
+              ),
+              GoRoute(
+                path: 'agenda',
+                builder: (context, state) => const AgendaScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'add',
+                    builder: (context, state) {
+                      if (state.extra is Map) {
+                        final extra = state.extra as Map;
+                        return AddAppointmentScreen(
+                          initialClinic: extra['clinic'] is Clinic ? extra['clinic'] as Clinic : null,
+                          initialDateTime: extra['time'] is DateTime ? extra['time'] as DateTime : null,
+                        );
+                      }
+                      return AddAppointmentScreen(initialClinic: state.extra is Clinic ? state.extra as Clinic : null);
+                    },
+                  ),
+                  GoRoute(path: 'institutional', builder: (context, state) => const InstitutionalAgendaScreen()),
+                  GoRoute(
+                    path: 'wait-list',
+                    builder: (context, state) => WaitListScreen(
+                      clinicId: state.uri.queryParameters['clinicId'] ?? '',
+                      clinicName: state.uri.queryParameters['clinicName'] ?? 'Clínica',
+                    ),
+                  ),
+                ],
+              ),
+              GoRoute(path: 'clinics', builder: (context, state) => const ClinicManagementScreen()),
+              GoRoute(path: 'reports', builder: (context, state) => const ReportsScreen()),
+              GoRoute(path: 'settings', builder: (context, state) => const SettingsScreen()),
+              GoRoute(path: 'notifications', builder: (context, state) => const NotificationListScreen()),
+              GoRoute(path: 'audit-logs', builder: (context, state) => const AuditLogScreen()),
             ],
           ),
-          GoRoute(
-            path: 'users',
-            builder: (context, state) => const UserListScreen(),
-            routes: [GoRoute(path: 'add', builder: (context, state) => const AddUserScreen())],
-          ),
-          GoRoute(
-            path: 'agenda',
-            builder: (context, state) => const AgendaScreen(),
-            routes: [
-              GoRoute(
-                path: 'add',
-                builder: (context, state) {
-                  if (state.extra is Map) {
-                    final extra = state.extra as Map;
-                    return AddAppointmentScreen(
-                      initialClinic: extra['clinic'] is Clinic ? extra['clinic'] as Clinic : null,
-                      initialDateTime: extra['time'] is DateTime ? extra['time'] as DateTime : null,
-                    );
-                  }
-                  return AddAppointmentScreen(initialClinic: state.extra is Clinic ? state.extra as Clinic : null);
-                },
-              ),
-              GoRoute(path: 'institutional', builder: (context, state) => const InstitutionalAgendaScreen()),
-              GoRoute(
-                path: 'wait-list',
-                builder: (context, state) => WaitListScreen(
-                  clinicId: state.uri.queryParameters['clinicId'] ?? '',
-                  clinicName: state.uri.queryParameters['clinicName'] ?? 'Clínica',
-                ),
-              ),
-            ],
-          ),
-          GoRoute(path: 'clinics', builder: (context, state) => const ClinicManagementScreen()),
-          GoRoute(path: 'reports', builder: (context, state) => const ReportsScreen()),
-          GoRoute(path: 'settings', builder: (context, state) => const SettingsScreen()),
-          GoRoute(path: 'notifications', builder: (context, state) => const NotificationListScreen()),
-          GoRoute(path: 'audit-logs', builder: (context, state) => const AuditLogScreen()),
         ],
       ),
     ],

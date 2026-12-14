@@ -642,22 +642,23 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
       padding: const EdgeInsets.only(bottom: 10),
       child: Text(
         title,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.bold,
-          color: _primaryColor,
+          color: Theme.of(context).colorScheme.primary,
         ),
       ),
     );
   }
 
   Widget _buildCard(List<Widget> children) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cs.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -672,16 +673,17 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
     required List<(String value, String text)> options,
     Widget? trailingInput,
   }) {
+    final cs = Theme.of(context).colorScheme;
     final current = (_data[fieldKey] ?? '').toString();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w600,
-            color: Color(0xFF1E293B),
+            color: cs.onSurface,
           ),
         ),
         const SizedBox(height: 8),
@@ -696,8 +698,8 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
                 key: Key('oclusal_${fieldKey}_${opt.$1}'),
                 label: Text(opt.$2, style: const TextStyle(fontSize: 12.5)),
                 selected: selected,
-                selectedColor: _primaryColor.withValues(alpha: 0.16),
-                checkmarkColor: _primaryColor,
+                selectedColor: cs.primary.withValues(alpha: 0.18),
+                checkmarkColor: cs.primary,
                 onSelected: (sel) {
                   setState(() {
                     _data[fieldKey] = sel ? opt.$1 : '';

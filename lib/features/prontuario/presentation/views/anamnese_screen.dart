@@ -235,47 +235,48 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
   /// Barra fixa superior de filtro por clínica.
   /// Todas as perguntas permanecem visíveis; apenas as da clínica selecionada ficam editáveis.
   Widget _buildClinicFilterBar() {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final editableCount = AnamneseClinicSchema.editableCountFor(_selectedFilter);
     final totalCount = AnamneseClinicSchema.totalFieldsCount;
     final isFiltered = _selectedFilter != AnamneseClinicFilter.todas;
+    final badgeAccent = isFiltered
+        ? cs.primary
+        : (isDark ? const Color(0xFF34D399) : const Color(0xFF15803D));
 
     return Material(
-      elevation: 2,
-      color: Colors.white,
+      elevation: 0,
+      color: cs.surface,
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
         decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: Colors.grey.shade300)),
+          border: Border(bottom: BorderSide(color: cs.outlineVariant)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Icon(Icons.filter_alt_outlined, size: 18, color: Color(0xFF006494)),
+                Icon(Icons.filter_alt_outlined, size: 18, color: cs.primary),
                 const SizedBox(width: 6),
-                const Expanded(
+                Expanded(
                   child: Text(
                     'Filtrar Edição por Clínica (todas as perguntas permanecem visíveis)',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF0F172A),
+                      color: cs.onSurface,
                     ),
                   ),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: isFiltered
-                        ? const Color(0xFFE0F2FE)
-                        : const Color(0xFFDCFCE7),
+                    color: badgeAccent.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: isFiltered
-                          ? const Color(0xFF0284C7)
-                          : const Color(0xFF16A34A),
+                      color: badgeAccent.withValues(alpha: 0.45),
                     ),
                   ),
                   child: Text(
@@ -283,9 +284,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.bold,
-                      color: isFiltered
-                          ? const Color(0xFF0369A1)
-                          : const Color(0xFF15803D),
+                      color: badgeAccent,
                     ),
                   ),
                 ),
@@ -301,14 +300,14 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   key: Key('anamnese_filter_${clinic.id}'),
                   label: Text(clinic.label),
                   selected: selected,
-                  selectedColor: const Color(0xFF006494),
-                  backgroundColor: const Color(0xFFF1F5F9),
+                  selectedColor: cs.primary,
+                  backgroundColor: cs.surfaceContainerHigh,
                   labelStyle: TextStyle(
                     fontSize: 12,
                     fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                    color: selected ? Colors.white : const Color(0xFF334155),
+                    color: selected ? cs.onPrimary : cs.onSurface,
                   ),
-                  checkmarkColor: Colors.white,
+                  checkmarkColor: cs.onPrimary,
                   onSelected: (_) => setState(() => _selectedFilter = clinic),
                 );
               }).toList(),
@@ -318,7 +317,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
               isFiltered
                   ? '${_selectedFilter.subtitle} — campos de outras clínicas exibidos em modo somente leitura.'
                   : _selectedFilter.subtitle,
-              style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
+              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
             ),
           ],
         ),
@@ -2288,6 +2287,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     String? title,
     required Widget Function(bool editable) child,
   }) {
+    final cs = Theme.of(context).colorScheme;
     final editable = AnamneseClinicSchema.isEditable(_selectedFilter, fieldId);
     final isFiltered = _selectedFilter != AnamneseClinicFilter.todas;
     final clinicsTag = AnamneseClinicSchema.clinicsTagLabel(fieldId);
@@ -2296,12 +2296,12 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
       key: Key('anamnese_field_$fieldId'),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: editable ? Colors.white : const Color(0xFFF8FAFC),
+        color: editable ? cs.surface : cs.surfaceContainer,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: (isFiltered && editable)
-              ? const Color(0xFF0284C7)
-              : Colors.grey.shade300,
+              ? cs.primary
+              : cs.outlineVariant,
           width: (isFiltered && editable) ? 1.4 : 1.0,
         ),
       ),
@@ -2322,8 +2322,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                           fontSize: 12.5,
                           fontWeight: FontWeight.bold,
                           color: editable
-                              ? const Color(0xFF0F172A)
-                              : const Color(0xFF64748B),
+                              ? cs.onSurface
+                              : cs.onSurfaceVariant,
                         ),
                       ),
                     )
@@ -2334,8 +2334,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                       decoration: BoxDecoration(
                         color: editable
-                            ? const Color(0xFFE0F2FE)
-                            : const Color(0xFFE2E8F0),
+                            ? cs.primary.withValues(alpha: 0.14)
+                            : cs.surfaceContainerHigh,
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Row(
@@ -2344,9 +2344,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                           Icon(
                             editable ? Icons.edit_outlined : Icons.lock_outline,
                             size: 11,
-                            color: editable
-                                ? const Color(0xFF0369A1)
-                                : const Color(0xFF64748B),
+                            color: editable ? cs.primary : cs.onSurfaceVariant,
                           ),
                           const SizedBox(width: 4),
                           Text(
@@ -2354,9 +2352,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w600,
-                              color: editable
-                                  ? const Color(0xFF0369A1)
-                                  : const Color(0xFF64748B),
+                              color: editable ? cs.primary : cs.onSurfaceVariant,
                             ),
                           ),
                         ],
@@ -2381,7 +2377,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
               clinicsTag,
               style: TextStyle(
                 fontSize: 10,
-                color: editable ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                color: cs.onSurfaceVariant.withValues(alpha: editable ? 0.85 : 0.65),
               ),
             ),
           ],
@@ -2391,6 +2387,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
   }
 
   Widget _buildSectionHeader(String title, List<String> sectionFieldIds) {
+    final cs = Theme.of(context).colorScheme;
     final isFiltered = _selectedFilter != AnamneseClinicFilter.todas;
     final editableInSection = AnamneseClinicSchema.editableCountInSection(
       _selectedFilter,
@@ -2404,10 +2401,10 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
           Expanded(
             child: Text(
               title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 13.5,
-                color: Color(0xFF006494),
+                color: cs.primary,
                 letterSpacing: 0.4,
               ),
             ),
@@ -2417,8 +2414,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 color: editableInSection > 0
-                    ? const Color(0xFFE0F2FE)
-                    : const Color(0xFFE2E8F0),
+                    ? cs.primary.withValues(alpha: 0.14)
+                    : cs.surfaceContainerHigh,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
@@ -2426,9 +2423,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                 style: TextStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.bold,
-                  color: editableInSection > 0
-                      ? const Color(0xFF0369A1)
-                      : const Color(0xFF64748B),
+                  color: editableInSection > 0 ? cs.primary : cs.onSurfaceVariant,
                 ),
               ),
             ),
@@ -2438,13 +2433,14 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
   }
 
   Widget _buildSectionCard(List<Widget> children) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cs.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2461,6 +2457,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     required Function(String) onChanged,
     int maxLines = 1,
   }) {
+    final cs = Theme.of(context).colorScheme;
     final controller = _ctrl(ctrlKey, initial);
     return TextFormField(
       controller: controller,
@@ -2474,8 +2471,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
         labelStyle: const TextStyle(fontSize: 12.5),
         border: const OutlineInputBorder(),
         isDense: true,
-        filled: !editable,
-        fillColor: editable ? null : const Color(0xFFF1F5F9),
+        filled: true,
+        fillColor: editable ? cs.surfaceContainerHigh : cs.surfaceContainer,
       ),
     );
   }

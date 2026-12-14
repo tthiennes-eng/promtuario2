@@ -13,7 +13,7 @@ class StatisticalPanelWidget extends ConsumerStatefulWidget {
 }
 
 class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget> {
-  static const Color _primary = Color(0xFF006494);
+  Color _primaryOf(BuildContext context) => Theme.of(context).colorScheme.primary;
 
   int _selectedTab = 0;
   String _exposureKey = 'hasSugaryDiet';
@@ -92,22 +92,16 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final filter = ref.watch(statisticalFilterProvider);
     final studiesAsync = ref.watch(statisticalStudiesProvider);
     final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cs.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Material(
         color: Colors.transparent,
@@ -130,7 +124,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                   child: Center(
                     child: Column(
                       children: [
-                        const Icon(Icons.error_outline, color: Colors.red, size: 36),
+                        Icon(Icons.error_outline, color: cs.error, size: 36),
                         const SizedBox(height: 8),
                         Text('Não foi possível calcular as estatísticas: $err'),
                         const SizedBox(height: 8),
@@ -156,14 +150,17 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     List<Clinic> clinics,
     Map<String, dynamic>? payload,
   ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final source = payload?['source']?.toString();
     final isPg = source == 'postgresql';
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF006494), Color(0xFF004E75)],
+        gradient: LinearGradient(
+          colors: isDark
+              ? const [Color(0xFF123334), Color(0xFF0D2425)]
+              : const [Color(0xFF0F766E), Color(0xFF115E59)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -183,10 +180,10 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                   Container(
                     padding: const EdgeInsets.all(9),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.16),
+                      color: Colors.white.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.query_stats, color: Colors.white, size: 22),
+                    child: const Icon(Icons.query_stats, color: Color(0xFF99F6E4), size: 22),
                   ),
                   const SizedBox(width: 12),
                   Column(
@@ -203,7 +200,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       Text(
                         'Epidemiologia • Associações 2×2 • Longitudinal • Gestão • Qualidade/LGPD',
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.85),
+                          color: Colors.white.withValues(alpha: 0.80),
                           fontSize: 11.5,
                         ),
                       ),
@@ -220,7 +217,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.15),
+                        color: Colors.white.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
@@ -229,7 +226,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                           Icon(
                             isPg ? Icons.cloud_done_outlined : Icons.storage_outlined,
                             size: 13,
-                            color: Colors.white,
+                            color: const Color(0xFF99F6E4),
                           ),
                           const SizedBox(width: 5),
                           Text(
@@ -243,7 +240,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     onPressed: (_isExporting || payload == null) ? null : () => _exportCsv(payload),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     ),
                     icon: const Icon(Icons.table_view_outlined, size: 16),
@@ -253,7 +250,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     onPressed: (_isExporting || payload == null) ? null : () => _exportPdf(payload),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     ),
                     icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
@@ -321,20 +318,27 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     required List<DropdownMenuItem<T>> items,
     required ValueChanged<T?> onChanged,
   }) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cs.surface,
         borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('$label: ', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+          Text(
+            '$label: ',
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant),
+          ),
           DropdownButtonHideUnderline(
             child: DropdownButton<T>(
               value: value,
               isDense: true,
+              dropdownColor: cs.surface,
+              style: TextStyle(fontSize: 12.5, color: cs.onSurface),
               items: items,
               onChanged: onChanged,
             ),
@@ -345,11 +349,13 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   }
 
   Widget _buildTabStrip() {
+    final cs = Theme.of(context).colorScheme;
+    final primary = _primaryOf(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+        color: cs.surfaceContainer,
+        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
       ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -363,9 +369,9 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                   duration: const Duration(milliseconds: 160),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   decoration: BoxDecoration(
-                    color: _selectedTab == i ? _primary : Colors.white,
+                    color: _selectedTab == i ? primary : cs.surface,
                     borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: _selectedTab == i ? _primary : Colors.grey.shade300),
+                    border: Border.all(color: _selectedTab == i ? primary : cs.outlineVariant),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -373,7 +379,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       Icon(
                         _tabs[i].icon,
                         size: 16,
-                        color: _selectedTab == i ? Colors.white : const Color(0xFF475569),
+                        color: _selectedTab == i ? cs.onPrimary : cs.onSurfaceVariant,
                       ),
                       const SizedBox(width: 6),
                       Text(
@@ -381,7 +387,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: _selectedTab == i ? Colors.white : const Color(0xFF334155),
+                          color: _selectedTab == i ? cs.onPrimary : cs.onSurface,
                         ),
                       ),
                     ],
@@ -516,6 +522,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   }
 
   Widget _buildDtmRiskCard(Map<String, dynamic> dtmRisks) {
+    final cs = Theme.of(context).colorScheme;
     Widget riskRow(String label, String key) {
       final m = _asMap(dtmRisks[key]);
       final baixo = _asNum(m['baixo']).toInt();
@@ -530,8 +537,8 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                Text('Baixo: $baixo • Mod: $mod • Alto: $alto', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: cs.onSurface)),
+                Text('Baixo: $baixo • Mod: $mod • Alto: $alto', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
               ],
             ),
             const SizedBox(height: 5),
@@ -540,7 +547,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
               child: SizedBox(
                 height: 10,
                 child: total == 0
-                    ? Container(color: Colors.grey.shade200)
+                    ? Container(color: cs.surfaceContainerHigh)
                     : Row(
                         children: [
                           if (baixo > 0) Expanded(flex: baixo, child: Container(color: Colors.green.shade500)),
@@ -572,6 +579,10 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   // ABA 2 — ESTUDOS ANALÍTICOS DE ASSOCIAÇÃO E FATORES DE RISCO (2×2)
   // ---------------------------------------------------------------------------
   Widget _buildAssociationsTab(Map<String, dynamic> payload) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primary = _primaryOf(context);
+    final successColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
     final dataset = _asListOfMaps(payload['patientDataset']);
     final currentResult = StatisticalEngine.compute2x2(dataset, _exposureKey, _outcomeKey);
 
@@ -590,11 +601,12 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     key: ValueKey('exp_$_exposureKey'),
                     initialValue: _exposureKey,
                     isExpanded: true,
+                    dropdownColor: cs.surface,
                     decoration: InputDecoration(
                       labelText: 'Variável de Exposição (Fator de Risco)',
                       isDense: true,
                       filled: true,
-                      fillColor: const Color(0xFFF8FAFC),
+                      fillColor: cs.surfaceContainerHigh,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     items: StatisticalEngine.binaryVariables
@@ -608,11 +620,12 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     key: ValueKey('out_$_outcomeKey'),
                     initialValue: _outcomeKey,
                     isExpanded: true,
+                    dropdownColor: cs.surface,
                     decoration: InputDecoration(
                       labelText: 'Variável de Desfecho (Evento Clínico)',
                       isDense: true,
                       filled: true,
-                      fillColor: const Color(0xFFF8FAFC),
+                      fillColor: cs.surfaceContainerHigh,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     items: StatisticalEngine.binaryVariables
@@ -637,14 +650,14 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                   currentResult.hasSufficientSample ? currentResult.chiSquare.toStringAsFixed(2) : '—',
                   '1 grau de liberdade',
                   Icons.functions,
-                  Colors.indigo,
+                  const Color(0xFF818CF8),
                 ),
                 _kpiCard(
                   'p-valor',
                   currentResult.hasSufficientSample ? currentResult.pValue.toStringAsFixed(4) : '—',
                   currentResult.isSignificant ? 'Significativo (p < 0,05)' : 'Não signif. (α = 5%)',
                   Icons.verified_outlined,
-                  currentResult.isSignificant ? Colors.green.shade700 : Colors.blueGrey,
+                  currentResult.isSignificant ? successColor : cs.onSurfaceVariant,
                 ),
                 _kpiCard(
                   'Odds Ratio (OR)',
@@ -653,31 +666,35 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       ? 'IC 95%: ${currentResult.oddsRatioCiLow!.toStringAsFixed(2)}–${currentResult.oddsRatioCiHigh!.toStringAsFixed(2)}'
                       : 'Requer 4 células',
                   Icons.compare_arrows,
-                  Colors.teal,
+                  primary,
                 ),
                 _kpiCard(
                   'Razão de Prevalência',
                   currentResult.prevalenceRatio != null ? currentResult.prevalenceRatio!.toStringAsFixed(2) : '—',
                   'Expostos / Não expostos',
                   Icons.percent,
-                  Colors.orange.shade800,
+                  Colors.orange.shade600,
                 ),
               ]),
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: currentResult.isSignificant ? Colors.green.shade50 : const Color(0xFFF8FAFC),
+                  color: currentResult.isSignificant
+                      ? successColor.withValues(alpha: 0.14)
+                      : cs.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: currentResult.isSignificant ? Colors.green.shade300 : Colors.grey.shade200,
+                    color: currentResult.isSignificant
+                        ? successColor.withValues(alpha: 0.45)
+                        : cs.outlineVariant,
                   ),
                 ),
                 child: Row(
                   children: [
                     Icon(
                       currentResult.isSignificant ? Icons.check_circle_outline : Icons.info_outline,
-                      color: currentResult.isSignificant ? Colors.green.shade800 : Colors.blueGrey,
+                      color: currentResult.isSignificant ? successColor : cs.onSurfaceVariant,
                       size: 20,
                     ),
                     const SizedBox(width: 10),
@@ -687,7 +704,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w500,
-                          color: currentResult.isSignificant ? Colors.green.shade900 : const Color(0xFF334155),
+                          color: cs.onSurface,
                         ),
                       ),
                     ),
@@ -708,9 +725,11 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 decoration: BoxDecoration(
-                  color: isSelected ? _primary.withValues(alpha: 0.06) : const Color(0xFFFAFBFD),
+                  color: isSelected
+                      ? primary.withValues(alpha: 0.12)
+                      : cs.surfaceContainer,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: isSelected ? _primary : Colors.grey.shade200),
+                  border: Border.all(color: isSelected ? primary : cs.outlineVariant),
                 ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(10),
@@ -728,19 +747,19 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       children: [
                         Text(
                           preset.$1,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface),
                         ),
                         Wrap(
                           spacing: 8,
                           children: [
-                            _pill('Expostos: ${res.exposedRate.toStringAsFixed(1)}%', Colors.blue),
-                            _pill('Não exp.: ${res.unexposedRate.toStringAsFixed(1)}%', Colors.blueGrey),
+                            _pill('Expostos: ${res.exposedRate.toStringAsFixed(1)}%', cs.tertiary),
+                            _pill('Não exp.: ${res.unexposedRate.toStringAsFixed(1)}%', cs.onSurfaceVariant),
                             _pill(
                               res.hasSufficientSample ? 'p = ${res.pValue.toStringAsFixed(3)}' : 'N insuf.',
-                              res.isSignificant ? Colors.green.shade700 : Colors.grey.shade700,
+                              res.isSignificant ? successColor : cs.onSurfaceVariant,
                             ),
                             if (res.oddsRatio != null)
-                              _pill('OR = ${res.oddsRatio!.toStringAsFixed(2)}', Colors.teal),
+                              _pill('OR = ${res.oddsRatio!.toStringAsFixed(2)}', primary),
                           ],
                         ),
                       ],
@@ -756,10 +775,12 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   }
 
   Widget _buildContingencyTable(Contingency2x2Result r) {
+    final cs = Theme.of(context).colorScheme;
+    final primary = _primaryOf(context);
     Widget cell(String text, {bool header = false, Color? bg}) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        color: bg ?? (header ? const Color(0xFFF1F5F9) : Colors.white),
+        color: bg ?? (header ? cs.surfaceContainerHigh : cs.surface),
         alignment: Alignment.center,
         child: Text(
           text,
@@ -767,7 +788,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           style: TextStyle(
             fontSize: 12,
             fontWeight: header ? FontWeight.bold : FontWeight.w500,
-            color: const Color(0xFF1E293B),
+            color: cs.onSurface,
           ),
         ),
       );
@@ -778,7 +799,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
       child: Table(
         defaultColumnWidth: const FixedColumnWidth(135),
         columnWidths: const {0: FixedColumnWidth(160)},
-        border: TableBorder.all(color: Colors.grey.shade300),
+        border: TableBorder.all(color: cs.outlineVariant),
         children: [
           TableRow(children: [
             cell('Tabela 2×2 (N = ${r.total})', header: true),
@@ -789,14 +810,14 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           ]),
           TableRow(children: [
             cell('Exposto (+)', header: true),
-            cell('${r.a}', bg: Colors.blue.shade50),
+            cell('${r.a}', bg: primary.withValues(alpha: 0.14)),
             cell('${r.b}'),
             cell('${r.exposedTotal}', header: true),
             cell('${r.exposedRate.toStringAsFixed(1)}%', header: true),
           ]),
           TableRow(children: [
             cell('Não Exposto (-)', header: true),
-            cell('${r.c}', bg: Colors.blue.shade50),
+            cell('${r.c}', bg: primary.withValues(alpha: 0.14)),
             cell('${r.d}'),
             cell('${r.unexposedTotal}', header: true),
             cell('${r.unexposedRate.toStringAsFixed(1)}%', header: true),
@@ -820,6 +841,9 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   // ABA 3 — ESTUDO LONGITUDINAL E EFETIVIDADE CLÍNICA
   // ---------------------------------------------------------------------------
   Widget _buildLongitudinalTab(Map<String, dynamic> payload) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final successColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
     final lon = _asMap(payload['longitudinal']);
     final ipvEvo = _asMap(lon['ipvEvolution']);
     final isgEvo = _asMap(lon['isgEvolution']);
@@ -839,35 +863,35 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             '${ipvEvo['meanV1'] ?? 0}% → ${ipvEvo['meanLatest'] ?? 0}%',
             'Δ ${ipvEvo['delta'] ?? 0}% (${ipvEvo['pairedPatients'] ?? 0} pareados)',
             Icons.trending_down,
-            Colors.teal,
+            _primaryOf(context),
           ),
           _kpiCard(
             'Evolução ISG (v1→vN)',
             '${isgEvo['meanV1'] ?? 0}% → ${isgEvo['meanLatest'] ?? 0}%',
             'Δ ${isgEvo['delta'] ?? 0}% (${isgEvo['pairedPatients'] ?? 0} pareados)',
             Icons.water_drop_outlined,
-            Colors.indigo,
+            const Color(0xFF818CF8),
           ),
           _kpiCard(
             'Planos Concluídos',
             '${plans['completionRate'] ?? 0}%',
             '${plans['completedPlans'] ?? 0} de ${plans['totalPlans'] ?? 0} planos',
             Icons.assignment_turned_in_outlined,
-            Colors.green.shade700,
+            successColor,
           ),
           _kpiCard(
             'Tempo Médio Conclusão',
             '${plans['avgDaysToComplete'] ?? 0} dias',
             'Da criação à conclusão',
             Icons.schedule_outlined,
-            Colors.orange.shade800,
+            Colors.orange.shade600,
           ),
           _kpiCard(
             'Receitas / Atestados',
             '${rxCert['totalPrescriptions'] ?? 0} / ${rxCert['totalCertificates'] ?? 0}',
             'Média afast.: ${rxCert['avgRestDays'] ?? 0} dias',
             Icons.description_outlined,
-            Colors.purple,
+            const Color(0xFFA78BFA),
           ),
         ]),
         const SizedBox(height: 16),
@@ -875,7 +899,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           'Série Temporal Mensal — Últimos 6 Meses',
           Icons.show_chart,
           monthly.isEmpty
-              ? const Text('Sem dados mensais registrados.')
+              ? Text('Sem dados mensais registrados.', style: TextStyle(color: cs.onSurfaceVariant))
               : _buildMonthlyTrendTable(monthly),
         ),
         const SizedBox(height: 14),
@@ -883,7 +907,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           'Efetividade por Procedimento do Plano de Tratamento',
           Icons.checklist_outlined,
           procedures.isEmpty
-              ? const Text('Nenhum procedimento registrado nos planos de tratamento.', style: TextStyle(color: Colors.grey))
+              ? Text('Nenhum procedimento registrado nos planos de tratamento.', style: TextStyle(color: cs.onSurfaceVariant))
               : SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: DataTable(
@@ -905,7 +929,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       return DataRow(cells: [
                         DataCell(Text((p['procedure'] ?? '').toString())),
                         DataCell(Text('$total')),
-                        DataCell(Text('$done', style: TextStyle(color: Colors.green.shade800, fontWeight: FontWeight.bold))),
+                        DataCell(Text('$done', style: TextStyle(color: successColor, fontWeight: FontWeight.bold))),
                         DataCell(Text('${p['inProgress'] ?? 0}')),
                         DataCell(Text('${p['pending'] ?? 0}')),
                         DataCell(Text('$pct%')),
@@ -920,13 +944,13 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             'Medicamentos Mais Prescritos',
             Icons.medication_outlined,
             {for (final m in topMeds) (m['name'] ?? '').toString(): m['count']},
-            Colors.purple,
+            const Color(0xFFA78BFA),
           ),
           _distributionCard(
             'Principais CIDs em Atestados',
             Icons.article_outlined,
             {for (final c in topCids) 'CID ${c['cid']}': c['count']},
-            Colors.blueGrey,
+            cs.tertiary,
           ),
         ),
       ],
@@ -934,6 +958,8 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   }
 
   Widget _buildMonthlyTrendTable(List<Map<String, dynamic>> monthly) {
+    final cs = Theme.of(context).colorScheme;
+    final primary = _primaryOf(context);
     final maxAppts = monthly
         .map((m) => _asNum(m['appointments']).toInt())
         .fold<int>(1, (a, b) => a > b ? a : b);
@@ -949,7 +975,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                   width: 68,
                   child: Text(
                     (m['month'] ?? '').toString(),
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurface),
                   ),
                 ),
                 Expanded(
@@ -958,7 +984,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       Container(
                         height: 16,
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade100,
+                          color: cs.surfaceContainerHigh,
                           borderRadius: BorderRadius.circular(8),
                         ),
                       ),
@@ -967,7 +993,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                         child: Container(
                           height: 16,
                           decoration: BoxDecoration(
-                            color: _primary,
+                            color: primary,
                             borderRadius: BorderRadius.circular(8),
                           ),
                         ),
@@ -978,7 +1004,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                 const SizedBox(width: 12),
                 Text(
                   'Ag: ${m['appointments']} • Concl: ${m['completed']} • Faltas: ${m['missed']} • Evol: ${m['evolutions']}',
-                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                 ),
               ],
             ),
@@ -991,6 +1017,10 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   // ABA 4 — GESTÃO, PRODUTIVIDADE E FLUXO ASSISTENCIAL
   // ---------------------------------------------------------------------------
   Widget _buildManagementTab(Map<String, dynamic> payload) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final successColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
+    final dangerColor = isDark ? const Color(0xFFF87171) : Colors.red.shade700;
     final mgmt = _asMap(payload['management']);
     final timing = _asMap(mgmt['timing']);
     final waitList = _asMap(mgmt['waitList']);
@@ -1004,18 +1034,18 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _kpiWrap([
-          _kpiCard('Agendamentos', '${mgmt['totalAppointments'] ?? 0}', 'No período filtrado', Icons.event_note, Colors.blue),
-          _kpiCard('Taxa de Conclusão', '${mgmt['completionRate'] ?? 0}%', '${mgmt['completedAppointments'] ?? 0} concluídos', Icons.task_alt, Colors.green.shade700),
-          _kpiCard('Absenteísmo (Faltas)', '${mgmt['absenteeismRate'] ?? 0}%', '${mgmt['missedAppointments'] ?? 0} faltas • ${mgmt['cancelledAppointments'] ?? 0} canc.', Icons.person_off_outlined, Colors.red.shade700),
-          _kpiCard('Tempo Médio Espera', '${timing['avgWaitMinutes'] ?? 0} min', 'Atraso: ${timing['avgDelayMinutes'] ?? 0} min • Dur: ${timing['avgDurationMinutes'] ?? 0} min', Icons.timer_outlined, Colors.indigo),
-          _kpiCard('Lista de Espera', '${waitList['pending'] ?? 0} pend.', 'Total ${waitList['total'] ?? 0} • Média ${waitList['avgWaitDays'] ?? 0} dias', Icons.hourglass_bottom, Colors.orange.shade800),
+          _kpiCard('Agendamentos', '${mgmt['totalAppointments'] ?? 0}', 'No período filtrado', Icons.event_note, cs.tertiary),
+          _kpiCard('Taxa de Conclusão', '${mgmt['completionRate'] ?? 0}%', '${mgmt['completedAppointments'] ?? 0} concluídos', Icons.task_alt, successColor),
+          _kpiCard('Absenteísmo (Faltas)', '${mgmt['absenteeismRate'] ?? 0}%', '${mgmt['missedAppointments'] ?? 0} faltas • ${mgmt['cancelledAppointments'] ?? 0} canc.', Icons.person_off_outlined, dangerColor),
+          _kpiCard('Tempo Médio Espera', '${timing['avgWaitMinutes'] ?? 0} min', 'Atraso: ${timing['avgDelayMinutes'] ?? 0} min • Dur: ${timing['avgDurationMinutes'] ?? 0} min', Icons.timer_outlined, const Color(0xFF818CF8)),
+          _kpiCard('Lista de Espera', '${waitList['pending'] ?? 0} pend.', 'Total ${waitList['total'] ?? 0} • Média ${waitList['avgWaitDays'] ?? 0} dias', Icons.hourglass_bottom, Colors.orange.shade600),
         ]),
         const SizedBox(height: 16),
         _subCard(
           'Absenteísmo e Volume por Clínica',
           Icons.local_hospital_outlined,
           byClinic.isEmpty
-              ? const Text('Nenhum agendamento encontrado para o filtro selecionado.', style: TextStyle(color: Colors.grey))
+              ? Text('Nenhum agendamento encontrado para o filtro selecionado.', style: TextStyle(color: cs.onSurfaceVariant))
               : SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: DataTable(
@@ -1032,17 +1062,18 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     ],
                     rows: byClinic.map((c) {
                       final rate = _asNum(c['absenteeismRate']).toDouble();
+                      final badgeColor = rate >= 20 ? dangerColor : successColor;
                       return DataRow(cells: [
                         DataCell(Text((c['clinic'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600))),
                         DataCell(Text('${c['total']}')),
-                        DataCell(Text('${c['completed']}', style: TextStyle(color: Colors.green.shade800))),
-                        DataCell(Text('${c['missed']}', style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.bold))),
+                        DataCell(Text('${c['completed']}', style: TextStyle(color: successColor))),
+                        DataCell(Text('${c['missed']}', style: TextStyle(color: dangerColor, fontWeight: FontWeight.bold))),
                         DataCell(Text('${c['cancelled']}')),
                         DataCell(
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: rate >= 20 ? Colors.red.shade50 : Colors.green.shade50,
+                              color: badgeColor.withValues(alpha: 0.15),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
@@ -1050,7 +1081,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
-                                color: rate >= 20 ? Colors.red.shade800 : Colors.green.shade800,
+                                color: badgeColor,
                               ),
                             ),
                           ),
@@ -1071,7 +1102,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       percent: _asNum(d['rate']).toDouble(),
                     ))
                 .toList(),
-            Colors.red.shade600,
+            dangerColor,
           ),
           _rateListCard(
             'Absenteísmo por Turno',
@@ -1082,7 +1113,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       percent: _asNum(p['rate']).toDouble(),
                     ))
                 .toList(),
-            Colors.orange.shade700,
+            Colors.orange.shade600,
           ),
         ),
         const SizedBox(height: 14),
@@ -1091,13 +1122,13 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             'Produtividade por Aluno / Dupla (Evoluções)',
             Icons.school_outlined,
             {for (final s in byStudent) (s['name'] ?? '').toString(): s['evolutions']},
-            Colors.blue,
+            cs.tertiary,
           ),
           _distributionCard(
             'Supervisão por Professor (Evoluções)',
             Icons.supervisor_account_outlined,
             {for (final p in byProfessor) (p['name'] ?? '').toString(): p['evolutions']},
-            Colors.teal,
+            _primaryOf(context),
           ),
         ),
       ],
@@ -1108,6 +1139,9 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   // ABA 5 — QUALIDADE DO PRONTUÁRIO, AUDITORIA E LGPD
   // ---------------------------------------------------------------------------
   Widget _buildQualityTab(Map<String, dynamic> payload) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final successColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
     final qual = _asMap(payload['quality']);
     final completeness = _asMap(qual['completeness']);
     final gov = _asMap(qual['governance']);
@@ -1146,28 +1180,28 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             '${lgpd['adherenceRate'] ?? 0}%',
             '${lgpd['adherentPatients'] ?? 0} de ${lgpd['totalPatients'] ?? 0} pacientes',
             Icons.verified_user_outlined,
-            Colors.green.shade700,
+            successColor,
           ),
           _kpiCard(
             'Evoluções Assinadas',
             '${gov['signedRate'] ?? 0}%',
             '${gov['signedEvolutions'] ?? 0} de ${gov['totalEvolutions'] ?? 0} evoluções',
             Icons.draw_outlined,
-            Colors.blue,
+            cs.tertiary,
           ),
           _kpiCard(
             'Pendentes de Assinatura',
             '${gov['pendingSignatures'] ?? 0}',
             'Aguardando professor',
             Icons.pending_actions_outlined,
-            Colors.orange.shade800,
+            Colors.orange.shade600,
           ),
           _kpiCard(
             'Tempo Médio Assinatura',
             '${gov['avgHoursToSign'] ?? 0} h',
             'Entre registro e assinatura',
             Icons.access_time,
-            Colors.indigo,
+            const Color(0xFF818CF8),
           ),
         ]),
         const SizedBox(height: 16),
@@ -1175,7 +1209,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           'Completude do Prontuário por Ficha Clínica (% de Pacientes)',
           Icons.fact_check_outlined,
           completenessRows,
-          _primary,
+          _primaryOf(context),
         ),
       ],
     );
@@ -1193,13 +1227,14 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   }
 
   Widget _kpiCard(String title, String value, String subtitle, IconData icon, Color color) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       width: 205,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFAFBFD),
+        color: cs.surfaceContainer,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1207,7 +1242,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
+              color: color.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(icon, size: 18, color: color),
@@ -1217,11 +1252,11 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(fontSize: 11, color: Colors.blueGrey, fontWeight: FontWeight.w600)),
+                Text(title, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color)),
                 const SizedBox(height: 2),
-                Text(subtitle, style: const TextStyle(fontSize: 10.5, color: Colors.grey)),
+                Text(subtitle, style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant)),
               ],
             ),
           ),
@@ -1252,24 +1287,25 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   }
 
   Widget _subCard(String title, IconData icon, Widget child) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cs.surfaceContainerLow,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 17, color: _primary),
+              Icon(icon, size: 17, color: _primaryOf(context)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: cs.onSurface),
                 ),
               ),
             ],
@@ -1282,6 +1318,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   }
 
   Widget _distributionCard(String title, IconData icon, Map<String, dynamic> map, Color color) {
+    final cs = Theme.of(context).colorScheme;
     final entries = map.entries
         .map((e) => (label: e.key, value: _asNum(e.value).toInt()))
         .where((e) => e.value > 0)
@@ -1294,7 +1331,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
       title,
       icon,
       entries.isEmpty
-          ? const Text('Sem registros suficientes nesta categoria.', style: TextStyle(fontSize: 12.5, color: Colors.grey))
+          ? Text('Sem registros suficientes nesta categoria.', style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant))
           : Column(
               children: entries.map((e) {
                 final pct = total > 0 ? (e.value / total * 100).toStringAsFixed(1) : '0.0';
@@ -1311,7 +1348,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                               e.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: cs.onSurface),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -1327,7 +1364,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                         child: LinearProgressIndicator(
                           value: (e.value / maxVal).clamp(0.0, 1.0),
                           minHeight: 7,
-                          backgroundColor: Colors.grey.shade100,
+                          backgroundColor: cs.surfaceContainerHigh,
                           color: color,
                         ),
                       ),
@@ -1345,11 +1382,12 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     List<({String label, double percent})> items,
     Color color,
   ) {
+    final cs = Theme.of(context).colorScheme;
     return _subCard(
       title,
       icon,
       items.isEmpty
-          ? const Text('Sem dados disponíveis.', style: TextStyle(fontSize: 12.5, color: Colors.grey))
+          ? Text('Sem dados disponíveis.', style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant))
           : Column(
               children: items.map((e) {
                 return Padding(
@@ -1360,7 +1398,12 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Expanded(child: Text(e.label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
+                          Expanded(
+                            child: Text(
+                              e.label,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: cs.onSurface),
+                            ),
+                          ),
                           Text(
                             '${e.percent.toStringAsFixed(1)}%',
                             style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: color),
@@ -1373,7 +1416,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                         child: LinearProgressIndicator(
                           value: (e.percent / 100.0).clamp(0.0, 1.0),
                           minHeight: 7,
-                          backgroundColor: Colors.grey.shade100,
+                          backgroundColor: cs.surfaceContainerHigh,
                           color: color,
                         ),
                       ),
@@ -1386,14 +1429,15 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   }
 
   Widget _miniGroup(String subtitle, Map<String, dynamic> map, Color color) {
+    final cs = Theme.of(context).colorScheme;
     final entries = map.entries.where((e) => _asNum(e.value) > 0).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(subtitle, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+        Text(subtitle, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurfaceVariant)),
         const SizedBox(height: 6),
         if (entries.isEmpty)
-          const Text('Sem registros.', style: TextStyle(fontSize: 11.5, color: Colors.grey))
+          Text('Sem registros.', style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant))
         else
           Wrap(
             spacing: 6,
@@ -1410,7 +1454,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
+        color: color.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Text(

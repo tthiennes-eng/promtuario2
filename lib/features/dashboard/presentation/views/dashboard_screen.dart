@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
+import 'package:promt/core/theme/app_theme.dart';
+import 'package:promt/core/theme/theme_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
@@ -21,210 +23,49 @@ class DashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
-  int _selectedIndex = 0;
-
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authViewModelProvider);
     final dashboardAsync = ref.watch(dashboardSummaryProvider);
     final user = authState.user;
-    final isDesktop = MediaQuery.of(context).size.width > 900;
-
-    final menuItems = _getMenuItems(user?.role);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return Scaffold(
-      body: Row(
-        children: [
-          if (isDesktop)
-            NavigationRail(
-              extended: true,
-              selectedIndex: _selectedIndex,
-              onDestinationSelected: (index) {
-                final route = menuItems[index]['route'] as String?;
-                if (route != null) {
-                  context.push(route);
-                } else {
-                  setState(() => _selectedIndex = index);
-                }
-              },
-              leading: _buildRailHeader(context),
-              destinations: menuItems.map((item) {
-                return NavigationRailDestination(
-                  icon: Icon(item['icon'] as IconData),
-                  selectedIcon: Icon(item['selectedIcon'] as IconData),
-                  label: Text(item['label'] as String),
-                );
-              }).toList(),
-            ),
-          Expanded(
-            child: Column(
-              children: [
-                _buildHeader(context, user),
-                Expanded(
-                  child: dashboardAsync.when(
-                    data: (stats) => _buildContent(stats, user),
-                    loading: () => const Center(
-                      child: SizedBox.square(
-                        dimension: 28,
-                        child: CircularProgressIndicator(strokeWidth: 3),
-                      ),
-                    ),
-                    error: (err, _) => _buildErrorState(err.toString()),
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        title: Row(
+          children: [
+            if (MediaQuery.of(context).size.width <= 900) ...[
+              Container(
+                width: 28,
+                height: 28,
+                margin: const EdgeInsets.only(right: 10),
+                decoration: BoxDecoration(
+                  color: cs.primary,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'S',
+                  style: TextStyle(
+                    color: cs.onPrimary,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14,
                   ),
                 ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      drawer: !isDesktop
-          ? Drawer(
-              child: SafeArea(
-                child: ListView(
-                  padding: EdgeInsets.zero,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: _buildRailHeader(context),
-                    ),
-                    const Divider(height: 1),
-                    ...menuItems.map((item) => ListTile(
-                          leading: Icon(item['icon'] as IconData),
-                          title: Text(item['label'] as String),
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            final route = item['route'] as String?;
-                            if (route != null) {
-                              context.push(route);
-                            } else {
-                              setState(() => _selectedIndex = 0);
-                            }
-                          },
-                        )),
-                  ],
-                ),
               ),
-            )
-          : null,
-      bottomNavigationBar: !isDesktop
-          ? Builder(
-              builder: (navContext) {
-                final hasOverflow = menuItems.length > 4;
-                final visibleItems = hasOverflow ? menuItems.take(3).toList() : menuItems;
-                final destinations = [
-                  ...visibleItems.map((item) => NavigationDestination(
-                        icon: Icon(item['icon'] as IconData),
-                        label: item['label'] as String,
-                      )),
-                  if (hasOverflow)
-                    const NavigationDestination(
-                      icon: Icon(Icons.menu),
-                      label: 'Mais',
-                    ),
-                ];
-                return NavigationBar(
-                  selectedIndex: _selectedIndex.clamp(0, destinations.length - 1),
-                  onDestinationSelected: (index) {
-                    if (hasOverflow && index == destinations.length - 1) {
-                      Scaffold.of(navContext).openDrawer();
-                      return;
-                    }
-                    final route = visibleItems[index]['route'] as String?;
-                    if (route != null) {
-                      context.push(route);
-                    } else {
-                      setState(() => _selectedIndex = index);
-                    }
-                  },
-                  destinations: destinations,
-                );
-              },
-            )
-          : null,
-    );
-  }
-
-  List<Map<String, dynamic>> _getMenuItems(UserRole? role) {
-    final List<Map<String, dynamic>> items = [
-      {
-        'label': 'Início',
-        'icon': Icons.dashboard_outlined,
-        'selectedIcon': Icons.dashboard,
-        'route': null,
-      },
-      {
-        'label': 'Agenda',
-        'icon': Icons.calendar_today_outlined,
-        'selectedIcon': Icons.calendar_today,
-        'route': '/dashboard/agenda',
-      },
-      {
-        'label': 'Pacientes',
-        'icon': Icons.people_outline,
-        'selectedIcon': Icons.people,
-        'route': '/dashboard/patients',
-      },
-    ];
-
-    if (role == UserRole.admin || role == UserRole.coordenador) {
-      items.add({
-        'label': 'Relatórios',
-        'icon': Icons.bar_chart_outlined,
-        'selectedIcon': Icons.bar_chart,
-        'route': '/dashboard/reports',
-      });
-      items.add({
-        'label': 'Usuários',
-        'icon': Icons.manage_accounts_outlined,
-        'selectedIcon': Icons.manage_accounts,
-        'route': '/dashboard/users',
-      });
-    }
-
-    items.add({
-      'label': 'Configurações',
-      'icon': Icons.settings_outlined,
-      'selectedIcon': Icons.settings,
-      'route': '/dashboard/settings',
-    });
-
-    return items;
-  }
-
-  Widget _buildRailHeader(BuildContext context) {
-    return Column(
-      children: [
-        const SizedBox(height: 20),
-        const Icon(Icons.medical_services, size: 40, color: Color(0xFF006494)),
-        const SizedBox(height: 10),
-        const Text(
-          'SIGOdonto',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ],
+            const Expanded(
+              child: Text(
+                'SIGOdonto — Gestão Clínica UFMA',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 20),
-      ],
-    );
-  }
-
-  Widget _buildHeader(BuildContext context, User? user) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              'SIGOdonto — Gestão Clínica UFMA',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+        actions: [
           if (user?.id == kDemoOfflineUserId) ...[
             Tooltip(
               message:
@@ -232,87 +73,68 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE0F2FE),
+                  color: cs.primary.withValues(alpha: isDark ? 0.16 : 0.12),
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFF0284C7)),
+                  border: Border.all(
+                    color: cs.primary.withValues(alpha: 0.45),
+                  ),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.science_outlined, size: 15, color: Color(0xFF0369A1)),
-                    SizedBox(width: 5),
+                    Icon(Icons.science_outlined, size: 15, color: cs.primary),
+                    const SizedBox(width: 5),
                     Text(
                       'Modo Demo Offline',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.bold,
-                        color: Color(0xFF0369A1),
+                        color: cs.primary,
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
           ] else ...[
             const SyncNowButton(),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
           ],
           IconButton(
-            icon: const Icon(Icons.notifications_none),
+            icon: Icon(
+              isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+            ),
+            tooltip: isDark ? 'Alternar para Modo Claro' : 'Alternar para Modo Escuro',
+            onPressed: () => ref
+                .read(themeViewModelProvider.notifier)
+                .toggleLightDark(theme.brightness),
+          ),
+          IconButton(
+            icon: const Icon(Icons.notifications_none_rounded),
             tooltip: 'Notificações',
             onPressed: () => context.push('/dashboard/notifications'),
           ),
           const SizedBox(width: 8),
-          _buildUserAvatar(context, user),
-          const SizedBox(width: 8),
-          IconButton(
-            icon: const Icon(Icons.logout, color: Colors.redAccent),
-            tooltip: 'Sair / Trocar usuário',
-            onPressed: () => ref.read(authViewModelProvider.notifier).logout(),
-          ),
         ],
+      ),
+      body: dashboardAsync.when(
+        data: (stats) => _buildContent(stats, user),
+        loading: () => const Center(
+          child: SizedBox.square(
+            dimension: 28,
+            child: CircularProgressIndicator(strokeWidth: 3),
+          ),
+        ),
+        error: (err, _) => _buildErrorState(err.toString()),
       ),
     );
   }
 
-  Widget _buildUserAvatar(BuildContext context, User? user) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        CircleAvatar(
-          radius: 16,
-          backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-          child: Text(
-            user?.name.isNotEmpty == true ? user!.name[0].toUpperCase() : 'U',
-          ),
-        ),
-        if (MediaQuery.of(context).size.width > 700) ...[
-          const SizedBox(width: 10),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                user?.name ?? 'Usuário',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
-                ),
-              ),
-              Text(
-                user?.role.displayName ?? 'Perfil',
-                style: const TextStyle(fontSize: 10, color: Colors.grey),
-              ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
   Widget _buildContent(DashboardSummary stats, User? user) {
-    final screenWidth = MediaQuery.of(context).size.width;
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
+    final warningColor = AppTheme.warningColor(context);
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -326,88 +148,138 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              user?.name.isNotEmpty == true
-                  ? 'Olá, ${user!.name.split(' ').first}!'
-                  : 'Olá!',
-              style: const TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF006494),
-              ),
-            ),
-            const Text(
-              'Resumo das atividades do dia.',
-              style: TextStyle(color: Colors.grey),
-            ),
-            const SizedBox(height: 24),
-            GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: screenWidth > 800 ? 3 : 2,
-              mainAxisSpacing: 16,
-              crossAxisSpacing: 16,
-              childAspectRatio: screenWidth > 800 ? 1.5 : 2.0,
+            Wrap(
+              spacing: 16,
+              runSpacing: 12,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                _buildStatCard(
-                  'Pacientes',
-                  stats.totalPacientes.toString(),
-                  Icons.group,
-                  Colors.blue,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      user?.name.isNotEmpty == true
+                          ? 'Olá, ${user!.name.split(' ').first}!'
+                          : 'Olá!',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Resumo das atividades clínicas do dia.',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-                _buildStatCard(
-                  'Agendamentos hoje',
-                  stats.agendamentosHoje.toString(),
-                  Icons.event_note,
-                  Colors.green,
-                  onTap: () => _showAppointmentsToday(context),
-                ),
-                _buildStatCard(
-                  'Atendimentos',
-                  stats.atendimentos.toString(),
-                  Icons.medical_information,
-                  Colors.orange,
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => context.go('/dashboard/agenda'),
+                      icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                      label: const Text('Agenda Clínica'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () => context.push('/dashboard/patients/add'),
+                      icon: const Icon(Icons.person_add_alt_1_outlined, size: 17),
+                      label: const Text('Novo Paciente'),
+                    ),
+                  ],
                 ),
               ],
             ),
-            const SizedBox(height: 32),
-            const Text(
-              'Acesso Rápido',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            const SizedBox(height: 22),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth > 760
+                    ? 3
+                    : (constraints.maxWidth > 480 ? 2 : 1);
+                return GridView.count(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisCount: cols,
+                  mainAxisSpacing: 14,
+                  crossAxisSpacing: 14,
+                  childAspectRatio: cols == 1 ? 3.2 : (cols == 2 ? 2.4 : 2.35),
+                  children: [
+                    _buildStatCard(
+                      'Pacientes',
+                      stats.totalPacientes.toString(),
+                      'Cadastrados na base',
+                      Icons.people_outline_rounded,
+                      cs.primary,
+                      onTap: () => context.go('/dashboard/patients'),
+                    ),
+                    _buildStatCard(
+                      'Agendamentos hoje',
+                      stats.agendamentosHoje.toString(),
+                      'Toque para ver a lista',
+                      Icons.event_note_outlined,
+                      successColor,
+                      onTap: () => _showAppointmentsToday(context),
+                    ),
+                    _buildStatCard(
+                      'Atendimentos',
+                      stats.atendimentos.toString(),
+                      'Evoluções registradas',
+                      Icons.medical_information_outlined,
+                      warningColor,
+                    ),
+                  ],
+                );
+              },
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 28),
+            Text(
+              'ACESSO RÁPIDO',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.0,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
             Wrap(
-              spacing: 16,
-              runSpacing: 16,
+              spacing: 12,
+              runSpacing: 12,
               children: [
                 _buildQuickAction(
                   'Agenda Clínica',
-                  Icons.calendar_month,
-                  Colors.blue,
-                  () => context.push('/dashboard/agenda'),
+                  Icons.calendar_month_outlined,
+                  cs.primary,
+                  () => context.go('/dashboard/agenda'),
                 ),
                 _buildQuickAction(
                   'Quadro Geral',
-                  Icons.grid_view,
-                  Colors.purple,
+                  Icons.grid_view_rounded,
+                  const Color(0xFF818CF8),
                   () => context.push('/dashboard/agenda/institutional'),
                 ),
                 _buildQuickAction(
                   'Lista de Pacientes',
-                  Icons.format_list_bulleted,
-                  Colors.indigo,
-                  () => context.push('/dashboard/patients'),
+                  Icons.format_list_bulleted_rounded,
+                  successColor,
+                  () => context.go('/dashboard/patients'),
                 ),
                 if (user?.role == UserRole.admin)
                   _buildQuickAction(
                     'Auditoria',
-                    Icons.security,
-                    Colors.blueGrey,
-                    () => context.push('/dashboard/audit-logs'),
+                    Icons.security_outlined,
+                    warningColor,
+                    () => context.go('/dashboard/audit-logs'),
                   ),
               ],
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 28),
             const StatisticalPanelWidget(),
           ],
         ),
@@ -418,59 +290,79 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   Widget _buildStatCard(
     String title,
     String value,
+    String caption,
     IconData icon,
     Color color, {
     VoidCallback? onTap,
   }) {
+    final cs = Theme.of(context).colorScheme;
     return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
-      ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
           child: Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(8),
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(icon, color: color, size: 20),
+                child: Icon(icon, color: color, size: 22),
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: cs.onSurfaceVariant,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
                         value,
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
+                        style: TextStyle(
+                          fontSize: 25,
+                          fontWeight: FontWeight.w800,
+                          color: cs.onSurface,
+                          height: 1.1,
                         ),
                       ),
                     ),
+                    const SizedBox(height: 2),
                     Text(
-                      title,
+                      caption,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.grey, fontSize: 12),
+                      style: TextStyle(
+                        color: cs.onSurfaceVariant.withValues(alpha: 0.8),
+                        fontSize: 11,
+                      ),
                     ),
                   ],
                 ),
               ),
+              if (onTap != null)
+                Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  size: 13,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.6),
+                ),
             ],
           ),
         ),
@@ -480,6 +372,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   void _showAppointmentsToday(BuildContext context) {
     final appointmentsFuture = ref.read(allAppointmentsProvider.future);
+    final successColor = AppTheme.successColor(context);
 
     showDialog<void>(
       context: context,
@@ -507,22 +400,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               final now = DateTime.now();
               final startOfDay = DateTime(now.year, now.month, now.day);
               final endOfDay = startOfDay.add(const Duration(days: 1));
-              
+
               final todayAppointments = (snapshot.data ?? []).where((appointment) {
                 // Garante que a comparação seja feita no fuso horário LOCAL
-                final startTime = appointment.startTime.isUtc 
-                    ? appointment.startTime.toLocal() 
+                final startTime = appointment.startTime.isUtc
+                    ? appointment.startTime.toLocal()
                     : appointment.startTime;
-                    
-                final isToday = !startTime.isBefore(startOfDay) && startTime.isBefore(endOfDay);
-                
+
+                final isToday = !startTime.isBefore(startOfDay) &&
+                    startTime.isBefore(endOfDay);
+
                 final status = appointment.status;
                 final isCancelled = status == AppointmentStatus.cancelled ||
                     status == AppointmentStatus.noShow ||
                     status == AppointmentStatus.missed;
-                    
+
                 return isToday && !isCancelled;
-              }).toList()..sort((a, b) => a.startTime.compareTo(b.startTime));
+              }).toList()
+                ..sort((a, b) => a.startTime.compareTo(b.startTime));
 
               if (todayAppointments.isEmpty) {
                 return const Padding(
@@ -539,16 +434,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (_, index) {
                     final appointment = todayAppointments[index];
-                    final responsible = appointment.studentName?.trim().isNotEmpty == true
-                        ? appointment.studentName!
-                        : appointment.doctorName;
+                    final responsible =
+                        appointment.studentName?.trim().isNotEmpty == true
+                            ? appointment.studentName!
+                            : appointment.doctorName;
                     final procedure = appointment.procedureName?.trim();
 
                     return ListTile(
                       contentPadding: const EdgeInsets.symmetric(vertical: 8),
                       leading: CircleAvatar(
-                        backgroundColor: Colors.green.withValues(alpha: 0.12),
-                        child: const Icon(Icons.person_outline, color: Colors.green),
+                        backgroundColor: successColor.withValues(alpha: 0.14),
+                        child: Icon(Icons.person_outline, color: successColor),
                       ),
                       title: Text(
                         appointment.patientName,
@@ -588,39 +484,55 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     Color color,
     VoidCallback onTap,
   ) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        width: 150,
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: color.withValues(alpha: 0.1)),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 28),
-            const SizedBox(height: 8),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
-            ),
-          ],
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: cs.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, color: color, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                label,
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                  color: cs.onSurface,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildErrorState(String message) {
+    final cs = Theme.of(context).colorScheme;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.error_outline, size: 48, color: Colors.red),
+          Icon(Icons.error_outline, size: 48, color: cs.error),
+          const SizedBox(height: 8),
           Text('Erro: $message'),
+          const SizedBox(height: 8),
           TextButton(
             onPressed: () => ref.invalidate(dashboardSummaryProvider),
             child: const Text('Tentar Novamente'),

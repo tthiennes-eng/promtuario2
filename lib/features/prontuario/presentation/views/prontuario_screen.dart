@@ -13,6 +13,7 @@ import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.d
 import 'package:promt/features/prontuario/domain/entities/anamnese_clinic_schema.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+import 'package:promt/core/theme/app_theme.dart';
 import '../widgets/patient_menu_button.dart';
 
 class ProntuarioScreen extends ConsumerWidget {
@@ -108,6 +109,7 @@ class ProntuarioScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final cs = Theme.of(context).colorScheme;
     final patientsList = ref.watch(patientViewModelProvider).valueOrNull ?? const <Patient>[];
     final activePatient = patientsList.firstWhere(
       (p) => p.id == patient.id,
@@ -156,8 +158,18 @@ class ProntuarioScreen extends ConsumerWidget {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(activePatient.fullName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            Text('Paciente ID: ${activePatient.id.length >= 8 ? activePatient.id.substring(0, 8) : activePatient.id}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+            Text(
+              activePatient.fullName,
+              style: TextStyle(
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+                color: cs.onSurface,
+              ),
+            ),
+            Text(
+              'Prontuário • ID ${activePatient.id.length >= 8 ? activePatient.id.substring(0, 8) : activePatient.id}',
+              style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+            ),
           ],
         ),
         actions: [
@@ -175,214 +187,226 @@ class ProntuarioScreen extends ConsumerWidget {
           const SizedBox(width: 8),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildPatientHeaderCard(activePatient, allAppointments, clinics),
-            const SizedBox(height: 16),
-            _buildComorbidityAlert(anamneseData, pedData),
-            _buildAllergyAlert(anamneseData, pedData),
-            const SizedBox(height: 8),
-            _buildSectionTitle('PRONTUÁRIO E FICHAS CLÍNICAS'),
-            GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: MediaQuery.of(context).size.width > 900
-                  ? 5
-                  : (MediaQuery.of(context).size.width > 600 ? 4 : 2),
-              mainAxisSpacing: 14,
-              crossAxisSpacing: 14,
-              childAspectRatio: 1.05,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth;
+          final gridCols = w > 1100 ? 5 : (w > 780 ? 4 : (w > 500 ? 3 : 2));
+          final aspectRatio = w > 1100 ? 1.18 : (w > 780 ? 1.12 : 1.04);
+
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Odontograma',
-                  Icons.medical_services_outlined,
-                  '/dashboard/patients/prontuario/odontogram',
-                  badge: teethCount > 0 ? '$teethCount dente(s)' : 'Pendente',
-                  isFilled: teethCount > 0,
+                _buildPatientHeaderCard(context, ref, activePatient, allAppointments, clinics),
+                const SizedBox(height: 16),
+                _buildComorbidityAlert(context, anamneseData, pedData),
+                _buildAllergyAlert(context, anamneseData, pedData),
+                const SizedBox(height: 8),
+                _buildSectionTitle(context, 'PRONTUÁRIO E FICHAS CLÍNICAS'),
+                GridView.count(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisCount: gridCols,
+                  mainAxisSpacing: 14,
+                  crossAxisSpacing: 14,
+                  childAspectRatio: aspectRatio,
+                  children: [
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Odontograma',
+                      Icons.medical_services_outlined,
+                      '/dashboard/patients/prontuario/odontogram',
+                      badge: teethCount > 0 ? '$teethCount dente(s)' : 'Pendente',
+                      isFilled: teethCount > 0,
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Evolução Clínica',
+                      Icons.history_edu_outlined,
+                      '/dashboard/patients/prontuario/evolution',
+                      badge: pendingSigs > 0
+                          ? '$evoCount ($pendingSigs pend.)'
+                          : '$evoCount reg.',
+                      isFilled: evoCount > 0,
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Anamnese',
+                      Icons.history,
+                      '/dashboard/patients/prontuario/anamnese',
+                      badge: sheetBadge('anamnese'),
+                      isFilled: sheetFilled('anamnese'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Exame Extraoral',
+                      Icons.face_retouching_natural,
+                      '/dashboard/patients/prontuario/extraoral',
+                      badge: sheetBadge('extraoral'),
+                      isFilled: sheetFilled('extraoral'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Exame Intraoral',
+                      Icons.medical_information,
+                      '/dashboard/patients/prontuario/intraoral',
+                      badge: sheetBadge('intraoral'),
+                      isFilled: sheetFilled('intraoral'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Exame Oclusal',
+                      Icons.compare_arrows_outlined,
+                      '/dashboard/patients/prontuario/oclusal',
+                      badge: sheetBadge('oclusal'),
+                      isFilled: sheetFilled('oclusal'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Periograma',
+                      Icons.table_chart_outlined,
+                      '/dashboard/patients/prontuario/periograma',
+                      badge: sheetBadge('periograma'),
+                      isFilled: sheetFilled('periograma'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Endodontia',
+                      Icons.healing,
+                      '/dashboard/patients/prontuario/endodontia',
+                      badge: sheetBadge('endodontia'),
+                      isFilled: sheetFilled('endodontia'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'PPR',
+                      Icons.architecture_outlined,
+                      '/dashboard/patients/prontuario/ppr',
+                      badge: sheetBadge('ppr'),
+                      isFilled: sheetFilled('ppr'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'DTM',
+                      Icons.monitor_heart_outlined,
+                      '/dashboard/patients/prontuario/dtm',
+                      badge: sheetBadge('dtm'),
+                      isFilled: sheetFilled('dtm'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Odontopediatria',
+                      Icons.child_care_outlined,
+                      '/dashboard/patients/prontuario/odontopediatria',
+                      badge: sheetBadge('odontopediatria'),
+                      isFilled: sheetFilled('odontopediatria'),
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Plano de Tratamento',
+                      Icons.assignment_outlined,
+                      '/dashboard/patients/prontuario/treatment-plan',
+                      badge: planTotal > 0 ? '$planDone/$planTotal concl.' : 'Pendente',
+                      isFilled: planTotal > 0,
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Linha do Tempo',
+                      Icons.timeline_outlined,
+                      '/dashboard/patients/prontuario/timeline',
+                      badge: 'Histórico',
+                      isFilled: true,
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Histórico Cadastral',
+                      Icons.history_toggle_off,
+                      '/dashboard/patients/prontuario/history',
+                      badge: 'Auditoria',
+                      isFilled: true,
+                    ),
+                  ],
                 ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Evolução Clínica',
-                  Icons.history_edu_outlined,
-                  '/dashboard/patients/prontuario/evolution',
-                  badge: pendingSigs > 0
-                      ? '$evoCount ($pendingSigs pend.)'
-                      : '$evoCount reg.',
-                  isFilled: evoCount > 0,
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Anamnese',
-                  Icons.history,
-                  '/dashboard/patients/prontuario/anamnese',
-                  badge: sheetBadge('anamnese'),
-                  isFilled: sheetFilled('anamnese'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Exame Extraoral',
-                  Icons.face_retouching_natural,
-                  '/dashboard/patients/prontuario/extraoral',
-                  badge: sheetBadge('extraoral'),
-                  isFilled: sheetFilled('extraoral'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Exame Intraoral',
-                  Icons.medical_information,
-                  '/dashboard/patients/prontuario/intraoral',
-                  badge: sheetBadge('intraoral'),
-                  isFilled: sheetFilled('intraoral'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Exame Oclusal',
-                  Icons.compare_arrows_outlined,
-                  '/dashboard/patients/prontuario/oclusal',
-                  badge: sheetBadge('oclusal'),
-                  isFilled: sheetFilled('oclusal'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Periograma',
-                  Icons.table_chart_outlined,
-                  '/dashboard/patients/prontuario/periograma',
-                  badge: sheetBadge('periograma'),
-                  isFilled: sheetFilled('periograma'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Endodontia',
-                  Icons.healing,
-                  '/dashboard/patients/prontuario/endodontia',
-                  badge: sheetBadge('endodontia'),
-                  isFilled: sheetFilled('endodontia'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'PPR',
-                  Icons.architecture_outlined,
-                  '/dashboard/patients/prontuario/ppr',
-                  badge: sheetBadge('ppr'),
-                  isFilled: sheetFilled('ppr'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'DTM',
-                  Icons.monitor_heart_outlined,
-                  '/dashboard/patients/prontuario/dtm',
-                  badge: sheetBadge('dtm'),
-                  isFilled: sheetFilled('dtm'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Odontopediatria',
-                  Icons.child_care_outlined,
-                  '/dashboard/patients/prontuario/odontopediatria',
-                  badge: sheetBadge('odontopediatria'),
-                  isFilled: sheetFilled('odontopediatria'),
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Plano de Tratamento',
-                  Icons.assignment_outlined,
-                  '/dashboard/patients/prontuario/treatment-plan',
-                  badge: planTotal > 0 ? '$planDone/$planTotal concl.' : 'Pendente',
-                  isFilled: planTotal > 0,
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Linha do Tempo',
-                  Icons.timeline_outlined,
-                  '/dashboard/patients/prontuario/timeline',
-                  badge: 'Histórico',
-                  isFilled: true,
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Histórico Cadastral',
-                  Icons.history_toggle_off,
-                  '/dashboard/patients/prontuario/history',
-                  badge: 'Auditoria',
-                  isFilled: true,
+                const SizedBox(height: 28),
+                _buildSectionTitle(context, 'DOCUMENTOS, EXAMES E CONSENTIMENTO'),
+                GridView.count(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisCount: gridCols,
+                  mainAxisSpacing: 14,
+                  crossAxisSpacing: 14,
+                  childAspectRatio: aspectRatio,
+                  children: [
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Exames & Fotos',
+                      Icons.photo_library_outlined,
+                      '/dashboard/patients/prontuario/exams',
+                      badge: '$examsCount anexo(s)',
+                      isFilled: examsCount > 0,
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Emitir Receita',
+                      Icons.description_outlined,
+                      '/dashboard/patients/prontuario/prescription',
+                      badge: '$rxCount emitida(s)',
+                      isFilled: rxCount > 0,
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'Emitir Atestado',
+                      Icons.article_outlined,
+                      '/dashboard/patients/prontuario/certificate',
+                      badge: '$certCount emitido(s)',
+                      isFilled: certCount > 0,
+                    ),
+                    _buildMenuCard(
+                      context,
+                      activePatient,
+                      'TCLE / LGPD',
+                      Icons.verified_user_outlined,
+                      '/dashboard/patients/prontuario/tcle',
+                      badge: sheetFilled('tcle') ? 'Assinado' : 'Pendente',
+                      isFilled: sheetFilled('tcle'),
+                    ),
+                  ],
                 ),
               ],
             ),
-            const SizedBox(height: 28),
-            _buildSectionTitle('DOCUMENTOS, EXAMES E CONSENTIMENTO'),
-            GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: MediaQuery.of(context).size.width > 900
-                  ? 5
-                  : (MediaQuery.of(context).size.width > 600 ? 4 : 2),
-              mainAxisSpacing: 14,
-              crossAxisSpacing: 14,
-              childAspectRatio: 1.05,
-              children: [
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Exames & Fotos',
-                  Icons.photo_library_outlined,
-                  '/dashboard/patients/prontuario/exams',
-                  badge: '$examsCount anexo(s)',
-                  isFilled: examsCount > 0,
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Emitir Receita',
-                  Icons.description_outlined,
-                  '/dashboard/patients/prontuario/prescription',
-                  badge: '$rxCount emitida(s)',
-                  isFilled: rxCount > 0,
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'Emitir Atestado',
-                  Icons.article_outlined,
-                  '/dashboard/patients/prontuario/certificate',
-                  badge: '$certCount emitido(s)',
-                  isFilled: certCount > 0,
-                ),
-                _buildMenuCard(
-                  context,
-                  activePatient,
-                  'TCLE / LGPD',
-                  Icons.verified_user_outlined,
-                  '/dashboard/patients/prontuario/tcle',
-                  badge: sheetFilled('tcle') ? 'Assinado' : 'Pendente',
-                  isFilled: sheetFilled('tcle'),
-                ),
-              ],
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
-  Widget _buildPatientHeaderCard(Patient activePatient, List<Appointment> allAppointments, List<Clinic> clinics) {
+  Widget _buildPatientHeaderCard(
+    BuildContext context,
+    WidgetRef ref,
+    Patient activePatient,
+    List<Appointment> allAppointments,
+    List<Clinic> clinics,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
     final age = SafeDateParser.calculateAge(activePatient.birthDate);
     final patientApps = allAppointments.where((a) => a.patientId == activePatient.id).toList();
     final now = DateTime.now();
@@ -407,58 +431,111 @@ class ProntuarioScreen extends ConsumerWidget {
       return '${DateFormat('dd/MM/yyyy HH:mm').format(a.startTime)} • $clinic';
     }
 
+    final encodedName = Uri.encodeQueryComponent(activePatient.fullName);
+    final evolutionRoute =
+        '/dashboard/patients/prontuario/evolution?patientId=${activePatient.id}&patientName=$encodedName';
+
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 16,
+            runSpacing: 14,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              CircleAvatar(
-                radius: 24,
-                backgroundColor: const Color(0xFF006494).withValues(alpha: 0.12),
-                child: Text(
-                  activePatient.fullName.trim().isNotEmpty ? activePatient.fullName.trim()[0].toUpperCase() : 'P',
-                  style: const TextStyle(
-                    color: Color(0xFF006494),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 20,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      activePatient.fullName,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: cs.primary.withValues(alpha: 0.16),
+                    child: Text(
+                      activePatient.fullName.trim().isNotEmpty
+                          ? activePatient.fullName.trim()[0].toUpperCase()
+                          : 'P',
+                      style: TextStyle(
+                        color: cs.primary,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 20,
+                      ),
                     ),
-                    const SizedBox(height: 2),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 4,
+                  ),
+                  const SizedBox(width: 14),
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('CPF: ${activePatient.cpf}', style: const TextStyle(fontSize: 12, color: Colors.blueGrey)),
-                        Text('$age anos (${DateFormat('dd/MM/yyyy').format(activePatient.birthDate)})', style: const TextStyle(fontSize: 12, color: Colors.blueGrey)),
-                        if (activePatient.susNumber != null && activePatient.susNumber!.isNotEmpty)
-                          Text('SUS: ${activePatient.susNumber}', style: const TextStyle(fontSize: 12, color: Colors.blueGrey)),
-                        if (activePatient.phone != null && activePatient.phone!.isNotEmpty)
-                          Text('Tel: ${activePatient.phone}', style: const TextStyle(fontSize: 12, color: Colors.blueGrey)),
+                        Text(
+                          activePatient.fullName,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 17,
+                            color: cs.onSurface,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              'CPF: ${activePatient.cpf}',
+                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                            ),
+                            Text(
+                              '$age anos (${DateFormat('dd/MM/yyyy').format(activePatient.birthDate)})',
+                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                            ),
+                            if (activePatient.susNumber != null && activePatient.susNumber!.isNotEmpty)
+                              Text(
+                                'SUS: ${activePatient.susNumber}',
+                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                              ),
+                            if (activePatient.phone != null && activePatient.phone!.isNotEmpty)
+                              Text(
+                                'Tel: ${activePatient.phone}',
+                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _exportFullRecord(context, ref, activePatient),
+                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                    label: const Text('Exportar PDF'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => context.push('/dashboard/patients/add', extra: activePatient),
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('Editar'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () => context.push(evolutionRoute, extra: activePatient),
+                    icon: const Icon(Icons.add, size: 17),
+                    label: const Text('Nova Evolução'),
+                  ),
+                ],
               ),
             ],
           ),
-          const Divider(height: 20),
+          const Divider(height: 24),
           Wrap(
             spacing: 24,
             runSpacing: 8,
@@ -466,19 +543,26 @@ class ProntuarioScreen extends ConsumerWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.history, size: 15, color: Colors.blueGrey),
+                  Icon(Icons.history, size: 15, color: cs.onSurfaceVariant),
                   const SizedBox(width: 6),
-                  Text('Último atendimento: ${formatApp(lastApp)}', style: const TextStyle(fontSize: 12)),
+                  Text(
+                    'Último atendimento: ${formatApp(lastApp)}',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
                 ],
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.event_available, size: 15, color: Colors.green.shade700),
+                  Icon(Icons.event_available, size: 15, color: successColor),
                   const SizedBox(width: 6),
                   Text(
                     'Próximo agendamento: ${formatApp(nextApp)}',
-                    style: TextStyle(fontSize: 12, color: Colors.green.shade800, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: successColor,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
               ),
@@ -489,14 +573,23 @@ class ProntuarioScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildSectionTitle(String title) {
+  Widget _buildSectionTitle(BuildContext context, String title) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14, left: 4),
-      child: Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 1.1)),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          letterSpacing: 1.0,
+        ),
+      ),
     );
   }
 
   Widget _buildComorbidityAlert(
+    BuildContext context,
     Map<String, dynamic>? data, [
     Map<String, dynamic>? pedData,
   ]) {
@@ -531,18 +624,22 @@ class ProntuarioScreen extends ConsumerWidget {
 
     if (comorbidades.isEmpty) return const SizedBox.shrink();
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final warning = AppTheme.warningColor(context);
+    final cs = Theme.of(context).colorScheme;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.orange.shade50,
+        color: warning.withValues(alpha: isDark ? 0.14 : 0.10),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.orange.shade300, width: 1.5),
+        border: Border.all(color: warning.withValues(alpha: 0.48), width: 1.2),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.medical_information_outlined, color: Colors.orange.shade900, size: 26),
+          Icon(Icons.medical_information_outlined, color: warning, size: 24),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -550,12 +647,17 @@ class ProntuarioScreen extends ConsumerWidget {
               children: [
                 Text(
                   'ALERTA DE COMORBIDADE',
-                  style: TextStyle(color: Colors.orange.shade900, fontWeight: FontWeight.bold, fontSize: 13),
+                  style: TextStyle(
+                    color: warning,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                    letterSpacing: 0.3,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   comorbidades.join(' • '),
-                  style: TextStyle(color: Colors.orange.shade800, fontSize: 13),
+                  style: TextStyle(color: cs.onSurface, fontSize: 13),
                 ),
               ],
             ),
@@ -566,6 +668,7 @@ class ProntuarioScreen extends ConsumerWidget {
   }
 
   Widget _buildAllergyAlert(
+    BuildContext context,
     Map<String, dynamic>? data, [
     Map<String, dynamic>? pedData,
   ]) {
@@ -598,25 +701,40 @@ class ProntuarioScreen extends ConsumerWidget {
 
     if (alergias.isEmpty) return const SizedBox.shrink();
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final danger = AppTheme.dangerColor(context);
+    final cs = Theme.of(context).colorScheme;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.red.shade50,
+        color: danger.withValues(alpha: isDark ? 0.15 : 0.10),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.red.shade200, width: 1.5),
+        border: Border.all(color: danger.withValues(alpha: 0.48), width: 1.2),
       ),
       child: Row(
         children: [
-          Icon(Icons.warning_amber_rounded, color: Colors.red.shade900, size: 26),
+          Icon(Icons.warning_amber_rounded, color: danger, size: 24),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('ALERTA DE SAÚDE / ALERGIA', style: TextStyle(color: Colors.red.shade900, fontWeight: FontWeight.bold, fontSize: 13)),
+                Text(
+                  'ALERTA DE SAÚDE / ALERGIA',
+                  style: TextStyle(
+                    color: danger,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                    letterSpacing: 0.3,
+                  ),
+                ),
                 const SizedBox(height: 4),
-                Text('Alergia / sensibilidade: ${alergias.join(' • ')}', style: TextStyle(color: Colors.red.shade700, fontSize: 13)),
+                Text(
+                  'Alergia / sensibilidade: ${alergias.join(' • ')}',
+                  style: TextStyle(color: cs.onSurface, fontSize: 13),
+                ),
               ],
             ),
           ),
@@ -634,31 +752,27 @@ class ProntuarioScreen extends ConsumerWidget {
     String? badge,
     bool isFilled = false,
   }) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
     final encodedName = Uri.encodeQueryComponent(activePatient.fullName);
     final String fullRoute = '$route?patientId=${activePatient.id}&patientName=$encodedName';
 
     return Card(
-      elevation: 0,
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
-      ),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => context.push(fullRoute, extra: activePatient),
-        borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.all(12),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
                 padding: const EdgeInsets.all(11),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF006494).withValues(alpha: 0.07),
-                  shape: BoxShape.circle,
+                  color: cs.primary.withValues(alpha: isFilled ? 0.16 : 0.10),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(icon, size: 28, color: const Color(0xFF006494)),
+                child: Icon(icon, size: 26, color: cs.primary),
               ),
               const SizedBox(height: 10),
               Text(
@@ -666,14 +780,20 @@ class ProntuarioScreen extends ConsumerWidget {
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurface,
+                ),
               ),
               if (badge != null) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 7),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                   decoration: BoxDecoration(
-                    color: isFilled ? Colors.green.shade50 : Colors.grey.shade100,
+                    color: isFilled
+                        ? successColor.withValues(alpha: 0.15)
+                        : cs.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
@@ -682,8 +802,8 @@ class ProntuarioScreen extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: isFilled ? Colors.green.shade800 : Colors.grey.shade600,
+                      fontWeight: FontWeight.w700,
+                      color: isFilled ? successColor : cs.onSurfaceVariant,
                     ),
                   ),
                 ),

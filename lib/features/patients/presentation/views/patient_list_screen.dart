@@ -10,6 +10,7 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/core/widgets/sync_now_button.dart';
+import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 
@@ -43,6 +44,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(patientListWithHistoryProvider);
+    final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
@@ -62,8 +64,8 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
       ),
       body: Column(
         children: [
-          _buildSummaryBar(state),
-          _buildSearchBar(),
+          _buildSummaryBar(context, state),
+          _buildSearchBar(context),
           Expanded(
             child: state.patients.when(
               data: (patients) {
@@ -73,7 +75,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
 
                 return ListView.builder(
                   itemCount: showingCount + (hasMore ? 1 : 0),
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
                   itemBuilder: (context, index) {
                     if (index == showingCount) {
                       return Padding(
@@ -128,18 +130,21 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF006494),
+        backgroundColor: cs.primary,
+        foregroundColor: cs.onPrimary,
         onPressed: () => context.push('/dashboard/patients/add'),
         label: const Text(
           'ADMITIR PACIENTE',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        icon: const Icon(Icons.add, color: Colors.white),
+        icon: const Icon(Icons.add),
       ),
     );
   }
 
-  Widget _buildSummaryBar(PatientListState state) {
+  Widget _buildSummaryBar(BuildContext context, PatientListState state) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
     final count = state.patients.value?.length ?? 0;
     final now = DateTime.now();
     final todayCount = (state.allHistory.value ?? []).where((a) {
@@ -152,29 +157,38 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     }).length;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      color: Colors.white,
+      decoration: BoxDecoration(
+        color: cs.surface,
+        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+      ),
       child: Row(
         children: [
-          _StatChip(label: 'Total', value: '$count', color: Colors.blueGrey),
+          _StatChip(label: 'Total', value: '$count', color: cs.primary),
           const SizedBox(width: 8),
           _StatChip(
             label: 'Atendimentos Hoje',
             value: '$todayCount',
-            color: Colors.green,
+            color: successColor,
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSearchBar() {
+  Widget _buildSearchBar(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.all(16.0),
       child: SearchBar(
         elevation: WidgetStateProperty.all(0),
-        backgroundColor: WidgetStateProperty.all(Colors.white),
+        backgroundColor: WidgetStateProperty.all(cs.surface),
+        side: WidgetStateProperty.all(BorderSide(color: cs.outlineVariant)),
+        shape: WidgetStateProperty.all(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
         hintText: 'Pesquisar por nome ou CPF...',
-        leading: const Icon(Icons.search, color: Color(0xFF006494)),
+        hintStyle: WidgetStateProperty.all(TextStyle(color: cs.onSurfaceVariant)),
+        leading: Icon(Icons.search, color: cs.primary),
         onChanged: _onSearchChanged,
       ),
     );
@@ -188,6 +202,8 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     Appointment? next,
     int total,
   ) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
     final age = SafeDateParser.calculateAge(patient.birthDate);
     final initial = patient.fullName.trim().isNotEmpty
         ? patient.fullName.trim().substring(0, 1).toUpperCase()
@@ -203,155 +219,173 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     }
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cs.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade300),
+        border: Border.all(color: cs.outlineVariant),
       ),
-      child: InkWell(
-        onTap: () =>
-            context.push('/dashboard/patients/prontuario', extra: patient),
+      child: Material(
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(16),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    backgroundColor: const Color(0xFF006494).withValues(alpha: 0.1),
-                    child: Text(
-                      initial,
-                      style: const TextStyle(
-                        color: Color(0xFF006494),
-                        fontWeight: FontWeight.bold,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () =>
+              context.push('/dashboard/patients/prontuario', extra: patient),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      backgroundColor: cs.primary.withValues(alpha: 0.15),
+                      child: Text(
+                        initial,
+                        style: TextStyle(
+                          color: cs.primary,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          patient.fullName,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            patient.fullName,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15.5,
+                              color: cs.onSurface,
+                            ),
                           ),
-                        ),
-                        Text(
-                          'CPF: ${patient.cpf} • $age anos • ${patient.gender ?? "N/I"}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
+                          const SizedBox(height: 2),
+                          Text(
+                            'CPF: ${patient.cpf} • $age anos • ${patient.gender ?? "N/I"}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  if (ref.watch(authViewModelProvider).user?.role == UserRole.admin ||
-                      ref.watch(authViewModelProvider).user?.role == UserRole.coordenador)
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                      tooltip: 'Excluir paciente',
-                    onPressed: () async {
-                      final confirmed = await showDialog<bool>(
-                        context: context,
-                        builder: (dialogContext) => AlertDialog(
-                          title: const Text('Excluir paciente'),
-                          content: Text(
-                            'Deseja realmente apagar "${patient.fullName}" e seus agendamentos vinculados?',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(dialogContext, false),
-                              child: const Text('Cancelar'),
+                    if (ref.watch(authViewModelProvider).user?.role == UserRole.admin ||
+                        ref.watch(authViewModelProvider).user?.role == UserRole.coordenador)
+                      IconButton(
+                        icon: Icon(Icons.delete_outline, color: cs.error),
+                        tooltip: 'Excluir paciente',
+                        onPressed: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (dialogContext) => AlertDialog(
+                              title: const Text('Excluir paciente'),
+                              content: Text(
+                                'Deseja realmente apagar "${patient.fullName}" e seus agendamentos vinculados?',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dialogContext, false),
+                                  child: const Text('Cancelar'),
+                                ),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.red.shade700,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  onPressed: () => Navigator.pop(dialogContext, true),
+                                  child: const Text('Excluir'),
+                                ),
+                              ],
                             ),
-                            FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: Colors.red.shade700,
-                              ),
-                              onPressed: () => Navigator.pop(dialogContext, true),
-                              child: const Text('Excluir'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (confirmed == true) {
-                        try {
-                          await ref
-                              .read(patientViewModelProvider.notifier)
-                              .deletePatient(patient.id);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Paciente "${patient.fullName}" excluído.'),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
+                          );
+                          if (confirmed == true) {
+                            try {
+                              await ref
+                                  .read(patientViewModelProvider.notifier)
+                                  .deletePatient(patient.id);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Paciente "${patient.fullName}" excluído.'),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                final msg = e.toString().replaceFirst('Exception: ', '');
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Erro ao excluir paciente: $msg'),
+                                    backgroundColor: Colors.red.shade700,
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              }
+                            }
                           }
-                        } catch (e) {
-                          if (context.mounted) {
-                            final msg = e.toString().replaceFirst('Exception: ', '');
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Erro ao excluir paciente: $msg'),
-                                backgroundColor: Colors.red.shade700,
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          }
-                        }
-                      }
-                    },
-                  ),
-                  const Icon(Icons.chevron_right, color: Colors.grey),
-                ],
+                        },
+                      ),
+                    Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
+                  ],
+                ),
               ),
-            ),
-            const Divider(height: 1),
+              const Divider(height: 1),
 
-            // GRID DE INFORMAÇÕES DETALHADAS (Solicitado)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  _buildAppointmentBlock(
-                    'ÚLTIMO ATENDIMENTO',
-                    last,
-                    Colors.blueGrey,
-                    getClinic,
-                  ),
-                  const SizedBox(height: 16),
-                  _buildAppointmentBlock(
-                    'PRÓXIMO AGENDAMENTO',
-                    next,
-                    Colors.green.shade700,
-                    getClinic,
-                  ),
-                ],
+              // GRID DE INFORMAÇÕES DETALHADAS (Solicitado)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    _buildAppointmentBlock(
+                      context,
+                      'ÚLTIMO ATENDIMENTO',
+                      last,
+                      cs.onSurfaceVariant,
+                      getClinic,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildAppointmentBlock(
+                      context,
+                      'PRÓXIMO AGENDAMENTO',
+                      next,
+                      successColor,
+                      getClinic,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildAppointmentBlock(
+    BuildContext context,
     String label,
     Appointment? app,
     Color themeColor,
     String Function(Appointment) getClinic,
   ) {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Container(width: 4, height: 14, color: themeColor),
+            Container(
+              width: 4,
+              height: 14,
+              decoration: BoxDecoration(
+                color: themeColor,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
             const SizedBox(width: 8),
             Text(
               label,
@@ -369,21 +403,25 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
           Row(
             children: [
               _infoItem(
+                context,
                 Icons.calendar_today,
                 DateFormat('dd/MM/yyyy').format(app.startTime),
                 themeColor,
               ),
               _infoItem(
+                context,
                 Icons.access_time,
                 DateFormat('HH:mm').format(app.startTime),
                 themeColor,
               ),
               _infoItem(
+                context,
                 Icons.local_hospital,
                 getClinic(app),
                 themeColor,
               ),
               _infoItem(
+                context,
                 Icons.medical_services,
                 app.procedureName ?? 'Geral',
                 themeColor,
@@ -391,13 +429,13 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
             ],
           )
         else
-          const Padding(
-            padding: EdgeInsets.only(left: 12),
+          Padding(
+            padding: const EdgeInsets.only(left: 12),
             child: Text(
               'Nenhum registro encontrado',
               style: TextStyle(
                 fontSize: 12,
-                color: Colors.grey,
+                color: cs.onSurfaceVariant,
                 fontStyle: FontStyle.italic,
               ),
             ),
@@ -406,16 +444,21 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     );
   }
 
-  Widget _infoItem(IconData icon, String value, Color color) {
+  Widget _infoItem(BuildContext context, IconData icon, String value, Color color) {
+    final cs = Theme.of(context).colorScheme;
     return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 14, color: color.withValues(alpha: 0.7)),
+          Icon(icon, size: 14, color: color.withValues(alpha: 0.8)),
           const SizedBox(height: 2),
           Text(
             value,
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: cs.onSurface,
+            ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -425,15 +468,16 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
   }
 
   Widget _buildEmptyState(BuildContext context, WidgetRef ref) {
+    final cs = Theme.of(context).colorScheme;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.person_search, size: 64, color: Colors.grey.shade300),
+          Icon(Icons.person_search, size: 64, color: cs.outlineVariant),
           const SizedBox(height: 16),
-          const Text(
+          Text(
             'Pesquise por um paciente ou cadastre um novo.',
-            style: TextStyle(color: Colors.grey),
+            style: TextStyle(color: cs.onSurfaceVariant),
           ),
         ],
       ),
@@ -456,15 +500,16 @@ class _StatChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(8),
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
       child: Row(
         children: [
           Text(
             '$label: ',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 11.5,
               color: color,
               fontWeight: FontWeight.w500,
             ),
@@ -472,7 +517,7 @@ class _StatChip extends StatelessWidget {
           Text(
             value,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 11.5,
               color: color,
               fontWeight: FontWeight.bold,
             ),

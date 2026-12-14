@@ -58,9 +58,13 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
     final formattedDate =
         "${dayOfWeek[0].toUpperCase()}${dayOfWeek.substring(1)}, ${selectedDate.day} de ${monthName[0].toUpperCase()}${monthName.substring(1)}";
 
+    final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: Colors.grey.shade200))),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+      ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -90,8 +94,8 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
               child: Column(
                 children: [
-                  Text(formattedDate, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF006494))),
-                  const Text('Clique para alterar a data', style: TextStyle(fontSize: 10, color: Colors.grey)),
+                  Text(formattedDate, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: cs.primary)),
+                  Text('Clique para alterar a data', style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant)),
                 ],
               ),
             ),

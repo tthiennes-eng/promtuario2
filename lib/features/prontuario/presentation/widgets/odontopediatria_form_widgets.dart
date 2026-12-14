@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../domain/entities/odontopediatria_data.dart';
 
-const Color kOdontoPrimary = Color(0xFF006494);
-const Color kOdontoBg = Color(0xFFF1F5F9);
+const Color kOdontoPrimary = Color(0xFF0F766E);
+const Color kOdontoBg = Color(0xFFF7FAF9);
 
 class OdontoSectionCard extends StatelessWidget {
   final String title;
@@ -22,20 +22,14 @@ class OdontoSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = accentColor ?? kOdontoPrimary;
+    final cs = Theme.of(context).colorScheme;
+    final color = accentColor ?? cs.primary;
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cs.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: Material(
         color: Colors.transparent,
@@ -48,8 +42,8 @@ class OdontoSectionCard extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.07),
-                border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+                color: color.withValues(alpha: 0.12),
+                border: Border(bottom: BorderSide(color: cs.outlineVariant)),
               ),
               child: Row(
                 children: [
@@ -74,7 +68,7 @@ class OdontoSectionCard extends StatelessWidget {
                           const SizedBox(height: 2),
                           Text(
                             subtitle!,
-                            style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600),
+                            style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                           ),
                         ],
                       ],
@@ -115,30 +109,31 @@ class OdontoTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextField(
         controller: controller,
         maxLines: maxLines,
         keyboardType: keyboardType,
-        style: const TextStyle(fontSize: 13.5),
+        style: TextStyle(fontSize: 13.5, color: cs.onSurface),
         decoration: InputDecoration(
           labelText: label,
           hintText: hint,
           isDense: true,
           filled: true,
-          fillColor: const Color(0xFFF8FAFC),
+          fillColor: cs.surfaceContainerHigh,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: Colors.grey.shade300),
+            borderSide: BorderSide(color: cs.outlineVariant),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: Colors.grey.shade300),
+            borderSide: BorderSide(color: cs.outlineVariant),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: kOdontoPrimary, width: 1.5),
+            borderSide: BorderSide(color: cs.primary, width: 1.5),
           ),
         ),
       ),
@@ -191,6 +186,7 @@ class OdontoSingleChoice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -198,10 +194,10 @@ class OdontoSingleChoice extends StatelessWidget {
         children: [
           Text(
             question,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF1E293B),
+              color: cs.onSurface,
             ),
           ),
           const SizedBox(height: 8),
@@ -215,15 +211,15 @@ class OdontoSingleChoice extends StatelessWidget {
                   opt,
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: isSelected ? Colors.white : const Color(0xFF334155),
+                    color: isSelected ? cs.onPrimary : cs.onSurface,
                     fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
                   ),
                 ),
                 selected: isSelected,
-                selectedColor: kOdontoPrimary,
-                backgroundColor: const Color(0xFFF8FAFC),
+                selectedColor: cs.primary,
+                backgroundColor: cs.surfaceContainerHigh,
                 side: BorderSide(
-                  color: isSelected ? kOdontoPrimary : Colors.grey.shade300,
+                  color: isSelected ? cs.primary : cs.outlineVariant,
                 ),
                 onSelected: (_) => onChanged(isSelected ? '' : opt),
               );

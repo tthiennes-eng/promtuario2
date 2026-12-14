@@ -82,6 +82,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authViewModelProvider);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return Scaffold(
       floatingActionButton: FloatingActionButton.small(
@@ -120,7 +123,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 alignment: Alignment.topCenter,
                 filterQuality: FilterQuality.high,
                 errorBuilder: (_, __, ___) => Container(
-                  color: const Color(0xFF006494),
+                  color: cs.surface,
                 ),
               ),
 
@@ -132,9 +135,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     end: Alignment.bottomCenter,
                     stops: const [0.0, 0.30, 1.0],
                     colors: [
-                      Colors.black.withValues(alpha: 0.04),
-                      Colors.black.withValues(alpha: 0.16),
-                      Colors.black.withValues(alpha: 0.42),
+                      Colors.black.withValues(alpha: isDark ? 0.16 : 0.04),
+                      Colors.black.withValues(alpha: isDark ? 0.34 : 0.16),
+                      Colors.black.withValues(alpha: isDark ? 0.62 : 0.42),
                     ],
                   ),
                 ),
@@ -151,21 +154,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(20),
                         child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 28,
                               vertical: 22,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.90),
+                              color: cs.surface.withValues(alpha: isDark ? 0.92 : 0.92),
                               borderRadius: BorderRadius.circular(20),
                               border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.72),
+                                color: cs.outlineVariant.withValues(alpha: 0.9),
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.24),
+                                  color: Colors.black.withValues(alpha: 0.28),
                                   blurRadius: 24,
                                   offset: const Offset(0, 10),
                                 ),
@@ -178,30 +181,40 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  const Icon(
-                                    Icons.medical_services_outlined,
-                                    size: 36,
-                                    color: Color(0xFF006494),
+                                  Center(
+                                    child: Container(
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                        color: cs.primary.withValues(alpha: 0.15),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Icon(
+                                        Icons.medical_services_outlined,
+                                        size: 26,
+                                        color: cs.primary,
+                                      ),
+                                    ),
                                   ),
-                                  const SizedBox(height: 6),
+                                  const SizedBox(height: 8),
                                   Text(
                                     'SIGOdonto',
                                     style: Theme.of(context)
                                         .textTheme
                                         .titleMedium
                                         ?.copyWith(
-                                          color: const Color(0xFF006494),
-                                          fontWeight: FontWeight.bold,
-                                          letterSpacing: 0.5,
+                                          color: cs.primary,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.4,
                                         ),
                                     textAlign: TextAlign.center,
                                   ),
                                   const SizedBox(height: 2),
-                                  const Text(
+                                  Text(
                                     'Sistema Integrado de Gestão Odontológica — UFMA',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
-                                      color: Color(0xFF334155),
+                                      color: cs.onSurfaceVariant,
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w500,
                                     ),
@@ -214,16 +227,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         .titleLarge
                                         ?.copyWith(
                                           fontWeight: FontWeight.bold,
-                                          color: const Color(0xFF0F172A),
+                                          color: cs.onSurface,
                                         ),
                                     textAlign: TextAlign.center,
                                   ),
                                   const SizedBox(height: 4),
-                                  const Text(
+                                  Text(
                                     'Acesse sua conta para gerenciar atendimentos e prontuários.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
-                                      color: Colors.black54,
+                                      color: cs.onSurfaceVariant,
                                       fontSize: 12.5,
                                     ),
                                   ),
@@ -235,9 +248,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     decoration: const InputDecoration(
                                       labelText: 'E-mail Institucional',
                                       prefixIcon: Icon(Icons.email_outlined),
-                                      border: OutlineInputBorder(),
-                                      filled: true,
-                                      fillColor: Colors.white,
                                       isDense: true,
                                     ),
                                     validator: (v) =>
@@ -257,9 +267,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     decoration: InputDecoration(
                                       labelText: 'Senha',
                                       prefixIcon: const Icon(Icons.lock_outline),
-                                      border: const OutlineInputBorder(),
-                                      filled: true,
-                                      fillColor: Colors.white,
                                       isDense: true,
                                       suffixIcon: IconButton(
                                         icon: Icon(
@@ -310,9 +317,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                               ),
                                             ),
                                             const SizedBox(width: 8),
-                                            const Text(
+                                            Text(
                                               'Lembrar e-mail',
-                                              style: TextStyle(fontSize: 13.5),
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                color: cs.onSurface,
+                                              ),
                                             ),
                                           ],
                                         ),
@@ -337,17 +347,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       padding: const EdgeInsets.symmetric(
                                         vertical: 14,
                                       ),
-                                      backgroundColor: const Color(0xFF006494),
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                     ),
                                     child: authState.isLoading
-                                        ? const SizedBox(
+                                        ? SizedBox(
                                             height: 20,
                                             width: 20,
                                             child: CircularProgressIndicator(
-                                              color: Colors.white,
+                                              color: cs.onPrimary,
                                               strokeWidth: 2,
                                             ),
                                           )
@@ -390,31 +399,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     ),
                                     style: OutlinedButton.styleFrom(
                                       padding: const EdgeInsets.symmetric(vertical: 12),
-                                      foregroundColor: const Color(0xFF006494),
-                                      side: const BorderSide(color: Color(0xFF006494)),
+                                      foregroundColor: cs.primary,
+                                      side: BorderSide(color: cs.primary.withValues(alpha: 0.7)),
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                     ),
                                   ),
                                   const SizedBox(height: 6),
-                                  const Text(
+                                  Text(
                                     'Abre o sistema sem login para cadastrar pacientes teste e avaliar as funcionalidades.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: Color(0xFF475569),
+                                      color: cs.onSurfaceVariant,
                                     ),
                                   ),
                                   const SizedBox(height: 12),
                                   const Divider(height: 1),
                                   const SizedBox(height: 8),
-                                  const Text(
+                                  Text(
                                     'Acesso restrito a alunos, professores e funcionários autorizados pela universidade.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: Colors.black54,
+                                      color: cs.onSurfaceVariant,
                                     ),
                                   ),
                                 ],
