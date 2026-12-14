@@ -145,20 +145,35 @@ class FichaEndodontiaModel {
     },
     'radiografico': {
       'camara': {
-        'Normal': camaraNormal, 'Calcificada': camaraCalcificada, 'Nódulos': camaraNodulos,
-        'Deformação Assoalho': camaraDeformacaoAssoalho, 'Perfuração Assoalho': camaraPerfuracaoAssoalho,
+        'Normal': camaraNormal,
+        'Calcificada': camaraCalcificada,
+        'Nódulos': camaraNodulos,
+        'Deformação do Assoalho': camaraDeformacaoAssoalho,
+        'Perfuração do Assoalho': camaraPerfuracaoAssoalho,
       },
       'canal': {
-        'Amplo(s)': canalAmplo, 'Atresiado(s)': canalAtresiado, 'Já manipulado(s)': canalJaManipulado,
-        'Obturado(s)': canalObturado, 'Calcificado(s)': canalCalcificado, 'Reabsorção Int.': canalReabsorcaoInt,
-        'Reabsorção Ext.': canalReabsorcaoExt, 'Inst. Fraturado': canalInstFraturado, 'Fratura radicular': canalFraturaRadicular,
-        'Degrau': canalDegrau, 'Dilaceração Apical': canalDilaceracaoApical, 'Rizogênese Incom.': canalRizogeneseIncom,
+        'Amplo(s)': canalAmplo,
+        'Atresiado(s)': canalAtresiado,
+        'Já manipulado(s)': canalJaManipulado,
+        'Obturado(s)': canalObturado,
+        'Calcificado(s)': canalCalcificado,
+        'Reabsorção Interna': canalReabsorcaoInt,
+        'Reabsorção Externa': canalReabsorcaoExt,
+        'Instrumento Fraturado': canalInstFraturado,
+        'Fratura Radicular': canalFraturaRadicular,
+        'Degrau': canalDegrau,
+        'Dilaceração Apical': canalDilaceracaoApical,
+        'Rizogênese Incompleta': canalRizogeneseIncom,
       },
       'pericemento': {
-        'Normal': pericementoNormal, 'Aumentado': pericementoAumentado, 'Hipercementose': pericementoHipercementose,
+        'Normal': pericementoNormal,
+        'Aumentado': pericementoAumentado,
+        'Hipercementose': pericementoHipercementose,
       },
       'periapice': {
-        'Rarefação Difusa': periapiceRarefacaoDifusa, 'Raref. Circunsc.': periapiceRarefCircunsc, 'Osteíte Condens.': periapiceOsteiteCondens,
+        'Rarefação Difusa': periapiceRarefacaoDifusa,
+        'Rarefação Circunscrita': periapiceRarefCircunsc,
+        'Osteíte Condensante': periapiceOsteiteCondens,
       }
     },
     'diagnostico': {
@@ -195,7 +210,12 @@ class FichaEndodontiaModel {
     palpacaoIntensidade = asInt(vit['palpacaoIntensidade']);
     respTermico = asStr(vit['respTermico']);
     respPercussao = asStr(vit['respPercussao']);
-    respPalpacao = asStr(vit['respPalpacao']);
+    final rawPalp = asStr(vit['respPalpacao']);
+    respPalpacao = switch (rawPalp) {
+      'Norm.' => 'Normal',
+      'Exacerb.' => 'Exacerbado',
+      _ => rawPalp,
+    };
     outrosTestes = asStr(vit['outrosTestes']);
 
     final rad = asMap(map['radiografico']);
@@ -203,8 +223,8 @@ class FichaEndodontiaModel {
     camaraNormal = asBool(cam['Normal']);
     camaraCalcificada = asBool(cam['Calcificada']);
     camaraNodulos = asBool(cam['Nódulos']);
-    camaraDeformacaoAssoalho = asBool(cam['Deformação Assoalho']);
-    camaraPerfuracaoAssoalho = asBool(cam['Perfuração Assoalho']);
+    camaraDeformacaoAssoalho = asBool(cam['Deformação do Assoalho'] ?? cam['Deformação Assoalho']);
+    camaraPerfuracaoAssoalho = asBool(cam['Perfuração do Assoalho'] ?? cam['Perfuração Assoalho']);
 
     final can = asMap(rad['canal']);
     canalAmplo = asBool(can['Amplo(s)']);
@@ -212,13 +232,13 @@ class FichaEndodontiaModel {
     canalJaManipulado = asBool(can['Já manipulado(s)']);
     canalObturado = asBool(can['Obturado(s)']);
     canalCalcificado = asBool(can['Calcificado(s)']);
-    canalReabsorcaoInt = asBool(can['Reabsorção Int.']);
-    canalReabsorcaoExt = asBool(can['Reabsorção Ext.']);
-    canalInstFraturado = asBool(can['Inst. Fraturado']);
-    canalFraturaRadicular = asBool(can['Fratura radicular']);
+    canalReabsorcaoInt = asBool(can['Reabsorção Interna'] ?? can['Reabsorção Int.']);
+    canalReabsorcaoExt = asBool(can['Reabsorção Externa'] ?? can['Reabsorção Ext.']);
+    canalInstFraturado = asBool(can['Instrumento Fraturado'] ?? can['Inst. Fraturado']);
+    canalFraturaRadicular = asBool(can['Fratura Radicular'] ?? can['Fratura radicular']);
     canalDegrau = asBool(can['Degrau']);
     canalDilaceracaoApical = asBool(can['Dilaceração Apical']);
-    canalRizogeneseIncom = asBool(can['Rizogênese Incom.']);
+    canalRizogeneseIncom = asBool(can['Rizogênese Incompleta'] ?? can['Rizogênese Incom.']);
 
     final peri = asMap(rad['pericemento']);
     pericementoNormal = asBool(peri['Normal']);
@@ -227,12 +247,16 @@ class FichaEndodontiaModel {
 
     final apice = asMap(rad['periapice']);
     periapiceRarefacaoDifusa = asBool(apice['Rarefação Difusa']);
-    periapiceRarefCircunsc = asBool(apice['Raref. Circunsc.']);
-    periapiceOsteiteCondens = asBool(apice['Osteíte Condens.']);
+    periapiceRarefCircunsc = asBool(apice['Rarefação Circunscrita'] ?? apice['Raref. Circunsc.']);
+    periapiceOsteiteCondens = asBool(apice['Osteíte Condensante'] ?? apice['Osteíte Condens.']);
 
     final diag = asMap(map['diagnostico']);
     patologiaPulpar = asStrList(diag['pulpar']);
-    patologiaPeriapical = asStrList(diag['periapical']);
+    patologiaPeriapical = asStrList(diag['periapical'])
+        .map((e) => e == 'PAA de Origem Traumática'
+            ? 'Periodontite Apical Aguda de Origem Traumática'
+            : e)
+        .toList();
     tratamentoIndicado = asStrList(diag['indicado']);
 
     if (map['canais'] is List) {
@@ -276,7 +300,10 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text("Ficha de Endodontia"),
-            Text(widget.patientName, style: const TextStyle(fontSize: 12)),
+            Text(
+              widget.patientName,
+              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
           ],
         ),
         actions: [
@@ -348,15 +375,16 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
   }
 
   Widget _buildVitalidadeCard() {
+    final cs = Theme.of(context).colorScheme;
     return Card(
       elevation: 0,
-      shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(side: BorderSide(color: cs.outlineVariant), borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("Teste Térmico ao Frio", style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF006494))),
+            Text("Teste Térmico ao Frio", style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary)),
             const SizedBox(height: 12),
             Row(
               children: [
@@ -385,16 +413,16 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
             _buildVitalityRow(label: "Dente Suspeito:", isPositive: _model.suspeitoPositivo, intensity: _model.suspeitoIntensidade, onChangedBool: (v) => setState(() => _model.suspeitoPositivo = v!), onChangedValue: (v) => _model.suspeitoIntensidade = int.tryParse(v) ?? 0),
             _buildVitalityRow(label: "Dente Controle:", isPositive: _model.controlePositivo, intensity: _model.controleIntensidade, onChangedBool: (v) => setState(() => _model.controlePositivo = v!), onChangedValue: (v) => _model.controleIntensidade = int.tryParse(v) ?? 0),
             const Divider(height: 32),
-            const Text("Percussão", style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF006494))),
+            Text("Percussão", style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary)),
             _buildVitalityRow(label: "Vertical:", isPositive: _model.percussaoVPositiva, intensity: _model.percussaoVIntensidade, onChangedBool: (v) => setState(() => _model.percussaoVPositiva = v!), onChangedValue: (v) => _model.percussaoVIntensidade = int.tryParse(v) ?? 0),
             _buildVitalityRow(label: "Horizontal:", isPositive: _model.percussaoHPositiva, intensity: _model.percussaoHIntensidade, onChangedBool: (v) => setState(() => _model.percussaoHPositiva = v!), onChangedValue: (v) => _model.percussaoHIntensidade = int.tryParse(v) ?? 0),
             const Divider(height: 32),
             _buildVitalityRow(label: "Palpação Ápico-Cervical:", isPositive: _model.palpacaoPositiva, intensity: _model.palpacaoIntensidade, onChangedBool: (v) => setState(() => _model.palpacaoPositiva = v!), onChangedValue: (v) => _model.palpacaoIntensidade = int.tryParse(v) ?? 0),
             const Divider(height: 32),
-            const Text("Respostas em relação ao Dente Controle:", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF006494))),
+            Text("Respostas em relação ao Dente Controle:", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cs.primary)),
             _buildComparisonRow("Teste Térmico:", ["Normal", "Exacerbado", "Aliviado"], _model.respTermico, (v) => setState(() => _model.respTermico = v)),
             _buildComparisonRow("Percussão:", ["Normal", "Exacerbado"], _model.respPercussao, (v) => setState(() => _model.respPercussao = v)),
-            _buildComparisonRow("Palpação:", ["Norm.", "Exacerb."], _model.respPalpacao, (v) => setState(() => _model.respPalpacao = v)),
+            _buildComparisonRow("Palpação:", ["Normal", "Exacerbado"], _model.respPalpacao, (v) => setState(() => _model.respPalpacao = v)),
             const SizedBox(height: 12),
             TextFormField(key: ValueKey('outros_$_dataVersion'), initialValue: _model.outrosTestes, decoration: const InputDecoration(labelText: "Outros Testes (cavidade, anestesia, térmico quente)", border: OutlineInputBorder()), onChanged: (v) => _model.outrosTestes = v),
           ],
@@ -404,51 +432,100 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
   }
 
   Widget _buildRadiograficoCard() {
+    final cs = Theme.of(context).colorScheme;
     return Card(
       elevation: 0,
-      shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(side: BorderSide(color: cs.outlineVariant), borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 2, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text("CÂMARA PULPAR", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF006494))),
-                    const SizedBox(height: 8),
-                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Expanded(child: Column(children: [
-                        _buildCheckbox("Normal", _model.camaraNormal, (v) => setState(() => _model.camaraNormal = v!)),
-                        _buildCheckbox("Calcificada", _model.camaraCalcificada, (v) => setState(() => _model.camaraCalcificada = v!)),
-                        _buildCheckbox("Nódulos", _model.camaraNodulos, (v) => setState(() => _model.camaraNodulos = v!)),
-                      ])),
-                      Expanded(child: Column(children: [
-                        _buildCheckbox("Deformação Assoalho", _model.camaraDeformacaoAssoalho, (v) => setState(() => _model.camaraDeformacaoAssoalho = v!)),
-                        _buildCheckbox("Perfuração Assoalho", _model.camaraPerfuracaoAssoalho, (v) => setState(() => _model.camaraPerfuracaoAssoalho = v!)),
-                      ])),
-                    ])
-                  ])),
-                  const VerticalDivider(thickness: 1, color: Colors.grey),
-                  Expanded(flex: 4, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text("CANAL RADICULAR", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF006494))),
-                    const SizedBox(height: 8),
-                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Expanded(child: Column(children: [_buildCheckbox("Amplo(s)", _model.canalAmplo, (v) => setState(() => _model.canalAmplo = v!)), _buildCheckbox("Atresiado(s)", _model.canalAtresiado, (v) => setState(() => _model.canalAtresiado = v!)), _buildCheckbox("Já manipulado(s)", _model.canalJaManipulado, (v) => setState(() => _model.canalJaManipulado = v!))])),
-                      Expanded(child: Column(children: [_buildCheckbox("Obturado(s)", _model.canalObturado, (v) => setState(() => _model.canalObturado = v!)), _buildCheckbox("Calcificado(s)", _model.canalCalcificado, (v) => setState(() => _model.canalCalcificado = v!)), _buildCheckbox("Reabsorção Int.", _model.canalReabsorcaoInt, (v) => setState(() => _model.canalReabsorcaoInt = v!))])),
-                      Expanded(child: Column(children: [_buildCheckbox("Reabsorção Ext.", _model.canalReabsorcaoExt, (v) => setState(() => _model.canalReabsorcaoExt = v!)), _buildCheckbox("Inst. Fraturado", _model.canalInstFraturado, (v) => setState(() => _model.canalInstFraturado = v!)), _buildCheckbox("Fratura radicular", _model.canalFraturaRadicular, (v) => setState(() => _model.canalFraturaRadicular = v!))])),
-                      Expanded(child: Column(children: [_buildCheckbox("Degrau", _model.canalDegrau, (v) => setState(() => _model.canalDegrau = v!)), _buildCheckbox("Dilaceração Apical", _model.canalDilaceracaoApical, (v) => setState(() => _model.canalDilaceracaoApical = v!)), _buildCheckbox("Rizogênese Incom.", _model.canalRizogeneseIncom, (v) => setState(() => _model.canalRizogeneseIncom = v!))])),
-                    ])
-                  ])),
-                ],
-              ),
+            Text("CÂMARA PULPAR", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: cs.primary)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 12,
+              runSpacing: 2,
+              children: [
+                _buildCheckboxInline("Normal", _model.camaraNormal, (v) => setState(() => _model.camaraNormal = v!)),
+                _buildCheckboxInline("Calcificada", _model.camaraCalcificada, (v) => setState(() => _model.camaraCalcificada = v!)),
+                _buildCheckboxInline("Nódulos", _model.camaraNodulos, (v) => setState(() => _model.camaraNodulos = v!)),
+                _buildCheckboxInline("Deformação do Assoalho", _model.camaraDeformacaoAssoalho, (v) => setState(() => _model.camaraDeformacaoAssoalho = v!)),
+                _buildCheckboxInline("Perfuração do Assoalho", _model.camaraPerfuracaoAssoalho, (v) => setState(() => _model.camaraPerfuracaoAssoalho = v!)),
+              ],
             ),
-            const Divider(height: 32),
-            Row(children: [
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text("PERICEMENTO", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF006494))), Wrap(children: [_buildCheckboxInline("Normal", _model.pericementoNormal, (v) => setState(() => _model.pericementoNormal = v!)), _buildCheckboxInline("Aumentado", _model.pericementoAumentado, (v) => setState(() => _model.pericementoAumentado = v!)), _buildCheckboxInline("Hipercementose", _model.pericementoHipercementose, (v) => setState(() => _model.pericementoHipercementose = v!))])])),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text("PERIÁPICE", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF006494))), Wrap(children: [_buildCheckboxInline("Rarefação Difusa", _model.periapiceRarefacaoDifusa, (v) => setState(() => _model.periapiceRarefacaoDifusa = v!)), _buildCheckboxInline("Raref. Circunsc.", _model.periapiceRarefCircunsc, (v) => setState(() => _model.periapiceRarefCircunsc = v!)), _buildCheckboxInline("Osteíte Condens.", _model.periapiceOsteiteCondens, (v) => setState(() => _model.periapiceOsteiteCondens = v!))])])),
-            ])
+            const Divider(height: 28),
+            Text("CANAL RADICULAR", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: cs.primary)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 12,
+              runSpacing: 2,
+              children: [
+                _buildCheckboxInline("Amplo(s)", _model.canalAmplo, (v) => setState(() => _model.canalAmplo = v!)),
+                _buildCheckboxInline("Atresiado(s)", _model.canalAtresiado, (v) => setState(() => _model.canalAtresiado = v!)),
+                _buildCheckboxInline("Já manipulado(s)", _model.canalJaManipulado, (v) => setState(() => _model.canalJaManipulado = v!)),
+                _buildCheckboxInline("Obturado(s)", _model.canalObturado, (v) => setState(() => _model.canalObturado = v!)),
+                _buildCheckboxInline("Calcificado(s)", _model.canalCalcificado, (v) => setState(() => _model.canalCalcificado = v!)),
+                _buildCheckboxInline("Reabsorção Interna", _model.canalReabsorcaoInt, (v) => setState(() => _model.canalReabsorcaoInt = v!)),
+                _buildCheckboxInline("Reabsorção Externa", _model.canalReabsorcaoExt, (v) => setState(() => _model.canalReabsorcaoExt = v!)),
+                _buildCheckboxInline("Instrumento Fraturado", _model.canalInstFraturado, (v) => setState(() => _model.canalInstFraturado = v!)),
+                _buildCheckboxInline("Fratura Radicular", _model.canalFraturaRadicular, (v) => setState(() => _model.canalFraturaRadicular = v!)),
+                _buildCheckboxInline("Degrau", _model.canalDegrau, (v) => setState(() => _model.canalDegrau = v!)),
+                _buildCheckboxInline("Dilaceração Apical", _model.canalDilaceracaoApical, (v) => setState(() => _model.canalDilaceracaoApical = v!)),
+                _buildCheckboxInline("Rizogênese Incompleta", _model.canalRizogeneseIncom, (v) => setState(() => _model.canalRizogeneseIncom = v!)),
+              ],
+            ),
+            const Divider(height: 28),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final pericementoSection = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("PERICEMENTO", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: cs.primary)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 2,
+                      children: [
+                        _buildCheckboxInline("Normal", _model.pericementoNormal, (v) => setState(() => _model.pericementoNormal = v!)),
+                        _buildCheckboxInline("Aumentado", _model.pericementoAumentado, (v) => setState(() => _model.pericementoAumentado = v!)),
+                        _buildCheckboxInline("Hipercementose", _model.pericementoHipercementose, (v) => setState(() => _model.pericementoHipercementose = v!)),
+                      ],
+                    ),
+                  ],
+                );
+                final periapiceSection = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("PERIÁPICE", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: cs.primary)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 2,
+                      children: [
+                        _buildCheckboxInline("Rarefação Difusa", _model.periapiceRarefacaoDifusa, (v) => setState(() => _model.periapiceRarefacaoDifusa = v!)),
+                        _buildCheckboxInline("Rarefação Circunscrita", _model.periapiceRarefCircunsc, (v) => setState(() => _model.periapiceRarefCircunsc = v!)),
+                        _buildCheckboxInline("Osteíte Condensante", _model.periapiceOsteiteCondens, (v) => setState(() => _model.periapiceOsteiteCondens = v!)),
+                      ],
+                    ),
+                  ],
+                );
+                if (constraints.maxWidth < 680) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [pericementoSection, const Divider(height: 24), periapiceSection],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: pericementoSection),
+                    const SizedBox(width: 16),
+                    Expanded(child: periapiceSection),
+                  ],
+                );
+              },
+            ),
           ],
         ),
       ),
@@ -456,22 +533,70 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
   }
 
   Widget _buildDiagnosticoCard() {
+    final cs = Theme.of(context).colorScheme;
     return Card(
       elevation: 0,
-      shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
-      child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [_buildCheckboxGroup("Patologia Pulpar", ["Polpa Normal", "Pulpite Reversível", "Pulpite Irreversível", "Pulpite em Transição", "Necrose"], _model.patologiaPulpar), const Divider(height: 32), _buildCheckboxGroup("Patologia Periapical", ["Periodontite Apical Aguda", "PAA de Origem Traumática", "Periodontite Apical Crônica", "Abscesso Fênix", "Abscesso Dento-Alveolar Agudo inicial", "Abscesso Dento-Alveolar Agudo em evolução", "Abscesso Dento-Alveolar Agudo evoluído", "Abscesso Dento-Alveolar Crônico (fístula)"], _model.patologiaPeriapical)])),
+      shape: RoundedRectangleBorder(side: BorderSide(color: cs.outlineVariant), borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            _buildCheckboxGroup(
+              "Patologia Pulpar",
+              [
+                "Polpa Normal",
+                "Pulpite Reversível",
+                "Pulpite Irreversível",
+                "Pulpite em Transição",
+                "Necrose",
+              ],
+              _model.patologiaPulpar,
+            ),
+            const Divider(height: 32),
+            _buildCheckboxGroup(
+              "Patologia Periapical",
+              [
+                "Periodontite Apical Aguda",
+                "Periodontite Apical Aguda de Origem Traumática",
+                "Periodontite Apical Crônica",
+                "Abscesso Fênix",
+                "Abscesso Dento-Alveolar Agudo inicial",
+                "Abscesso Dento-Alveolar Agudo em evolução",
+                "Abscesso Dento-Alveolar Agudo evoluído",
+                "Abscesso Dento-Alveolar Crônico (fístula)",
+              ],
+              _model.patologiaPeriapical,
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildIndicadoCard() {
+    final cs = Theme.of(context).colorScheme;
     return Card(
       elevation: 0,
-      shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
-      child: Padding(padding: const EdgeInsets.all(16), child: _buildCheckboxGroup("", ["Tratamento Conservador da Polpa", "Biopulpectomia", "Necropulpectomia", "Retratamento", "Tratamento por indicação protética"], _model.tratamentoIndicado)),
+      shape: RoundedRectangleBorder(side: BorderSide(color: cs.outlineVariant), borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: _buildCheckboxGroup(
+          "",
+          [
+            "Tratamento Conservador da Polpa",
+            "Biopulpectomia",
+            "Necropulpectomia",
+            "Retratamento",
+            "Tratamento por indicação protética",
+          ],
+          _model.tratamentoIndicado,
+        ),
+      ),
     );
   }
 
   Widget _buildCanalTable() {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -479,20 +604,20 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
           scrollDirection: Axis.horizontal,
           child: Card(
             elevation: 0,
-            shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
+            shape: RoundedRectangleBorder(side: BorderSide(color: cs.outlineVariant), borderRadius: BorderRadius.circular(12)),
             child: DataTable(
               columnSpacing: 20,
               columns: const [
                 DataColumn(label: Text("Canal", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("Ponto Ref.", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("CAD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("CPT", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("X", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("CRD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("CRT", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("IAI", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("Inst. Patência", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                DataColumn(label: Text("IAF", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Ponto de Referência", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Comprimento Aparente do Dente (CAD)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Comprimento Provisório de Trabalho (CPT)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Diferença (X)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Comprimento Real do Dente (CRD)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Comprimento Real de Trabalho (CRT)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Instrumento Anatômico Inicial (IAI)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Instrumento de Patência", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                DataColumn(label: Text("Instrumento Anatômico Final (IAF)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                 DataColumn(label: Text("")),
               ],
               rows: _model.canais.asMap().entries.map((entry) {
@@ -547,7 +672,7 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
                 ),
               ),
               child: Text(
-                DateFormat('dd/MM/yy').format(entry.value.data),
+                DateFormat('dd/MM/yyyy').format(entry.value.data),
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 12,
@@ -584,7 +709,7 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
       width: double.infinity,
       height: 56,
       child: FilledButton.icon(
-        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+        style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         onPressed: () async {
           if (_formKey.currentState!.validate()) {
             try {
@@ -602,28 +727,96 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
   }
 
   Widget _buildSectionHeader(String title) {
-    return Container(width: double.infinity, margin: const EdgeInsets.only(top: 24, bottom: 8), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFF2D3748), borderRadius: BorderRadius.circular(8)), child: Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)));
-  }
-
-  Widget _buildCheckbox(String label, bool value, Function(bool?) onChanged) {
-    return SizedBox(height: 35, child: CheckboxListTile(title: Text(label, style: const TextStyle(fontSize: 11)), value: value, onChanged: onChanged, controlAffinity: ListTileControlAffinity.leading, visualDensity: VisualDensity.compact, contentPadding: EdgeInsets.zero));
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 24, bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF123334) : const Color(0xFF0F766E),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cs.outlineVariant),
+      ),
+      child: Text(
+        title,
+        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13.5, letterSpacing: 0.4),
+      ),
+    );
   }
 
   Widget _buildCheckboxInline(String label, bool value, Function(bool?) onChanged) {
-    return SizedBox(width: 140, child: CheckboxListTile(title: Text(label, style: const TextStyle(fontSize: 11)), value: value, onChanged: onChanged, controlAffinity: ListTileControlAffinity.leading, visualDensity: VisualDensity.compact, contentPadding: EdgeInsets.zero));
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => onChanged(!value),
+      child: Padding(
+        padding: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              value: value,
+              onChanged: onChanged,
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            const SizedBox(width: 4),
+            Text(label, style: const TextStyle(fontSize: 12.5)),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildVitalityRow({required String label, required bool isPositive, required Function(bool?) onChangedBool, required Function(String) onChangedValue, required int intensity}) {
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
-      Expanded(flex: 3, child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13))),
-      Checkbox(value: !isPositive, onChanged: (v) => onChangedBool(false)),
-      const Text("Negativo", style: TextStyle(fontSize: 12)),
-      Checkbox(value: isPositive, onChanged: (v) => onChangedBool(true)),
-      const Text("Positivo", style: TextStyle(fontSize: 12)),
-      const SizedBox(width: 20),
-      const Text("Intensid. (0-10): ", style: TextStyle(fontSize: 12)),
-      SizedBox(width: 45, child: TextFormField(key: ValueKey('intensity_${label}_$_dataVersion'), initialValue: intensity.toString(), enabled: isPositive, keyboardType: TextInputType.number, textAlign: TextAlign.center, decoration: const InputDecoration(isDense: true), onChanged: onChangedValue, validator: (v) => (isPositive && (int.tryParse(v ?? '') ?? -1) > 10) ? "!" : null)),
-    ]));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: 170,
+            child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13)),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Checkbox(value: !isPositive, onChanged: (v) => onChangedBool(false)),
+              const Text("Negativo", style: TextStyle(fontSize: 12)),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Checkbox(value: isPositive, onChanged: (v) => onChangedBool(true)),
+              const Text("Positivo", style: TextStyle(fontSize: 12)),
+            ],
+          ),
+          const SizedBox(width: 8),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text("Intensidade (0-10): ", style: TextStyle(fontSize: 12)),
+              SizedBox(
+                width: 52,
+                child: TextFormField(
+                  key: ValueKey('intensity_${label}_$_dataVersion'),
+                  initialValue: intensity.toString(),
+                  enabled: isPositive,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  decoration: const InputDecoration(isDense: true),
+                  onChanged: onChangedValue,
+                  validator: (v) => (isPositive && (int.tryParse(v ?? '') ?? -1) > 10) ? "!" : null,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildComparisonRow(String label, List<String> options, String currentGroup, Function(String) onSelect) {
@@ -634,14 +827,17 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
         onChanged: (v) {
           if (v != null) onSelect(v);
         },
-        child: Row(
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            SizedBox(width: 110, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
+            SizedBox(width: 120, child: Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500))),
             ...options.map((opt) => Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Radio<String>(value: opt, visualDensity: VisualDensity.compact),
-                Text(opt, style: const TextStyle(fontSize: 12)),
+                Text(opt, style: const TextStyle(fontSize: 12.5)),
                 const SizedBox(width: 8),
               ],
             )),
@@ -652,7 +848,50 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
   }
 
   Widget _buildCheckboxGroup(String title, List<String> options, List<String> targetList) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [if (title.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF006494)))), Wrap(spacing: 8, runSpacing: 0, children: options.map((opt) => SizedBox(width: 220, child: Row(mainAxisSize: MainAxisSize.min, children: [Checkbox(value: targetList.contains(opt), onChanged: (v) { setState(() { v! ? targetList.add(opt) : targetList.remove(opt); }); }), Flexible(child: Text(opt, style: const TextStyle(fontSize: 12)))]))).toList())]);
+    final cs = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (title.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: cs.primary)),
+          ),
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: options.map((opt) {
+            final checked = targetList.contains(opt);
+            return InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() {
+                checked ? targetList.remove(opt) : targetList.add(opt);
+              }),
+              child: Padding(
+                padding: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Checkbox(
+                      value: checked,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: (v) {
+                        setState(() {
+                          v == true ? targetList.add(opt) : targetList.remove(opt);
+                        });
+                      },
+                    ),
+                    const SizedBox(width: 4),
+                    Text(opt, style: const TextStyle(fontSize: 12.5)),
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ],
+    );
   }
 
   Widget _smallTextField(String initial, Function(String) onChanged, {String? hint, double width = 80, String? key}) {

@@ -243,4 +243,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.remove_circle_outline), findsNWidgets(2));
   });
+
+  test('FichaEndodontiaModel normalizes legacy abbreviated keys to full labels', () {
+    final model = FichaEndodontiaModel();
+    model.fromMap({
+      'vitalidade': {'respPalpacao': 'Exacerb.'},
+      'radiografico': {
+        'camara': {
+          'Deformação Assoalho': true,
+          'Perfuração Assoalho': true,
+        },
+        'canal': {
+          'Reabsorção Int.': true,
+          'Reabsorção Ext.': true,
+          'Inst. Fraturado': true,
+          'Fratura radicular': true,
+          'Rizogênese Incom.': true,
+        },
+        'periapice': {
+          'Raref. Circunsc.': true,
+          'Osteíte Condens.': true,
+        },
+      },
+      'diagnostico': {
+        'periapical': ['PAA de Origem Traumática'],
+      },
+    });
+
+    expect(model.respPalpacao, 'Exacerbado');
+    expect(model.camaraDeformacaoAssoalho, isTrue);
+    expect(model.camaraPerfuracaoAssoalho, isTrue);
+    expect(model.canalReabsorcaoInt, isTrue);
+    expect(model.canalReabsorcaoExt, isTrue);
+    expect(model.canalInstFraturado, isTrue);
+    expect(model.canalFraturaRadicular, isTrue);
+    expect(model.canalRizogeneseIncom, isTrue);
+    expect(model.periapiceRarefCircunsc, isTrue);
+    expect(model.periapiceOsteiteCondens, isTrue);
+    expect(
+      model.patologiaPeriapical,
+      contains('Periodontite Apical Aguda de Origem Traumática'),
+    );
+
+    final serialized = model.toMap();
+    final canalMap = serialized['radiografico']['canal'] as Map<String, dynamic>;
+    final periapiceMap = serialized['radiografico']['periapice'] as Map<String, dynamic>;
+    expect(canalMap['Reabsorção Interna'], isTrue);
+    expect(canalMap['Reabsorção Externa'], isTrue);
+    expect(canalMap['Instrumento Fraturado'], isTrue);
+    expect(canalMap['Rizogênese Incompleta'], isTrue);
+    expect(periapiceMap['Rarefação Circunscrita'], isTrue);
+    expect(periapiceMap['Osteíte Condensante'], isTrue);
+  });
 }
