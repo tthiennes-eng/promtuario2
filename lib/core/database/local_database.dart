@@ -93,6 +93,9 @@ class AppointmentsLocal extends Table {
   TextColumn get professorName => text().nullable()();
   DateTimeColumn get startTime => dateTime()();
   DateTimeColumn get endTime => dateTime()();
+  DateTimeColumn get arrivalTime => dateTime().nullable()();
+  DateTimeColumn get actualStartTime => dateTime().nullable()();
+  DateTimeColumn get actualEndTime => dateTime().nullable()();
   TextColumn get status => text()();
   TextColumn get procedureName => text().nullable()();
   TextColumn get notes => text().nullable()();
@@ -149,6 +152,7 @@ class EvolutionsLocal extends Table {
   BoolColumn get isSignedByProfessor => boolean().withDefault(const Constant(false))();
   DateTimeColumn get signedAt => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime()();
+  TextColumn get clinicId => text().nullable()();
   TextColumn get clinicName => text().nullable()();
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
 
@@ -185,7 +189,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(

@@ -834,6 +834,25 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
       }
 
       setState(() => _isSaving = true);
+      final availableClinics = <Clinic>[
+        ...(ref.read(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[]),
+        ...ref.read(appointmentViewModelProvider).clinics,
+      ];
+      String finalClinicId = _selectedClinicId!;
+      final selectedName = _selectedClinicName;
+      final targetKey = Clinic.normalizeName(selectedName ?? '');
+      Clinic? matchedClinic;
+      for (final clinic in availableClinics) {
+        if (clinic.id == _selectedClinicId ||
+            (targetKey.isNotEmpty && Clinic.normalizeName(clinic.name) == targetKey)) {
+          matchedClinic = clinic;
+          if (_isUuid(clinic.id)) {
+            finalClinicId = clinic.id;
+          }
+          break;
+        }
+      }
+
       final start = DateTime(
         _selectedDate.year,
         _selectedDate.month,
@@ -841,23 +860,8 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
         _startTime.hour,
         _startTime.minute,
       );
-      final end = start.add(const Duration(hours: 1));
-
-      String finalClinicId = _selectedClinicId!;
-      final selectedName = _selectedClinicName;
-      if (selectedName != null && selectedName.isNotEmpty) {
-        final targetKey = Clinic.normalizeName(selectedName);
-        final availableClinics = <Clinic>[
-          ...(ref.read(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[]),
-          ...ref.read(appointmentViewModelProvider).clinics,
-        ];
-        for (final clinic in availableClinics) {
-          if (Clinic.normalizeName(clinic.name) == targetKey && _isUuid(clinic.id)) {
-            finalClinicId = clinic.id;
-            break;
-          }
-        }
-      }
+      final slotMinutes = matchedClinic?.slotDurationMinutesSafe ?? 60;
+      final end = start.add(Duration(minutes: slotMinutes));
       final finalDoctorId = _fallbackDoctorId();
 
       final appointment = Appointment(

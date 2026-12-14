@@ -70,6 +70,7 @@ class ProntuarioScreen extends ConsumerWidget {
       final endodontia = await repo.getEndodontia(activePatient.id);
       final periograma = await repo.getPeriograma(activePatient.id);
       final odontopediatria = await repo.getEndodontia('odontopediatria_${activePatient.id}');
+      final encaminhamentos = await repo.getEndodontia('encaminhamentos_${activePatient.id}');
 
       final file = await ProntuarioPdfService.generateFullProntuarioPdf(
         patient: activePatient,
@@ -90,6 +91,7 @@ class ProntuarioScreen extends ConsumerWidget {
         endodontia: endodontia,
         periograma: periograma,
         odontopediatria: odontopediatria,
+        encaminhamentos: encaminhamentos,
       );
 
       if (context.mounted) {

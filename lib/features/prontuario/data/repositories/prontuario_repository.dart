@@ -40,6 +40,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       'pressao_arterial_',
       'odontograma_dentes_',
       'oclusal_',
+      'encaminhamentos_',
       'tcle_',
     ];
     for (final prefix in knownPrefixes) {
@@ -295,14 +296,61 @@ class ProntuarioRepository implements IProntuarioRepository {
 
       for (final evo in pendingEvolutions) {
         try {
-          await _apiClient.instance.post('Evolutions', data: {
+          if (!_isValidGuid(evo.patientId)) {
+            await (_localDb.delete(_localDb.evolutionsLocal)
+                  ..where((t) => t.id.equals(evo.id)))
+                .go();
+            continue;
+          }
+          final resolvedClinicId = await _resolveClinicId(evo.clinicId);
+          final response = await _apiClient.instance.post('Evolutions', data: {
             'patientId': evo.patientId,
             'description': evo.description,
-            'clinicId': await _resolveClinicId(null),
+            if (evo.professorId != null && evo.professorId!.isNotEmpty)
+              'professorId': evo.professorId,
+            if (resolvedClinicId.isNotEmpty && resolvedClinicId != _emptyGuid)
+              'clinicId': resolvedClinicId,
           });
-          await (_localDb.update(_localDb.evolutionsLocal)
-                ..where((t) => t.id.equals(evo.id)))
-              .write(const drift_db.EvolutionsLocalCompanion(isSynced: Value(true)));
+          final map = response.data is Map
+              ? Map<String, dynamic>.from(response.data as Map)
+              : <String, dynamic>{};
+          final serverId = (map['id'] ?? map['Id'])?.toString();
+          if (serverId != null && serverId.isNotEmpty && serverId != evo.id) {
+            await (_localDb.delete(_localDb.evolutionsLocal)
+                  ..where((t) => t.id.equals(evo.id)))
+                .go();
+            await _localDb.into(_localDb.evolutionsLocal).insertOnConflictUpdate(
+              drift_db.EvolutionsLocalCompanion(
+                id: Value(serverId),
+                patientId: Value(evo.patientId),
+                studentId: Value((map['studentId'] ?? map['StudentId'] ?? evo.studentId)?.toString()),
+                studentName: Value((map['studentName'] ?? map['StudentName'] ?? evo.studentName ?? 'Aluno').toString()),
+                professorId: Value((map['professorId'] ?? map['ProfessorId'] ?? evo.professorId)?.toString()),
+                professorName: Value((map['professorName'] ?? map['ProfessorName'] ?? evo.professorName ?? 'Professor').toString()),
+                clinicId: Value((map['clinicId'] ?? map['ClinicId'] ?? resolvedClinicId)?.toString()),
+                clinicName: Value((map['clinicName'] ?? map['ClinicName'] ?? evo.clinicName)?.toString()),
+                description: Value(evo.description),
+                isSignedByProfessor: Value((map['isSignedByProfessor'] ?? map['IsSignedByProfessor'] ?? evo.isSignedByProfessor) == true),
+                signedAt: Value(DateTime.tryParse((map['signedAt'] ?? map['SignedAt'] ?? '').toString())?.toLocal() ?? evo.signedAt),
+                createdAt: Value(DateTime.tryParse((map['createdAt'] ?? map['CreatedAt'] ?? '').toString())?.toLocal() ?? evo.createdAt),
+                isSynced: const Value(true),
+              ),
+            );
+          } else {
+            await (_localDb.update(_localDb.evolutionsLocal)
+                  ..where((t) => t.id.equals(evo.id)))
+                .write(const drift_db.EvolutionsLocalCompanion(isSynced: Value(true)));
+          }
+        } on DioException catch (e) {
+          final status = e.response?.statusCode;
+          if (status == 400 || status == 404) {
+            await (_localDb.delete(_localDb.evolutionsLocal)
+                  ..where((t) => t.id.equals(evo.id)))
+                .go();
+            _logger.info('Evolução pendente órfã removida do cache local: ${evo.id} (HTTP $status)');
+          } else {
+            _logger.warning('Falha ao sincronizar evolução offline ${evo.id}: $e');
+          }
         } catch (e) {
           _logger.warning('Falha ao sincronizar evolução offline ${evo.id}: $e');
         }
@@ -563,6 +611,30 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
   }
 
+  Future<({String? clinicName, String professorName})> _resolveLocalEvolutionLabels({
+    required String professorId,
+    String? clinicId,
+    required String defaultProfessorName,
+  }) async {
+    String? resolvedClinicName;
+    if (clinicId != null && clinicId.isNotEmpty) {
+      final clinicRow = await (_localDb.select(_localDb.clinicsLocal)
+            ..where((t) => t.id.equals(clinicId)))
+          .getSingleOrNull();
+      resolvedClinicName = clinicRow?.name;
+    }
+    String professorName = defaultProfessorName;
+    if (professorId.isNotEmpty) {
+      final profRow = await (_localDb.select(_localDb.usersLocal)
+            ..where((t) => t.id.equals(professorId)))
+          .getSingleOrNull();
+      if (profRow != null && profRow.name.isNotEmpty) {
+        professorName = profRow.name;
+      }
+    }
+    return (clinicName: resolvedClinicName, professorName: professorName);
+  }
+
   @override
   Future<void> addEvolution(
     String patientId,
@@ -571,22 +643,11 @@ class ProntuarioRepository implements IProntuarioRepository {
     String? clinicId,
   }) async {
     if (OfflineDemoSession.isActive) {
-      String? resolvedClinicName;
-      if (clinicId != null && clinicId.isNotEmpty) {
-        final clinicRow = await (_localDb.select(_localDb.clinicsLocal)
-              ..where((t) => t.id.equals(clinicId)))
-            .getSingleOrNull();
-        resolvedClinicName = clinicRow?.name;
-      }
-      String professorName = 'Prof. Supervisor (Demo)';
-      if (professorId.isNotEmpty) {
-        final profRow = await (_localDb.select(_localDb.usersLocal)
-              ..where((t) => t.id.equals(professorId)))
-            .getSingleOrNull();
-        if (profRow != null && profRow.name.isNotEmpty) {
-          professorName = profRow.name;
-        }
-      }
+      final labels = await _resolveLocalEvolutionLabels(
+        professorId: professorId,
+        clinicId: clinicId,
+        defaultProfessorName: 'Prof. Supervisor (Demo)',
+      );
       await _localDb.into(_localDb.evolutionsLocal).insertOnConflictUpdate(
         drift_db.EvolutionsLocalCompanion(
           id: Value(OfflineDemoSession.newDemoUuid()),
@@ -594,8 +655,9 @@ class ProntuarioRepository implements IProntuarioRepository {
           studentId: Value(_currentUser?.id ?? kDemoOfflineUserId),
           studentName: Value(_currentUser?.name ?? 'Usuário Demo (Offline)'),
           professorId: Value(professorId.isNotEmpty ? professorId : null),
-          professorName: Value(professorName),
-          clinicName: Value(resolvedClinicName ?? 'Clinica I'),
+          professorName: Value(labels.professorName),
+          clinicId: Value(clinicId != null && clinicId.isNotEmpty ? clinicId : null),
+          clinicName: Value(labels.clinicName ?? 'Clinica I'),
           description: Value(description),
           isSignedByProfessor: const Value(false),
           signedAt: const Value(null),
@@ -606,32 +668,60 @@ class ProntuarioRepository implements IProntuarioRepository {
       return;
     }
 
-    final response = await _apiClient.instance.post('Evolutions', data: {
-      'patientId': patientId,
-      'description': description,
-      if (professorId.isNotEmpty) 'professorId': professorId,
-      if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
-    });
     try {
-      final map = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : <String, dynamic>{};
-      final id = (map['id'] ?? map['Id'] ?? const Uuid().v4()).toString();
+      final response = await _apiClient.instance.post('Evolutions', data: {
+        'patientId': patientId,
+        'description': description,
+        if (professorId.isNotEmpty) 'professorId': professorId,
+        if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+      });
+      try {
+        final map = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : <String, dynamic>{};
+        final id = (map['id'] ?? map['Id'] ?? const Uuid().v4()).toString();
+        await _localDb.into(_localDb.evolutionsLocal).insertOnConflictUpdate(
+          drift_db.EvolutionsLocalCompanion(
+            id: Value(id),
+            patientId: Value(patientId),
+            studentId: Value((map['studentId'] ?? map['StudentId'])?.toString()),
+            studentName: Value((map['studentName'] ?? map['StudentName'] ?? 'Aluno').toString()),
+            professorId: Value((map['professorId'] ?? map['ProfessorId'])?.toString()),
+            professorName: Value((map['professorName'] ?? map['ProfessorName'] ?? 'Professor').toString()),
+            clinicId: Value((map['clinicId'] ?? map['ClinicId'] ?? clinicId)?.toString()),
+            clinicName: Value((map['clinicName'] ?? map['ClinicName'])?.toString()),
+            description: Value(description),
+            isSignedByProfessor: Value((map['isSignedByProfessor'] ?? map['IsSignedByProfessor'] ?? false) == true),
+            signedAt: Value(DateTime.tryParse((map['signedAt'] ?? map['SignedAt'] ?? '').toString())?.toLocal()),
+            createdAt: Value(DateTime.tryParse((map['createdAt'] ?? map['CreatedAt'] ?? '').toString())?.toLocal() ?? DateTime.now()),
+            isSynced: const Value(true),
+          ),
+        );
+      } catch (_) {}
+    } on DioException catch (e) {
+      if (e.response != null) rethrow;
+      final labels = await _resolveLocalEvolutionLabels(
+        professorId: professorId,
+        clinicId: clinicId,
+        defaultProfessorName: 'Professor',
+      );
       await _localDb.into(_localDb.evolutionsLocal).insertOnConflictUpdate(
         drift_db.EvolutionsLocalCompanion(
-          id: Value(id),
+          id: Value(const Uuid().v4()),
           patientId: Value(patientId),
-          studentId: Value((map['studentId'] ?? map['StudentId'])?.toString()),
-          studentName: Value((map['studentName'] ?? map['StudentName'] ?? 'Aluno').toString()),
-          professorId: Value((map['professorId'] ?? map['ProfessorId'])?.toString()),
-          professorName: Value((map['professorName'] ?? map['ProfessorName'] ?? 'Professor').toString()),
-          clinicName: Value((map['clinicName'] ?? map['ClinicName'])?.toString()),
+          studentId: Value(_currentUser?.id),
+          studentName: Value(_currentUser?.name ?? 'Aluno'),
+          professorId: Value(professorId.isNotEmpty ? professorId : null),
+          professorName: Value(labels.professorName),
+          clinicId: Value(clinicId != null && clinicId.isNotEmpty ? clinicId : null),
+          clinicName: Value(labels.clinicName ?? 'Clínica Geral'),
           description: Value(description),
-          isSignedByProfessor: Value((map['isSignedByProfessor'] ?? map['IsSignedByProfessor'] ?? false) == true),
-          signedAt: Value(DateTime.tryParse((map['signedAt'] ?? map['SignedAt'] ?? '').toString())?.toLocal()),
-          createdAt: Value(DateTime.tryParse((map['createdAt'] ?? map['CreatedAt'] ?? '').toString())?.toLocal() ?? DateTime.now()),
-          isSynced: const Value(true),
+          isSignedByProfessor: const Value(false),
+          signedAt: const Value(null),
+          createdAt: Value(DateTime.now()),
+          isSynced: const Value(false),
         ),
       );
-    } catch (_) {}
+      _logger.warning('Sem conexão ao registrar evolução; salva localmente para sincronizar: $e');
+    }
   }
 
   @override
@@ -704,7 +794,40 @@ class ProntuarioRepository implements IProntuarioRepository {
       );
       return;
     }
-    await _apiClient.instance.post('Evolutions/$evolutionId/sign', data: {});
+    final response = await _apiClient.instance.post('Evolutions/$evolutionId/sign', data: {});
+    try {
+      final map = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : <String, dynamic>{};
+      final signedAt = DateTime.tryParse((map['signedAt'] ?? map['SignedAt'] ?? '').toString())?.toLocal() ?? DateTime.now();
+      final profId = (map['professorId'] ?? map['ProfessorId'])?.toString();
+      await (_localDb.update(_localDb.evolutionsLocal)
+            ..where((t) => t.id.equals(evolutionId)))
+          .write(
+        drift_db.EvolutionsLocalCompanion(
+          isSignedByProfessor: const Value(true),
+          signedAt: Value(signedAt),
+          professorId: profId != null && profId.isNotEmpty ? Value(profId) : const Value.absent(),
+          isSynced: const Value(true),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> deleteEvolution(String evolutionId) async {
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.delete(_localDb.evolutionsLocal)
+            ..where((t) => t.id.equals(evolutionId)))
+          .go();
+      return;
+    }
+    try {
+      await _apiClient.instance.delete('Evolutions/$evolutionId');
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) rethrow;
+    }
+    await (_localDb.delete(_localDb.evolutionsLocal)
+          ..where((t) => t.id.equals(evolutionId)))
+        .go();
   }
 
   @override

@@ -51,38 +51,48 @@ class _AppShellState extends ConsumerState<AppShell> {
     });
   }
 
+  @override
+  void dispose() {
+    _attachedRealtime?.off('PatientArrived', _onPatientArrived);
+    _attachedRealtime = null;
+    super.dispose();
+  }
+
+  void _onPatientArrived(List<Object?>? args) {
+    if (!mounted) return;
+    final payload = (args != null && args.isNotEmpty && args.first is Map)
+        ? Map<String, dynamic>.from(args.first as Map)
+        : const <String, dynamic>{};
+    final patientName = (payload['patientName'] ?? 'Paciente').toString();
+    final clinicName = (payload['clinicName'] ?? 'Clínica').toString();
+    final studentName = (payload['studentName'] ?? '').toString().trim();
+    final suffix = studentName.isNotEmpty ? ' • Dupla/Aluno: $studentName' : '';
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        duration: const Duration(seconds: 6),
+        content: Row(
+          children: [
+            const Icon(Icons.hail_rounded, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Recepção: $patientName chegou para $clinicName$suffix',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _attachArrivalListener(RealtimeService realtime) {
     if (identical(_attachedRealtime, realtime)) return;
+    _attachedRealtime?.off('PatientArrived', _onPatientArrived);
     _attachedRealtime = realtime;
-    realtime.on('PatientArrived', (args) {
-      if (!mounted) return;
-      final payload = (args != null && args.isNotEmpty && args.first is Map)
-          ? Map<String, dynamic>.from(args.first as Map)
-          : const <String, dynamic>{};
-      final patientName = (payload['patientName'] ?? 'Paciente').toString();
-      final clinicName = (payload['clinicName'] ?? 'Clínica').toString();
-      final studentName = (payload['studentName'] ?? '').toString().trim();
-      final suffix = studentName.isNotEmpty ? ' • Dupla/Aluno: $studentName' : '';
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: Theme.of(context).colorScheme.primary,
-          duration: const Duration(seconds: 6),
-          content: Row(
-            children: [
-              const Icon(Icons.hail_rounded, color: Colors.white),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Recepção: $patientName chegou para $clinicName$suffix',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    });
+    realtime.on('PatientArrived', _onPatientArrived);
   }
 
   List<_NavItem> _itemsForRole(UserRole? role) {
@@ -193,6 +203,9 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
+      _attachArrivalListener(next);
+    });
     final authState = ref.watch(authViewModelProvider);
     final user = authState.user;
     final items = _itemsForRole(user?.role);

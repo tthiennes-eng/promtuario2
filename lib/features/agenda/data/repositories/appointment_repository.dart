@@ -211,32 +211,35 @@ class AppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<void> registerArrival(String id) async {
+    final now = DateTime.now();
     if (OfflineDemoSession.isActive) {
-      await _updateLocalStatus(id, AppointmentStatus.arrived, true);
+      await _updateLocalStatus(id, AppointmentStatus.arrived, true, arrivalTime: now);
       return;
     }
     await _apiClient.instance.patch('/appointments/$id/arrival');
-    await _updateLocalStatus(id, AppointmentStatus.arrived, true);
+    await _updateLocalStatus(id, AppointmentStatus.arrived, true, arrivalTime: now);
   }
 
   @override
   Future<void> registerStart(String id) async {
+    final now = DateTime.now();
     if (OfflineDemoSession.isActive) {
-      await _updateLocalStatus(id, AppointmentStatus.inProgress, true);
+      await _updateLocalStatus(id, AppointmentStatus.inProgress, true, actualStartTime: now);
       return;
     }
     await _apiClient.instance.patch('/appointments/$id/start');
-    await _updateLocalStatus(id, AppointmentStatus.inProgress, true);
+    await _updateLocalStatus(id, AppointmentStatus.inProgress, true, actualStartTime: now);
   }
 
   @override
   Future<void> registerFinish(String id) async {
+    final now = DateTime.now();
     if (OfflineDemoSession.isActive) {
-      await _updateLocalStatus(id, AppointmentStatus.completed, true);
+      await _updateLocalStatus(id, AppointmentStatus.completed, true, actualEndTime: now);
       return;
     }
     await _apiClient.instance.patch('/appointments/$id/finish');
-    await _updateLocalStatus(id, AppointmentStatus.completed, true);
+    await _updateLocalStatus(id, AppointmentStatus.completed, true, actualEndTime: now);
   }
 
   @override
@@ -288,11 +291,21 @@ class AppointmentRepository implements IAppointmentRepository {
     }
   }
 
-  Future<void> _updateLocalStatus(String id, AppointmentStatus status, bool isSynced) async {
+  Future<void> _updateLocalStatus(
+    String id,
+    AppointmentStatus status,
+    bool isSynced, {
+    DateTime? arrivalTime,
+    DateTime? actualStartTime,
+    DateTime? actualEndTime,
+  }) async {
     await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
       AppointmentsLocalCompanion(
         status: Value(status.name),
         isSynced: Value(isSynced),
+        arrivalTime: arrivalTime != null ? Value(arrivalTime) : const Value.absent(),
+        actualStartTime: actualStartTime != null ? Value(actualStartTime) : const Value.absent(),
+        actualEndTime: actualEndTime != null ? Value(actualEndTime) : const Value.absent(),
       ),
     );
   }
@@ -311,6 +324,9 @@ class AppointmentRepository implements IAppointmentRepository {
         professorName: Value(app.professorName),
         startTime: Value(app.startTime),
         endTime: Value(app.endTime),
+        arrivalTime: Value(app.arrivalTime),
+        actualStartTime: Value(app.actualStartTime),
+        actualEndTime: Value(app.actualEndTime),
         status: Value(app.status.name),
         procedureName: Value(app.procedureName),
         notes: Value(app.notes),
@@ -380,6 +396,9 @@ class AppointmentRepository implements IAppointmentRepository {
       professorName: row.professorName,
       startTime: row.startTime,
       endTime: row.endTime,
+      arrivalTime: row.arrivalTime,
+      actualStartTime: row.actualStartTime,
+      actualEndTime: row.actualEndTime,
       status: AppointmentStatus.values.firstWhere((e) => e.name == row.status, orElse: () => AppointmentStatus.scheduled),
       procedureName: row.procedureName,
       notes: row.notes,

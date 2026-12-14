@@ -726,6 +726,7 @@ class ProntuarioPdfService {
     Map<String, dynamic>? endodontia,
     Map<String, dynamic>? periograma,
     Map<String, dynamic>? odontopediatria,
+    Map<String, dynamic>? encaminhamentos,
   }) async {
     final doc = pw.Document();
     final age = SafeDateParser.calculateAge(patient.birthDate);
@@ -821,6 +822,7 @@ class ProntuarioPdfService {
       ('Endodontia', endodontia),
       ('Periograma', periograma),
       ('Odontopediatria', odontopediatria),
+      ('Encaminhamentos Internos', encaminhamentos),
     ];
 
     doc.addPage(
@@ -894,7 +896,7 @@ class ProntuarioPdfService {
                         '${_dateTimeFmt.format(e.createdAt)} • ${e.clinicName ?? "Clínica"} • ${e.isSignedByProfessor ? "ASSINADO" : "PENDENTE"}',
                         style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
                       ),
-                      pw.Text(e.description, style: const pw.TextStyle(fontSize: 9)),
+                      pw.Text(e.displayDescription, style: const pw.TextStyle(fontSize: 9)),
                     ],
                   ),
                 )),

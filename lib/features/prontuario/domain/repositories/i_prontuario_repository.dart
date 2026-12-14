@@ -16,6 +16,7 @@ abstract class IProntuarioRepository {
   });
   Future<List<Evolution>> getEvolutions(String patientId);
   Future<void> signEvolution(String evolutionId);
+  Future<void> deleteEvolution(String evolutionId);
 
   Future<Prescription> createPrescription(Prescription prescription);
   Future<List<Prescription>> getPrescriptionHistory(String patientId);

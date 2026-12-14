@@ -41,6 +41,13 @@ class EvolutionViewModel extends StateNotifier<AsyncValue<List<Evolution>>> {
       ref.read(prontuarioRepositoryProvider).getEvolutions(patientId)
     );
   }
+
+  Future<void> deleteEvolution(String evolutionId) async {
+    await ref.read(prontuarioRepositoryProvider).deleteEvolution(evolutionId);
+    state = await AsyncValue.guard(() =>
+      ref.read(prontuarioRepositoryProvider).getEvolutions(patientId)
+    );
+  }
 }
 
 final evolutionViewModelProvider = StateNotifierProvider.family<EvolutionViewModel, AsyncValue<List<Evolution>>, String>((ref, patientId) {

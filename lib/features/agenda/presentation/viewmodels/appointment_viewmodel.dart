@@ -395,12 +395,15 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     int total = list.length;
     int completed = list.where((a) => a.status == AppointmentStatus.completed).length;
     int missed = list.where((a) => a.status == AppointmentStatus.missed || a.status == AppointmentStatus.noShow).length;
-    
+
     double occupancy = 0.0;
     if (state.selectedClinic != null && state.selectedClinic!.capacity > 0) {
       final rawHours = state.selectedClinic!.endHourSafe - state.selectedClinic!.startHourSafe;
       final hours = rawHours > 2 ? (rawHours - 2) : (rawHours > 0 ? rawHours : 1);
-      final totalCapacity = hours * state.selectedClinic!.capacity;
+      final slotMinutes = state.selectedClinic!.slotDurationMinutesSafe;
+      final slotsPerDay = ((hours * 60) / slotMinutes).floor().clamp(1, 200);
+      final daysInView = state.viewMode == AgendaViewMode.week ? 7 : 1;
+      final totalCapacity = slotsPerDay * state.selectedClinic!.capacity * daysInView;
       if (totalCapacity > 0) {
         occupancy = (total / totalCapacity).clamp(0.0, 1.0);
       }

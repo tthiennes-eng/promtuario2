@@ -93,6 +93,22 @@ class _FakeProntuarioRepo implements IProntuarioRepository {
   }
 
   @override
+  Future<void> deleteEvolution(String evolutionId) async {
+    evolutions.removeWhere((e) => e.id == evolutionId);
+  }
+
+  @override
+  Future<TreatmentPlan?> removeTreatmentItem(String planId, String itemId) async {
+    final idx = plans.indexWhere((p) => p.id == planId);
+    if (idx == -1) return null;
+    final updated = plans[idx].copyWith(
+      items: plans[idx].items.where((i) => i.id != itemId).toList(),
+    );
+    plans[idx] = updated;
+    return updated;
+  }
+
+  @override
   Future<Map<String, dynamic>> getProntuarioSummary(String patientId) async =>
       const <String, dynamic>{};
 

@@ -1,6 +1,23 @@
 import 'package:promt/core/utils/date_utils.dart';
 
 class Evolution {
+  static final RegExp _itemTagRegex = RegExp(r'\s*\[item:([0-9a-fA-F\-]{8,36})\]\s*$');
+
+  /// Anexa uma referência explícita ao [itemId] do Plano de Tratamento sem exigir migração de banco.
+  static String tagWithItemId(String description, String itemId) {
+    final clean = stripItemTag(description);
+    if (itemId.trim().isEmpty) return clean;
+    return '$clean [item:${itemId.trim()}]';
+  }
+
+  /// Extrai o `TreatmentItem.id` vinculado à descrição da evolução, se houver.
+  static String? extractItemId(String description) =>
+      _itemTagRegex.firstMatch(description)?.group(1);
+
+  /// Remove a tag técnica `[item:...]` para exibição limpa na interface e PDFs.
+  static String stripItemTag(String description) =>
+      description.replaceFirst(_itemTagRegex, '').trim();
+
   final String id;
   final String patientId;
   final String? studentId;
@@ -12,6 +29,9 @@ class Evolution {
   final DateTime? signedAt;
   final DateTime createdAt;
   final String? clinicName;
+
+  String? get linkedTreatmentItemId => extractItemId(description);
+  String get displayDescription => stripItemTag(description);
 
   const Evolution({
     required this.id,

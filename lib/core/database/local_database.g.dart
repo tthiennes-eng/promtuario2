@@ -2435,6 +2435,24 @@ class $AppointmentsLocalTable extends AppointmentsLocal
   late final GeneratedColumn<DateTime> endTime = GeneratedColumn<DateTime>(
       'end_time', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _arrivalTimeMeta =
+      const VerificationMeta('arrivalTime');
+  @override
+  late final GeneratedColumn<DateTime> arrivalTime = GeneratedColumn<DateTime>(
+      'arrival_time', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _actualStartTimeMeta =
+      const VerificationMeta('actualStartTime');
+  @override
+  late final GeneratedColumn<DateTime> actualStartTime =
+      GeneratedColumn<DateTime>('actual_start_time', aliasedName, true,
+          type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _actualEndTimeMeta =
+      const VerificationMeta('actualEndTime');
+  @override
+  late final GeneratedColumn<DateTime> actualEndTime =
+      GeneratedColumn<DateTime>('actual_end_time', aliasedName, true,
+          type: DriftSqlType.dateTime, requiredDuringInsert: false);
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
@@ -2482,6 +2500,9 @@ class $AppointmentsLocalTable extends AppointmentsLocal
         professorName,
         startTime,
         endTime,
+        arrivalTime,
+        actualStartTime,
+        actualEndTime,
         status,
         procedureName,
         notes,
@@ -2560,6 +2581,24 @@ class $AppointmentsLocalTable extends AppointmentsLocal
     } else if (isInserting) {
       context.missing(_endTimeMeta);
     }
+    if (data.containsKey('arrival_time')) {
+      context.handle(
+          _arrivalTimeMeta,
+          arrivalTime.isAcceptableOrUnknown(
+              data['arrival_time']!, _arrivalTimeMeta));
+    }
+    if (data.containsKey('actual_start_time')) {
+      context.handle(
+          _actualStartTimeMeta,
+          actualStartTime.isAcceptableOrUnknown(
+              data['actual_start_time']!, _actualStartTimeMeta));
+    }
+    if (data.containsKey('actual_end_time')) {
+      context.handle(
+          _actualEndTimeMeta,
+          actualEndTime.isAcceptableOrUnknown(
+              data['actual_end_time']!, _actualEndTimeMeta));
+    }
     if (data.containsKey('status')) {
       context.handle(_statusMeta,
           status.isAcceptableOrUnknown(data['status']!, _statusMeta));
@@ -2615,6 +2654,12 @@ class $AppointmentsLocalTable extends AppointmentsLocal
           .read(DriftSqlType.dateTime, data['${effectivePrefix}start_time'])!,
       endTime: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}end_time'])!,
+      arrivalTime: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}arrival_time']),
+      actualStartTime: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}actual_start_time']),
+      actualEndTime: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}actual_end_time']),
       status: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
       procedureName: attachedDatabase.typeMapping
@@ -2647,6 +2692,9 @@ class AppointmentsLocalData extends DataClass
   final String? professorName;
   final DateTime startTime;
   final DateTime endTime;
+  final DateTime? arrivalTime;
+  final DateTime? actualStartTime;
+  final DateTime? actualEndTime;
   final String status;
   final String? procedureName;
   final String? notes;
@@ -2664,6 +2712,9 @@ class AppointmentsLocalData extends DataClass
       this.professorName,
       required this.startTime,
       required this.endTime,
+      this.arrivalTime,
+      this.actualStartTime,
+      this.actualEndTime,
       required this.status,
       this.procedureName,
       this.notes,
@@ -2691,6 +2742,15 @@ class AppointmentsLocalData extends DataClass
     }
     map['start_time'] = Variable<DateTime>(startTime);
     map['end_time'] = Variable<DateTime>(endTime);
+    if (!nullToAbsent || arrivalTime != null) {
+      map['arrival_time'] = Variable<DateTime>(arrivalTime);
+    }
+    if (!nullToAbsent || actualStartTime != null) {
+      map['actual_start_time'] = Variable<DateTime>(actualStartTime);
+    }
+    if (!nullToAbsent || actualEndTime != null) {
+      map['actual_end_time'] = Variable<DateTime>(actualEndTime);
+    }
     map['status'] = Variable<String>(status);
     if (!nullToAbsent || procedureName != null) {
       map['procedure_name'] = Variable<String>(procedureName);
@@ -2724,6 +2784,15 @@ class AppointmentsLocalData extends DataClass
           : Value(professorName),
       startTime: Value(startTime),
       endTime: Value(endTime),
+      arrivalTime: arrivalTime == null && nullToAbsent
+          ? const Value.absent()
+          : Value(arrivalTime),
+      actualStartTime: actualStartTime == null && nullToAbsent
+          ? const Value.absent()
+          : Value(actualStartTime),
+      actualEndTime: actualEndTime == null && nullToAbsent
+          ? const Value.absent()
+          : Value(actualEndTime),
       status: Value(status),
       procedureName: procedureName == null && nullToAbsent
           ? const Value.absent()
@@ -2750,6 +2819,9 @@ class AppointmentsLocalData extends DataClass
       professorName: serializer.fromJson<String?>(json['professorName']),
       startTime: serializer.fromJson<DateTime>(json['startTime']),
       endTime: serializer.fromJson<DateTime>(json['endTime']),
+      arrivalTime: serializer.fromJson<DateTime?>(json['arrivalTime']),
+      actualStartTime: serializer.fromJson<DateTime?>(json['actualStartTime']),
+      actualEndTime: serializer.fromJson<DateTime?>(json['actualEndTime']),
       status: serializer.fromJson<String>(json['status']),
       procedureName: serializer.fromJson<String?>(json['procedureName']),
       notes: serializer.fromJson<String?>(json['notes']),
@@ -2772,6 +2844,9 @@ class AppointmentsLocalData extends DataClass
       'professorName': serializer.toJson<String?>(professorName),
       'startTime': serializer.toJson<DateTime>(startTime),
       'endTime': serializer.toJson<DateTime>(endTime),
+      'arrivalTime': serializer.toJson<DateTime?>(arrivalTime),
+      'actualStartTime': serializer.toJson<DateTime?>(actualStartTime),
+      'actualEndTime': serializer.toJson<DateTime?>(actualEndTime),
       'status': serializer.toJson<String>(status),
       'procedureName': serializer.toJson<String?>(procedureName),
       'notes': serializer.toJson<String?>(notes),
@@ -2792,6 +2867,9 @@ class AppointmentsLocalData extends DataClass
           Value<String?> professorName = const Value.absent(),
           DateTime? startTime,
           DateTime? endTime,
+          Value<DateTime?> arrivalTime = const Value.absent(),
+          Value<DateTime?> actualStartTime = const Value.absent(),
+          Value<DateTime?> actualEndTime = const Value.absent(),
           String? status,
           Value<String?> procedureName = const Value.absent(),
           Value<String?> notes = const Value.absent(),
@@ -2810,6 +2888,12 @@ class AppointmentsLocalData extends DataClass
             professorName.present ? professorName.value : this.professorName,
         startTime: startTime ?? this.startTime,
         endTime: endTime ?? this.endTime,
+        arrivalTime: arrivalTime.present ? arrivalTime.value : this.arrivalTime,
+        actualStartTime: actualStartTime.present
+            ? actualStartTime.value
+            : this.actualStartTime,
+        actualEndTime:
+            actualEndTime.present ? actualEndTime.value : this.actualEndTime,
         status: status ?? this.status,
         procedureName:
             procedureName.present ? procedureName.value : this.procedureName,
@@ -2836,6 +2920,14 @@ class AppointmentsLocalData extends DataClass
           : this.professorName,
       startTime: data.startTime.present ? data.startTime.value : this.startTime,
       endTime: data.endTime.present ? data.endTime.value : this.endTime,
+      arrivalTime:
+          data.arrivalTime.present ? data.arrivalTime.value : this.arrivalTime,
+      actualStartTime: data.actualStartTime.present
+          ? data.actualStartTime.value
+          : this.actualStartTime,
+      actualEndTime: data.actualEndTime.present
+          ? data.actualEndTime.value
+          : this.actualEndTime,
       status: data.status.present ? data.status.value : this.status,
       procedureName: data.procedureName.present
           ? data.procedureName.value
@@ -2860,6 +2952,9 @@ class AppointmentsLocalData extends DataClass
           ..write('professorName: $professorName, ')
           ..write('startTime: $startTime, ')
           ..write('endTime: $endTime, ')
+          ..write('arrivalTime: $arrivalTime, ')
+          ..write('actualStartTime: $actualStartTime, ')
+          ..write('actualEndTime: $actualEndTime, ')
           ..write('status: $status, ')
           ..write('procedureName: $procedureName, ')
           ..write('notes: $notes, ')
@@ -2882,6 +2977,9 @@ class AppointmentsLocalData extends DataClass
       professorName,
       startTime,
       endTime,
+      arrivalTime,
+      actualStartTime,
+      actualEndTime,
       status,
       procedureName,
       notes,
@@ -2902,6 +3000,9 @@ class AppointmentsLocalData extends DataClass
           other.professorName == this.professorName &&
           other.startTime == this.startTime &&
           other.endTime == this.endTime &&
+          other.arrivalTime == this.arrivalTime &&
+          other.actualStartTime == this.actualStartTime &&
+          other.actualEndTime == this.actualEndTime &&
           other.status == this.status &&
           other.procedureName == this.procedureName &&
           other.notes == this.notes &&
@@ -2922,6 +3023,9 @@ class AppointmentsLocalCompanion
   final Value<String?> professorName;
   final Value<DateTime> startTime;
   final Value<DateTime> endTime;
+  final Value<DateTime?> arrivalTime;
+  final Value<DateTime?> actualStartTime;
+  final Value<DateTime?> actualEndTime;
   final Value<String> status;
   final Value<String?> procedureName;
   final Value<String?> notes;
@@ -2940,6 +3044,9 @@ class AppointmentsLocalCompanion
     this.professorName = const Value.absent(),
     this.startTime = const Value.absent(),
     this.endTime = const Value.absent(),
+    this.arrivalTime = const Value.absent(),
+    this.actualStartTime = const Value.absent(),
+    this.actualEndTime = const Value.absent(),
     this.status = const Value.absent(),
     this.procedureName = const Value.absent(),
     this.notes = const Value.absent(),
@@ -2959,6 +3066,9 @@ class AppointmentsLocalCompanion
     this.professorName = const Value.absent(),
     required DateTime startTime,
     required DateTime endTime,
+    this.arrivalTime = const Value.absent(),
+    this.actualStartTime = const Value.absent(),
+    this.actualEndTime = const Value.absent(),
     required String status,
     this.procedureName = const Value.absent(),
     this.notes = const Value.absent(),
@@ -2982,6 +3092,9 @@ class AppointmentsLocalCompanion
     Expression<String>? professorName,
     Expression<DateTime>? startTime,
     Expression<DateTime>? endTime,
+    Expression<DateTime>? arrivalTime,
+    Expression<DateTime>? actualStartTime,
+    Expression<DateTime>? actualEndTime,
     Expression<String>? status,
     Expression<String>? procedureName,
     Expression<String>? notes,
@@ -3001,6 +3114,9 @@ class AppointmentsLocalCompanion
       if (professorName != null) 'professor_name': professorName,
       if (startTime != null) 'start_time': startTime,
       if (endTime != null) 'end_time': endTime,
+      if (arrivalTime != null) 'arrival_time': arrivalTime,
+      if (actualStartTime != null) 'actual_start_time': actualStartTime,
+      if (actualEndTime != null) 'actual_end_time': actualEndTime,
       if (status != null) 'status': status,
       if (procedureName != null) 'procedure_name': procedureName,
       if (notes != null) 'notes': notes,
@@ -3022,6 +3138,9 @@ class AppointmentsLocalCompanion
       Value<String?>? professorName,
       Value<DateTime>? startTime,
       Value<DateTime>? endTime,
+      Value<DateTime?>? arrivalTime,
+      Value<DateTime?>? actualStartTime,
+      Value<DateTime?>? actualEndTime,
       Value<String>? status,
       Value<String?>? procedureName,
       Value<String?>? notes,
@@ -3040,6 +3159,9 @@ class AppointmentsLocalCompanion
       professorName: professorName ?? this.professorName,
       startTime: startTime ?? this.startTime,
       endTime: endTime ?? this.endTime,
+      arrivalTime: arrivalTime ?? this.arrivalTime,
+      actualStartTime: actualStartTime ?? this.actualStartTime,
+      actualEndTime: actualEndTime ?? this.actualEndTime,
       status: status ?? this.status,
       procedureName: procedureName ?? this.procedureName,
       notes: notes ?? this.notes,
@@ -3085,6 +3207,15 @@ class AppointmentsLocalCompanion
     if (endTime.present) {
       map['end_time'] = Variable<DateTime>(endTime.value);
     }
+    if (arrivalTime.present) {
+      map['arrival_time'] = Variable<DateTime>(arrivalTime.value);
+    }
+    if (actualStartTime.present) {
+      map['actual_start_time'] = Variable<DateTime>(actualStartTime.value);
+    }
+    if (actualEndTime.present) {
+      map['actual_end_time'] = Variable<DateTime>(actualEndTime.value);
+    }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
     }
@@ -3120,6 +3251,9 @@ class AppointmentsLocalCompanion
           ..write('professorName: $professorName, ')
           ..write('startTime: $startTime, ')
           ..write('endTime: $endTime, ')
+          ..write('arrivalTime: $arrivalTime, ')
+          ..write('actualStartTime: $actualStartTime, ')
+          ..write('actualEndTime: $actualEndTime, ')
           ..write('status: $status, ')
           ..write('procedureName: $procedureName, ')
           ..write('notes: $notes, ')
@@ -4240,6 +4374,12 @@ class $EvolutionsLocalTable extends EvolutionsLocal
   late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
       'created_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _clinicIdMeta =
+      const VerificationMeta('clinicId');
+  @override
+  late final GeneratedColumn<String> clinicId = GeneratedColumn<String>(
+      'clinic_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _clinicNameMeta =
       const VerificationMeta('clinicName');
   @override
@@ -4268,6 +4408,7 @@ class $EvolutionsLocalTable extends EvolutionsLocal
         isSignedByProfessor,
         signedAt,
         createdAt,
+        clinicId,
         clinicName,
         isSynced
       ];
@@ -4339,6 +4480,10 @@ class $EvolutionsLocalTable extends EvolutionsLocal
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
+    if (data.containsKey('clinic_id')) {
+      context.handle(_clinicIdMeta,
+          clinicId.isAcceptableOrUnknown(data['clinic_id']!, _clinicIdMeta));
+    }
     if (data.containsKey('clinic_name')) {
       context.handle(
           _clinicNameMeta,
@@ -4378,6 +4523,8 @@ class $EvolutionsLocalTable extends EvolutionsLocal
           .read(DriftSqlType.dateTime, data['${effectivePrefix}signed_at']),
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+      clinicId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}clinic_id']),
       clinicName: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}clinic_name']),
       isSynced: attachedDatabase.typeMapping
@@ -4403,6 +4550,7 @@ class EvolutionsLocalData extends DataClass
   final bool isSignedByProfessor;
   final DateTime? signedAt;
   final DateTime createdAt;
+  final String? clinicId;
   final String? clinicName;
   final bool isSynced;
   const EvolutionsLocalData(
@@ -4416,6 +4564,7 @@ class EvolutionsLocalData extends DataClass
       required this.isSignedByProfessor,
       this.signedAt,
       required this.createdAt,
+      this.clinicId,
       this.clinicName,
       required this.isSynced});
   @override
@@ -4441,6 +4590,9 @@ class EvolutionsLocalData extends DataClass
       map['signed_at'] = Variable<DateTime>(signedAt);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
+    if (!nullToAbsent || clinicId != null) {
+      map['clinic_id'] = Variable<String>(clinicId);
+    }
     if (!nullToAbsent || clinicName != null) {
       map['clinic_name'] = Variable<String>(clinicName);
     }
@@ -4470,6 +4622,9 @@ class EvolutionsLocalData extends DataClass
           ? const Value.absent()
           : Value(signedAt),
       createdAt: Value(createdAt),
+      clinicId: clinicId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(clinicId),
       clinicName: clinicName == null && nullToAbsent
           ? const Value.absent()
           : Value(clinicName),
@@ -4492,6 +4647,7 @@ class EvolutionsLocalData extends DataClass
           serializer.fromJson<bool>(json['isSignedByProfessor']),
       signedAt: serializer.fromJson<DateTime?>(json['signedAt']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      clinicId: serializer.fromJson<String?>(json['clinicId']),
       clinicName: serializer.fromJson<String?>(json['clinicName']),
       isSynced: serializer.fromJson<bool>(json['isSynced']),
     );
@@ -4510,6 +4666,7 @@ class EvolutionsLocalData extends DataClass
       'isSignedByProfessor': serializer.toJson<bool>(isSignedByProfessor),
       'signedAt': serializer.toJson<DateTime?>(signedAt),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'clinicId': serializer.toJson<String?>(clinicId),
       'clinicName': serializer.toJson<String?>(clinicName),
       'isSynced': serializer.toJson<bool>(isSynced),
     };
@@ -4526,6 +4683,7 @@ class EvolutionsLocalData extends DataClass
           bool? isSignedByProfessor,
           Value<DateTime?> signedAt = const Value.absent(),
           DateTime? createdAt,
+          Value<String?> clinicId = const Value.absent(),
           Value<String?> clinicName = const Value.absent(),
           bool? isSynced}) =>
       EvolutionsLocalData(
@@ -4540,6 +4698,7 @@ class EvolutionsLocalData extends DataClass
         isSignedByProfessor: isSignedByProfessor ?? this.isSignedByProfessor,
         signedAt: signedAt.present ? signedAt.value : this.signedAt,
         createdAt: createdAt ?? this.createdAt,
+        clinicId: clinicId.present ? clinicId.value : this.clinicId,
         clinicName: clinicName.present ? clinicName.value : this.clinicName,
         isSynced: isSynced ?? this.isSynced,
       );
@@ -4562,6 +4721,7 @@ class EvolutionsLocalData extends DataClass
           : this.isSignedByProfessor,
       signedAt: data.signedAt.present ? data.signedAt.value : this.signedAt,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      clinicId: data.clinicId.present ? data.clinicId.value : this.clinicId,
       clinicName:
           data.clinicName.present ? data.clinicName.value : this.clinicName,
       isSynced: data.isSynced.present ? data.isSynced.value : this.isSynced,
@@ -4581,6 +4741,7 @@ class EvolutionsLocalData extends DataClass
           ..write('isSignedByProfessor: $isSignedByProfessor, ')
           ..write('signedAt: $signedAt, ')
           ..write('createdAt: $createdAt, ')
+          ..write('clinicId: $clinicId, ')
           ..write('clinicName: $clinicName, ')
           ..write('isSynced: $isSynced')
           ..write(')'))
@@ -4599,6 +4760,7 @@ class EvolutionsLocalData extends DataClass
       isSignedByProfessor,
       signedAt,
       createdAt,
+      clinicId,
       clinicName,
       isSynced);
   @override
@@ -4615,6 +4777,7 @@ class EvolutionsLocalData extends DataClass
           other.isSignedByProfessor == this.isSignedByProfessor &&
           other.signedAt == this.signedAt &&
           other.createdAt == this.createdAt &&
+          other.clinicId == this.clinicId &&
           other.clinicName == this.clinicName &&
           other.isSynced == this.isSynced);
 }
@@ -4630,6 +4793,7 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
   final Value<bool> isSignedByProfessor;
   final Value<DateTime?> signedAt;
   final Value<DateTime> createdAt;
+  final Value<String?> clinicId;
   final Value<String?> clinicName;
   final Value<bool> isSynced;
   final Value<int> rowid;
@@ -4644,6 +4808,7 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
     this.isSignedByProfessor = const Value.absent(),
     this.signedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.clinicId = const Value.absent(),
     this.clinicName = const Value.absent(),
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -4659,6 +4824,7 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
     this.isSignedByProfessor = const Value.absent(),
     this.signedAt = const Value.absent(),
     required DateTime createdAt,
+    this.clinicId = const Value.absent(),
     this.clinicName = const Value.absent(),
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -4677,6 +4843,7 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
     Expression<bool>? isSignedByProfessor,
     Expression<DateTime>? signedAt,
     Expression<DateTime>? createdAt,
+    Expression<String>? clinicId,
     Expression<String>? clinicName,
     Expression<bool>? isSynced,
     Expression<int>? rowid,
@@ -4693,6 +4860,7 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
         'is_signed_by_professor': isSignedByProfessor,
       if (signedAt != null) 'signed_at': signedAt,
       if (createdAt != null) 'created_at': createdAt,
+      if (clinicId != null) 'clinic_id': clinicId,
       if (clinicName != null) 'clinic_name': clinicName,
       if (isSynced != null) 'is_synced': isSynced,
       if (rowid != null) 'rowid': rowid,
@@ -4710,6 +4878,7 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
       Value<bool>? isSignedByProfessor,
       Value<DateTime?>? signedAt,
       Value<DateTime>? createdAt,
+      Value<String?>? clinicId,
       Value<String?>? clinicName,
       Value<bool>? isSynced,
       Value<int>? rowid}) {
@@ -4724,6 +4893,7 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
       isSignedByProfessor: isSignedByProfessor ?? this.isSignedByProfessor,
       signedAt: signedAt ?? this.signedAt,
       createdAt: createdAt ?? this.createdAt,
+      clinicId: clinicId ?? this.clinicId,
       clinicName: clinicName ?? this.clinicName,
       isSynced: isSynced ?? this.isSynced,
       rowid: rowid ?? this.rowid,
@@ -4763,6 +4933,9 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (clinicId.present) {
+      map['clinic_id'] = Variable<String>(clinicId.value);
+    }
     if (clinicName.present) {
       map['clinic_name'] = Variable<String>(clinicName.value);
     }
@@ -4788,6 +4961,7 @@ class EvolutionsLocalCompanion extends UpdateCompanion<EvolutionsLocalData> {
           ..write('isSignedByProfessor: $isSignedByProfessor, ')
           ..write('signedAt: $signedAt, ')
           ..write('createdAt: $createdAt, ')
+          ..write('clinicId: $clinicId, ')
           ..write('clinicName: $clinicName, ')
           ..write('isSynced: $isSynced, ')
           ..write('rowid: $rowid')
@@ -6388,6 +6562,9 @@ typedef $$AppointmentsLocalTableCreateCompanionBuilder
   Value<String?> professorName,
   required DateTime startTime,
   required DateTime endTime,
+  Value<DateTime?> arrivalTime,
+  Value<DateTime?> actualStartTime,
+  Value<DateTime?> actualEndTime,
   required String status,
   Value<String?> procedureName,
   Value<String?> notes,
@@ -6408,6 +6585,9 @@ typedef $$AppointmentsLocalTableUpdateCompanionBuilder
   Value<String?> professorName,
   Value<DateTime> startTime,
   Value<DateTime> endTime,
+  Value<DateTime?> arrivalTime,
+  Value<DateTime?> actualStartTime,
+  Value<DateTime?> actualEndTime,
   Value<String> status,
   Value<String?> procedureName,
   Value<String?> notes,
@@ -6457,6 +6637,16 @@ class $$AppointmentsLocalTableFilterComposer
 
   ColumnFilters<DateTime> get endTime => $composableBuilder(
       column: $table.endTime, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get arrivalTime => $composableBuilder(
+      column: $table.arrivalTime, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get actualStartTime => $composableBuilder(
+      column: $table.actualStartTime,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get actualEndTime => $composableBuilder(
+      column: $table.actualEndTime, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnFilters(column));
@@ -6517,6 +6707,17 @@ class $$AppointmentsLocalTableOrderingComposer
   ColumnOrderings<DateTime> get endTime => $composableBuilder(
       column: $table.endTime, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<DateTime> get arrivalTime => $composableBuilder(
+      column: $table.arrivalTime, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get actualStartTime => $composableBuilder(
+      column: $table.actualStartTime,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get actualEndTime => $composableBuilder(
+      column: $table.actualEndTime,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnOrderings(column));
 
@@ -6576,6 +6777,15 @@ class $$AppointmentsLocalTableAnnotationComposer
   GeneratedColumn<DateTime> get endTime =>
       $composableBuilder(column: $table.endTime, builder: (column) => column);
 
+  GeneratedColumn<DateTime> get arrivalTime => $composableBuilder(
+      column: $table.arrivalTime, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get actualStartTime => $composableBuilder(
+      column: $table.actualStartTime, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get actualEndTime => $composableBuilder(
+      column: $table.actualEndTime, builder: (column) => column);
+
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
 
@@ -6632,6 +6842,9 @@ class $$AppointmentsLocalTableTableManager extends RootTableManager<
             Value<String?> professorName = const Value.absent(),
             Value<DateTime> startTime = const Value.absent(),
             Value<DateTime> endTime = const Value.absent(),
+            Value<DateTime?> arrivalTime = const Value.absent(),
+            Value<DateTime?> actualStartTime = const Value.absent(),
+            Value<DateTime?> actualEndTime = const Value.absent(),
             Value<String> status = const Value.absent(),
             Value<String?> procedureName = const Value.absent(),
             Value<String?> notes = const Value.absent(),
@@ -6651,6 +6864,9 @@ class $$AppointmentsLocalTableTableManager extends RootTableManager<
             professorName: professorName,
             startTime: startTime,
             endTime: endTime,
+            arrivalTime: arrivalTime,
+            actualStartTime: actualStartTime,
+            actualEndTime: actualEndTime,
             status: status,
             procedureName: procedureName,
             notes: notes,
@@ -6670,6 +6886,9 @@ class $$AppointmentsLocalTableTableManager extends RootTableManager<
             Value<String?> professorName = const Value.absent(),
             required DateTime startTime,
             required DateTime endTime,
+            Value<DateTime?> arrivalTime = const Value.absent(),
+            Value<DateTime?> actualStartTime = const Value.absent(),
+            Value<DateTime?> actualEndTime = const Value.absent(),
             required String status,
             Value<String?> procedureName = const Value.absent(),
             Value<String?> notes = const Value.absent(),
@@ -6689,6 +6908,9 @@ class $$AppointmentsLocalTableTableManager extends RootTableManager<
             professorName: professorName,
             startTime: startTime,
             endTime: endTime,
+            arrivalTime: arrivalTime,
+            actualStartTime: actualStartTime,
+            actualEndTime: actualEndTime,
             status: status,
             procedureName: procedureName,
             notes: notes,
@@ -7300,6 +7522,7 @@ typedef $$EvolutionsLocalTableCreateCompanionBuilder = EvolutionsLocalCompanion
   Value<bool> isSignedByProfessor,
   Value<DateTime?> signedAt,
   required DateTime createdAt,
+  Value<String?> clinicId,
   Value<String?> clinicName,
   Value<bool> isSynced,
   Value<int> rowid,
@@ -7316,6 +7539,7 @@ typedef $$EvolutionsLocalTableUpdateCompanionBuilder = EvolutionsLocalCompanion
   Value<bool> isSignedByProfessor,
   Value<DateTime?> signedAt,
   Value<DateTime> createdAt,
+  Value<String?> clinicId,
   Value<String?> clinicName,
   Value<bool> isSynced,
   Value<int> rowid,
@@ -7360,6 +7584,9 @@ class $$EvolutionsLocalTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get clinicId => $composableBuilder(
+      column: $table.clinicId, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get clinicName => $composableBuilder(
       column: $table.clinicName, builder: (column) => ColumnFilters(column));
@@ -7409,6 +7636,9 @@ class $$EvolutionsLocalTableOrderingComposer
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get clinicId => $composableBuilder(
+      column: $table.clinicId, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get clinicName => $composableBuilder(
       column: $table.clinicName, builder: (column) => ColumnOrderings(column));
 
@@ -7455,6 +7685,9 @@ class $$EvolutionsLocalTableAnnotationComposer
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 
+  GeneratedColumn<String> get clinicId =>
+      $composableBuilder(column: $table.clinicId, builder: (column) => column);
+
   GeneratedColumn<String> get clinicName => $composableBuilder(
       column: $table.clinicName, builder: (column) => column);
 
@@ -7499,6 +7732,7 @@ class $$EvolutionsLocalTableTableManager extends RootTableManager<
             Value<bool> isSignedByProfessor = const Value.absent(),
             Value<DateTime?> signedAt = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
+            Value<String?> clinicId = const Value.absent(),
             Value<String?> clinicName = const Value.absent(),
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -7514,6 +7748,7 @@ class $$EvolutionsLocalTableTableManager extends RootTableManager<
             isSignedByProfessor: isSignedByProfessor,
             signedAt: signedAt,
             createdAt: createdAt,
+            clinicId: clinicId,
             clinicName: clinicName,
             isSynced: isSynced,
             rowid: rowid,
@@ -7529,6 +7764,7 @@ class $$EvolutionsLocalTableTableManager extends RootTableManager<
             Value<bool> isSignedByProfessor = const Value.absent(),
             Value<DateTime?> signedAt = const Value.absent(),
             required DateTime createdAt,
+            Value<String?> clinicId = const Value.absent(),
             Value<String?> clinicName = const Value.absent(),
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -7544,6 +7780,7 @@ class $$EvolutionsLocalTableTableManager extends RootTableManager<
             isSignedByProfessor: isSignedByProfessor,
             signedAt: signedAt,
             createdAt: createdAt,
+            clinicId: clinicId,
             clinicName: clinicName,
             isSynced: isSynced,
             rowid: rowid,

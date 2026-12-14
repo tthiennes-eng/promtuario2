@@ -62,8 +62,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final absenceMap = ref.watch(patientAbsenceMapProvider);
 
     final List<Appointment> loadedAppointments = state.appointments.value ?? const [];
+    final today = DateTime.now();
     final waitingPatients = loadedAppointments
-        .where((a) => a.status == AppointmentStatus.arrived)
+        .where((a) =>
+            a.status == AppointmentStatus.arrived &&
+            (state.viewMode == AgendaViewMode.day || DateUtils.isSameDay(a.startTime.toLocal(), today)))
         .toList()
       ..sort((a, b) => (a.arrivalTime ?? a.startTime).compareTo(b.arrivalTime ?? b.startTime));
 

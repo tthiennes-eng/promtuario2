@@ -113,6 +113,12 @@ public class ProntuarioRepository : IProntuarioRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task DeleteEvolutionAsync(Evolution evolution)
+    {
+        _context.Evolutions.Remove(evolution);
+        await _context.SaveChangesAsync();
+    }
+
     public async Task<Prescription> CreatePrescriptionAsync(Prescription prescription)
     {
         _context.Prescriptions.Add(prescription);

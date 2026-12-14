@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
@@ -12,6 +15,36 @@ namespace DentalClinic.Api.Controllers;
 [Route("api/[controller]")]
 public class WaitListController : ControllerBase
 {
+    private static readonly Dictionary<Guid, string> LegacyDeterministicClinicNames = new()
+    {
+        [Guid.Parse("d502762e-ea17-58c8-a6f1-c6411b2fc980")] = "Clinica I",
+        [Guid.Parse("60a9416e-1abd-57d5-9f47-fa96c248e9b8")] = "Clinica II",
+        [Guid.Parse("290d2cd7-1c89-573b-a963-22a7ab246a4d")] = "Clinica III",
+        [Guid.Parse("6b26aa0d-aa35-5ce6-af4b-425473ad9cae")] = "Clinica IV",
+        [Guid.Parse("d4d1d4be-420e-5e7e-aa97-3e0f3a10dbfd")] = "Clinica V",
+        [Guid.Parse("5b634cc2-2e86-5dd6-8087-65083457185a")] = "Clinica Integrada Infantil",
+        [Guid.Parse("4c63ead2-3450-5e19-abe9-d4bfd2cbc048")] = "Clinica de Emergência",
+        [Guid.Parse("5c2d2861-af19-5b42-960b-e733383c2005")] = "Clinica Integrada Adulto I",
+        [Guid.Parse("c51bd540-63b7-55ac-a5b3-3dff10456bc7")] = "Clinica Integrada Adulto II",
+        [Guid.Parse("a1c3ab4d-0cc3-57c4-8959-5104e5265ec1")] = "Clinica de DTM",
+        [Guid.Parse("c4a77fa1-57e0-5685-b28c-a0ef2193f222")] = "Clinica de Odontopediatria"
+    };
+
+    private static string NormalizeName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        var decomposed = name.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        foreach (var ch in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+        }
+        return Regex.Replace(sb.ToString(), @"\s+", " ");
+    }
+
     private readonly IWaitListRepository _repository;
     private readonly IPatientRepository _patientRepository;
     private readonly IClinicRepository _clinicRepository;
@@ -29,10 +62,27 @@ public class WaitListController : ControllerBase
         _logger = logger;
     }
 
+    private async Task<Clinic?> ResolveClinicAsync(Guid clinicId)
+    {
+        var clinic = await _clinicRepository.GetByIdAsync(clinicId);
+        if (clinic != null) return clinic;
+
+        if (LegacyDeterministicClinicNames.TryGetValue(clinicId, out var mappedName))
+        {
+            var normalizedTarget = NormalizeName(mappedName);
+            var allClinics = await _clinicRepository.GetAllAsync(includeInactive: true);
+            return allClinics.FirstOrDefault(c => NormalizeName(c.Name) == normalizedTarget);
+        }
+
+        return null;
+    }
+
     [HttpGet("clinic/{clinicId}")]
     public async Task<IActionResult> GetByClinic(Guid clinicId)
     {
-        var entries = await _repository.GetActiveByClinicAsync(clinicId);
+        var resolvedClinic = await ResolveClinicAsync(clinicId);
+        var effectiveClinicId = resolvedClinic?.Id ?? clinicId;
+        var entries = await _repository.GetActiveByClinicAsync(effectiveClinicId);
         return Ok(entries.Select(e => new
         {
             id = e.Id,
@@ -56,7 +106,7 @@ public class WaitListController : ControllerBase
         if (patient == null)
             return BadRequest(new { message = "O paciente informado não existe." });
 
-        var clinic = await _clinicRepository.GetByIdAsync(request.ClinicId);
+        var clinic = await ResolveClinicAsync(request.ClinicId);
         if (clinic == null)
             return BadRequest(new { message = "A clínica informada não existe." });
 
@@ -67,7 +117,7 @@ public class WaitListController : ControllerBase
         var specialty = ParseSpecialty(request.Specialty);
         var entry = WaitListEntry.Create(
             request.PatientId,
-            request.ClinicId,
+            clinic.Id,
             specialty,
             priority,
             request.Observation);

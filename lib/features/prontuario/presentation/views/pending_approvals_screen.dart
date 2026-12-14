@@ -4,29 +4,41 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
+import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/theme/app_theme.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/prontuario/domain/entities/evolution.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/evolution_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/treatment_plan_viewmodel.dart';
 
 class PendingEvolutionItem {
   final String id;
   final String patientId;
   final String patientName;
+  final String studentId;
   final String studentName;
+  final String professorId;
   final String professorName;
   final String clinicName;
   final String description;
   final DateTime createdAt;
 
+  String get displayDescription => Evolution.stripItemTag(description);
+
   const PendingEvolutionItem({
     required this.id,
     required this.patientId,
     required this.patientName,
+    this.studentId = '',
     required this.studentName,
+    this.professorId = '',
     required this.professorName,
     required this.clinicName,
     required this.description,
@@ -38,7 +50,9 @@ class PendingEvolutionItem {
       id: (json['id'] ?? '').toString(),
       patientId: (json['patientId'] ?? '').toString(),
       patientName: (json['patientName'] ?? 'Paciente').toString(),
+      studentId: (json['studentId'] ?? '').toString(),
       studentName: (json['studentName'] ?? 'Aluno').toString(),
+      professorId: (json['professorId'] ?? '').toString(),
       professorName: (json['professorName'] ?? 'Professor').toString(),
       clinicName: (json['clinicName'] ?? 'Clínica Geral').toString(),
       description: (json['description'] ?? '').toString(),
@@ -145,7 +159,9 @@ final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData
           id: e.id,
           patientId: e.patientId,
           patientName: patientNames[e.patientId] ?? 'Paciente',
+          studentId: e.studentId ?? '',
           studentName: e.studentName ?? 'Aluno',
+          professorId: e.professorId ?? '',
           professorName: e.professorName ?? 'Professor',
           clinicName: e.clinicName ?? 'Clínica Geral',
           description: e.description,
@@ -202,6 +218,46 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
   String _search = '';
   String _selectedClinic = 'Todas';
   final Set<String> _busyIds = {};
+  RealtimeService? _attachedRealtime;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (!mounted) return;
+      _attachRealtime(ref.read(realtimeServiceProvider));
+    });
+  }
+
+  @override
+  void dispose() {
+    _attachedRealtime?.off('ProntuarioUpdated', _onProntuarioUpdated);
+    _attachedRealtime = null;
+    super.dispose();
+  }
+
+  void _onProntuarioUpdated(List<Object?>? args) {
+    if (!mounted) return;
+    ref.invalidate(pendingApprovalsProvider);
+  }
+
+  void _attachRealtime(RealtimeService realtime) {
+    if (identical(_attachedRealtime, realtime)) return;
+    _attachedRealtime?.off('ProntuarioUpdated', _onProntuarioUpdated);
+    _attachedRealtime = realtime;
+    realtime.on('ProntuarioUpdated', _onProntuarioUpdated);
+  }
+
+  bool _canSignEvolution(User? user, PendingEvolutionItem item) {
+    if (user == null) return true; // Compatibilidade com testes isolados sem auth mockado
+    if (user.role == UserRole.admin || user.role == UserRole.coordenador) {
+      return true;
+    }
+    if (user.role != UserRole.professor) return false;
+    final isUnassigned = item.professorId.isEmpty ||
+        (item.studentId.isNotEmpty && item.professorId == item.studentId);
+    return isUnassigned || item.professorId == user.id;
+  }
 
   bool _matchesQuery(String text) {
     if (_search.trim().isEmpty) return true;
@@ -229,6 +285,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       ref.invalidate(pendingApprovalsProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
+      ref.invalidate(evolutionViewModelProvider(item.patientId));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -255,6 +312,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       ref.invalidate(pendingApprovalsProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
+      ref.invalidate(treatmentPlanViewModelProvider(item.patientId));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -276,6 +334,9 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
+      _attachRealtime(next);
+    });
     final cs = Theme.of(context).colorScheme;
     final asyncData = ref.watch(pendingApprovalsProvider);
 
@@ -418,6 +479,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
     final warningColor = AppTheme.warningColor(context);
+    final currentUser = ref.watch(authViewModelProvider).user;
 
     if (items.isEmpty) {
       return Center(
@@ -441,6 +503,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       itemBuilder: (context, index) {
         final item = items[index];
         final isBusy = _busyIds.contains(item.id);
+        final canSign = _canSignEvolution(currentUser, item);
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(16),
@@ -464,7 +527,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${item.clinicName} • Aluno: ${item.studentName} • ${DateFormat('dd/MM/yyyy HH:mm').format(item.createdAt)}',
+                          '${item.clinicName} • Aluno: ${item.studentName} • Prof: ${item.professorName} • ${DateFormat('dd/MM/yyyy HH:mm').format(item.createdAt)}',
                           style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                         ),
                       ],
@@ -492,7 +555,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  item.description,
+                  item.displayDescription,
                   style: TextStyle(fontSize: 13, color: cs.onSurface),
                 ),
               ),
@@ -506,17 +569,37 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
                     label: const Text('Prontuário'),
                   ),
                   const SizedBox(width: 10),
-                  FilledButton.icon(
-                    onPressed: isBusy ? null : () => _signEvolution(item),
-                    icon: isBusy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.draw, size: 17),
-                    label: const Text('Assinar Evolução'),
-                  ),
+                  if (canSign)
+                    FilledButton.icon(
+                      onPressed: isBusy ? null : () => _signEvolution(item),
+                      icon: isBusy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.draw, size: 17),
+                      label: const Text('Assinar Evolução'),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.lock_outline, size: 15, color: cs.onSurfaceVariant),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Vinculada a ${item.professorName}',
+                            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ],

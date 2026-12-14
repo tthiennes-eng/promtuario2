@@ -341,11 +341,15 @@ public class ProntuarioController : ControllerBase
         var evolutions = await _prontuarioRepository.GetEvolutionHistoryAsync(patientId);
         foreach (var e in evolutions)
         {
+            var cleanDesc = System.Text.RegularExpressions.Regex.Replace(
+                e.Description ?? string.Empty,
+                @"\s*\[item:[0-9a-fA-F\-]{8,36}\]\s*$",
+                string.Empty).Trim();
             items.Add(new TimelineEventDto(
                 e.Id.ToString(),
                 "evolution",
                 $"Evolução Clínica ({e.Clinic?.Name ?? "Clínica Geral"})",
-                e.Description,
+                cleanDesc,
                 e.CreatedAt,
                 e.IsSignedByProfessor ? "Assinada" : "Pendente de assinatura",
                 $"Aluno: {e.Student?.Name ?? "Não inf."} • Prof: {e.Professor?.Name ?? "Não inf."}"));
@@ -407,6 +411,7 @@ public class ProntuarioController : ControllerBase
                 "pressao_arterial" => "Pressão Arterial",
                 "odontograma_dentes" => "Odontograma — Dentes",
                 "oclusal" => "Exame Oclusal",
+                "encaminhamentos" => "Encaminhamento Interno",
                 "tcle" => "Termo de Consentimento (TCLE)",
                 _ => s.SheetType.ToUpperInvariant()
             };

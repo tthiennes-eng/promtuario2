@@ -45,12 +45,12 @@ class ClinicManagementScreen extends ConsumerWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.business_outlined, size: 48, color: Colors.grey),
+                    Icon(Icons.business_outlined, size: 48, color: Theme.of(context).colorScheme.onSurfaceVariant),
                     const SizedBox(height: 12),
                     Text(
                       'Nenhuma clínica carregada do servidor ($serverIp).\nVerifique se o backend está em execução ou ajuste o IP do servidor.',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 14, color: Colors.black87),
+                      style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurface),
                     ),
                     if (lastErr != null && lastErr.isNotEmpty) ...[
                       const SizedBox(height: 8),
@@ -83,6 +83,7 @@ class ClinicManagementScreen extends ConsumerWidget {
               ),
             );
           }
+          final cs = Theme.of(context).colorScheme;
           return ListView.builder(
             padding: const EdgeInsets.all(16),
             itemCount: clinics.length,
@@ -94,13 +95,18 @@ class ClinicManagementScreen extends ConsumerWidget {
 
             return Card(
               margin: const EdgeInsets.only(bottom: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.grey.shade200)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: cs.outlineVariant),
+              ),
               child: ListTile(
                 leading: CircleAvatar(
-                  backgroundColor: clinic.isActive ? const Color(0xFF006494).withValues(alpha: 0.1) : Colors.grey.shade100,
+                  backgroundColor: clinic.isActive
+                      ? cs.primary.withValues(alpha: 0.14)
+                      : cs.surfaceContainerHighest,
                   child: Icon(
                     Icons.business,
-                    color: clinic.isActive ? const Color(0xFF006494) : Colors.grey,
+                    color: clinic.isActive ? cs.primary : cs.onSurfaceVariant,
                   ),
                 ),
                 title: Text(clinic.name, style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -108,8 +114,10 @@ class ClinicManagementScreen extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('${clinic.location.isNotEmpty ? clinic.location : "Sem local"} • ${clinic.capacity} consultórios'),
-                    Text('Funcionamento: ${startHour}h às ${endHour}h • Slots: ${slotDuration}min',
-                      style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                    Text(
+                      'Funcionamento: ${startHour}h às ${endHour}h • Slots: ${slotDuration}min',
+                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                    ),
                   ],
                 ),
                 trailing: Switch(

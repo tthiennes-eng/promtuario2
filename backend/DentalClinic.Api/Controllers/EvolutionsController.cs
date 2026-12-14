@@ -160,6 +160,43 @@ public class EvolutionsController : ControllerBase
             return StatusCode(500, new { message = "Erro interno ao assinar evolução." });
         }
     }
+
+    /// <summary>
+    /// Remove uma evolução clínica (ex.: ao remover um procedimento ainda não assinado do plano).
+    /// Evoluções já assinadas só podem ser removidas por Admin ou Coordenador.
+    /// </summary>
+    [HttpDelete("{id}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
+    public async Task<IActionResult> Delete(Guid id)
+    {
+        var currentUserIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(currentUserIdStr) || !Guid.TryParse(currentUserIdStr, out var currentUserId))
+            return Unauthorized();
+
+        var evolution = await _prontuarioRepository.GetEvolutionByIdAsync(id);
+        if (evolution == null) return NotFound(new { message = "Evolução não encontrada." });
+
+        var isAdminOrCoord = User.IsInRole("Admin") || User.IsInRole("Coordinator");
+        if (evolution.IsSignedByProfessor && !isAdminOrCoord)
+            return Forbid();
+
+        var isProfessor = User.IsInRole("Professor");
+        if (!isAdminOrCoord && !isProfessor && evolution.StudentId != currentUserId)
+            return Forbid();
+
+        try
+        {
+            var patientId = evolution.PatientId;
+            await _prontuarioRepository.DeleteEvolutionAsync(evolution);
+            await NotifyProntuarioUpdatedAsync(patientId);
+            return NoContent();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Erro ao remover evolução {EvolutionId}.", id);
+            return StatusCode(500, new { message = "Erro interno ao remover evolução." });
+        }
+    }
 }
 
 public record CreateEvolutionRequest(Guid PatientId, string Description, Guid? ProfessorId, Guid? ClinicId);

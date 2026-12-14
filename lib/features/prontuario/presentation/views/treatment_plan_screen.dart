@@ -137,34 +137,49 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     }
     final header = parts.join(' • ');
     final obs = item.observation?.trim() ?? '';
-    return obs.isNotEmpty ? '$header — $obs' : header;
+    final baseText = obs.isNotEmpty ? '$header — $obs' : header;
+    return Evolution.tagWithItemId(baseText, item.id);
   }
 
   /// Associa cada procedimento do plano à sua evolução/assinatura correspondente
-  /// (sem exigir migração de banco) e retorna também evoluções legadas não vinculadas.
+  /// (priorizando vínculo explícito `[item:<id>]` e mantendo fallback legado para
+  /// registros antigos sem tag) e retorna também evoluções legadas não vinculadas.
   ({Map<String, Evolution> linkedByItemId, List<Evolution> standaloneEvolutions})
       _matchEvolutionsToItems(List<TreatmentItem> items, List<Evolution> evolutions) {
     final linked = <String, Evolution>{};
     final usedEvoIds = <String>{};
 
+    // Passagem 1: vínculo explícito por TreatmentItem.id (imune a procedimentos repetidos)
     for (final item in items) {
+      for (final evo in evolutions) {
+        if (usedEvoIds.contains(evo.id)) continue;
+        if (evo.linkedTreatmentItemId == item.id) {
+          linked[item.id] = evo;
+          usedEvoIds.add(evo.id);
+          break;
+        }
+      }
+    }
+
+    // Passagem 2: fallback legado somente para evoluções antigas sem tag [item:...]
+    for (final item in items) {
+      if (linked.containsKey(item.id)) continue;
       final procLower = item.procedureName.trim().toLowerCase();
       final toothToken = item.toothNumber != null ? 'dente ${item.toothNumber}' : null;
 
       Evolution? best;
       for (final evo in evolutions) {
-        if (usedEvoIds.contains(evo.id)) continue;
-        final descLower = evo.description.toLowerCase();
+        if (usedEvoIds.contains(evo.id) || evo.linkedTreatmentItemId != null) continue;
+        final descLower = evo.displayDescription.toLowerCase();
         if (!descLower.contains(procLower)) continue;
         if (toothToken != null && !descLower.contains(toothToken)) continue;
         best = evo;
         break;
       }
-      // Fallback: casa apenas pelo nome do procedimento se não achou com o dente
       if (best == null) {
         for (final evo in evolutions) {
-          if (usedEvoIds.contains(evo.id)) continue;
-          if (evo.description.toLowerCase().contains(procLower)) {
+          if (usedEvoIds.contains(evo.id) || evo.linkedTreatmentItemId != null) continue;
+          if (evo.displayDescription.toLowerCase().contains(procLower)) {
             best = evo;
             break;
           }
@@ -702,6 +717,15 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                         await ref
                             .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
                             .removeItem(plan.id, item.id);
+                        if (evolution != null && !evolution.isSignedByProfessor) {
+                          try {
+                            await ref
+                                .read(evolutionViewModelProvider(widget.patientId).notifier)
+                                .deleteEvolution(evolution.id);
+                          } catch (_) {
+                            // Não bloqueia a remoção do item caso o usuário não possa apagar evolução de terceiro
+                          }
+                        }
                         _invalidateRelated();
                       } catch (e) {
                         if (mounted) {
@@ -840,7 +864,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          Text(evolution.description, style: TextStyle(height: 1.4, color: cs.onSurface)),
+          Text(evolution.displayDescription, style: TextStyle(height: 1.4, color: cs.onSurface)),
           const SizedBox(height: 8),
           Wrap(
             spacing: 14,
