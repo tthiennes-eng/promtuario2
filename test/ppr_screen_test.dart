@@ -5,8 +5,7 @@ import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_vie
 import 'package:promt/features/prontuario/presentation/views/ppr_screen.dart';
 
 class _FakePprViewModel extends EndodontiaViewModel {
-  _FakePprViewModel(Ref ref, String key, Map<String, dynamic>? initial)
-      : super(ref, key) {
+  _FakePprViewModel(super.ref, super.key, Map<String, dynamic>? initial) {
     state = AsyncValue.data(initial);
   }
 

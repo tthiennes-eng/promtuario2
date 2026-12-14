@@ -209,144 +209,180 @@ class _EvolutionScreenState extends ConsumerState<EvolutionScreen> {
   }
 
   void _showAddEvolutionDialog({String? initialText}) {
-    final controller = TextEditingController(text: initialText ?? '');
-    String? selectedProfessorId;
-    String? selectedClinicId;
-    bool isSubmitting = false;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    showDialog<void>(
+      context: context,
+      builder: (_) => _AddEvolutionDialog(
+        patientId: widget.patientId,
+        initialText: initialText ?? '',
+        templates: _templates,
+        messenger: messenger,
+      ),
+    );
+  }
+}
 
-    final usersAsync = ref.read(userManagementViewModelProvider);
-    final clinics = (ref.read(clinicsViewModelProvider).valueOrNull ?? const [])
+class _AddEvolutionDialog extends ConsumerStatefulWidget {
+  final String patientId;
+  final String initialText;
+  final Map<String, String> templates;
+  final ScaffoldMessengerState? messenger;
+
+  const _AddEvolutionDialog({
+    required this.patientId,
+    required this.initialText,
+    required this.templates,
+    required this.messenger,
+  });
+
+  @override
+  ConsumerState<_AddEvolutionDialog> createState() => _AddEvolutionDialogState();
+}
+
+class _AddEvolutionDialogState extends ConsumerState<_AddEvolutionDialog> {
+  late final TextEditingController _controller;
+  String? _selectedProfessorId;
+  String? _selectedClinicId;
+  bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final usersAsync = ref.watch(userManagementViewModelProvider);
+    final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const [])
         .where((c) => c.isActive)
         .toList();
 
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Nova Evolução Clínica'),
-        content: StatefulBuilder(
-          builder: (context, setDialogState) => SizedBox(
-            width: 620,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (clinics.isNotEmpty) ...[
-                    DropdownButtonFormField<String>(
-                      initialValue: selectedClinicId,
-                      decoration: const InputDecoration(
-                        labelText: 'Clínica do Atendimento',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: clinics
-                          .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                          .toList(),
-                      onChanged: (val) => setDialogState(() => selectedClinicId = val),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  usersAsync.when(
-                    data: (users) {
-                      final supervisors = users
-                          .where((u) =>
-                              u.role == UserRole.professor ||
-                              u.role == UserRole.admin ||
-                              u.role == UserRole.coordenador)
-                          .toList();
-                      return DropdownButtonFormField<String>(
-                        initialValue: selectedProfessorId,
-                        decoration: const InputDecoration(
-                          labelText: 'Professor Supervisor',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: supervisors
-                            .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
-                            .toList(),
-                        onChanged: (val) => setDialogState(() => selectedProfessorId = val),
-                      );
-                    },
-                    loading: () => const LinearProgressIndicator(),
-                    error: (_, __) => const Text('Não foi possível carregar supervisores'),
+    return AlertDialog(
+      title: const Text('Nova Evolução Clínica'),
+      content: SizedBox(
+        width: 620,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (clinics.isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedClinicId,
+                  decoration: const InputDecoration(
+                    labelText: 'Clínica do Atendimento',
+                    border: OutlineInputBorder(),
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Modelos Rápidos',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF006494)),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: _templates.entries.map((entry) {
-                      return ActionChip(
-                        label: Text(entry.key, style: const TextStyle(fontSize: 11)),
-                        onPressed: () {
-                          controller.text = entry.value;
-                          setDialogState(() {});
-                        },
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: controller,
-                    maxLines: 6,
+                  items: clinics
+                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                      .toList(),
+                  onChanged: (val) => setState(() => _selectedClinicId = val),
+                ),
+                const SizedBox(height: 12),
+              ],
+              usersAsync.when(
+                data: (users) {
+                  final supervisors = users
+                      .where((u) =>
+                          u.role == UserRole.professor ||
+                          u.role == UserRole.admin ||
+                          u.role == UserRole.coordenador)
+                      .toList();
+                  return DropdownButtonFormField<String>(
+                    initialValue: _selectedProfessorId,
                     decoration: const InputDecoration(
-                      labelText: 'Descrição Clínica',
-                      hintText: 'Descreva detalhadamente o atendimento realizado...',
+                      labelText: 'Professor Supervisor',
                       border: OutlineInputBorder(),
                     ),
-                  ),
-                ],
+                    items: supervisors
+                        .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
+                        .toList(),
+                    onChanged: (val) => setState(() => _selectedProfessorId = val),
+                  );
+                },
+                loading: () => const LinearProgressIndicator(),
+                error: (_, __) => const Text('Não foi possível carregar supervisores'),
               ),
-            ),
+              const SizedBox(height: 12),
+              const Text(
+                'Modelos Rápidos',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF006494)),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: widget.templates.entries.map((entry) {
+                  return ActionChip(
+                    label: Text(entry.key, style: const TextStyle(fontSize: 11)),
+                    onPressed: () {
+                      _controller.text = entry.value;
+                      setState(() {});
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _controller,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  labelText: 'Descrição Clínica',
+                  hintText: 'Descreva detalhadamente o atendimento realizado...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancelar'),
-          ),
-          StatefulBuilder(
-            builder: (context, setBtnState) => FilledButton(
-              onPressed: isSubmitting
-                  ? null
-                  : () async {
-                      if (controller.text.trim().isEmpty) return;
-                      setBtnState(() => isSubmitting = true);
-                      try {
-                        await ref
-                            .read(evolutionViewModelProvider(widget.patientId).notifier)
-                            .addEvolution(
-                              controller.text.trim(),
-                              selectedProfessorId ?? '',
-                              clinicId: selectedClinicId,
-                            );
-                        ref.invalidate(prontuarioSummaryProvider(widget.patientId));
-                        ref.invalidate(clinicalTimelineProvider(widget.patientId));
-                        if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      } catch (e) {
-                        if (dialogContext.mounted) {
-                          setBtnState(() => isSubmitting = false);
-                        }
-                        if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(content: Text('Erro ao salvar evolução: $e'), backgroundColor: Colors.red),
-                          );
-                        }
-                      }
-                    },
-              child: isSubmitting
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Registrar'),
-            ),
-          ),
-        ],
       ),
-    ).then((_) => controller.dispose());
+      actions: [
+        TextButton(
+          onPressed: _isSubmitting ? null : () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _isSubmitting
+              ? null
+              : () async {
+                  if (_controller.text.trim().isEmpty) return;
+                  setState(() => _isSubmitting = true);
+                  try {
+                    await ref
+                        .read(evolutionViewModelProvider(widget.patientId).notifier)
+                        .addEvolution(
+                          _controller.text.trim(),
+                          _selectedProfessorId ?? '',
+                          clinicId: _selectedClinicId,
+                        );
+                    ref.invalidate(prontuarioSummaryProvider(widget.patientId));
+                    ref.invalidate(clinicalTimelineProvider(widget.patientId));
+                    if (context.mounted) Navigator.pop(context);
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() => _isSubmitting = false);
+                    }
+                    widget.messenger?.showSnackBar(
+                      SnackBar(content: Text('Erro ao salvar evolução: $e'), backgroundColor: Colors.red),
+                    );
+                  }
+                },
+          child: _isSubmitting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : const Text('Registrar'),
+        ),
+      ],
+    );
   }
 }

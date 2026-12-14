@@ -38,32 +38,56 @@ class PatientRepository implements IPatientRepository {
   }) async {
     List<entity.Patient>? apiPatients;
     try {
-      final response = await _apiClient.instance.get(
-        'patients',
-        queryParameters: {
-          'page': page,
-          'pageSize': 1000,
-          if (query != null && query.trim().isNotEmpty) 'search': query.trim(),
-        },
-      );
+      const batchSize = 200;
+      final isFullListFetch = page == 1 && (query == null || query.trim().isEmpty);
+      final accumulated = <entity.Patient>[];
+      int currentPage = page;
+      int? totalFromServer;
 
-      if (response.data != null) {
+      while (true) {
+        final response = await _apiClient.instance.get(
+          'patients',
+          queryParameters: {
+            'page': currentPage,
+            'pageSize': batchSize,
+            if (query != null && query.trim().isNotEmpty) 'search': query.trim(),
+          },
+        );
+
+        if (response.data == null) break;
         final data = response.data;
         final List<dynamic> items = data is Map
             ? (data['items'] ?? data['Items'] ?? data['data'] ?? const [])
             : (data is List ? data : const []);
-        apiPatients = items
+        if (data is Map) {
+          final rawTotal = data['total'] ?? data['Total'];
+          if (rawTotal is num) totalFromServer = rawTotal.toInt();
+        }
+
+        final pagePatients = items
             .whereType<Map>()
             .map((json) => _mapJsonToEntity(Map<String, dynamic>.from(json)))
             .toList();
-        try {
-          await _updateLocalCache(
-            apiPatients,
-            replaceSynced: page == 1 && (query == null || query.trim().isEmpty),
-          );
-        } catch (cacheErr) {
-          debugPrint('Aviso ao atualizar cache local de pacientes: $cacheErr');
-        }
+        accumulated.addAll(pagePatients);
+
+        final hasMorePages = isFullListFetch &&
+            pagePatients.isNotEmpty &&
+            currentPage < 50 &&
+            (totalFromServer != null
+                ? accumulated.length < totalFromServer
+                : pagePatients.length >= batchSize);
+        if (!hasMorePages) break;
+        currentPage++;
+      }
+
+      apiPatients = accumulated;
+      try {
+        await _updateLocalCache(
+          apiPatients,
+          replaceSynced: isFullListFetch,
+        );
+      } catch (cacheErr) {
+        debugPrint('Aviso ao atualizar cache local de pacientes: $cacheErr');
       }
     } catch (e) {
       debugPrint('Erro ao buscar pacientes na API: $e');

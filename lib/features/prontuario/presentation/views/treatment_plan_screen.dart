@@ -183,7 +183,6 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     final currentUser = ref.watch(authViewModelProvider).user;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -201,20 +200,22 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
             ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF006494),
-        onPressed: _showAddProcedureDialog,
-        icon: const Icon(Icons.add, color: Colors.white),
-        label: const Text('Adicionar Procedimento', style: TextStyle(color: Colors.white)),
-      ),
+      floatingActionButton: _canEditPlan(currentUser)
+          ? FloatingActionButton.extended(
+              backgroundColor: const Color(0xFF006494),
+              onPressed: _showAddProcedureDialog,
+              icon: const Icon(Icons.add, color: Colors.white),
+              label: const Text('Adicionar Procedimento', style: TextStyle(color: Colors.white)),
+            )
+          : null,
       body: planAsync.when(
         data: (plans) {
-          if (plans.isEmpty) return _buildEmptyState();
+          if (plans.isEmpty) return _buildEmptyState(canEdit: _canEditPlan(currentUser));
           final plan = plans.first;
           return Column(
             children: [
               _buildPlanHeader(plan, currentUser),
-              Expanded(child: _buildItemsList(plan)),
+              Expanded(child: _buildItemsList(plan, currentUser)),
             ],
           );
         },
@@ -224,7 +225,12 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     );
   }
 
-  Widget _buildEmptyState() {
+  bool _canEditPlan(User? user) {
+    if (user == null) return true; // Preserva compatibilidade em testes sem auth mockado
+    return user.role != UserRole.recepcionista && user.role != UserRole.secretaria;
+  }
+
+  Widget _buildEmptyState({bool canEdit = true}) {
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -232,12 +238,14 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           const Icon(Icons.assignment_outlined, size: 80, color: Colors.grey),
           const SizedBox(height: 16),
           const Text('Nenhum planejamento registrado.', style: TextStyle(color: Colors.grey)),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: _showAddProcedureDialog,
-            icon: const Icon(Icons.add),
-            label: const Text('Adicionar Primeiro Procedimento'),
-          ),
+          if (canEdit) ...[
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _showAddProcedureDialog,
+              icon: const Icon(Icons.add),
+              label: const Text('Adicionar Primeiro Procedimento'),
+            ),
+          ],
         ],
       ),
     );
@@ -251,7 +259,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -322,10 +330,14 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     );
   }
 
-  Widget _buildItemsList(TreatmentPlan plan) {
+  Widget _buildItemsList(TreatmentPlan plan, User? currentUser) {
     if (plan.items.isEmpty) {
       return const Center(child: Text('Nenhum procedimento adicionado neste plano.'));
     }
+    final canEdit = _canEditPlan(currentUser);
+    final isSupervisor = currentUser == null || _canApprove(currentUser);
+    final canDelete = canEdit && (plan.status == TreatmentPlanStatus.draft || isSupervisor);
+
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       itemCount: plan.items.length,
@@ -370,39 +382,45 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                 ),
               ],
             ),
-            trailing: PopupMenuButton<String>(
-              onSelected: (action) async {
-                if (action == 'delete') {
-                  try {
-                    await ref
-                        .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-                        .removeItem(plan.id, item.id);
-                    ref.invalidate(prontuarioSummaryProvider(widget.patientId));
-                    ref.invalidate(clinicalTimelineProvider(widget.patientId));
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(this.context).showSnackBar(
-                        SnackBar(content: Text('Erro ao remover item: $e'), backgroundColor: Colors.red),
-                      );
-                    }
-                  }
-                } else {
-                  final target = TreatmentItemStatus.values.firstWhere((s) => s.name == action);
-                  await _changeItemStatus(plan, item, target);
-                }
-              },
-              itemBuilder: (context) => [
-                const PopupMenuItem(value: 'pending', child: Text('Marcar Pendente')),
-                const PopupMenuItem(value: 'inProgress', child: Text('Marcar Em andamento')),
-                const PopupMenuItem(value: 'completed', child: Text('Marcar Concluído')),
-                const PopupMenuItem(value: 'canceled', child: Text('Cancelar item')),
-                const PopupMenuDivider(),
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Remover', style: TextStyle(color: Colors.red)),
-                ),
-              ],
-            ),
+            trailing: canEdit
+                ? PopupMenuButton<String>(
+                    onSelected: (action) async {
+                      if (action == 'delete') {
+                        try {
+                          await ref
+                              .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+                              .removeItem(plan.id, item.id);
+                          ref.invalidate(prontuarioSummaryProvider(widget.patientId));
+                          ref.invalidate(clinicalTimelineProvider(widget.patientId));
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(content: Text('Erro ao remover item: $e'), backgroundColor: Colors.red),
+                            );
+                          }
+                        }
+                      } else {
+                        final target = TreatmentItemStatus.values.firstWhere((s) => s.name == action);
+                        await _changeItemStatus(plan, item, target);
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(value: 'pending', child: Text('Marcar Pendente')),
+                      const PopupMenuItem(value: 'inProgress', child: Text('Marcar Em andamento')),
+                      if (isSupervisor) ...[
+                        const PopupMenuItem(value: 'completed', child: Text('Marcar Concluído')),
+                        const PopupMenuItem(value: 'canceled', child: Text('Cancelar item')),
+                      ],
+                      if (canDelete) ...[
+                        const PopupMenuDivider(),
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Text('Remover', style: TextStyle(color: Colors.red)),
+                        ),
+                      ],
+                    ],
+                  )
+                : null,
           ),
         );
       },

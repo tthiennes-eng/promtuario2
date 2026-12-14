@@ -70,7 +70,7 @@ class DenteSondagem {
     List<PontoSondagem>? pontos,
     this.mobilidade = 0,
     this.furca = "N/A",
-  }) : this.pontos = pontos ?? List.generate(6, (_) => PontoSondagem());
+  }) : pontos = pontos ?? List.generate(6, (_) => PontoSondagem());
 
   Map<String, dynamic> toMap() => {
     'toothNumber': toothNumber,

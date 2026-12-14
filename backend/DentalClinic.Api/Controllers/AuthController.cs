@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DentalClinic.Core.Application.DTOs;
 using DentalClinic.Core.Application.Services;
+using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -17,15 +18,18 @@ public class AuthController : ControllerBase
     private readonly IAuthService _authService;
     private readonly IUserRepository _userRepository;
     private readonly ILogger<AuthController> _logger;
+    private readonly INotificationRepository? _notificationRepository;
 
     public AuthController(
         IAuthService authService,
         IUserRepository userRepository,
-        ILogger<AuthController> logger)
+        ILogger<AuthController> logger,
+        INotificationRepository? notificationRepository = null)
     {
         _authService = authService;
         _userRepository = userRepository;
         _logger = logger;
+        _notificationRepository = notificationRepository;
     }
 
     /// <summary>
@@ -113,7 +117,8 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Registra uma solicitação de recuperação de senha sem expor se o e-mail existe na base.
+    /// Registra uma solicitação de recuperação de senha sem expor se o e-mail existe na base
+    /// e notifica Administradores e Coordenadores ativos no sistema.
     /// </summary>
     [HttpPost("forgot-password")]
     [AllowAnonymous]
@@ -131,9 +136,38 @@ public class AuthController : ControllerBase
             normalizedEmail,
             user != null);
 
+        if (user != null && _notificationRepository != null)
+        {
+            try
+            {
+                var admins = await _userRepository.GetAllAsync(UserRole.Admin);
+                var coordinators = await _userRepository.GetAllAsync(UserRole.Coordinator);
+                var recipients = admins
+                    .Concat(coordinators)
+                    .Where(u => u.IsActive && u.Id != user.Id)
+                    .GroupBy(u => u.Id)
+                    .Select(g => g.First());
+
+                foreach (var recipient in recipients)
+                {
+                    var notification = Notification.Create(
+                        recipient.Id,
+                        "Solicitação de Redefinição de Senha",
+                        $"O usuário {user.Name} ({user.EmailAddress.Value}) solicitou redefinição de senha.",
+                        NotificationType.SystemAlert,
+                        user.Id.ToString());
+                    await _notificationRepository.AddAsync(notification);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Falha ao notificar administradores sobre solicitação de recuperação de senha.");
+            }
+        }
+
         return Ok(new
         {
-            message = "Se o e-mail estiver cadastrado, a solicitação de redefinição de senha foi registrada para atendimento pela coordenação/administrador."
+            message = "Se o e-mail estiver cadastrado, a solicitação de redefinição de senha foi registrada e enviada à coordenação/administrador."
         });
     }
 }

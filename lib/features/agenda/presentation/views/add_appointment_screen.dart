@@ -113,7 +113,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
   }
 
   String _deterministicUuid(String value) {
-    return const Uuid().v5(Uuid.NAMESPACE_URL, 'promtuario-clinic:$value');
+    return const Uuid().v5(Namespace.url.value, 'promtuario-clinic:$value');
   }
 
   String _fallbackDoctorId() {
@@ -201,7 +201,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                     ..sort(Clinic.compareNames);
 
                   return DropdownButtonFormField<String>(
-                    value: effectiveSelected,
+                    initialValue: effectiveSelected,
                     isExpanded: true,
                     hint: const Text('Selecione a Clínica'),
                     decoration: const InputDecoration(
@@ -590,7 +590,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                           firstDate: DateTime(2000),
                           lastDate: DateTime(2100),
                         );
-                        if (picked != null) {
+                        if (picked != null && mounted) {
                           setState(() => _selectedDate = picked);
                         }
                       },
@@ -614,7 +614,9 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                           context: context,
                           initialTime: _startTime,
                         );
-                        if (picked != null) setState(() => _startTime = picked);
+                        if (picked != null && mounted) {
+                          setState(() => _startTime = picked);
+                        }
                       },
                       child: InputDecorator(
                         decoration: const InputDecoration(

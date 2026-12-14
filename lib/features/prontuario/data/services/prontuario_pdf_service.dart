@@ -631,12 +631,90 @@ class ProntuarioPdfService {
     return _saveDocument(doc, 'tcle', patientName);
   }
 
+  static String _humanizeFieldKey(String raw) {
+    final cleaned = raw
+        .replaceAll(RegExp(r'^t\d+_'), '')
+        .replaceAll('_', ' ')
+        .replaceAllMapped(RegExp(r'([a-zà-ú])([A-ZÀ-Ú])'), (m) => '${m[1]} ${m[2]}')
+        .trim();
+    if (cleaned.isEmpty) return raw;
+    return cleaned[0].toUpperCase() + cleaned.substring(1);
+  }
+
+  static List<String> _extractFilledSheetLines(Map<String, dynamic>? data, {int maxLines = 60}) {
+    if (data == null || data.isEmpty) return const [];
+    final lines = <String>[];
+
+    void visit(dynamic value, String prefix) {
+      if (lines.length >= maxLines || value == null) return;
+      if (value is bool) {
+        if (value) lines.add('$prefix: Sim');
+        return;
+      }
+      if (value is num) {
+        lines.add('$prefix: $value');
+        return;
+      }
+      if (value is String) {
+        final trimmed = value.trim();
+        if (trimmed.isNotEmpty && trimmed != 'false' && trimmed != '[]' && trimmed != '{}') {
+          lines.add('$prefix: $trimmed');
+        }
+        return;
+      }
+      if (value is List) {
+        final nonEmpty = <String>[];
+        for (final item in value) {
+          if (item == null) continue;
+          if (item is Map) {
+            final parts = <String>[];
+            item.forEach((k, v) {
+              if (v == null || v == false) return;
+              final s = v.toString().trim();
+              if (s.isNotEmpty && s != 'false') {
+                parts.add('${_humanizeFieldKey(k.toString())}: ${v == true ? "Sim" : s}');
+              }
+            });
+            if (parts.isNotEmpty) nonEmpty.add(parts.join(', '));
+          } else {
+            final s = item.toString().trim();
+            if (s.isNotEmpty) nonEmpty.add(s);
+          }
+        }
+        if (nonEmpty.isNotEmpty) {
+          lines.add('$prefix: ${nonEmpty.take(8).join(" | ")}');
+        }
+        return;
+      }
+      if (value is Map) {
+        value.forEach((k, v) {
+          final keyStr = k.toString();
+          if (keyStr == 'updatedAt' ||
+              keyStr == 'createdAt' ||
+              keyStr == 'patientId' ||
+              keyStr == 'signaturePoints' ||
+              keyStr == 'strokes') {
+            return;
+          }
+          final label = _humanizeFieldKey(keyStr);
+          final nextPrefix = prefix.isEmpty ? label : '$prefix — $label';
+          visit(v, nextPrefix);
+        });
+      }
+    }
+
+    visit(data, '');
+    return lines;
+  }
+
   static Future<File> generateFullProntuarioPdf({
     required Patient patient,
     Map<String, dynamic>? anamnese,
     Map<String, dynamic>? bloodPressure,
     Odontogram? odontogram,
     Map<String, dynamic>? odontogramNotes,
+    Map<String, dynamic>? extraoral,
+    Map<String, dynamic>? intraoral,
     Map<String, dynamic>? oclusal,
     List<Evolution> evolutions = const [],
     List<TreatmentPlan> plans = const [],
@@ -735,6 +813,8 @@ class ProntuarioPdfService {
     }
 
     final specialtyEntries = <(String, Map<String, dynamic>?)>[
+      ('Exame Extraoral', extraoral),
+      ('Exame Intraoral', intraoral),
       ('Exame Oclusal', oclusal),
       ('DTM', dtm),
       ('PPR', ppr),
@@ -832,17 +912,28 @@ class ProntuarioPdfService {
               )),
           pw.SizedBox(height: 12),
 
-          pw.Text('5. FICHAS DE ESPECIALIDADES', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+          pw.Text('5. EXAMES E FICHAS DE ESPECIALIDADES', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 4),
-          ...specialtyEntries.map((entry) {
-            final map = entry.$2;
-            final filledCount = map == null ? 0 : map.values.where((v) => v != null && v.toString().trim().isNotEmpty).length;
-            return pw.Text(
-              filledCount > 0
-                  ? '• ${entry.$1}: Preenchida ($filledCount campo(s)/seção(ões) registradas)'
-                  : '• ${entry.$1}: Sem registro',
-              style: const pw.TextStyle(fontSize: 9),
-            );
+          ...specialtyEntries.expand((entry) {
+            final details = _extractFilledSheetLines(entry.$2);
+            if (details.isEmpty) {
+              return [
+                pw.Text('• ${entry.$1}: Sem registro', style: const pw.TextStyle(fontSize: 9)),
+              ];
+            }
+            return [
+              pw.SizedBox(height: 4),
+              pw.Text(
+                '${entry.$1} (${details.length} registro(s)):',
+                style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+              ),
+              ...details.map(
+                (line) => pw.Padding(
+                  padding: const pw.EdgeInsets.only(left: 10, top: 1),
+                  child: pw.Text('- $line', style: const pw.TextStyle(fontSize: 8.5)),
+                ),
+              ),
+            ];
           }),
           pw.SizedBox(height: 12),
 

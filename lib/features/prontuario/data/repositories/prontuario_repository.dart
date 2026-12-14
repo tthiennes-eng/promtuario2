@@ -199,6 +199,32 @@ class ProntuarioRepository implements IProntuarioRepository {
               'Prontuario/$realId/fichas/periograma',
               data: jsonDecode(row.dataJson),
             );
+          } else if (row.patientId.startsWith('tp_')) {
+            final realId = row.patientId.substring('tp_'.length);
+            if (!_isValidGuid(realId)) {
+              await (_localDb.delete(_localDb.odontogramLocal)
+                    ..where((t) => t.patientId.equals(row.patientId)))
+                  .go();
+              continue;
+            }
+            final decoded = jsonDecode(row.dataJson);
+            if (decoded is Map) {
+              final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(decoded));
+              await _apiClient.instance.post('TreatmentPlans', data: {
+                'patientId': plan.patientId,
+                'description': plan.description,
+                'items': plan.items.map((i) => {
+                  'procedureId': i.procedureId,
+                  'procedureName': i.procedureName,
+                  'toothNumber': i.toothNumber,
+                  'observation': i.observation,
+                  'value': 0,
+                }).toList(),
+              });
+              await (_localDb.update(_localDb.treatmentItemsLocal)
+                    ..where((t) => t.planId.equals(realId)))
+                  .write(const drift_db.TreatmentItemsLocalCompanion(isSynced: Value(true)));
+            }
           } else {
             if (!_isValidGuid(row.patientId)) {
               await (_localDb.delete(_localDb.odontogramLocal)
@@ -361,8 +387,22 @@ class ProntuarioRepository implements IProntuarioRepository {
         'value': 0,
       }).toList(),
     };
-    await _apiClient.instance.post('TreatmentPlans', data: data);
-    await _saveLocalTreatmentPlan(plan, isSynced: true);
+    try {
+      await _apiClient.instance.post('TreatmentPlans', data: data);
+      await _saveLocalTreatmentPlan(plan, isSynced: true);
+    } on DioException catch (e) {
+      final isConnectivityError = e.response == null ||
+          e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.connectionError ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout;
+      if (isConnectivityError) {
+        await _saveLocalTreatmentPlan(plan, isSynced: false);
+        _logger.warning('Plano de tratamento salvo localmente para sincronização posterior: $e');
+        return;
+      }
+      rethrow;
+    }
   }
 
   @override

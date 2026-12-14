@@ -210,7 +210,7 @@ class Clinic {
   );
 
   static String deterministicId(String name) {
-    return const Uuid().v5(Uuid.NAMESPACE_URL, 'promtuario-clinic:$name');
+    return const Uuid().v5(Namespace.url.value, 'promtuario-clinic:$name');
   }
 
   /// Lista padrão das 11 clínicas oficiais usada como fallback quando a API/cache local estiverem vazios.

@@ -52,7 +52,7 @@ class AuditLogScreen extends ConsumerWidget {
     final agora = DateTime.now();
     return Container(
       padding: const EdgeInsets.all(16),
-      color: Colors.blue.withOpacity(0.05),
+      color: Colors.blue.withValues(alpha: 0.05),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
@@ -83,7 +83,7 @@ class _AuditLogTile extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       child: ExpansionTile(
         leading: CircleAvatar(
-          backgroundColor: _getActionColor(log.acao).withOpacity(0.1),
+          backgroundColor: _getActionColor(log.acao).withValues(alpha: 0.1),
           child: Icon(_getActionIcon(log.acao), color: _getActionColor(log.acao), size: 20),
         ),
         title: Text(

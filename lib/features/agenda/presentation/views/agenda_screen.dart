@@ -37,7 +37,6 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         : state.timeSlots;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: const Text('Agenda por Clínica'),
         actions: [
@@ -57,7 +56,10 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: Colors.white, boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)]),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)],
+            ),
             child: Column(
               children: [
                 _buildClinicSelector(state, notifier),

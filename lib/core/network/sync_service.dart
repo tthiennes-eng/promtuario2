@@ -6,7 +6,6 @@ import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
-import 'package:promt/core/security/storage_service.dart';
 import 'package:drift/drift.dart';
 
 /// Resultado de uma sincronização bidirecional (envio + recebimento) com o servidor.

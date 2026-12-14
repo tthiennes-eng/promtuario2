@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using DentalClinic.Api.Hubs;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 
 namespace DentalClinic.Api.Controllers;
 
@@ -15,17 +17,39 @@ public class EvolutionsController : ControllerBase
 {
     private readonly IProntuarioRepository _prontuarioRepository;
     private readonly ILogger<EvolutionsController> _logger;
+    private readonly IHubContext<ClinicHub> _hubContext;
 
-    public EvolutionsController(IProntuarioRepository prontuarioRepository, ILogger<EvolutionsController> logger)
+    public EvolutionsController(
+        IProntuarioRepository prontuarioRepository,
+        ILogger<EvolutionsController> logger,
+        IHubContext<ClinicHub> hubContext)
     {
         _prontuarioRepository = prontuarioRepository;
         _logger = logger;
+        _hubContext = hubContext;
+    }
+
+    private async Task NotifyProntuarioUpdatedAsync(Guid patientId)
+    {
+        try
+        {
+            await _hubContext.Clients.All.SendAsync("ProntuarioUpdated", new
+            {
+                patientId,
+                sheetType = "evolution"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Falha ao notificar SignalR sobre evolução clínica.");
+        }
     }
 
     /// <summary>
     /// Adiciona uma nova evolução ao prontuário do paciente.
     /// </summary>
     [HttpPost]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> Create([FromBody] CreateEvolutionRequest request)
     {
         var currentUserId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -45,6 +69,8 @@ public class EvolutionsController : ControllerBase
                 request.ProfessorId ?? Guid.Empty,
                 studentId,
                 request.ClinicId);
+
+            await NotifyProntuarioUpdatedAsync(created.PatientId);
 
             return Ok(new
             {
@@ -88,6 +114,7 @@ public class EvolutionsController : ControllerBase
         {
             evolution.Sign(signerId, allowOverride: isAdminOrCoord);
             await _prontuarioRepository.UpdateEvolutionAsync(evolution);
+            await NotifyProntuarioUpdatedAsync(evolution.PatientId);
             return Ok(new
             {
                 id = evolution.Id,

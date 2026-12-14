@@ -27,7 +27,6 @@ class _ExameExtraoralScreenState extends ConsumerState<ExameExtraoralScreen> {
     final endoAsync = ref.watch(endodontiaViewModelProvider("extraoral_${widget.patientId}"));
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(title: const Text("Exame Extraoral")),
       body: endoAsync.when(
         data: (saved) {

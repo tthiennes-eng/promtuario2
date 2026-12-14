@@ -83,12 +83,13 @@ public class UsersController : ControllerBase
             userRole = parsedRole;
         }
 
+        var canViewSensitiveInfo = User.IsInRole("Admin") || User.IsInRole("Coordinator");
         var users = await _userRepository.GetAllAsync(userRole, search);
 
         var userDtos = users.Select(u => new UserDto(
             u.Id,
             u.Name,
-            u.EmailAddress.Value,
+            canViewSensitiveInfo ? u.EmailAddress.Value : string.Empty,
             (u.Roles.FirstOrDefault() != default ? u.Roles.First() : u.Role).ToString(),
             u.IsActive
         ));

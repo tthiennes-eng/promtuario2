@@ -188,7 +188,6 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     );
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

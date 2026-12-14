@@ -335,7 +335,6 @@ class _PprScreenState extends ConsumerState<PprScreen> {
     final pprAsync = ref.watch(endodontiaViewModelProvider(_storageKey));
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1202,7 +1201,7 @@ class _PprArchDrawingWidgetState extends State<_PprArchDrawingWidget> {
                   if (_currentPoints.isNotEmpty) {
                     widget.onStrokeAdded(
                       PprStroke(
-                        colorValue: widget.activeColor.value,
+                        colorValue: widget.activeColor.toARGB32(),
                         points: List<Offset>.from(_currentPoints),
                       ),
                     );

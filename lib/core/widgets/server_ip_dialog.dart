@@ -4,13 +4,40 @@ import '../network/api_client.dart';
 
 /// Diálogo reutilizável para configurar o IP do servidor.
 void showServerIpDialog(BuildContext context, WidgetRef ref) {
-  final currentIp = ref.read(serverIpProvider);
-  final controller = TextEditingController(text: currentIp);
   final messenger = ScaffoldMessenger.maybeOf(context);
-
   showDialog<void>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (_) => _ServerIpDialog(messenger: messenger),
+  );
+}
+
+class _ServerIpDialog extends ConsumerStatefulWidget {
+  final ScaffoldMessengerState? messenger;
+
+  const _ServerIpDialog({required this.messenger});
+
+  @override
+  ConsumerState<_ServerIpDialog> createState() => _ServerIpDialogState();
+}
+
+class _ServerIpDialogState extends ConsumerState<_ServerIpDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: ref.read(serverIpProvider));
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
       title: const Row(
         children: [
           Icon(Icons.dns_outlined, color: Color(0xFF006494)),
@@ -28,7 +55,7 @@ void showServerIpDialog(BuildContext context, WidgetRef ref) {
           ),
           const SizedBox(height: 20),
           TextField(
-            controller: controller,
+            controller: _controller,
             decoration: const InputDecoration(
               labelText: 'IP ou Host do Servidor',
               hintText: 'ex: localhost ou 192.168.0.3',
@@ -46,7 +73,7 @@ void showServerIpDialog(BuildContext context, WidgetRef ref) {
                 avatar: const Icon(Icons.home_outlined, size: 16),
                 label: const Text('Usar localhost (este PC)'),
                 onPressed: () {
-                  controller.text = ServerIpNotifier.defaultIp;
+                  _controller.text = ServerIpNotifier.defaultIp;
                 },
               ),
             ],
@@ -55,16 +82,16 @@ void showServerIpDialog(BuildContext context, WidgetRef ref) {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
+          onPressed: () => Navigator.pop(context),
           child: const Text('Cancelar'),
         ),
         ElevatedButton(
           onPressed: () {
-            final newIp = controller.text.trim();
+            final newIp = _controller.text.trim();
             if (newIp.isNotEmpty) {
               ref.read(serverIpProvider.notifier).updateIp(newIp);
-              Navigator.pop(dialogContext);
-              messenger?.showSnackBar(
+              Navigator.pop(context);
+              widget.messenger?.showSnackBar(
                 SnackBar(
                   content: Text('Servidor configurado para: $newIp'),
                   behavior: SnackBarBehavior.floating,
@@ -79,8 +106,6 @@ void showServerIpDialog(BuildContext context, WidgetRef ref) {
           child: const Text('Salvar Configuração'),
         ),
       ],
-    ),
-  ).whenComplete(() {
-    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
-  });
+    );
+  }
 }

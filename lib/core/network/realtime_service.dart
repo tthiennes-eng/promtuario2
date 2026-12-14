@@ -69,6 +69,16 @@ class RealtimeService {
     _hubConnection?.on(methodName, callback);
   }
 
+  /// Remove um ouvinte específico previamente registrado.
+  void off(String methodName, void Function(List<Object?>?) callback) {
+    final list = _listeners[methodName];
+    list?.remove(callback);
+    if (list != null && list.isEmpty) {
+      _listeners.remove(methodName);
+    }
+    _hubConnection?.off(methodName, method: callback);
+  }
+
   /// Encerra a conexão atual.
   Future<void> stop() async {
     await _hubConnection?.stop();

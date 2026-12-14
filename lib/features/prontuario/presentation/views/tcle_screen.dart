@@ -151,7 +151,6 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
     asyncData.whenData(_hydrateFromData);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

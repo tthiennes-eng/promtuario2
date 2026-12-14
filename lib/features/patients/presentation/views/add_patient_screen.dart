@@ -255,7 +255,7 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                   Expanded(
                     flex: 1,
                     child: DropdownButtonFormField<String>(
-                      value: _selectedGender,
+                      initialValue: _selectedGender,
                       decoration: const InputDecoration(
                         labelText: 'Sexo',
                         border: OutlineInputBorder(),

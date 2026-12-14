@@ -120,6 +120,7 @@ public class ReportsController : ControllerBase
     /// Obtém métricas gerenciais de ocupação, absenteísmo e produção por clínica/especialidade.
     /// </summary>
     [HttpGet("metrics")]
+    [Authorize(Roles = "Admin,Coordinator")]
     public async Task<IActionResult> GetClinicMetrics(
         [FromQuery] DateTime? startDate,
         [FromQuery] DateTime? endDate,

@@ -294,6 +294,17 @@ public class AppointmentsController : ControllerBase
         if (!TryParseAppointmentStatus(request.Status, out var status))
             return BadRequest(new { message = $"Status de agendamento inválido: {request.Status}" });
 
+        var isCancellationOrNoShow = status == AppointmentStatus.Cancelled ||
+                                     status == AppointmentStatus.NoShow ||
+                                     status == AppointmentStatus.Missed;
+        var canManageSchedule = User.IsInRole("Admin") ||
+                                User.IsInRole("Coordinator") ||
+                                User.IsInRole("Professor") ||
+                                User.IsInRole("Receptionist") ||
+                                User.IsInRole("Secretary");
+        if (isCancellationOrNoShow && !canManageSchedule)
+            return Forbid();
+
         var appointment = await _appointmentRepository.GetByIdAsync(id);
         if (appointment == null) return NotFound();
 
@@ -316,6 +327,7 @@ public class AppointmentsController : ControllerBase
     }
 
     [HttpPatch("{id}/start")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> RegisterStart(Guid id)
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);
@@ -327,6 +339,7 @@ public class AppointmentsController : ControllerBase
     }
 
     [HttpPatch("{id}/finish")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> RegisterFinish(Guid id)
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);
@@ -346,6 +359,7 @@ public class AppointmentsController : ControllerBase
     /// Reagenda uma consulta.
     /// </summary>
     [HttpPut("{id}/reschedule")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> Reschedule(Guid id, [FromBody] RescheduleRequest request)
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);

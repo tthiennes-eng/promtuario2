@@ -9,6 +9,7 @@ class AppTheme {
   static ThemeData get light {
     return ThemeData(
       useMaterial3: true,
+      scaffoldBackgroundColor: const Color(0xFFF1F5F9),
       colorScheme: ColorScheme.fromSeed(
         seedColor: _primaryColor,
         primary: _primaryColor,
@@ -37,6 +38,7 @@ class AppTheme {
   static ThemeData get dark {
     return ThemeData(
       useMaterial3: true,
+      scaffoldBackgroundColor: const Color(0xFF0F172A),
       colorScheme: ColorScheme.fromSeed(
         seedColor: _primaryColor,
         brightness: Brightness.dark,

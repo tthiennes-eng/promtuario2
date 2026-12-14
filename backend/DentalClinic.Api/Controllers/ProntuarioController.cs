@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using System.Text.Json;
+using DentalClinic.Api.Hubs;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 
 namespace DentalClinic.Api.Controllers;
 
@@ -16,17 +18,36 @@ public class ProntuarioController : ControllerBase
     private readonly ITreatmentPlanRepository _treatmentPlanRepository;
     private readonly IAnexoRepository _anexoRepository;
     private readonly IAppointmentRepository _appointmentRepository;
+    private readonly IHubContext<ClinicHub> _hubContext;
 
     public ProntuarioController(
         IProntuarioRepository prontuarioRepository,
         ITreatmentPlanRepository treatmentPlanRepository,
         IAnexoRepository anexoRepository,
-        IAppointmentRepository appointmentRepository)
+        IAppointmentRepository appointmentRepository,
+        IHubContext<ClinicHub> hubContext)
     {
         _prontuarioRepository = prontuarioRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
         _anexoRepository = anexoRepository;
         _appointmentRepository = appointmentRepository;
+        _hubContext = hubContext;
+    }
+
+    private async Task NotifyProntuarioUpdatedAsync(Guid patientId, string sheetType)
+    {
+        try
+        {
+            await _hubContext.Clients.All.SendAsync("ProntuarioUpdated", new
+            {
+                patientId,
+                sheetType
+            });
+        }
+        catch
+        {
+            // Não impede a gravação se o hub SignalR falhar
+        }
     }
 
     private static string ToCamelCase(string value) =>
@@ -126,6 +147,7 @@ public class ProntuarioController : ControllerBase
         odontogram.ReplaceTeeth(teeth, userId);
         await _prontuarioRepository.SaveOdontogramAsync(odontogram);
         var persisted = await _prontuarioRepository.GetOdontogramByPatientIdAsync(request.PatientId) ?? odontogram;
+        await NotifyProntuarioUpdatedAsync(request.PatientId, "odontogram");
 
         return Ok(MapOdontogram(persisted));
     }
@@ -150,6 +172,7 @@ public class ProntuarioController : ControllerBase
         var anamnese = Anamnese.Create(patientId, json, userId);
         await _prontuarioRepository.SaveAnamneseAsync(anamnese);
         await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "anamnese", json, userId);
+        await NotifyProntuarioUpdatedAsync(patientId, "anamnese");
         return Ok();
     }
 
@@ -171,6 +194,7 @@ public class ProntuarioController : ControllerBase
             return BadRequest(new { message = "Paciente inválido." });
 
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "endodontia", data.GetRawText(), userId);
+        await NotifyProntuarioUpdatedAsync(patientId, "endodontia");
         return Ok(new { id = saved.Id, version = saved.Version, updatedAt = saved.CreatedAt });
     }
 
@@ -192,6 +216,7 @@ public class ProntuarioController : ControllerBase
             return BadRequest(new { message = "Paciente inválido." });
 
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "periograma", data.GetRawText(), userId);
+        await NotifyProntuarioUpdatedAsync(patientId, "periograma");
         return Ok(new { id = saved.Id, version = saved.Version, updatedAt = saved.CreatedAt });
     }
 
@@ -230,6 +255,8 @@ public class ProntuarioController : ControllerBase
                 // Não bloqueia se a tabela legada anamneses não estiver presente
             }
         }
+
+        await NotifyProntuarioUpdatedAsync(patientId, trimmedSheetType);
 
         return Ok(new
         {

@@ -30,7 +30,7 @@ class DenteSondagemWidget extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF006494).withOpacity(0.05),
+        color: const Color(0xFF006494).withValues(alpha: 0.05),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
       ),
       child: Row(
@@ -153,8 +153,11 @@ class DenteSondagemWidget extends StatelessWidget {
           final value = getter(p);
           Color? bgColor;
           if (isProbing) {
-            if (value >= 6) bgColor = Colors.red.shade100;
-            else if (value >= 4) bgColor = Colors.orange.shade100;
+            if (value >= 6) {
+              bgColor = Colors.red.shade100;
+            } else if (value >= 4) {
+              bgColor = Colors.orange.shade100;
+            }
           }
 
           return Container(
@@ -179,7 +182,7 @@ class DenteSondagemWidget extends StatelessWidget {
               },
             ),
           );
-        }).toList(),
+        }),
       ],
     );
   }
@@ -189,7 +192,7 @@ class DenteSondagemWidget extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Text(label, style: TextStyle(fontSize: 11, color: color.withOpacity(0.8))),
+          child: Text(label, style: TextStyle(fontSize: 11, color: color.withValues(alpha: 0.8))),
         ),
         ...dente.pontos.map((p) => Checkbox(
           value: getter(p),
@@ -199,7 +202,7 @@ class DenteSondagemWidget extends StatelessWidget {
             setter(p, v);
             onChanged();
           },
-        )).toList(),
+        )),
       ],
     );
   }

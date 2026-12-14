@@ -124,7 +124,6 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
     final timelineAsync = ref.watch(clinicalTimelineProvider(widget.patientId));
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

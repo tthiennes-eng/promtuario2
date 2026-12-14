@@ -57,6 +57,8 @@ class ProntuarioScreen extends ConsumerWidget {
       final anamnese = await repo.getEndodontia('anamnese_${activePatient.id}');
       final bloodPressure = await repo.getEndodontia('pressao_arterial_${activePatient.id}');
       final odontogramNotes = await repo.getEndodontia('odontograma_dentes_${activePatient.id}');
+      final extraoral = await repo.getEndodontia('extraoral_${activePatient.id}');
+      final intraoral = await repo.getEndodontia('intraoral_${activePatient.id}');
       final oclusal = await repo.getEndodontia('oclusal_${activePatient.id}');
       final tcle = await repo.getEndodontia('tcle_${activePatient.id}');
       final dtm = await repo.getEndodontia('dtm_${activePatient.id}');
@@ -71,6 +73,8 @@ class ProntuarioScreen extends ConsumerWidget {
         bloodPressure: bloodPressure,
         odontogram: odontogram,
         odontogramNotes: odontogramNotes,
+        extraoral: extraoral,
+        intraoral: intraoral,
         oclusal: oclusal,
         evolutions: evolutions,
         plans: plans,
@@ -148,7 +152,6 @@ class ProntuarioScreen extends ConsumerWidget {
     final pedData = pedAsync.valueOrNull;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

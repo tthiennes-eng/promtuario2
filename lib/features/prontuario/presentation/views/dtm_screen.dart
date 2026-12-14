@@ -344,7 +344,6 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
     final asyncData = ref.watch(endodontiaViewModelProvider(_storageKey));
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -487,7 +486,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
                         firstDate: DateTime(2000),
                         lastDate: DateTime(2100),
                       );
-                      if (picked != null) {
+                      if (picked != null && mounted) {
                         setState(() {
                           _dataCtrl.text = DateFormat('dd/MM/yyyy').format(picked);
                         });

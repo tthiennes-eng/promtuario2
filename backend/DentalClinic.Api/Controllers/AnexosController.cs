@@ -59,7 +59,10 @@ public class AnexosController : ControllerBase
         };
     }
 
+    private const long MaxFileSizeBytes = 20 * 1024 * 1024; // 20 MB
+
     [HttpPost("upload/{pacienteId}")]
+    [RequestSizeLimit(MaxFileSizeBytes)]
     public async Task<IActionResult> Upload(Guid pacienteId, IFormFile file, [FromQuery] string? tipo)
     {
         if (pacienteId == Guid.Empty)
@@ -67,6 +70,9 @@ public class AnexosController : ControllerBase
 
         if (file == null || file.Length == 0)
             return BadRequest("Arquivo inválido ou vazio.");
+
+        if (file.Length > MaxFileSizeBytes)
+            return BadRequest("Arquivo muito grande. O tamanho máximo permitido por anexo é 20 MB.");
 
         var extension = Path.GetExtension(file.FileName);
         if (string.IsNullOrWhiteSpace(extension) || !AllowedExtensions.Contains(extension))

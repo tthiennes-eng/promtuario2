@@ -38,7 +38,7 @@ public class PatientsController : ControllerBase
         [FromQuery(Name = "search")] string? searchTerm = null) // Sincronizado com Flutter
     {
         var safePage = Math.Max(1, page);
-        var safePageSize = Math.Clamp(pageSize, 1, 200);
+        var safePageSize = Math.Clamp(pageSize, 1, 500);
 
         var patients = await _patientRepository.GetAllAsync(safePage, safePageSize, searchTerm);
         var total = await _patientRepository.CountAsync(searchTerm);

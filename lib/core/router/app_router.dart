@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/auth/presentation/views/login_screen.dart';
 import '../../features/auth/presentation/views/splash_screen.dart';
 import '../../features/dashboard/presentation/views/dashboard_screen.dart';
+import '../../features/auth/domain/entities/user.dart';
 import '../../features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../../features/patients/presentation/views/patient_list_screen.dart';
 import '../../features/patients/presentation/views/add_patient_screen.dart';
@@ -66,13 +67,29 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refreshStream,
     redirect: (context, state) {
       final authState = ref.read(authViewModelProvider);
-      final isSplash = state.matchedLocation == '/splash';
-      final isLoggingIn = state.matchedLocation == '/login';
+      final location = state.matchedLocation;
+      final isSplash = location == '/splash';
+      final isLoggingIn = location == '/login';
       final isLoggedIn = authState.user != null;
 
       if (isSplash) return isLoggedIn ? '/dashboard' : '/login';
       if (!isLoggedIn && !isLoggingIn) return '/login';
       if (isLoggedIn && isLoggingIn) return '/dashboard';
+
+      if (isLoggedIn) {
+        final role = authState.user!.role;
+        if (location.startsWith('/dashboard/audit-logs') && role != UserRole.admin) {
+          return '/dashboard';
+        }
+        final isAdminOrCoordinator =
+            role == UserRole.admin || role == UserRole.coordenador;
+        if ((location.startsWith('/dashboard/users') ||
+                location.startsWith('/dashboard/reports') ||
+                location.startsWith('/dashboard/clinics')) &&
+            !isAdminOrCoordinator) {
+          return '/dashboard';
+        }
+      }
 
       return null;
     },

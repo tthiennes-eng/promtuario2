@@ -45,7 +45,6 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     final state = ref.watch(patientListWithHistoryProvider);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: const Text('Gestão de Pacientes'),
         actions: [

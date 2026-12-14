@@ -54,7 +54,9 @@ class DashboardRepository implements IDashboardRepository {
         subscriptions.add(_localDb.select(_localDb.evolutionsLocal).watch().listen((_) => emitSummary()));
       },
       onCancel: () async {
-        for (final s in subscriptions) await s.cancel();
+        for (final s in subscriptions) {
+          await s.cancel();
+        }
         await controller.close();
       },
     );

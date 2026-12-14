@@ -435,89 +435,121 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _showForgotPasswordDialog() async {
-    final emailCtrl = TextEditingController(text: _emailController.text.trim());
-    bool sending = false;
+    final messenger = ScaffoldMessenger.maybeOf(context);
     await showDialog<void>(
       context: context,
-      builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Recuperar Senha'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Informe seu e-mail institucional para registrar a solicitação de redefinição junto à coordenação.',
-                style: TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'E-mail institucional',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.email_outlined),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: sending ? null : () => Navigator.pop(dialogCtx),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: sending
-                  ? null
-                  : () async {
-                      final email = emailCtrl.text.trim();
-                      if (email.isEmpty || !email.contains('@')) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Informe um e-mail válido.'),
-                            backgroundColor: Colors.red,
-                          ),
-                        );
-                        return;
-                      }
-                      setDialogState(() => sending = true);
-                      try {
-                        final msg = await ref
-                            .read(authViewModelProvider.notifier)
-                            .requestPasswordReset(email);
-                        if (dialogCtx.mounted) Navigator.pop(dialogCtx);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(msg), backgroundColor: Colors.green),
-                          );
-                        }
-                      } catch (e) {
-                        if (dialogCtx.mounted) {
-                          setDialogState(() => sending = false);
-                        }
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Não foi possível enviar solicitação: $e'),
-                              backgroundColor: Colors.red,
-                            ),
-                          );
-                        }
-                      }
-                    },
-              child: sending
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Solicitar'),
-            ),
-          ],
-        ),
+      builder: (_) => _ForgotPasswordDialog(
+        initialEmail: _emailController.text.trim(),
+        messenger: messenger,
+        onRequestReset: (email) =>
+            ref.read(authViewModelProvider.notifier).requestPasswordReset(email),
       ),
     );
-    emailCtrl.dispose();
+  }
+}
+
+class _ForgotPasswordDialog extends StatefulWidget {
+  final String initialEmail;
+  final ScaffoldMessengerState? messenger;
+  final Future<String> Function(String email) onRequestReset;
+
+  const _ForgotPasswordDialog({
+    required this.initialEmail,
+    required this.messenger,
+    required this.onRequestReset,
+  });
+
+  @override
+  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+  late final TextEditingController _emailCtrl;
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailCtrl = TextEditingController(text: widget.initialEmail);
+  }
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Recuperar Senha'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Informe seu e-mail institucional para registrar a solicitação de redefinição junto à coordenação.',
+            style: TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _emailCtrl,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'E-mail institucional',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.email_outlined),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _sending
+              ? null
+              : () async {
+                  final email = _emailCtrl.text.trim();
+                  if (email.isEmpty || !email.contains('@')) {
+                    widget.messenger?.showSnackBar(
+                      const SnackBar(
+                        content: Text('Informe um e-mail válido.'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                    return;
+                  }
+                  setState(() => _sending = true);
+                  try {
+                    final msg = await widget.onRequestReset(email);
+                    if (context.mounted) Navigator.pop(context);
+                    widget.messenger?.showSnackBar(
+                      SnackBar(content: Text(msg), backgroundColor: Colors.green),
+                    );
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() => _sending = false);
+                    }
+                    widget.messenger?.showSnackBar(
+                      SnackBar(
+                        content: Text('Não foi possível enviar solicitação: $e'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                },
+          child: _sending
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : const Text('Solicitar'),
+        ),
+      ],
+    );
   }
 }

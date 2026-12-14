@@ -366,15 +366,21 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                const Text("Declínio: ", style: TextStyle(fontWeight: FontWeight.w500)),
-                Radio(value: "Rápido", groupValue: _model.declinio, onChanged: (v) => setState(() => _model.declinio = v!)),
-                const Text("Rápido"),
-                const SizedBox(width: 16),
-                Radio(value: "Lento", groupValue: _model.declinio, onChanged: (v) => setState(() => _model.declinio = v!)),
-                const Text("Lento"),
-              ],
+            RadioGroup<String>(
+              groupValue: _model.declinio,
+              onChanged: (v) {
+                if (v != null) setState(() => _model.declinio = v);
+              },
+              child: const Row(
+                children: [
+                  Text("Declínio: ", style: TextStyle(fontWeight: FontWeight.w500)),
+                  Radio<String>(value: "Rápido"),
+                  Text("Rápido"),
+                  SizedBox(width: 16),
+                  Radio<String>(value: "Lento"),
+                  Text("Lento"),
+                ],
+              ),
             ),
             _buildVitalityRow(label: "Dente Suspeito:", isPositive: _model.suspeitoPositivo, intensity: _model.suspeitoIntensidade, onChangedBool: (v) => setState(() => _model.suspeitoPositivo = v!), onChangedValue: (v) => _model.suspeitoIntensidade = int.tryParse(v) ?? 0),
             _buildVitalityRow(label: "Dente Controle:", isPositive: _model.controlePositivo, intensity: _model.controleIntensidade, onChangedBool: (v) => setState(() => _model.controlePositivo = v!), onChangedValue: (v) => _model.controleIntensidade = int.tryParse(v) ?? 0),
@@ -604,7 +610,28 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
   }
 
   Widget _buildComparisonRow(String label, List<String> options, String currentGroup, Function(String) onSelect) {
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [SizedBox(width: 110, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))), ...options.map((opt) => Row(mainAxisSize: MainAxisSize.min, children: [Radio(value: opt, groupValue: currentGroup, onChanged: (v) => onSelect(v!), visualDensity: VisualDensity.compact), Text(opt, style: const TextStyle(fontSize: 12)), const SizedBox(width: 8)])).toList()]));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: RadioGroup<String>(
+        groupValue: currentGroup,
+        onChanged: (v) {
+          if (v != null) onSelect(v);
+        },
+        child: Row(
+          children: [
+            SizedBox(width: 110, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
+            ...options.map((opt) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Radio<String>(value: opt, visualDensity: VisualDensity.compact),
+                Text(opt, style: const TextStyle(fontSize: 12)),
+                const SizedBox(width: 8),
+              ],
+            )),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildCheckboxGroup(String title, List<String> options, List<String> targetList) {

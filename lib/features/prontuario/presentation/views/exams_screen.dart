@@ -462,80 +462,33 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   }
 
   Future<void> _showCreateTextAttachmentDialog() async {
-    final titleController = TextEditingController();
-    final contentController = TextEditingController();
-
-    await showDialog(
+    final result = await showDialog<({String title, String body})>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Novo Arquivo de Texto / Laudo'),
-        content: SizedBox(
-          width: 560,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleController,
-                decoration: const InputDecoration(
-                  labelText: 'Título do Arquivo',
-                  hintText: 'Ex.: Laudo Radiográfico - Dente 16',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: contentController,
-                maxLines: 8,
-                decoration: const InputDecoration(
-                  labelText: 'Conteúdo do Texto / Laudo',
-                  hintText: 'Digite aqui o laudo ou observações do exame...',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final title = titleController.text.trim();
-              final body = contentController.text.trim();
-              if (body.isEmpty) return;
-
-              final safeTitle = (title.isEmpty ? 'laudo_exame' : title)
-                  .toLowerCase()
-                  .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-                  .replaceAll(RegExp(r'^_+|_+$'), '');
-              final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-              final dir = await getApplicationDocumentsDirectory();
-              final textsDir = Directory(p.join(dir.path, 'SIGOdonto_Anexos'));
-              if (!await textsDir.exists()) {
-                await textsDir.create(recursive: true);
-              }
-              final fileName = '${safeTitle.isEmpty ? "laudo" : safeTitle}_$stamp.txt';
-              final file = File(p.join(textsDir.path, fileName));
-              await file.writeAsString(body);
-
-              if (dialogContext.mounted) Navigator.pop(dialogContext);
-              if (mounted) {
-                await _uploadFile(
-                  file,
-                  AttachmentType.document,
-                  description: title.isEmpty ? fileName : '$title.txt',
-                );
-              }
-            },
-            child: const Text('Salvar e Anexar'),
-          ),
-        ],
-      ),
+      builder: (_) => const _CreateTextAttachmentDialog(),
     );
-    titleController.dispose();
-    contentController.dispose();
+    if (result == null || result.body.isEmpty) return;
+
+    final safeTitle = (result.title.isEmpty ? 'laudo_exame' : result.title)
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+    final dir = await getApplicationDocumentsDirectory();
+    final textsDir = Directory(p.join(dir.path, 'SIGOdonto_Anexos'));
+    if (!await textsDir.exists()) {
+      await textsDir.create(recursive: true);
+    }
+    final fileName = '${safeTitle.isEmpty ? "laudo" : safeTitle}_$stamp.txt';
+    final file = File(p.join(textsDir.path, fileName));
+    await file.writeAsString(result.body);
+
+    if (mounted) {
+      await _uploadFile(
+        file,
+        AttachmentType.document,
+        description: result.title.isEmpty ? fileName : '${result.title}.txt',
+      );
+    }
   }
 
   Future<void> _uploadFile(File file, AttachmentType type, {String? description}) async {
@@ -620,7 +573,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                       if (dialogContext.mounted) Navigator.pop(dialogContext);
                     } catch (e) {
                       if (mounted) {
-                        ScaffoldMessenger.of(this.context).showSnackBar(
+                        ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(content: Text('Erro ao excluir anexo: $e'), backgroundColor: Colors.red),
                         );
                       }
@@ -653,7 +606,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                             width: double.infinity,
                             padding: const EdgeInsets.all(20),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: Theme.of(context).colorScheme.surface,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: Colors.grey.shade300),
                             ),
@@ -695,6 +648,75 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                     ),
         ),
       ),
+    );
+  }
+}
+
+class _CreateTextAttachmentDialog extends StatefulWidget {
+  const _CreateTextAttachmentDialog();
+
+  @override
+  State<_CreateTextAttachmentDialog> createState() => _CreateTextAttachmentDialogState();
+}
+
+class _CreateTextAttachmentDialogState extends State<_CreateTextAttachmentDialog> {
+  final _titleController = TextEditingController();
+  final _contentController = TextEditingController();
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _contentController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Novo Arquivo de Texto / Laudo'),
+      content: SizedBox(
+        width: 560,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'Título do Arquivo',
+                hintText: 'Ex.: Laudo Radiográfico - Dente 16',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _contentController,
+              maxLines: 8,
+              decoration: const InputDecoration(
+                labelText: 'Conteúdo do Texto / Laudo',
+                hintText: 'Digite aqui o laudo ou observações do exame...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final body = _contentController.text.trim();
+            if (body.isEmpty) return;
+            Navigator.pop(
+              context,
+              (title: _titleController.text.trim(), body: body),
+            );
+          },
+          child: const Text('Salvar e Anexar'),
+        ),
+      ],
     );
   }
 }

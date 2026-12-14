@@ -234,7 +234,6 @@ class _BloodPressureHistoryScreenState
     final sheetAsync = ref.watch(endodontiaViewModelProvider(_storageKey));
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

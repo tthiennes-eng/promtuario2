@@ -1,8 +1,10 @@
 using System.Security.Claims;
+using DentalClinic.Api.Hubs;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 
 namespace DentalClinic.Api.Controllers;
 
@@ -16,11 +18,35 @@ public class TreatmentPlansController : ControllerBase
 {
     private readonly ITreatmentPlanRepository _repository;
     private readonly ILogger<TreatmentPlansController> _logger;
+    private readonly IHubContext<ClinicHub> _hubContext;
 
-    public TreatmentPlansController(ITreatmentPlanRepository repository, ILogger<TreatmentPlansController> logger)
+    public TreatmentPlansController(
+        ITreatmentPlanRepository repository,
+        ILogger<TreatmentPlansController> logger,
+        IHubContext<ClinicHub> hubContext)
     {
         _repository = repository;
         _logger = logger;
+        _hubContext = hubContext;
+    }
+
+    private bool IsSupervisor() =>
+        User.IsInRole("Professor") || User.IsInRole("Admin") || User.IsInRole("Coordinator");
+
+    private async Task NotifyProntuarioUpdatedAsync(Guid patientId)
+    {
+        try
+        {
+            await _hubContext.Clients.All.SendAsync("ProntuarioUpdated", new
+            {
+                patientId,
+                sheetType = "treatment_plan"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Falha ao notificar SignalR sobre atualização do plano de tratamento.");
+        }
     }
 
     /// <summary>
@@ -38,6 +64,7 @@ public class TreatmentPlansController : ControllerBase
     /// Cria um novo plano de tratamento ou adiciona itens ao plano ativo existente.
     /// </summary>
     [HttpPost]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> Create([FromBody] CreateTreatmentPlanRequest request)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -69,6 +96,7 @@ public class TreatmentPlansController : ControllerBase
                     }
                 }
                 await _repository.UpdateAsync(existing);
+                await NotifyProntuarioUpdatedAsync(existing.PatientId);
             }
             return Ok(existing);
         }
@@ -84,6 +112,7 @@ public class TreatmentPlansController : ControllerBase
             }
         }
         await _repository.AddAsync(plan);
+        await NotifyProntuarioUpdatedAsync(plan.PatientId);
 
         return CreatedAtAction(nameof(GetActive), new { patientId = plan.PatientId }, plan);
     }
@@ -92,6 +121,7 @@ public class TreatmentPlansController : ControllerBase
     /// Adiciona um item ao plano de tratamento.
     /// </summary>
     [HttpPost("{id}/items")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> AddItem(Guid id, [FromBody] AddTreatmentItemRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.ProcedureName))
@@ -103,6 +133,7 @@ public class TreatmentPlansController : ControllerBase
         var procId = request.ProcedureId == Guid.Empty ? Guid.NewGuid() : request.ProcedureId;
         plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation);
         await _repository.UpdateAsync(plan);
+        await NotifyProntuarioUpdatedAsync(plan.PatientId);
 
         return Ok(plan);
     }
@@ -111,6 +142,7 @@ public class TreatmentPlansController : ControllerBase
     /// Atualiza o status de um procedimento individual do plano de tratamento.
     /// </summary>
     [HttpPatch("{planId}/items/{itemId}/status")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> UpdateItemStatus(Guid planId, Guid itemId, [FromBody] UpdateTreatmentItemStatusRequest request)
     {
         var plan = await _repository.GetByIdAsync(planId);
@@ -127,10 +159,17 @@ public class TreatmentPlansController : ControllerBase
             return BadRequest(new { message = $"Status inválido: {request.Status}" });
         }
 
+        // Concluir ou cancelar procedimentos exige supervisão (Professor, Coordenador ou Admin)
+        if ((parsedStatus == TreatmentItemStatus.Completed || parsedStatus == TreatmentItemStatus.Cancelled) && !IsSupervisor())
+        {
+            return Forbid();
+        }
+
         if (!plan.UpdateItemStatus(itemId, parsedStatus))
             return NotFound(new { message = "Item não encontrado no plano." });
 
         await _repository.UpdateAsync(plan);
+        await NotifyProntuarioUpdatedAsync(plan.PatientId);
         return Ok(plan);
     }
 
@@ -138,14 +177,20 @@ public class TreatmentPlansController : ControllerBase
     /// Remove um item do plano de tratamento.
     /// </summary>
     [HttpDelete("{planId}/items/{itemId}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> DeleteItem(Guid planId, Guid itemId)
     {
         var plan = await _repository.GetByIdAsync(planId);
         if (plan == null) return NotFound();
 
+        // Após aprovado/em andamento/concluído, somente Professor, Coordenador ou Admin podem remover itens
+        if (plan.Status != TreatmentPlanStatus.Draft && !IsSupervisor())
+            return Forbid();
+
         if (!plan.RemoveItem(itemId)) return NotFound();
 
         await _repository.UpdateAsync(plan);
+        await NotifyProntuarioUpdatedAsync(plan.PatientId);
         return Ok(plan);
     }
 
@@ -164,6 +209,7 @@ public class TreatmentPlansController : ControllerBase
 
         plan.Approve();
         await _repository.UpdateAsync(plan);
+        await NotifyProntuarioUpdatedAsync(plan.PatientId);
 
         return Ok(plan);
     }
