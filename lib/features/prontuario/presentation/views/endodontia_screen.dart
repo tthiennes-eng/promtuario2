@@ -17,7 +17,6 @@ class CanalEntry {
   String crd = "";
   String crt = "";
   String iai = "";
-  String instPatencia = "";
   String iaf = "";
 
   CanalEntry();
@@ -32,15 +31,13 @@ class CanalEntry {
     entry.crd = map['crd']?.toString() ?? "";
     entry.crt = map['crt']?.toString() ?? "";
     entry.iai = map['iai']?.toString() ?? "";
-    entry.instPatencia = map['instPatencia']?.toString() ?? "";
     entry.iaf = map['iaf']?.toString() ?? "";
     return entry;
   }
 
   Map<String, dynamic> toMap() => {
     'canal': canal, 'pontoRef': pontoRef, 'cad': cad, 'cpt': cpt,
-    'x': x, 'crd': crd, 'crt': crt, 'iai': iai, 
-    'instPatencia': instPatencia, 'iaf': iaf,
+    'x': x, 'crd': crd, 'crt': crt, 'iai': iai, 'iaf': iaf,
   };
 }
 
@@ -616,7 +613,6 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
                 DataColumn(label: Text("CRD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), tooltip: "Comprimento Real do Dente"),
                 DataColumn(label: Text("CRT", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), tooltip: "Comprimento Real de Trabalho"),
                 DataColumn(label: Text("IAI", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), tooltip: "Instrumento Anatômico Inicial"),
-                DataColumn(label: Text("Instrumento de Patência", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                 DataColumn(label: Text("IAF", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)), tooltip: "Instrumento Anatômico Final"),
                 DataColumn(label: Text("")),
               ],
@@ -632,7 +628,6 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
                   DataCell(_smallTextField(canal.crd, (v) => canal.crd = v, key: 'crd_$idx')),
                   DataCell(_smallTextField(canal.crt, (v) => canal.crt = v, key: 'crt_$idx')),
                   DataCell(_smallTextField(canal.iai, (v) => canal.iai = v, key: 'iai_$idx')),
-                  DataCell(_smallTextField(canal.instPatencia, (v) => canal.instPatencia = v, key: 'inst_$idx')),
                   DataCell(_smallTextField(canal.iaf, (v) => canal.iaf = v, key: 'iaf_$idx')),
                   DataCell(IconButton(icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 20), onPressed: () => setState(() {
                     _model.canais.removeAt(idx);
