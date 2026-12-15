@@ -1715,7 +1715,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
           ),
           const SizedBox(height: 12),
 
-          // História Gengival e Dentária (Clínica II + Ficha Geral + Mobilidade Clínica IV)
+          // História Gengival e Dentária (Clínica II + Clínica III + Clínica V + Mobilidade Clínica IV)
           Wrap(
             spacing: 12,
             runSpacing: 12,
@@ -1841,7 +1841,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Hábitos Bucais e Parafuncionais (unificado Clínica II + Ficha Geral)
+          // Hábitos Bucais e Parafuncionais (unificado Clínica II + Clínica III + Clínica V)
           _buildFieldBlock(
             fieldId: 'habitosBucais',
             title: 'Hábitos Bucais e Parafuncionais',
@@ -1951,7 +1951,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Fatores Retentivos de Placa (Ficha Geral)
+          // Fatores Retentivos de Placa (Clínica III + Clínica V)
           _buildFieldBlock(
             fieldId: 'fatoresRetentivosPlaca',
             title: 'Fatores Retentivos de Placa',

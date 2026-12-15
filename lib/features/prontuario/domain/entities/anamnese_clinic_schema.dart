@@ -30,11 +30,11 @@ enum AnamneseClinicFilter {
     shortLabel: 'Clínica IV',
     subtitle: 'Clínica IV — Comorbidades, PA/Pulso, Medicamentos e Histórico Odontológico',
   ),
-  fichaGeral(
-    id: 'fichaGeral',
-    label: 'Ficha Odontológica Geral',
-    shortLabel: 'Ficha Geral',
-    subtitle: 'Prontuário / Ficha Odontológica — Médica, Tabagismo, Gengival, Retentivos e Placa',
+  clinica5(
+    id: 'clinica5',
+    label: 'Clínica V',
+    shortLabel: 'Clínica V',
+    subtitle: 'Clínica V — História Médica, Tabagismo, História Dental, Fatores Retentivos, Hábitos e Controle de Placa',
   );
 
   final String id;
@@ -54,7 +54,7 @@ enum AnamneseClinicFilter {
         clinica2,
         clinica3,
         clinica4,
-        fichaGeral,
+        clinica5,
       ];
 }
 
@@ -66,7 +66,7 @@ class AnamneseClinicSchema {
     AnamneseClinicFilter.clinica2,
     AnamneseClinicFilter.clinica3,
     AnamneseClinicFilter.clinica4,
-    AnamneseClinicFilter.fichaGeral,
+    AnamneseClinicFilter.clinica5,
   };
 
   /// Mapeamento: fieldId -> conjunto de clínicas que contemplam a pergunta na respectiva ficha.
@@ -83,7 +83,7 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'medicamentosContinuos': _allClinics,
     'medicamentosNaoContinuos': {
@@ -107,7 +107,7 @@ class AnamneseClinicSchema {
     'sistemico.febreReumatica': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'sistemico.pressao': _allClinics,
     'sistemico.diabetes': _allClinics,
@@ -123,7 +123,7 @@ class AnamneseClinicSchema {
     'sistemico.respiratorios': {
       AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'sistemico.sinusite': {
       AnamneseClinicFilter.clinica2,
@@ -137,19 +137,19 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'sistemico.alergia': _allClinics,
     'sistemico.problemasAnestesicos': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'sistemico.cirurgias': _allClinics,
     'sistemico.osteoporose': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'sistemico.inflamatorias': {
       AnamneseClinicFilter.clinica1,
@@ -160,13 +160,13 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'sistemico.hiv': {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'sistemico.doencaVenerea': {
       AnamneseClinicFilter.clinica1,
@@ -187,12 +187,12 @@ class AnamneseClinicSchema {
       AnamneseClinicFilter.clinica1,
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'tabagismo.exFumante': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'alcool': {
       AnamneseClinicFilter.clinica1,
@@ -207,7 +207,7 @@ class AnamneseClinicSchema {
     // ── Seção 5: História Odontológica, Gengival e Hábitos Bucais ──────────
     'ultimaVisitaDentista': {
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'frequenciaDentista': {
       AnamneseClinicFilter.clinica1,
@@ -221,50 +221,50 @@ class AnamneseClinicSchema {
     'dentalGengival.doencaGengival': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'dentalGengival.tratamentoGengival': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'dentalGengival.sangraFacil': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'dentalGengival.mobilidade': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
       AnamneseClinicFilter.clinica4,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'dentalGengival.dentesDoem': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'dentalGengival.halitose': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'dentalGengival.alimentosPrendem': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'habitosBucais': {
       AnamneseClinicFilter.clinica2,
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'aparelhoProtese': {
       AnamneseClinicFilter.clinica2,
     },
     'fatoresRetentivosPlaca': {
       AnamneseClinicFilter.clinica3,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
 
     // ── Seção 6: Controle de Placa / Biofilme e Higiene Bucal ──────────────
@@ -276,19 +276,19 @@ class AnamneseClinicSchema {
     },
     'higiene.escovacao': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'higiene.fioDental': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'higiene.bochechos': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
     'higiene.outrosMeios': {
       AnamneseClinicFilter.clinica2,
-      AnamneseClinicFilter.fichaGeral,
+      AnamneseClinicFilter.clinica5,
     },
 
     // ── Seção 8: Avaliação da Dor (Clínica II) ─────────────────────────────
@@ -403,7 +403,7 @@ class AnamneseClinicSchema {
     return sectionFieldIds.where((id) => isEditable(selected, id)).length;
   }
 
-  /// Rótulo compacto das clínicas associadas a um campo (ex.: "Clínica I • Ficha Geral").
+  /// Rótulo compacto das clínicas associadas a um campo (ex.: "Clínica I • Clínica V").
   static String clinicsTagLabel(String fieldId) {
     final clinics = clinicsFor(fieldId);
     if (clinics.isEmpty) return '';

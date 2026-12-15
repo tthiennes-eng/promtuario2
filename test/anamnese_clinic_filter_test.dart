@@ -134,14 +134,53 @@ void main() {
         isFalse,
       );
 
+      // Filtro Ficha Geral removido e Clínica V adicionada nos moldes das Clínicas I-IV
+      expect(AnamneseClinicFilter.values.any((c) => c.id == 'fichaGeral'), isFalse);
+      expect(AnamneseClinicFilter.clinica5.label, 'Clínica V');
+      expect(AnamneseClinicFilter.clinica5.shortLabel, 'Clínica V');
+      expect(AnamneseClinicSchema.editableCountFor(AnamneseClinicFilter.clinica5), 36);
       expect(
-        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.fichaGeral, 'fatoresRetentivosPlaca'),
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica5, 'fatoresRetentivosPlaca'),
         isTrue,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica5, 'higiene.escovacao'),
+        isTrue,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica5, 'ultimaVisitaDentista'),
+        isTrue,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica5, 'dentalGengival.doencaGengival'),
+        isTrue,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica5, 'habitosBucais'),
+        isTrue,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica5, 'historiaDoencaAtual'),
+        isFalse,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica5, 'estresse'),
+        isFalse,
+      );
+      expect(
+        AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica5, 'medicamentosNaoContinuos'),
+        isFalse,
       );
       expect(
         AnamneseClinicSchema.isEditable(AnamneseClinicFilter.clinica2, 'fatoresRetentivosPlaca'),
         isFalse,
       );
+      for (final fieldId in AnamneseClinicSchema.fieldClinics.keys) {
+        expect(
+          AnamneseClinicSchema.clinicsTagLabel(fieldId).toLowerCase(),
+          isNot(contains('ficha geral')),
+        );
+      }
 
       // Perguntas compartilhadas (sem repetição) editáveis em todas as clínicas
       for (final shared in [
@@ -272,7 +311,9 @@ void main() {
       expect(find.textContaining('Exame Endodôntico'), findsNothing);
       expect(find.textContaining('Análise Oclusal'), findsNothing);
 
-      // Verifica que todos os 6 filtros de clínica estão visíveis
+      // Verifica que todos os 6 filtros de clínica estão visíveis e "Ficha Geral" foi removido
+      expect(find.textContaining('Ficha Geral'), findsNothing);
+      expect(find.textContaining('Ficha Odontológica Geral'), findsNothing);
       for (final clinic in AnamneseClinicFilter.values) {
         expect(find.byKey(Key('anamnese_filter_${clinic.id}')), findsOneWidget);
       }
@@ -348,6 +389,34 @@ void main() {
         find.descendant(of: medNaoContFinder, matching: find.byType(TextFormField)).first,
       );
       expect(medNaoContC3.enabled, isFalse);
+
+      // Troca o filtro para "Clínica V"
+      await tester.tap(find.byKey(const Key('anamnese_filter_clinica5')));
+      await tester.pumpAndSettle();
+
+      // Campos da Clínica V ('ultimaVisitaDentista' e 'higiene.escovacao') ficam editáveis
+      final ultimaVisitaC5 = tester.widget<TextFormField>(
+        find.descendant(of: ultimaVisitaFinder, matching: find.byType(TextFormField)).first,
+      );
+      expect(ultimaVisitaC5.enabled, isTrue);
+
+      final escovacaoFinder = find.byKey(const Key('anamnese_field_higiene.escovacao'));
+      expect(escovacaoFinder, findsOneWidget);
+      final escovacaoC5 = tester.widget<TextFormField>(
+        find.descendant(of: escovacaoFinder, matching: find.byType(TextFormField)).first,
+      );
+      expect(escovacaoC5.enabled, isTrue);
+
+      // Campos de outras clínicas continuam visíveis, mas somente leitura
+      final hdaC5 = tester.widget<TextFormField>(
+        find.descendant(of: hdaFinder, matching: find.byType(TextFormField)).first,
+      );
+      expect(hdaC5.enabled, isFalse);
+
+      final medNaoContC5 = tester.widget<TextFormField>(
+        find.descendant(of: medNaoContFinder, matching: find.byType(TextFormField)).first,
+      );
+      expect(medNaoContC5.enabled, isFalse);
     });
   });
 
