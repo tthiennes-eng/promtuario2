@@ -27,6 +27,10 @@ public class AnexoConfiguration : IEntityTypeConfiguration<Anexo>
         builder.Property(a => a.Tamanho)
             .IsRequired();
 
+        builder.Property(a => a.ResponsiblePair)
+            .HasColumnName("dupla_responsavel")
+            .HasMaxLength(255);
+
         // Configura o relacionamento com Patient (chave estrangeira int)
         builder.HasOne(a => a.Paciente)
             .WithMany(p => p.Anexos)

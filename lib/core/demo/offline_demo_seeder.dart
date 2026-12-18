@@ -92,6 +92,8 @@ class OfflineDemoSeeder {
               id: kDemoOfflineSamplePatientId,
               fullName: 'Paciente Exemplo (Demo Aluno)',
               cpf: '000.000.000-00',
+              prontuarioCode: const Value('PR-A7K9M2'),
+              registrationOrder: const Value(1),
               birthDate: DateTime(1995, 5, 15),
               phone: const Value('(98) 99999-0000'),
               gender: const Value('F'),

@@ -1,4 +1,5 @@
 import 'package:promt/core/utils/date_utils.dart';
+import 'package:promt/core/utils/prontuario_code_generator.dart';
 
 class Patient {
   final String id;
@@ -6,6 +7,8 @@ class Patient {
   final String? socialName;
   final String cpf;
   final String? susNumber;
+  final String? prontuarioCode;
+  final int? registrationOrder;
   final DateTime birthDate;
   final String? email;
   final String? phone;
@@ -22,6 +25,8 @@ class Patient {
     this.socialName,
     required this.cpf,
     this.susNumber,
+    this.prontuarioCode,
+    this.registrationOrder,
     required this.birthDate,
     this.email,
     this.phone,
@@ -33,12 +38,22 @@ class Patient {
     this.isSynced = true,
   });
 
+  /// Retorna sempre um código alfanumérico único (letras + números) para o prontuário.
+  String get displayProntuarioCode {
+    if (ProntuarioCodeGenerator.isValid(prontuarioCode)) {
+      return ProntuarioCodeGenerator.normalize(prontuarioCode!);
+    }
+    return ProntuarioCodeGenerator.fromPatientId(id);
+  }
+
   Patient copyWith({
     String? id,
     String? fullName,
     String? socialName,
     String? cpf,
     String? susNumber,
+    String? prontuarioCode,
+    int? registrationOrder,
     DateTime? birthDate,
     String? email,
     String? phone,
@@ -55,6 +70,8 @@ class Patient {
       socialName: socialName ?? this.socialName,
       cpf: cpf ?? this.cpf,
       susNumber: susNumber ?? this.susNumber,
+      prontuarioCode: prontuarioCode ?? this.prontuarioCode,
+      registrationOrder: registrationOrder ?? this.registrationOrder,
       birthDate: birthDate ?? this.birthDate,
       email: email ?? this.email,
       phone: phone ?? this.phone,
@@ -68,12 +85,22 @@ class Patient {
   }
 
   factory Patient.fromJson(Map<String, dynamic> json) {
+    final rawOrder = json['registrationOrder'] ?? json['RegistrationOrder'];
+    final parsedOrder = rawOrder is num
+        ? rawOrder.toInt()
+        : int.tryParse((rawOrder ?? '').toString());
+    final rawCode = (json['prontuarioCode'] ?? json['ProntuarioCode'])?.toString();
+
     return Patient(
       id: (json['id'] ?? json['Id'] ?? '').toString(),
       fullName: (json['fullName'] ?? json['FullName'] ?? 'Sem Nome').toString(),
       socialName: (json['socialName'] ?? json['SocialName'])?.toString(),
       cpf: (json['cpf'] ?? json['CPF'] ?? '').toString(),
       susNumber: (json['susNumber'] ?? json['SusNumber'])?.toString(),
+      prontuarioCode: ProntuarioCodeGenerator.isValid(rawCode)
+          ? ProntuarioCodeGenerator.normalize(rawCode!)
+          : null,
+      registrationOrder: (parsedOrder != null && parsedOrder > 0) ? parsedOrder : null,
       birthDate: SafeDateParser.parse(json['birthDate'] ?? json['BirthDate']),
       email: (json['email'] ?? json['Email'])?.toString(),
       phone: (json['phone'] ?? json['Phone'])?.toString(),
@@ -92,6 +119,8 @@ class Patient {
     'socialName': socialName,
     'cpf': cpf,
     'susNumber': susNumber,
+    'prontuarioCode': displayProntuarioCode,
+    'registrationOrder': registrationOrder,
     'birthDate': birthDate.toIso8601String(),
     'email': email,
     'phone': phone,

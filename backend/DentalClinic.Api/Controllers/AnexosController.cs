@@ -16,17 +16,23 @@ public class AnexosController : ControllerBase
     private readonly IAnexoRepository _anexoRepository;
     private readonly IConfiguration _configuration;
     private readonly ILogger<AnexosController> _logger;
+    private readonly IAppointmentRepository? _appointmentRepository;
+    private readonly IUserRepository? _userRepository;
 
     public AnexosController(
         IStorageService storageService,
         IAnexoRepository anexoRepository,
         IConfiguration configuration,
-        ILogger<AnexosController> logger)
+        ILogger<AnexosController> logger,
+        IAppointmentRepository? appointmentRepository = null,
+        IUserRepository? userRepository = null)
     {
         _storageService = storageService;
         _anexoRepository = anexoRepository;
         _configuration = configuration;
         _logger = logger;
+        _appointmentRepository = appointmentRepository;
+        _userRepository = userRepository;
     }
 
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -110,13 +116,22 @@ public class AnexosController : ControllerBase
             using var stream = file.OpenReadStream();
             uploadedUrl = await _storageService.UploadFileAsync(stream, safeNome, file.ContentType);
 
+            var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
+                pacienteId,
+                parsedUserId,
+                null,
+                Request,
+                _appointmentRepository,
+                _userRepository);
+
             var anexo = Anexo.Create(
                 pacienteId,
                 safeNome,
                 resolvedTipo,
                 uploadedUrl,
                 file.Length,
-                parsedUserId
+                parsedUserId,
+                responsiblePair
             );
 
             await _anexoRepository.AddAsync(anexo);

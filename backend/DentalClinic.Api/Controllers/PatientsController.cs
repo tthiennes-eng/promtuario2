@@ -281,11 +281,13 @@ public class PatientsController : ControllerBase
 
                 if (!string.IsNullOrEmpty(userIdClaim) && Guid.TryParse(userIdClaim, out var userId))
                 {
+                    var responsiblePair = DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ExtractFromHeader(Request);
                     var changeLog = new PatientChangeLog
                     {
                         PatientId = existing.Id,
                         UserId = userId,
                         UserName = userNameClaim,
+                        ResponsiblePair = responsiblePair,
                         Timestamp = DateTime.UtcNow,
                         ChangesJson = JsonSerializer.Serialize(changes)
                     };
@@ -360,6 +362,7 @@ public class PatientsController : ControllerBase
             patientId = l.PatientId.ToString(),
             userId = l.UserId.ToString(),
             userName = l.UserName,
+            responsiblePair = l.ResponsiblePair,
             timestamp = l.Timestamp,
             changesJson = l.ChangesJson
         }));

@@ -17,15 +17,21 @@ public class DocumentosController : ControllerBase
     private readonly IProntuarioRepository _prontuarioRepository;
     private readonly IClinicRepository _clinicRepository;
     private readonly ILogger<DocumentosController> _logger;
+    private readonly IAppointmentRepository? _appointmentRepository;
+    private readonly IUserRepository? _userRepository;
 
     public DocumentosController(
         IProntuarioRepository prontuarioRepository,
         IClinicRepository clinicRepository,
-        ILogger<DocumentosController> logger)
+        ILogger<DocumentosController> logger,
+        IAppointmentRepository? appointmentRepository = null,
+        IUserRepository? userRepository = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _clinicRepository = clinicRepository;
         _logger = logger;
+        _appointmentRepository = appointmentRepository;
+        _userRepository = userRepository;
     }
 
     private async Task<Guid> ResolveClinicIdAsync(Guid? requestedClinicId)
@@ -61,7 +67,14 @@ public class DocumentosController : ControllerBase
         try
         {
             var clinicId = await ResolveClinicIdAsync(request.ClinicId);
-            var prescription = Prescription.Create(request.PatientId, doctorId, clinicId, request.Observations?.Trim());
+            var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
+                request.PatientId,
+                doctorId,
+                null,
+                Request,
+                _appointmentRepository,
+                _userRepository);
+            var prescription = Prescription.Create(request.PatientId, doctorId, clinicId, request.Observations?.Trim(), responsiblePair);
             foreach (var item in validItems)
             {
                 prescription.AddItem(
@@ -107,13 +120,21 @@ public class DocumentosController : ControllerBase
         try
         {
             var clinicId = await ResolveClinicIdAsync(request.ClinicId);
+            var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
+                request.PatientId,
+                doctorId,
+                null,
+                Request,
+                _appointmentRepository,
+                _userRepository);
             var certificate = MedicalCertificate.Create(
                 request.PatientId,
                 doctorId,
                 clinicId,
                 request.Content.Trim(),
                 request.DaysOfRest < 0 ? 0 : request.DaysOfRest,
-                cid);
+                cid,
+                responsiblePair);
 
             var created = await _prontuarioRepository.CreateCertificateAsync(certificate);
             return CreatedAtAction(nameof(GetCertificates), new { patientId = created.PatientId }, MapCertificate(created));

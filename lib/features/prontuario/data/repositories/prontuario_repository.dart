@@ -19,9 +19,36 @@ class ProntuarioRepository implements IProntuarioRepository {
   final ApiClient _apiClient;
   final drift_db.AppDatabase _localDb;
   final User? _currentUser;
+  final String? Function(String patientId)? _resolveResponsiblePair;
   final _logger = Logger('ProntuarioRepository');
 
-  ProntuarioRepository(this._apiClient, this._localDb, [this._currentUser]);
+  ProntuarioRepository(
+    this._apiClient,
+    this._localDb, [
+    this._currentUser,
+    this._resolveResponsiblePair,
+  ]);
+
+  String? _resolvedPair(String patientId, [String? explicit]) {
+    if (explicit != null && explicit.trim().isNotEmpty) {
+      return explicit.trim();
+    }
+    final fromCallback = _resolveResponsiblePair?.call(patientId)?.trim();
+    if (fromCallback != null && fromCallback.isNotEmpty) {
+      return fromCallback;
+    }
+    final userName = _currentUser?.name.trim();
+    if (userName != null && userName.isNotEmpty) {
+      return userName;
+    }
+    return null;
+  }
+
+  Options? _pairOptions(String patientId, [String? explicit]) {
+    final pair = _resolvedPair(patientId, explicit);
+    if (pair == null) return null;
+    return Options(headers: {'X-Responsible-Pair': Uri.encodeComponent(pair)});
+  }
 
   static const _emptyGuid = '00000000-0000-0000-0000-000000000000';
 
@@ -124,9 +151,14 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
   }
 
-  Future<void> _sendOdontogramToApi(Odontogram odontogram) async {
+  Future<void> _sendOdontogramToApi(
+    Odontogram odontogram, {
+    String? responsiblePair,
+  }) async {
+    final pair = _resolvedPair(odontogram.patientId, responsiblePair);
     final data = {
       'patientId': odontogram.patientId,
+      if (pair != null) 'responsiblePair': pair,
       'teeth': odontogram.teeth.map((t) => {
         'toothNumber': t.toothNumber,
         'surfaces': t.surfaces.map((s) => s.name.substring(0, 1).toUpperCase() + s.name.substring(1)).toList(),
@@ -134,10 +166,15 @@ class ProntuarioRepository implements IProntuarioRepository {
         'observation': t.observation,
       }).toList(),
     };
-    await _apiClient.instance.post('Prontuario/odontogram', data: data);
+    await _apiClient.instance.post(
+      'Prontuario/odontogram',
+      data: data,
+      options: _pairOptions(odontogram.patientId, pair),
+    );
   }
 
   Future<void> _saveLocalOdontogram(Odontogram odontogram, bool isSynced) async {
+    final pair = _resolvedPair(odontogram.patientId);
     await _localDb.into(_localDb.odontogramLocal).insertOnConflictUpdate(
       drift_db.OdontogramLocalCompanion(
         patientId: Value(odontogram.patientId),
@@ -153,6 +190,7 @@ class ProntuarioRepository implements IProntuarioRepository {
           'updatedAt': odontogram.updatedAt.toIso8601String(),
           'updatedBy': odontogram.updatedBy,
         })),
+        responsiblePair: Value(pair),
         lastUpdated: Value(DateTime.now()),
         isSynced: Value(isSynced),
       ),
@@ -187,6 +225,7 @@ class ProntuarioRepository implements IProntuarioRepository {
             await _apiClient.instance.post(
               'Prontuario/$realId/fichas/$sheetType',
               data: jsonDecode(row.dataJson),
+              options: _pairOptions(realId, row.responsiblePair),
             );
           } else if (row.patientId.startsWith('peri_')) {
             final realId = row.patientId.substring('peri_'.length);
@@ -199,6 +238,7 @@ class ProntuarioRepository implements IProntuarioRepository {
             await _apiClient.instance.post(
               'Prontuario/$realId/fichas/periograma',
               data: jsonDecode(row.dataJson),
+              options: _pairOptions(realId, row.responsiblePair),
             );
           } else if (row.patientId.startsWith('rx_') || row.patientId.startsWith('cert_')) {
             await (_localDb.update(_localDb.odontogramLocal)
@@ -216,18 +256,22 @@ class ProntuarioRepository implements IProntuarioRepository {
             final decoded = jsonDecode(row.dataJson);
             if (decoded is Map) {
               final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(decoded));
-              await _apiClient.instance.post('TreatmentPlans', data: {
-                'patientId': plan.patientId,
-                'description': plan.description,
-                'items': plan.items.map((i) => {
-                  'id': i.id,
-                  'procedureId': i.procedureId,
-                  'procedureName': i.procedureName,
-                  'toothNumber': i.toothNumber,
-                  'observation': i.observation,
-                  'value': 0,
-                }).toList(),
-              });
+              await _apiClient.instance.post(
+                'TreatmentPlans',
+                data: {
+                  'patientId': plan.patientId,
+                  'description': plan.description,
+                  'items': plan.items.map((i) => {
+                    'id': i.id,
+                    'procedureId': i.procedureId,
+                    'procedureName': i.procedureName,
+                    'toothNumber': i.toothNumber,
+                    'observation': i.observation,
+                    'value': 0,
+                  }).toList(),
+                },
+                options: _pairOptions(plan.patientId, row.responsiblePair),
+              );
               await (_localDb.update(_localDb.treatmentItemsLocal)
                     ..where((t) => t.planId.equals(realId)))
                   .write(const drift_db.TreatmentItemsLocalCompanion(isSynced: Value(true)));
@@ -240,7 +284,7 @@ class ProntuarioRepository implements IProntuarioRepository {
               continue;
             }
             final odontogram = Odontogram.fromJson(jsonDecode(row.dataJson));
-            await _sendOdontogramToApi(odontogram);
+            await _sendOdontogramToApi(odontogram, responsiblePair: row.responsiblePair);
           }
 
           await (_localDb.update(_localDb.odontogramLocal)
@@ -277,7 +321,11 @@ class ProntuarioRepository implements IProntuarioRepository {
           final payload = decoded is Map && decoded.containsKey('responses') && decoded['responses'] is Map
               ? decoded['responses']
               : decoded;
-          await _apiClient.instance.post('Prontuario/${anam.patientId}/anamnese', data: payload);
+          await _apiClient.instance.post(
+            'Prontuario/${anam.patientId}/anamnese',
+            data: payload,
+            options: _pairOptions(anam.patientId, anam.responsiblePair),
+          );
           await (_localDb.update(_localDb.anamneseLocal)
                 ..where((t) => t.patientId.equals(anam.patientId)))
               .write(const drift_db.AnamneseLocalCompanion(isSynced: Value(true)));
@@ -309,14 +357,20 @@ class ProntuarioRepository implements IProntuarioRepository {
             continue;
           }
           final resolvedClinicId = await _resolveClinicId(evo.clinicId);
-          final response = await _apiClient.instance.post('Evolutions', data: {
-            'patientId': evo.patientId,
-            'description': evo.description,
-            if (evo.professorId != null && evo.professorId!.isNotEmpty)
-              'professorId': evo.professorId,
-            if (resolvedClinicId.isNotEmpty && resolvedClinicId != _emptyGuid)
-              'clinicId': resolvedClinicId,
-          });
+          final evoPair = _resolvedPair(evo.patientId, evo.studentName);
+          final response = await _apiClient.instance.post(
+            'Evolutions',
+            data: {
+              'patientId': evo.patientId,
+              'description': evo.description,
+              if (evo.professorId != null && evo.professorId!.isNotEmpty)
+                'professorId': evo.professorId,
+              if (resolvedClinicId.isNotEmpty && resolvedClinicId != _emptyGuid)
+                'clinicId': resolvedClinicId,
+              if (evoPair != null) 'responsiblePair': evoPair,
+            },
+            options: _pairOptions(evo.patientId, evoPair),
+          );
           final map = response.data is Map
               ? Map<String, dynamic>.from(response.data as Map)
               : <String, dynamic>{};
@@ -330,7 +384,7 @@ class ProntuarioRepository implements IProntuarioRepository {
                 id: Value(serverId),
                 patientId: Value(evo.patientId),
                 studentId: Value((map['studentId'] ?? map['StudentId'] ?? evo.studentId)?.toString()),
-                studentName: Value((map['studentName'] ?? map['StudentName'] ?? evo.studentName ?? 'Aluno').toString()),
+                studentName: Value((map['responsiblePair'] ?? map['ResponsiblePair'] ?? map['studentName'] ?? map['StudentName'] ?? evo.studentName ?? 'Aluno').toString()),
                 professorId: Value((map['professorId'] ?? map['ProfessorId'] ?? evo.professorId)?.toString()),
                 professorName: Value((map['professorName'] ?? map['ProfessorName'] ?? evo.professorName ?? 'Professor').toString()),
                 clinicId: Value((map['clinicId'] ?? map['ClinicId'] ?? resolvedClinicId)?.toString()),
@@ -374,6 +428,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       drift_db.OdontogramLocalCompanion(
         patientId: Value('tp_${plan.patientId}'),
         dataJson: Value(jsonEncode(plan.toJson())),
+        responsiblePair: Value(_resolvedPair(plan.patientId)),
         lastUpdated: Value(DateTime.now()),
         isSynced: Value(isSynced),
       ),
@@ -443,7 +498,11 @@ class ProntuarioRepository implements IProntuarioRepository {
       }).toList(),
     };
     try {
-      final response = await _apiClient.instance.post('TreatmentPlans', data: data);
+      final response = await _apiClient.instance.post(
+        'TreatmentPlans',
+        data: data,
+        options: _pairOptions(plan.patientId),
+      );
       if (response.data is Map) {
         final saved = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data as Map));
         await _saveLocalTreatmentPlan(saved, isSynced: true);
@@ -463,6 +522,32 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
       rethrow;
     }
+  }
+
+  Future<void> _syncLocalAgendaAfterProcedureCompleted(String patientId) async {
+    try {
+      final now = DateTime.now();
+      final patientAppts = await (_localDb.select(_localDb.appointmentsLocal)
+            ..where((t) => t.patientId.equals(patientId)))
+          .get();
+      final active = patientAppts
+          .where((a) => a.status == 'inProgress' || a.status == 'arrived')
+          .toList()
+        ..sort((a, b) => a.startTime.compareTo(b.startTime));
+      if (active.isNotEmpty) {
+        await (_localDb.update(_localDb.appointmentsLocal)
+              ..where((t) => t.id.equals(active.first.id)))
+            .write(
+          drift_db.AppointmentsLocalCompanion(
+            status: const Value('completed'),
+            actualEndTime: Value(now),
+          ),
+        );
+      }
+      await (_localDb.delete(_localDb.waitListLocal)
+            ..where((t) => t.patientId.equals(patientId)))
+          .go();
+    } catch (_) {}
   }
 
   @override
@@ -487,6 +572,9 @@ class ProntuarioRepository implements IProntuarioRepository {
             .toList(),
       );
       await _saveLocalTreatmentPlan(updated, isSynced: true);
+      if (parsed == TreatmentItemStatus.completed) {
+        await _syncLocalAgendaAfterProcedureCompleted(updated.patientId);
+      }
       return updated;
     }
     final response = await _apiClient.instance.patch(
@@ -496,6 +584,9 @@ class ProntuarioRepository implements IProntuarioRepository {
     if (response.data is Map) {
       final updated = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
       await _saveLocalTreatmentPlan(updated, isSynced: true);
+      if (status.toLowerCase() == 'completed') {
+        await _syncLocalAgendaAfterProcedureCompleted(updated.patientId);
+      }
       return updated;
     }
     return null;
@@ -561,6 +652,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       drift_db.OdontogramLocalCompanion(
         patientId: Value('rx_$patientId'),
         dataJson: Value(jsonEncode(items.map((e) => e.toJson()).toList())),
+        responsiblePair: Value(_resolvedPair(patientId)),
         lastUpdated: Value(DateTime.now()),
         isSynced: const Value(true),
       ),
@@ -589,6 +681,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       drift_db.OdontogramLocalCompanion(
         patientId: Value('cert_$patientId'),
         dataJson: Value(jsonEncode(items.map((e) => e.toJson()).toList())),
+        responsiblePair: Value(_resolvedPair(patientId)),
         lastUpdated: Value(DateTime.now()),
         isSynced: const Value(true),
       ),
@@ -615,17 +708,23 @@ class ProntuarioRepository implements IProntuarioRepository {
       return demoRx;
     }
     final clinicId = await _resolveClinicId(prescription.clinicId);
+    final pair = _resolvedPair(prescription.patientId);
     final data = {
       'patientId': prescription.patientId,
       'clinicId': clinicId,
       'observations': prescription.observations,
+      if (pair != null) 'responsiblePair': pair,
       'items': prescription.items.map((i) => {
         'medicineName': i.medicineName,
         'dosage': i.dosage,
         'instructions': i.instructions,
       }).toList(),
     };
-    final response = await _apiClient.instance.post('Documentos/receitas', data: data);
+    final response = await _apiClient.instance.post(
+      'Documentos/receitas',
+      data: data,
+      options: _pairOptions(prescription.patientId, pair),
+    );
     return Prescription.fromJson(Map<String, dynamic>.from(response.data));
   }
 
@@ -649,14 +748,20 @@ class ProntuarioRepository implements IProntuarioRepository {
       return demoCert;
     }
     final clinicId = await _resolveClinicId(null);
+    final pair = _resolvedPair(certificate.patientId);
     final data = {
       'patientId': certificate.patientId,
       'clinicId': clinicId,
       'content': certificate.content,
       'daysOfRest': certificate.daysOfRest,
       'cid': certificate.cid,
+      if (pair != null) 'responsiblePair': pair,
     };
-    final response = await _apiClient.instance.post('Documentos/atestados', data: data);
+    final response = await _apiClient.instance.post(
+      'Documentos/atestados',
+      data: data,
+      options: _pairOptions(certificate.patientId, pair),
+    );
     return MedicalCertificate.fromJson(Map<String, dynamic>.from(response.data));
   }
 
@@ -754,6 +859,7 @@ class ProntuarioRepository implements IProntuarioRepository {
     String professorId, {
     String? clinicId,
   }) async {
+    final pair = _resolvedPair(patientId);
     if (OfflineDemoSession.isActive) {
       final labels = await _resolveLocalEvolutionLabels(
         professorId: professorId,
@@ -765,7 +871,7 @@ class ProntuarioRepository implements IProntuarioRepository {
           id: Value(OfflineDemoSession.newDemoUuid()),
           patientId: Value(patientId),
           studentId: Value(_currentUser?.id ?? kDemoOfflineUserId),
-          studentName: Value(_currentUser?.name ?? 'Usuário Demo (Offline)'),
+          studentName: Value(pair ?? _currentUser?.name ?? 'Usuário Demo (Offline)'),
           professorId: Value(professorId.isNotEmpty ? professorId : null),
           professorName: Value(labels.professorName),
           clinicId: Value(clinicId != null && clinicId.isNotEmpty ? clinicId : null),
@@ -781,12 +887,17 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
 
     try {
-      final response = await _apiClient.instance.post('Evolutions', data: {
-        'patientId': patientId,
-        'description': description,
-        if (professorId.isNotEmpty) 'professorId': professorId,
-        if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
-      });
+      final response = await _apiClient.instance.post(
+        'Evolutions',
+        data: {
+          'patientId': patientId,
+          'description': description,
+          if (professorId.isNotEmpty) 'professorId': professorId,
+          if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+          if (pair != null) 'responsiblePair': pair,
+        },
+        options: _pairOptions(patientId, pair),
+      );
       try {
         final map = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : <String, dynamic>{};
         final id = (map['id'] ?? map['Id'] ?? const Uuid().v4()).toString();
@@ -795,7 +906,7 @@ class ProntuarioRepository implements IProntuarioRepository {
             id: Value(id),
             patientId: Value(patientId),
             studentId: Value((map['studentId'] ?? map['StudentId'])?.toString()),
-            studentName: Value((map['studentName'] ?? map['StudentName'] ?? 'Aluno').toString()),
+            studentName: Value((map['responsiblePair'] ?? map['ResponsiblePair'] ?? map['studentName'] ?? map['StudentName'] ?? pair ?? 'Aluno').toString()),
             professorId: Value((map['professorId'] ?? map['ProfessorId'])?.toString()),
             professorName: Value((map['professorName'] ?? map['ProfessorName'] ?? 'Professor').toString()),
             clinicId: Value((map['clinicId'] ?? map['ClinicId'] ?? clinicId)?.toString()),
@@ -820,7 +931,7 @@ class ProntuarioRepository implements IProntuarioRepository {
           id: Value(const Uuid().v4()),
           patientId: Value(patientId),
           studentId: Value(_currentUser?.id),
-          studentName: Value(_currentUser?.name ?? 'Aluno'),
+          studentName: Value(pair ?? _currentUser?.name ?? 'Aluno'),
           professorId: Value(professorId.isNotEmpty ? professorId : null),
           professorName: Value(labels.professorName),
           clinicId: Value(clinicId != null && clinicId.isNotEmpty ? clinicId : null),
@@ -956,7 +1067,11 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
     await _saveLocalAnamnese(id, r, false);
     try {
-      await _apiClient.instance.post('Prontuario/$id/anamnese', data: r);
+      await _apiClient.instance.post(
+        'Prontuario/$id/anamnese',
+        data: r,
+        options: _pairOptions(id),
+      );
       await _saveLocalAnamnese(id, r, true);
     } catch (e) {
       _logger.warning('Falha de sincronização/leitura no prontuário: $e');
@@ -972,6 +1087,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       drift_db.AnamneseLocalCompanion(
         patientId: Value(patientId),
         responsesJson: Value(jsonEncode(responses)),
+        responsiblePair: Value(_resolvedPair(patientId)),
         lastUpdated: Value(DateTime.now()),
         isSynced: Value(isSynced),
       ),
@@ -1017,16 +1133,17 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<void> saveEndodontia(String patientId, Map<String, dynamic> data) async {
+    final (sheetType, realPatientId) = _parseSheetKey(patientId);
     if (OfflineDemoSession.isActive) {
       await _saveLocalEndo(patientId, data, isSynced: true);
       return;
     }
-    final (sheetType, realPatientId) = _parseSheetKey(patientId);
     await _saveLocalEndo(patientId, data, isSynced: false);
     try {
       await _apiClient.instance.post(
         'Prontuario/$realPatientId/fichas/$sheetType',
         data: data,
+        options: _pairOptions(realPatientId),
       );
       await _saveLocalEndo(patientId, data, isSynced: true);
     } catch (e) {
@@ -1080,6 +1197,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       await _apiClient.instance.post(
         'Prontuario/$patientId/fichas/periograma',
         data: data,
+        options: _pairOptions(patientId),
       );
       await _saveLocalPeri(patientId, data, isSynced: true);
     } catch (e) {
@@ -1172,20 +1290,233 @@ class ProntuarioRepository implements IProntuarioRepository {
     };
   }
 
+  static String _sheetDisplayLabel(String sheetType) {
+    return switch (sheetType) {
+      'anamnese' => 'Anamnese',
+      'extraoral' => 'Exame Extraoral',
+      'intraoral' => 'Exame Intraoral',
+      'periograma' => 'Periograma',
+      'endodontia' => 'Endodontia',
+      'ppr' => 'Ficha PPR',
+      'dtm' => 'Ficha DTM',
+      'odontopediatria' => 'Odontopediatria',
+      'pressao_arterial' => 'Pressão Arterial',
+      'odontograma_dentes' => 'Odontograma — Dentes',
+      'oclusal' => 'Exame Oclusal',
+      'encaminhamentos' => 'Encaminhamento Interno',
+      'tcle' => 'Termo de Consentimento (TCLE)',
+      _ => sheetType.toUpperCase(),
+    };
+  }
+
   @override
   Future<List<Map<String, dynamic>>> getClinicalTimeline(String patientId) async {
-    try {
-      final response = await _apiClient.instance.get('Prontuario/$patientId/timeline');
-      if (response.data is List) {
-        return (response.data as List)
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get('Prontuario/$patientId/timeline');
+        if (response.data is List) {
+          return (response.data as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
-    } catch (e) {
-      _logger.warning('Falha de sincronização/leitura no prontuário: $e');
     }
-    return [];
+
+    // Fallback offline / Modo Demo Offline completo com dupla responsável em cada alteração
+    final events = <Map<String, dynamic>>[];
+    final appts = await (_localDb.select(_localDb.appointmentsLocal)
+          ..where((t) => t.patientId.equals(patientId)))
+        .get();
+
+    String resolveOfflinePair(String? stored, DateTime when, {String? fallback}) {
+      if (stored != null && stored.trim().isNotEmpty) return stored.trim();
+      final validAppts = appts
+          .where((a) =>
+              a.studentName != null &&
+              a.studentName!.trim().isNotEmpty &&
+              a.status != 'cancelled')
+          .toList();
+      if (validAppts.isNotEmpty) {
+        validAppts.sort((a, b) => a.startTime
+            .difference(when)
+            .abs()
+            .compareTo(b.startTime.difference(when).abs()));
+        return validAppts.first.studentName!.trim();
+      }
+      if (fallback != null && fallback.trim().isNotEmpty) return fallback.trim();
+      return _resolvedPair(patientId) ?? 'Não informada';
+    }
+
+    final evolutions = await (_localDb.select(_localDb.evolutionsLocal)
+          ..where((t) => t.patientId.equals(patientId)))
+        .get();
+    for (final e in evolutions) {
+      events.add({
+        'id': e.id,
+        'category': 'evolution',
+        'title': 'Evolução Clínica (${e.clinicName ?? "Clínica Geral"})',
+        'description': Evolution.stripItemTag(e.description),
+        'date': e.createdAt.toIso8601String(),
+        'badge': e.isSignedByProfessor ? 'Assinada' : 'Pendente de assinatura',
+        'metadata': 'Prof: ${e.professorName ?? "Não inf."}',
+        'responsiblePair': resolveOfflinePair(e.studentName, e.createdAt),
+      });
+    }
+
+    final localRows = await _localDb.select(_localDb.odontogramLocal).get();
+    for (final row in localRows) {
+      if (row.patientId == patientId) {
+        int teethCount = 0;
+        try {
+          final decoded = jsonDecode(row.dataJson);
+          if (decoded is Map && decoded['teeth'] is List) {
+            teethCount = (decoded['teeth'] as List).length;
+          }
+        } catch (_) {}
+        events.add({
+          'id': 'odo_${row.patientId}',
+          'category': 'odontogram',
+          'title': 'Odontograma Atualizado',
+          'description': '$teethCount dente(s)/face(s) registrado(s) no odontograma.',
+          'date': row.lastUpdated.toIso8601String(),
+          'badge': '$teethCount registro(s)',
+          'responsiblePair': resolveOfflinePair(row.responsiblePair, row.lastUpdated),
+        });
+      } else if (row.patientId == 'tp_$patientId') {
+        try {
+          final decoded = jsonDecode(row.dataJson);
+          if (decoded is Map) {
+            final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(decoded));
+            final active = plan.items.where((i) => i.status != TreatmentItemStatus.canceled).toList();
+            final done = active.where((i) => i.status == TreatmentItemStatus.completed).length;
+            final summary = active.isNotEmpty
+                ? active.take(4).map((i) => i.toothNumber != null ? '${i.procedureName} (Dente ${i.toothNumber})' : i.procedureName).join(', ')
+                : plan.description;
+            events.add({
+              'id': plan.id,
+              'category': 'treatment_plan',
+              'title': 'Plano de Tratamento',
+              'description': summary.isEmpty ? 'Plano de tratamento atualizado.' : summary,
+              'date': row.lastUpdated.toIso8601String(),
+              'badge': '$done/${active.length} concluído(s)',
+              'responsiblePair': resolveOfflinePair(row.responsiblePair, row.lastUpdated),
+            });
+          }
+        } catch (_) {}
+      } else if (row.patientId == 'rx_$patientId') {
+        final rxList = await _getLocalPrescriptions(patientId);
+        for (final rx in rxList) {
+          final meds = rx.items.map((i) => i.medicineName).join(', ');
+          events.add({
+            'id': rx.id,
+            'category': 'prescription',
+            'title': 'Receita Emitida',
+            'description': meds.isEmpty ? (rx.observations ?? 'Receita odontológica') : meds,
+            'date': rx.createdAt.toIso8601String(),
+            'badge': '${rx.items.length} item(ns)',
+            'metadata': 'Profissional: ${rx.doctorName}',
+            'responsiblePair': resolveOfflinePair(row.responsiblePair, rx.createdAt, fallback: rx.doctorName),
+          });
+        }
+      } else if (row.patientId == 'cert_$patientId') {
+        final certList = await _getLocalCertificates(patientId);
+        for (final c in certList) {
+          events.add({
+            'id': c.id,
+            'category': 'certificate',
+            'title': 'Atestado (${c.daysOfRest} dia(s))',
+            'description': c.content,
+            'date': c.createdAt.toIso8601String(),
+            'badge': (c.cid != null && c.cid!.isNotEmpty) ? 'CID ${c.cid}' : 'Sem CID',
+            'metadata': 'Profissional: ${c.doctorName}',
+            'responsiblePair': resolveOfflinePair(row.responsiblePair, c.createdAt, fallback: c.doctorName),
+          });
+        }
+      } else if (row.patientId == 'peri_$patientId') {
+        events.add({
+          'id': 'sheet_peri_$patientId',
+          'category': 'sheet',
+          'title': 'Periograma (v1)',
+          'description': 'Ficha clínica registrada localmente.',
+          'date': row.lastUpdated.toIso8601String(),
+          'badge': 'v1',
+          'sheetType': 'periograma',
+          'responsiblePair': resolveOfflinePair(row.responsiblePair, row.lastUpdated),
+        });
+      } else if (row.patientId.startsWith('endo_')) {
+        final key = row.patientId.substring('endo_'.length);
+        final (type, realId) = _parseSheetKey(key);
+        if (realId == patientId) {
+          events.add({
+            'id': 'sheet_${type}_$patientId',
+            'category': 'sheet',
+            'title': '${_sheetDisplayLabel(type)} (v1)',
+            'description': 'Ficha clínica registrada localmente.',
+            'date': row.lastUpdated.toIso8601String(),
+            'badge': 'v1',
+            'sheetType': type,
+            'responsiblePair': resolveOfflinePair(row.responsiblePair, row.lastUpdated),
+          });
+        }
+      }
+    }
+
+    if (!events.any((e) => e['sheetType'] == 'anamnese')) {
+      final localAnam = await (_localDb.select(_localDb.anamneseLocal)
+            ..where((t) => t.patientId.equals(patientId)))
+          .getSingleOrNull();
+      if (localAnam != null) {
+        events.add({
+          'id': 'sheet_anamnese_$patientId',
+          'category': 'sheet',
+          'title': 'Anamnese (v1)',
+          'description': 'Ficha clínica registrada localmente.',
+          'date': localAnam.lastUpdated.toIso8601String(),
+          'badge': 'v1',
+          'sheetType': 'anamnese',
+          'responsiblePair': resolveOfflinePair(localAnam.responsiblePair, localAnam.lastUpdated),
+        });
+      }
+    }
+
+    final attachments = await (_localDb.select(_localDb.attachmentsLocal)
+          ..where((t) => t.patientId.equals(patientId)))
+        .get();
+    for (final a in attachments) {
+      events.add({
+        'id': a.id,
+        'category': 'exam',
+        'title': 'Exame / Anexo (${a.type})',
+        'description': a.description ?? 'Arquivo anexado',
+        'date': a.createdAt.toIso8601String(),
+        'badge': a.type,
+        'responsiblePair': resolveOfflinePair(a.responsiblePair, a.createdAt),
+      });
+    }
+
+    for (final a in appts) {
+      events.add({
+        'id': a.id,
+        'category': 'appointment',
+        'title': 'Agendamento: ${a.procedureName ?? "Avaliação"}',
+        'description': a.notes ?? 'Consulta agendada',
+        'date': a.startTime.toIso8601String(),
+        'badge': a.status,
+        if (a.professorName != null && a.professorName!.isNotEmpty)
+          'metadata': 'Prof: ${a.professorName}',
+        'responsiblePair': resolveOfflinePair(a.studentName, a.startTime, fallback: a.doctorName),
+      });
+    }
+
+    events.sort((a, b) {
+      final da = DateTime.tryParse((a['date'] ?? '').toString()) ?? DateTime(2000);
+      final db = DateTime.tryParse((b['date'] ?? '').toString()) ?? DateTime(2000);
+      return db.compareTo(da);
+    });
+    return events;
   }
 
   Future<void> _saveLocalPeri(
@@ -1197,6 +1528,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       drift_db.OdontogramLocalCompanion(
         patientId: Value('peri_$patientId'),
         dataJson: Value(jsonEncode(data)),
+        responsiblePair: Value(_resolvedPair(patientId)),
         lastUpdated: Value(DateTime.now()),
         isSynced: Value(isSynced),
       ),
@@ -1208,10 +1540,12 @@ class ProntuarioRepository implements IProntuarioRepository {
     Map<String, dynamic> data, {
     bool isSynced = true,
   }) async {
+    final (_, realPatientId) = _parseSheetKey(patientId);
     await _localDb.into(_localDb.odontogramLocal).insertOnConflictUpdate(
       drift_db.OdontogramLocalCompanion(
         patientId: Value('endo_$patientId'),
         dataJson: Value(jsonEncode(data)),
+        responsiblePair: Value(_resolvedPair(realPatientId)),
         lastUpdated: Value(DateTime.now()),
         isSynced: Value(isSynced),
       ),

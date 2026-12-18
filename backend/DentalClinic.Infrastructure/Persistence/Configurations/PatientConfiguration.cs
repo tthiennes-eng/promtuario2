@@ -33,6 +33,18 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
             .HasColumnName("numero_sus")
             .HasMaxLength(15);
 
+        builder.Property(p => p.ProntuarioCode)
+            .HasColumnName("codigo_prontuario")
+            .HasMaxLength(20);
+
+        builder.HasIndex(p => p.ProntuarioCode)
+            .IsUnique()
+            .HasFilter("codigo_prontuario IS NOT NULL AND codigo_prontuario <> ''");
+
+        builder.Property(p => p.RegistrationOrder)
+            .HasColumnName("ordem_cadastro")
+            .HasDefaultValue(0);
+
         builder.Property(p => p.Email)
             .HasColumnName("email")
             .HasMaxLength(255);

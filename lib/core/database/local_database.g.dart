@@ -558,6 +558,18 @@ class $PatientsLocalTable extends PatientsLocal
   late final GeneratedColumn<String> susNumber = GeneratedColumn<String>(
       'sus_number', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _prontuarioCodeMeta =
+      const VerificationMeta('prontuarioCode');
+  @override
+  late final GeneratedColumn<String> prontuarioCode = GeneratedColumn<String>(
+      'prontuario_code', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _registrationOrderMeta =
+      const VerificationMeta('registrationOrder');
+  @override
+  late final GeneratedColumn<int> registrationOrder = GeneratedColumn<int>(
+      'registration_order', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _birthDateMeta =
       const VerificationMeta('birthDate');
   @override
@@ -644,6 +656,8 @@ class $PatientsLocalTable extends PatientsLocal
         socialName,
         cpf,
         susNumber,
+        prontuarioCode,
+        registrationOrder,
         birthDate,
         email,
         phone,
@@ -694,6 +708,18 @@ class $PatientsLocalTable extends PatientsLocal
     if (data.containsKey('sus_number')) {
       context.handle(_susNumberMeta,
           susNumber.isAcceptableOrUnknown(data['sus_number']!, _susNumberMeta));
+    }
+    if (data.containsKey('prontuario_code')) {
+      context.handle(
+          _prontuarioCodeMeta,
+          prontuarioCode.isAcceptableOrUnknown(
+              data['prontuario_code']!, _prontuarioCodeMeta));
+    }
+    if (data.containsKey('registration_order')) {
+      context.handle(
+          _registrationOrderMeta,
+          registrationOrder.isAcceptableOrUnknown(
+              data['registration_order']!, _registrationOrderMeta));
     }
     if (data.containsKey('birth_date')) {
       context.handle(_birthDateMeta,
@@ -774,6 +800,10 @@ class $PatientsLocalTable extends PatientsLocal
           .read(DriftSqlType.string, data['${effectivePrefix}cpf'])!,
       susNumber: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}sus_number']),
+      prontuarioCode: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}prontuario_code']),
+      registrationOrder: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}registration_order']),
       birthDate: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}birth_date'])!,
       email: attachedDatabase.typeMapping
@@ -816,6 +846,8 @@ class PatientLocalData extends DataClass
   final String? socialName;
   final String cpf;
   final String? susNumber;
+  final String? prontuarioCode;
+  final int? registrationOrder;
   final DateTime birthDate;
   final String? email;
   final String? phone;
@@ -835,6 +867,8 @@ class PatientLocalData extends DataClass
       this.socialName,
       required this.cpf,
       this.susNumber,
+      this.prontuarioCode,
+      this.registrationOrder,
       required this.birthDate,
       this.email,
       this.phone,
@@ -859,6 +893,12 @@ class PatientLocalData extends DataClass
     map['cpf'] = Variable<String>(cpf);
     if (!nullToAbsent || susNumber != null) {
       map['sus_number'] = Variable<String>(susNumber);
+    }
+    if (!nullToAbsent || prontuarioCode != null) {
+      map['prontuario_code'] = Variable<String>(prontuarioCode);
+    }
+    if (!nullToAbsent || registrationOrder != null) {
+      map['registration_order'] = Variable<int>(registrationOrder);
     }
     map['birth_date'] = Variable<DateTime>(birthDate);
     if (!nullToAbsent || email != null) {
@@ -905,6 +945,12 @@ class PatientLocalData extends DataClass
       susNumber: susNumber == null && nullToAbsent
           ? const Value.absent()
           : Value(susNumber),
+      prontuarioCode: prontuarioCode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(prontuarioCode),
+      registrationOrder: registrationOrder == null && nullToAbsent
+          ? const Value.absent()
+          : Value(registrationOrder),
       birthDate: Value(birthDate),
       email:
           email == null && nullToAbsent ? const Value.absent() : Value(email),
@@ -940,6 +986,8 @@ class PatientLocalData extends DataClass
       socialName: serializer.fromJson<String?>(json['socialName']),
       cpf: serializer.fromJson<String>(json['cpf']),
       susNumber: serializer.fromJson<String?>(json['susNumber']),
+      prontuarioCode: serializer.fromJson<String?>(json['prontuarioCode']),
+      registrationOrder: serializer.fromJson<int?>(json['registrationOrder']),
       birthDate: serializer.fromJson<DateTime>(json['birthDate']),
       email: serializer.fromJson<String?>(json['email']),
       phone: serializer.fromJson<String?>(json['phone']),
@@ -964,6 +1012,8 @@ class PatientLocalData extends DataClass
       'socialName': serializer.toJson<String?>(socialName),
       'cpf': serializer.toJson<String>(cpf),
       'susNumber': serializer.toJson<String?>(susNumber),
+      'prontuarioCode': serializer.toJson<String?>(prontuarioCode),
+      'registrationOrder': serializer.toJson<int?>(registrationOrder),
       'birthDate': serializer.toJson<DateTime>(birthDate),
       'email': serializer.toJson<String?>(email),
       'phone': serializer.toJson<String?>(phone),
@@ -986,6 +1036,8 @@ class PatientLocalData extends DataClass
           Value<String?> socialName = const Value.absent(),
           String? cpf,
           Value<String?> susNumber = const Value.absent(),
+          Value<String?> prontuarioCode = const Value.absent(),
+          Value<int?> registrationOrder = const Value.absent(),
           DateTime? birthDate,
           Value<String?> email = const Value.absent(),
           Value<String?> phone = const Value.absent(),
@@ -1005,6 +1057,11 @@ class PatientLocalData extends DataClass
         socialName: socialName.present ? socialName.value : this.socialName,
         cpf: cpf ?? this.cpf,
         susNumber: susNumber.present ? susNumber.value : this.susNumber,
+        prontuarioCode:
+            prontuarioCode.present ? prontuarioCode.value : this.prontuarioCode,
+        registrationOrder: registrationOrder.present
+            ? registrationOrder.value
+            : this.registrationOrder,
         birthDate: birthDate ?? this.birthDate,
         email: email.present ? email.value : this.email,
         phone: phone.present ? phone.value : this.phone,
@@ -1028,6 +1085,12 @@ class PatientLocalData extends DataClass
           data.socialName.present ? data.socialName.value : this.socialName,
       cpf: data.cpf.present ? data.cpf.value : this.cpf,
       susNumber: data.susNumber.present ? data.susNumber.value : this.susNumber,
+      prontuarioCode: data.prontuarioCode.present
+          ? data.prontuarioCode.value
+          : this.prontuarioCode,
+      registrationOrder: data.registrationOrder.present
+          ? data.registrationOrder.value
+          : this.registrationOrder,
       birthDate: data.birthDate.present ? data.birthDate.value : this.birthDate,
       email: data.email.present ? data.email.value : this.email,
       phone: data.phone.present ? data.phone.value : this.phone,
@@ -1055,6 +1118,8 @@ class PatientLocalData extends DataClass
           ..write('socialName: $socialName, ')
           ..write('cpf: $cpf, ')
           ..write('susNumber: $susNumber, ')
+          ..write('prontuarioCode: $prontuarioCode, ')
+          ..write('registrationOrder: $registrationOrder, ')
           ..write('birthDate: $birthDate, ')
           ..write('email: $email, ')
           ..write('phone: $phone, ')
@@ -1079,6 +1144,8 @@ class PatientLocalData extends DataClass
       socialName,
       cpf,
       susNumber,
+      prontuarioCode,
+      registrationOrder,
       birthDate,
       email,
       phone,
@@ -1101,6 +1168,8 @@ class PatientLocalData extends DataClass
           other.socialName == this.socialName &&
           other.cpf == this.cpf &&
           other.susNumber == this.susNumber &&
+          other.prontuarioCode == this.prontuarioCode &&
+          other.registrationOrder == this.registrationOrder &&
           other.birthDate == this.birthDate &&
           other.email == this.email &&
           other.phone == this.phone &&
@@ -1122,6 +1191,8 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
   final Value<String?> socialName;
   final Value<String> cpf;
   final Value<String?> susNumber;
+  final Value<String?> prontuarioCode;
+  final Value<int?> registrationOrder;
   final Value<DateTime> birthDate;
   final Value<String?> email;
   final Value<String?> phone;
@@ -1142,6 +1213,8 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
     this.socialName = const Value.absent(),
     this.cpf = const Value.absent(),
     this.susNumber = const Value.absent(),
+    this.prontuarioCode = const Value.absent(),
+    this.registrationOrder = const Value.absent(),
     this.birthDate = const Value.absent(),
     this.email = const Value.absent(),
     this.phone = const Value.absent(),
@@ -1163,6 +1236,8 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
     this.socialName = const Value.absent(),
     required String cpf,
     this.susNumber = const Value.absent(),
+    this.prontuarioCode = const Value.absent(),
+    this.registrationOrder = const Value.absent(),
     required DateTime birthDate,
     this.email = const Value.absent(),
     this.phone = const Value.absent(),
@@ -1188,6 +1263,8 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
     Expression<String>? socialName,
     Expression<String>? cpf,
     Expression<String>? susNumber,
+    Expression<String>? prontuarioCode,
+    Expression<int>? registrationOrder,
     Expression<DateTime>? birthDate,
     Expression<String>? email,
     Expression<String>? phone,
@@ -1209,6 +1286,8 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
       if (socialName != null) 'social_name': socialName,
       if (cpf != null) 'cpf': cpf,
       if (susNumber != null) 'sus_number': susNumber,
+      if (prontuarioCode != null) 'prontuario_code': prontuarioCode,
+      if (registrationOrder != null) 'registration_order': registrationOrder,
       if (birthDate != null) 'birth_date': birthDate,
       if (email != null) 'email': email,
       if (phone != null) 'phone': phone,
@@ -1232,6 +1311,8 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
       Value<String?>? socialName,
       Value<String>? cpf,
       Value<String?>? susNumber,
+      Value<String?>? prontuarioCode,
+      Value<int?>? registrationOrder,
       Value<DateTime>? birthDate,
       Value<String?>? email,
       Value<String?>? phone,
@@ -1252,6 +1333,8 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
       socialName: socialName ?? this.socialName,
       cpf: cpf ?? this.cpf,
       susNumber: susNumber ?? this.susNumber,
+      prontuarioCode: prontuarioCode ?? this.prontuarioCode,
+      registrationOrder: registrationOrder ?? this.registrationOrder,
       birthDate: birthDate ?? this.birthDate,
       email: email ?? this.email,
       phone: phone ?? this.phone,
@@ -1286,6 +1369,12 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
     }
     if (susNumber.present) {
       map['sus_number'] = Variable<String>(susNumber.value);
+    }
+    if (prontuarioCode.present) {
+      map['prontuario_code'] = Variable<String>(prontuarioCode.value);
+    }
+    if (registrationOrder.present) {
+      map['registration_order'] = Variable<int>(registrationOrder.value);
     }
     if (birthDate.present) {
       map['birth_date'] = Variable<DateTime>(birthDate.value);
@@ -1340,6 +1429,8 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
           ..write('socialName: $socialName, ')
           ..write('cpf: $cpf, ')
           ..write('susNumber: $susNumber, ')
+          ..write('prontuarioCode: $prontuarioCode, ')
+          ..write('registrationOrder: $registrationOrder, ')
           ..write('birthDate: $birthDate, ')
           ..write('email: $email, ')
           ..write('phone: $phone, ')
@@ -1699,6 +1790,12 @@ class $AttachmentsLocalTable extends AttachmentsLocal
   late final GeneratedColumn<String> description = GeneratedColumn<String>(
       'description', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _responsiblePairMeta =
+      const VerificationMeta('responsiblePair');
+  @override
+  late final GeneratedColumn<String> responsiblePair = GeneratedColumn<String>(
+      'responsible_pair', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _createdAtMeta =
       const VerificationMeta('createdAt');
   @override
@@ -1716,8 +1813,16 @@ class $AttachmentsLocalTable extends AttachmentsLocal
           GeneratedColumn.constraintIsAlways('CHECK ("is_synced" IN (0, 1))'),
       defaultValue: const Constant(false));
   @override
-  List<GeneratedColumn> get $columns =>
-      [id, patientId, localPath, type, description, createdAt, isSynced];
+  List<GeneratedColumn> get $columns => [
+        id,
+        patientId,
+        localPath,
+        type,
+        description,
+        responsiblePair,
+        createdAt,
+        isSynced
+      ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -1756,6 +1861,12 @@ class $AttachmentsLocalTable extends AttachmentsLocal
           description.isAcceptableOrUnknown(
               data['description']!, _descriptionMeta));
     }
+    if (data.containsKey('responsible_pair')) {
+      context.handle(
+          _responsiblePairMeta,
+          responsiblePair.isAcceptableOrUnknown(
+              data['responsible_pair']!, _responsiblePairMeta));
+    }
     if (data.containsKey('created_at')) {
       context.handle(_createdAtMeta,
           createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
@@ -1785,6 +1896,8 @@ class $AttachmentsLocalTable extends AttachmentsLocal
           .read(DriftSqlType.string, data['${effectivePrefix}type'])!,
       description: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}description']),
+      responsiblePair: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}responsible_pair']),
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
       isSynced: attachedDatabase.typeMapping
@@ -1805,6 +1918,7 @@ class AttachmentsLocalData extends DataClass
   final String? localPath;
   final String type;
   final String? description;
+  final String? responsiblePair;
   final DateTime createdAt;
   final bool isSynced;
   const AttachmentsLocalData(
@@ -1813,6 +1927,7 @@ class AttachmentsLocalData extends DataClass
       this.localPath,
       required this.type,
       this.description,
+      this.responsiblePair,
       required this.createdAt,
       required this.isSynced});
   @override
@@ -1826,6 +1941,9 @@ class AttachmentsLocalData extends DataClass
     map['type'] = Variable<String>(type);
     if (!nullToAbsent || description != null) {
       map['description'] = Variable<String>(description);
+    }
+    if (!nullToAbsent || responsiblePair != null) {
+      map['responsible_pair'] = Variable<String>(responsiblePair);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['is_synced'] = Variable<bool>(isSynced);
@@ -1843,6 +1961,9 @@ class AttachmentsLocalData extends DataClass
       description: description == null && nullToAbsent
           ? const Value.absent()
           : Value(description),
+      responsiblePair: responsiblePair == null && nullToAbsent
+          ? const Value.absent()
+          : Value(responsiblePair),
       createdAt: Value(createdAt),
       isSynced: Value(isSynced),
     );
@@ -1857,6 +1978,7 @@ class AttachmentsLocalData extends DataClass
       localPath: serializer.fromJson<String?>(json['localPath']),
       type: serializer.fromJson<String>(json['type']),
       description: serializer.fromJson<String?>(json['description']),
+      responsiblePair: serializer.fromJson<String?>(json['responsiblePair']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       isSynced: serializer.fromJson<bool>(json['isSynced']),
     );
@@ -1870,6 +1992,7 @@ class AttachmentsLocalData extends DataClass
       'localPath': serializer.toJson<String?>(localPath),
       'type': serializer.toJson<String>(type),
       'description': serializer.toJson<String?>(description),
+      'responsiblePair': serializer.toJson<String?>(responsiblePair),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'isSynced': serializer.toJson<bool>(isSynced),
     };
@@ -1881,6 +2004,7 @@ class AttachmentsLocalData extends DataClass
           Value<String?> localPath = const Value.absent(),
           String? type,
           Value<String?> description = const Value.absent(),
+          Value<String?> responsiblePair = const Value.absent(),
           DateTime? createdAt,
           bool? isSynced}) =>
       AttachmentsLocalData(
@@ -1889,6 +2013,9 @@ class AttachmentsLocalData extends DataClass
         localPath: localPath.present ? localPath.value : this.localPath,
         type: type ?? this.type,
         description: description.present ? description.value : this.description,
+        responsiblePair: responsiblePair.present
+            ? responsiblePair.value
+            : this.responsiblePair,
         createdAt: createdAt ?? this.createdAt,
         isSynced: isSynced ?? this.isSynced,
       );
@@ -1900,6 +2027,9 @@ class AttachmentsLocalData extends DataClass
       type: data.type.present ? data.type.value : this.type,
       description:
           data.description.present ? data.description.value : this.description,
+      responsiblePair: data.responsiblePair.present
+          ? data.responsiblePair.value
+          : this.responsiblePair,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       isSynced: data.isSynced.present ? data.isSynced.value : this.isSynced,
     );
@@ -1913,6 +2043,7 @@ class AttachmentsLocalData extends DataClass
           ..write('localPath: $localPath, ')
           ..write('type: $type, ')
           ..write('description: $description, ')
+          ..write('responsiblePair: $responsiblePair, ')
           ..write('createdAt: $createdAt, ')
           ..write('isSynced: $isSynced')
           ..write(')'))
@@ -1920,8 +2051,8 @@ class AttachmentsLocalData extends DataClass
   }
 
   @override
-  int get hashCode => Object.hash(
-      id, patientId, localPath, type, description, createdAt, isSynced);
+  int get hashCode => Object.hash(id, patientId, localPath, type, description,
+      responsiblePair, createdAt, isSynced);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1931,6 +2062,7 @@ class AttachmentsLocalData extends DataClass
           other.localPath == this.localPath &&
           other.type == this.type &&
           other.description == this.description &&
+          other.responsiblePair == this.responsiblePair &&
           other.createdAt == this.createdAt &&
           other.isSynced == this.isSynced);
 }
@@ -1941,6 +2073,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
   final Value<String?> localPath;
   final Value<String> type;
   final Value<String?> description;
+  final Value<String?> responsiblePair;
   final Value<DateTime> createdAt;
   final Value<bool> isSynced;
   final Value<int> rowid;
@@ -1950,6 +2083,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
     this.localPath = const Value.absent(),
     this.type = const Value.absent(),
     this.description = const Value.absent(),
+    this.responsiblePair = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1960,6 +2094,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
     this.localPath = const Value.absent(),
     required String type,
     this.description = const Value.absent(),
+    this.responsiblePair = const Value.absent(),
     required DateTime createdAt,
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1973,6 +2108,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
     Expression<String>? localPath,
     Expression<String>? type,
     Expression<String>? description,
+    Expression<String>? responsiblePair,
     Expression<DateTime>? createdAt,
     Expression<bool>? isSynced,
     Expression<int>? rowid,
@@ -1983,6 +2119,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
       if (localPath != null) 'local_path': localPath,
       if (type != null) 'type': type,
       if (description != null) 'description': description,
+      if (responsiblePair != null) 'responsible_pair': responsiblePair,
       if (createdAt != null) 'created_at': createdAt,
       if (isSynced != null) 'is_synced': isSynced,
       if (rowid != null) 'rowid': rowid,
@@ -1995,6 +2132,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
       Value<String?>? localPath,
       Value<String>? type,
       Value<String?>? description,
+      Value<String?>? responsiblePair,
       Value<DateTime>? createdAt,
       Value<bool>? isSynced,
       Value<int>? rowid}) {
@@ -2004,6 +2142,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
       localPath: localPath ?? this.localPath,
       type: type ?? this.type,
       description: description ?? this.description,
+      responsiblePair: responsiblePair ?? this.responsiblePair,
       createdAt: createdAt ?? this.createdAt,
       isSynced: isSynced ?? this.isSynced,
       rowid: rowid ?? this.rowid,
@@ -2028,6 +2167,9 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
     if (description.present) {
       map['description'] = Variable<String>(description.value);
     }
+    if (responsiblePair.present) {
+      map['responsible_pair'] = Variable<String>(responsiblePair.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -2048,6 +2190,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
           ..write('localPath: $localPath, ')
           ..write('type: $type, ')
           ..write('description: $description, ')
+          ..write('responsiblePair: $responsiblePair, ')
           ..write('createdAt: $createdAt, ')
           ..write('isSynced: $isSynced, ')
           ..write('rowid: $rowid')
@@ -3759,6 +3902,12 @@ class $OdontogramLocalTable extends OdontogramLocal
   late final GeneratedColumn<String> dataJson = GeneratedColumn<String>(
       'data_json', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _responsiblePairMeta =
+      const VerificationMeta('responsiblePair');
+  @override
+  late final GeneratedColumn<String> responsiblePair = GeneratedColumn<String>(
+      'responsible_pair', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _lastUpdatedMeta =
       const VerificationMeta('lastUpdated');
   @override
@@ -3777,7 +3926,7 @@ class $OdontogramLocalTable extends OdontogramLocal
       defaultValue: const Constant(false));
   @override
   List<GeneratedColumn> get $columns =>
-      [patientId, dataJson, lastUpdated, isSynced];
+      [patientId, dataJson, responsiblePair, lastUpdated, isSynced];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -3800,6 +3949,12 @@ class $OdontogramLocalTable extends OdontogramLocal
           dataJson.isAcceptableOrUnknown(data['data_json']!, _dataJsonMeta));
     } else if (isInserting) {
       context.missing(_dataJsonMeta);
+    }
+    if (data.containsKey('responsible_pair')) {
+      context.handle(
+          _responsiblePairMeta,
+          responsiblePair.isAcceptableOrUnknown(
+              data['responsible_pair']!, _responsiblePairMeta));
     }
     if (data.containsKey('last_updated')) {
       context.handle(
@@ -3826,6 +3981,8 @@ class $OdontogramLocalTable extends OdontogramLocal
           .read(DriftSqlType.string, data['${effectivePrefix}patient_id'])!,
       dataJson: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}data_json'])!,
+      responsiblePair: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}responsible_pair']),
       lastUpdated: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}last_updated'])!,
       isSynced: attachedDatabase.typeMapping
@@ -3843,11 +4000,13 @@ class OdontogramLocalData extends DataClass
     implements Insertable<OdontogramLocalData> {
   final String patientId;
   final String dataJson;
+  final String? responsiblePair;
   final DateTime lastUpdated;
   final bool isSynced;
   const OdontogramLocalData(
       {required this.patientId,
       required this.dataJson,
+      this.responsiblePair,
       required this.lastUpdated,
       required this.isSynced});
   @override
@@ -3855,6 +4014,9 @@ class OdontogramLocalData extends DataClass
     final map = <String, Expression>{};
     map['patient_id'] = Variable<String>(patientId);
     map['data_json'] = Variable<String>(dataJson);
+    if (!nullToAbsent || responsiblePair != null) {
+      map['responsible_pair'] = Variable<String>(responsiblePair);
+    }
     map['last_updated'] = Variable<DateTime>(lastUpdated);
     map['is_synced'] = Variable<bool>(isSynced);
     return map;
@@ -3864,6 +4026,9 @@ class OdontogramLocalData extends DataClass
     return OdontogramLocalCompanion(
       patientId: Value(patientId),
       dataJson: Value(dataJson),
+      responsiblePair: responsiblePair == null && nullToAbsent
+          ? const Value.absent()
+          : Value(responsiblePair),
       lastUpdated: Value(lastUpdated),
       isSynced: Value(isSynced),
     );
@@ -3875,6 +4040,7 @@ class OdontogramLocalData extends DataClass
     return OdontogramLocalData(
       patientId: serializer.fromJson<String>(json['patientId']),
       dataJson: serializer.fromJson<String>(json['dataJson']),
+      responsiblePair: serializer.fromJson<String?>(json['responsiblePair']),
       lastUpdated: serializer.fromJson<DateTime>(json['lastUpdated']),
       isSynced: serializer.fromJson<bool>(json['isSynced']),
     );
@@ -3885,6 +4051,7 @@ class OdontogramLocalData extends DataClass
     return <String, dynamic>{
       'patientId': serializer.toJson<String>(patientId),
       'dataJson': serializer.toJson<String>(dataJson),
+      'responsiblePair': serializer.toJson<String?>(responsiblePair),
       'lastUpdated': serializer.toJson<DateTime>(lastUpdated),
       'isSynced': serializer.toJson<bool>(isSynced),
     };
@@ -3893,11 +4060,15 @@ class OdontogramLocalData extends DataClass
   OdontogramLocalData copyWith(
           {String? patientId,
           String? dataJson,
+          Value<String?> responsiblePair = const Value.absent(),
           DateTime? lastUpdated,
           bool? isSynced}) =>
       OdontogramLocalData(
         patientId: patientId ?? this.patientId,
         dataJson: dataJson ?? this.dataJson,
+        responsiblePair: responsiblePair.present
+            ? responsiblePair.value
+            : this.responsiblePair,
         lastUpdated: lastUpdated ?? this.lastUpdated,
         isSynced: isSynced ?? this.isSynced,
       );
@@ -3905,6 +4076,9 @@ class OdontogramLocalData extends DataClass
     return OdontogramLocalData(
       patientId: data.patientId.present ? data.patientId.value : this.patientId,
       dataJson: data.dataJson.present ? data.dataJson.value : this.dataJson,
+      responsiblePair: data.responsiblePair.present
+          ? data.responsiblePair.value
+          : this.responsiblePair,
       lastUpdated:
           data.lastUpdated.present ? data.lastUpdated.value : this.lastUpdated,
       isSynced: data.isSynced.present ? data.isSynced.value : this.isSynced,
@@ -3916,6 +4090,7 @@ class OdontogramLocalData extends DataClass
     return (StringBuffer('OdontogramLocalData(')
           ..write('patientId: $patientId, ')
           ..write('dataJson: $dataJson, ')
+          ..write('responsiblePair: $responsiblePair, ')
           ..write('lastUpdated: $lastUpdated, ')
           ..write('isSynced: $isSynced')
           ..write(')'))
@@ -3923,13 +4098,15 @@ class OdontogramLocalData extends DataClass
   }
 
   @override
-  int get hashCode => Object.hash(patientId, dataJson, lastUpdated, isSynced);
+  int get hashCode =>
+      Object.hash(patientId, dataJson, responsiblePair, lastUpdated, isSynced);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is OdontogramLocalData &&
           other.patientId == this.patientId &&
           other.dataJson == this.dataJson &&
+          other.responsiblePair == this.responsiblePair &&
           other.lastUpdated == this.lastUpdated &&
           other.isSynced == this.isSynced);
 }
@@ -3937,12 +4114,14 @@ class OdontogramLocalData extends DataClass
 class OdontogramLocalCompanion extends UpdateCompanion<OdontogramLocalData> {
   final Value<String> patientId;
   final Value<String> dataJson;
+  final Value<String?> responsiblePair;
   final Value<DateTime> lastUpdated;
   final Value<bool> isSynced;
   final Value<int> rowid;
   const OdontogramLocalCompanion({
     this.patientId = const Value.absent(),
     this.dataJson = const Value.absent(),
+    this.responsiblePair = const Value.absent(),
     this.lastUpdated = const Value.absent(),
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -3950,6 +4129,7 @@ class OdontogramLocalCompanion extends UpdateCompanion<OdontogramLocalData> {
   OdontogramLocalCompanion.insert({
     required String patientId,
     required String dataJson,
+    this.responsiblePair = const Value.absent(),
     required DateTime lastUpdated,
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -3959,6 +4139,7 @@ class OdontogramLocalCompanion extends UpdateCompanion<OdontogramLocalData> {
   static Insertable<OdontogramLocalData> custom({
     Expression<String>? patientId,
     Expression<String>? dataJson,
+    Expression<String>? responsiblePair,
     Expression<DateTime>? lastUpdated,
     Expression<bool>? isSynced,
     Expression<int>? rowid,
@@ -3966,6 +4147,7 @@ class OdontogramLocalCompanion extends UpdateCompanion<OdontogramLocalData> {
     return RawValuesInsertable({
       if (patientId != null) 'patient_id': patientId,
       if (dataJson != null) 'data_json': dataJson,
+      if (responsiblePair != null) 'responsible_pair': responsiblePair,
       if (lastUpdated != null) 'last_updated': lastUpdated,
       if (isSynced != null) 'is_synced': isSynced,
       if (rowid != null) 'rowid': rowid,
@@ -3975,12 +4157,14 @@ class OdontogramLocalCompanion extends UpdateCompanion<OdontogramLocalData> {
   OdontogramLocalCompanion copyWith(
       {Value<String>? patientId,
       Value<String>? dataJson,
+      Value<String?>? responsiblePair,
       Value<DateTime>? lastUpdated,
       Value<bool>? isSynced,
       Value<int>? rowid}) {
     return OdontogramLocalCompanion(
       patientId: patientId ?? this.patientId,
       dataJson: dataJson ?? this.dataJson,
+      responsiblePair: responsiblePair ?? this.responsiblePair,
       lastUpdated: lastUpdated ?? this.lastUpdated,
       isSynced: isSynced ?? this.isSynced,
       rowid: rowid ?? this.rowid,
@@ -3995,6 +4179,9 @@ class OdontogramLocalCompanion extends UpdateCompanion<OdontogramLocalData> {
     }
     if (dataJson.present) {
       map['data_json'] = Variable<String>(dataJson.value);
+    }
+    if (responsiblePair.present) {
+      map['responsible_pair'] = Variable<String>(responsiblePair.value);
     }
     if (lastUpdated.present) {
       map['last_updated'] = Variable<DateTime>(lastUpdated.value);
@@ -4013,6 +4200,7 @@ class OdontogramLocalCompanion extends UpdateCompanion<OdontogramLocalData> {
     return (StringBuffer('OdontogramLocalCompanion(')
           ..write('patientId: $patientId, ')
           ..write('dataJson: $dataJson, ')
+          ..write('responsiblePair: $responsiblePair, ')
           ..write('lastUpdated: $lastUpdated, ')
           ..write('isSynced: $isSynced, ')
           ..write('rowid: $rowid')
@@ -4039,6 +4227,12 @@ class $AnamneseLocalTable extends AnamneseLocal
   late final GeneratedColumn<String> responsesJson = GeneratedColumn<String>(
       'responses_json', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _responsiblePairMeta =
+      const VerificationMeta('responsiblePair');
+  @override
+  late final GeneratedColumn<String> responsiblePair = GeneratedColumn<String>(
+      'responsible_pair', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _lastUpdatedMeta =
       const VerificationMeta('lastUpdated');
   @override
@@ -4057,7 +4251,7 @@ class $AnamneseLocalTable extends AnamneseLocal
       defaultValue: const Constant(false));
   @override
   List<GeneratedColumn> get $columns =>
-      [patientId, responsesJson, lastUpdated, isSynced];
+      [patientId, responsesJson, responsiblePair, lastUpdated, isSynced];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -4081,6 +4275,12 @@ class $AnamneseLocalTable extends AnamneseLocal
               data['responses_json']!, _responsesJsonMeta));
     } else if (isInserting) {
       context.missing(_responsesJsonMeta);
+    }
+    if (data.containsKey('responsible_pair')) {
+      context.handle(
+          _responsiblePairMeta,
+          responsiblePair.isAcceptableOrUnknown(
+              data['responsible_pair']!, _responsiblePairMeta));
     }
     if (data.containsKey('last_updated')) {
       context.handle(
@@ -4107,6 +4307,8 @@ class $AnamneseLocalTable extends AnamneseLocal
           .read(DriftSqlType.string, data['${effectivePrefix}patient_id'])!,
       responsesJson: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}responses_json'])!,
+      responsiblePair: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}responsible_pair']),
       lastUpdated: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}last_updated'])!,
       isSynced: attachedDatabase.typeMapping
@@ -4124,11 +4326,13 @@ class AnamneseLocalData extends DataClass
     implements Insertable<AnamneseLocalData> {
   final String patientId;
   final String responsesJson;
+  final String? responsiblePair;
   final DateTime lastUpdated;
   final bool isSynced;
   const AnamneseLocalData(
       {required this.patientId,
       required this.responsesJson,
+      this.responsiblePair,
       required this.lastUpdated,
       required this.isSynced});
   @override
@@ -4136,6 +4340,9 @@ class AnamneseLocalData extends DataClass
     final map = <String, Expression>{};
     map['patient_id'] = Variable<String>(patientId);
     map['responses_json'] = Variable<String>(responsesJson);
+    if (!nullToAbsent || responsiblePair != null) {
+      map['responsible_pair'] = Variable<String>(responsiblePair);
+    }
     map['last_updated'] = Variable<DateTime>(lastUpdated);
     map['is_synced'] = Variable<bool>(isSynced);
     return map;
@@ -4145,6 +4352,9 @@ class AnamneseLocalData extends DataClass
     return AnamneseLocalCompanion(
       patientId: Value(patientId),
       responsesJson: Value(responsesJson),
+      responsiblePair: responsiblePair == null && nullToAbsent
+          ? const Value.absent()
+          : Value(responsiblePair),
       lastUpdated: Value(lastUpdated),
       isSynced: Value(isSynced),
     );
@@ -4156,6 +4366,7 @@ class AnamneseLocalData extends DataClass
     return AnamneseLocalData(
       patientId: serializer.fromJson<String>(json['patientId']),
       responsesJson: serializer.fromJson<String>(json['responsesJson']),
+      responsiblePair: serializer.fromJson<String?>(json['responsiblePair']),
       lastUpdated: serializer.fromJson<DateTime>(json['lastUpdated']),
       isSynced: serializer.fromJson<bool>(json['isSynced']),
     );
@@ -4166,6 +4377,7 @@ class AnamneseLocalData extends DataClass
     return <String, dynamic>{
       'patientId': serializer.toJson<String>(patientId),
       'responsesJson': serializer.toJson<String>(responsesJson),
+      'responsiblePair': serializer.toJson<String?>(responsiblePair),
       'lastUpdated': serializer.toJson<DateTime>(lastUpdated),
       'isSynced': serializer.toJson<bool>(isSynced),
     };
@@ -4174,11 +4386,15 @@ class AnamneseLocalData extends DataClass
   AnamneseLocalData copyWith(
           {String? patientId,
           String? responsesJson,
+          Value<String?> responsiblePair = const Value.absent(),
           DateTime? lastUpdated,
           bool? isSynced}) =>
       AnamneseLocalData(
         patientId: patientId ?? this.patientId,
         responsesJson: responsesJson ?? this.responsesJson,
+        responsiblePair: responsiblePair.present
+            ? responsiblePair.value
+            : this.responsiblePair,
         lastUpdated: lastUpdated ?? this.lastUpdated,
         isSynced: isSynced ?? this.isSynced,
       );
@@ -4188,6 +4404,9 @@ class AnamneseLocalData extends DataClass
       responsesJson: data.responsesJson.present
           ? data.responsesJson.value
           : this.responsesJson,
+      responsiblePair: data.responsiblePair.present
+          ? data.responsiblePair.value
+          : this.responsiblePair,
       lastUpdated:
           data.lastUpdated.present ? data.lastUpdated.value : this.lastUpdated,
       isSynced: data.isSynced.present ? data.isSynced.value : this.isSynced,
@@ -4199,6 +4418,7 @@ class AnamneseLocalData extends DataClass
     return (StringBuffer('AnamneseLocalData(')
           ..write('patientId: $patientId, ')
           ..write('responsesJson: $responsesJson, ')
+          ..write('responsiblePair: $responsiblePair, ')
           ..write('lastUpdated: $lastUpdated, ')
           ..write('isSynced: $isSynced')
           ..write(')'))
@@ -4206,14 +4426,15 @@ class AnamneseLocalData extends DataClass
   }
 
   @override
-  int get hashCode =>
-      Object.hash(patientId, responsesJson, lastUpdated, isSynced);
+  int get hashCode => Object.hash(
+      patientId, responsesJson, responsiblePair, lastUpdated, isSynced);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is AnamneseLocalData &&
           other.patientId == this.patientId &&
           other.responsesJson == this.responsesJson &&
+          other.responsiblePair == this.responsiblePair &&
           other.lastUpdated == this.lastUpdated &&
           other.isSynced == this.isSynced);
 }
@@ -4221,12 +4442,14 @@ class AnamneseLocalData extends DataClass
 class AnamneseLocalCompanion extends UpdateCompanion<AnamneseLocalData> {
   final Value<String> patientId;
   final Value<String> responsesJson;
+  final Value<String?> responsiblePair;
   final Value<DateTime> lastUpdated;
   final Value<bool> isSynced;
   final Value<int> rowid;
   const AnamneseLocalCompanion({
     this.patientId = const Value.absent(),
     this.responsesJson = const Value.absent(),
+    this.responsiblePair = const Value.absent(),
     this.lastUpdated = const Value.absent(),
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -4234,6 +4457,7 @@ class AnamneseLocalCompanion extends UpdateCompanion<AnamneseLocalData> {
   AnamneseLocalCompanion.insert({
     required String patientId,
     required String responsesJson,
+    this.responsiblePair = const Value.absent(),
     required DateTime lastUpdated,
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -4243,6 +4467,7 @@ class AnamneseLocalCompanion extends UpdateCompanion<AnamneseLocalData> {
   static Insertable<AnamneseLocalData> custom({
     Expression<String>? patientId,
     Expression<String>? responsesJson,
+    Expression<String>? responsiblePair,
     Expression<DateTime>? lastUpdated,
     Expression<bool>? isSynced,
     Expression<int>? rowid,
@@ -4250,6 +4475,7 @@ class AnamneseLocalCompanion extends UpdateCompanion<AnamneseLocalData> {
     return RawValuesInsertable({
       if (patientId != null) 'patient_id': patientId,
       if (responsesJson != null) 'responses_json': responsesJson,
+      if (responsiblePair != null) 'responsible_pair': responsiblePair,
       if (lastUpdated != null) 'last_updated': lastUpdated,
       if (isSynced != null) 'is_synced': isSynced,
       if (rowid != null) 'rowid': rowid,
@@ -4259,12 +4485,14 @@ class AnamneseLocalCompanion extends UpdateCompanion<AnamneseLocalData> {
   AnamneseLocalCompanion copyWith(
       {Value<String>? patientId,
       Value<String>? responsesJson,
+      Value<String?>? responsiblePair,
       Value<DateTime>? lastUpdated,
       Value<bool>? isSynced,
       Value<int>? rowid}) {
     return AnamneseLocalCompanion(
       patientId: patientId ?? this.patientId,
       responsesJson: responsesJson ?? this.responsesJson,
+      responsiblePair: responsiblePair ?? this.responsiblePair,
       lastUpdated: lastUpdated ?? this.lastUpdated,
       isSynced: isSynced ?? this.isSynced,
       rowid: rowid ?? this.rowid,
@@ -4279,6 +4507,9 @@ class AnamneseLocalCompanion extends UpdateCompanion<AnamneseLocalData> {
     }
     if (responsesJson.present) {
       map['responses_json'] = Variable<String>(responsesJson.value);
+    }
+    if (responsiblePair.present) {
+      map['responsible_pair'] = Variable<String>(responsiblePair.value);
     }
     if (lastUpdated.present) {
       map['last_updated'] = Variable<DateTime>(lastUpdated.value);
@@ -4297,6 +4528,7 @@ class AnamneseLocalCompanion extends UpdateCompanion<AnamneseLocalData> {
     return (StringBuffer('AnamneseLocalCompanion(')
           ..write('patientId: $patientId, ')
           ..write('responsesJson: $responsesJson, ')
+          ..write('responsiblePair: $responsiblePair, ')
           ..write('lastUpdated: $lastUpdated, ')
           ..write('isSynced: $isSynced, ')
           ..write('rowid: $rowid')
@@ -5628,6 +5860,8 @@ typedef $$PatientsLocalTableCreateCompanionBuilder = PatientsLocalCompanion
   Value<String?> socialName,
   required String cpf,
   Value<String?> susNumber,
+  Value<String?> prontuarioCode,
+  Value<int?> registrationOrder,
   required DateTime birthDate,
   Value<String?> email,
   Value<String?> phone,
@@ -5650,6 +5884,8 @@ typedef $$PatientsLocalTableUpdateCompanionBuilder = PatientsLocalCompanion
   Value<String?> socialName,
   Value<String> cpf,
   Value<String?> susNumber,
+  Value<String?> prontuarioCode,
+  Value<int?> registrationOrder,
   Value<DateTime> birthDate,
   Value<String?> email,
   Value<String?> phone,
@@ -5689,6 +5925,14 @@ class $$PatientsLocalTableFilterComposer
 
   ColumnFilters<String> get susNumber => $composableBuilder(
       column: $table.susNumber, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get prontuarioCode => $composableBuilder(
+      column: $table.prontuarioCode,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get registrationOrder => $composableBuilder(
+      column: $table.registrationOrder,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get birthDate => $composableBuilder(
       column: $table.birthDate, builder: (column) => ColumnFilters(column));
@@ -5754,6 +5998,14 @@ class $$PatientsLocalTableOrderingComposer
   ColumnOrderings<String> get susNumber => $composableBuilder(
       column: $table.susNumber, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get prontuarioCode => $composableBuilder(
+      column: $table.prontuarioCode,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get registrationOrder => $composableBuilder(
+      column: $table.registrationOrder,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get birthDate => $composableBuilder(
       column: $table.birthDate, builder: (column) => ColumnOrderings(column));
 
@@ -5818,6 +6070,12 @@ class $$PatientsLocalTableAnnotationComposer
 
   GeneratedColumn<String> get susNumber =>
       $composableBuilder(column: $table.susNumber, builder: (column) => column);
+
+  GeneratedColumn<String> get prontuarioCode => $composableBuilder(
+      column: $table.prontuarioCode, builder: (column) => column);
+
+  GeneratedColumn<int> get registrationOrder => $composableBuilder(
+      column: $table.registrationOrder, builder: (column) => column);
 
   GeneratedColumn<DateTime> get birthDate =>
       $composableBuilder(column: $table.birthDate, builder: (column) => column);
@@ -5890,6 +6148,8 @@ class $$PatientsLocalTableTableManager extends RootTableManager<
             Value<String?> socialName = const Value.absent(),
             Value<String> cpf = const Value.absent(),
             Value<String?> susNumber = const Value.absent(),
+            Value<String?> prontuarioCode = const Value.absent(),
+            Value<int?> registrationOrder = const Value.absent(),
             Value<DateTime> birthDate = const Value.absent(),
             Value<String?> email = const Value.absent(),
             Value<String?> phone = const Value.absent(),
@@ -5911,6 +6171,8 @@ class $$PatientsLocalTableTableManager extends RootTableManager<
             socialName: socialName,
             cpf: cpf,
             susNumber: susNumber,
+            prontuarioCode: prontuarioCode,
+            registrationOrder: registrationOrder,
             birthDate: birthDate,
             email: email,
             phone: phone,
@@ -5932,6 +6194,8 @@ class $$PatientsLocalTableTableManager extends RootTableManager<
             Value<String?> socialName = const Value.absent(),
             required String cpf,
             Value<String?> susNumber = const Value.absent(),
+            Value<String?> prontuarioCode = const Value.absent(),
+            Value<int?> registrationOrder = const Value.absent(),
             required DateTime birthDate,
             Value<String?> email = const Value.absent(),
             Value<String?> phone = const Value.absent(),
@@ -5953,6 +6217,8 @@ class $$PatientsLocalTableTableManager extends RootTableManager<
             socialName: socialName,
             cpf: cpf,
             susNumber: susNumber,
+            prontuarioCode: prontuarioCode,
+            registrationOrder: registrationOrder,
             birthDate: birthDate,
             email: email,
             phone: phone,
@@ -6176,6 +6442,7 @@ typedef $$AttachmentsLocalTableCreateCompanionBuilder
   Value<String?> localPath,
   required String type,
   Value<String?> description,
+  Value<String?> responsiblePair,
   required DateTime createdAt,
   Value<bool> isSynced,
   Value<int> rowid,
@@ -6187,6 +6454,7 @@ typedef $$AttachmentsLocalTableUpdateCompanionBuilder
   Value<String?> localPath,
   Value<String> type,
   Value<String?> description,
+  Value<String?> responsiblePair,
   Value<DateTime> createdAt,
   Value<bool> isSynced,
   Value<int> rowid,
@@ -6215,6 +6483,10 @@ class $$AttachmentsLocalTableFilterComposer
 
   ColumnFilters<String> get description => $composableBuilder(
       column: $table.description, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
@@ -6247,6 +6519,10 @@ class $$AttachmentsLocalTableOrderingComposer
   ColumnOrderings<String> get description => $composableBuilder(
       column: $table.description, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
 
@@ -6277,6 +6553,9 @@ class $$AttachmentsLocalTableAnnotationComposer
 
   GeneratedColumn<String> get description => $composableBuilder(
       column: $table.description, builder: (column) => column);
+
+  GeneratedColumn<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair, builder: (column) => column);
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -6318,6 +6597,7 @@ class $$AttachmentsLocalTableTableManager extends RootTableManager<
             Value<String?> localPath = const Value.absent(),
             Value<String> type = const Value.absent(),
             Value<String?> description = const Value.absent(),
+            Value<String?> responsiblePair = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -6328,6 +6608,7 @@ class $$AttachmentsLocalTableTableManager extends RootTableManager<
             localPath: localPath,
             type: type,
             description: description,
+            responsiblePair: responsiblePair,
             createdAt: createdAt,
             isSynced: isSynced,
             rowid: rowid,
@@ -6338,6 +6619,7 @@ class $$AttachmentsLocalTableTableManager extends RootTableManager<
             Value<String?> localPath = const Value.absent(),
             required String type,
             Value<String?> description = const Value.absent(),
+            Value<String?> responsiblePair = const Value.absent(),
             required DateTime createdAt,
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -6348,6 +6630,7 @@ class $$AttachmentsLocalTableTableManager extends RootTableManager<
             localPath: localPath,
             type: type,
             description: description,
+            responsiblePair: responsiblePair,
             createdAt: createdAt,
             isSynced: isSynced,
             rowid: rowid,
@@ -7187,6 +7470,7 @@ typedef $$OdontogramLocalTableCreateCompanionBuilder = OdontogramLocalCompanion
     Function({
   required String patientId,
   required String dataJson,
+  Value<String?> responsiblePair,
   required DateTime lastUpdated,
   Value<bool> isSynced,
   Value<int> rowid,
@@ -7195,6 +7479,7 @@ typedef $$OdontogramLocalTableUpdateCompanionBuilder = OdontogramLocalCompanion
     Function({
   Value<String> patientId,
   Value<String> dataJson,
+  Value<String?> responsiblePair,
   Value<DateTime> lastUpdated,
   Value<bool> isSynced,
   Value<int> rowid,
@@ -7214,6 +7499,10 @@ class $$OdontogramLocalTableFilterComposer
 
   ColumnFilters<String> get dataJson => $composableBuilder(
       column: $table.dataJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get lastUpdated => $composableBuilder(
       column: $table.lastUpdated, builder: (column) => ColumnFilters(column));
@@ -7237,6 +7526,10 @@ class $$OdontogramLocalTableOrderingComposer
   ColumnOrderings<String> get dataJson => $composableBuilder(
       column: $table.dataJson, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get lastUpdated => $composableBuilder(
       column: $table.lastUpdated, builder: (column) => ColumnOrderings(column));
 
@@ -7258,6 +7551,9 @@ class $$OdontogramLocalTableAnnotationComposer
 
   GeneratedColumn<String> get dataJson =>
       $composableBuilder(column: $table.dataJson, builder: (column) => column);
+
+  GeneratedColumn<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair, builder: (column) => column);
 
   GeneratedColumn<DateTime> get lastUpdated => $composableBuilder(
       column: $table.lastUpdated, builder: (column) => column);
@@ -7295,6 +7591,7 @@ class $$OdontogramLocalTableTableManager extends RootTableManager<
           updateCompanionCallback: ({
             Value<String> patientId = const Value.absent(),
             Value<String> dataJson = const Value.absent(),
+            Value<String?> responsiblePair = const Value.absent(),
             Value<DateTime> lastUpdated = const Value.absent(),
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -7302,6 +7599,7 @@ class $$OdontogramLocalTableTableManager extends RootTableManager<
               OdontogramLocalCompanion(
             patientId: patientId,
             dataJson: dataJson,
+            responsiblePair: responsiblePair,
             lastUpdated: lastUpdated,
             isSynced: isSynced,
             rowid: rowid,
@@ -7309,6 +7607,7 @@ class $$OdontogramLocalTableTableManager extends RootTableManager<
           createCompanionCallback: ({
             required String patientId,
             required String dataJson,
+            Value<String?> responsiblePair = const Value.absent(),
             required DateTime lastUpdated,
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -7316,6 +7615,7 @@ class $$OdontogramLocalTableTableManager extends RootTableManager<
               OdontogramLocalCompanion.insert(
             patientId: patientId,
             dataJson: dataJson,
+            responsiblePair: responsiblePair,
             lastUpdated: lastUpdated,
             isSynced: isSynced,
             rowid: rowid,
@@ -7351,6 +7651,7 @@ typedef $$AnamneseLocalTableCreateCompanionBuilder = AnamneseLocalCompanion
     Function({
   required String patientId,
   required String responsesJson,
+  Value<String?> responsiblePair,
   required DateTime lastUpdated,
   Value<bool> isSynced,
   Value<int> rowid,
@@ -7359,6 +7660,7 @@ typedef $$AnamneseLocalTableUpdateCompanionBuilder = AnamneseLocalCompanion
     Function({
   Value<String> patientId,
   Value<String> responsesJson,
+  Value<String?> responsiblePair,
   Value<DateTime> lastUpdated,
   Value<bool> isSynced,
   Value<int> rowid,
@@ -7378,6 +7680,10 @@ class $$AnamneseLocalTableFilterComposer
 
   ColumnFilters<String> get responsesJson => $composableBuilder(
       column: $table.responsesJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get lastUpdated => $composableBuilder(
       column: $table.lastUpdated, builder: (column) => ColumnFilters(column));
@@ -7402,6 +7708,10 @@ class $$AnamneseLocalTableOrderingComposer
       column: $table.responsesJson,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get lastUpdated => $composableBuilder(
       column: $table.lastUpdated, builder: (column) => ColumnOrderings(column));
 
@@ -7423,6 +7733,9 @@ class $$AnamneseLocalTableAnnotationComposer
 
   GeneratedColumn<String> get responsesJson => $composableBuilder(
       column: $table.responsesJson, builder: (column) => column);
+
+  GeneratedColumn<String> get responsiblePair => $composableBuilder(
+      column: $table.responsiblePair, builder: (column) => column);
 
   GeneratedColumn<DateTime> get lastUpdated => $composableBuilder(
       column: $table.lastUpdated, builder: (column) => column);
@@ -7459,6 +7772,7 @@ class $$AnamneseLocalTableTableManager extends RootTableManager<
           updateCompanionCallback: ({
             Value<String> patientId = const Value.absent(),
             Value<String> responsesJson = const Value.absent(),
+            Value<String?> responsiblePair = const Value.absent(),
             Value<DateTime> lastUpdated = const Value.absent(),
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -7466,6 +7780,7 @@ class $$AnamneseLocalTableTableManager extends RootTableManager<
               AnamneseLocalCompanion(
             patientId: patientId,
             responsesJson: responsesJson,
+            responsiblePair: responsiblePair,
             lastUpdated: lastUpdated,
             isSynced: isSynced,
             rowid: rowid,
@@ -7473,6 +7788,7 @@ class $$AnamneseLocalTableTableManager extends RootTableManager<
           createCompanionCallback: ({
             required String patientId,
             required String responsesJson,
+            Value<String?> responsiblePair = const Value.absent(),
             required DateTime lastUpdated,
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -7480,6 +7796,7 @@ class $$AnamneseLocalTableTableManager extends RootTableManager<
               AnamneseLocalCompanion.insert(
             patientId: patientId,
             responsesJson: responsesJson,
+            responsiblePair: responsiblePair,
             lastUpdated: lastUpdated,
             isSynced: isSynced,
             rowid: rowid,

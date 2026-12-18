@@ -4,8 +4,13 @@ import 'package:logging/logging.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/utils/prontuario_code_generator.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/entities/registration_queue_item.dart';
 import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
+import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
+import 'package:promt/features/patients/domain/entities/patient.dart';
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
 
 class AppointmentRepository implements IAppointmentRepository {
   final ApiClient _apiClient;
@@ -14,6 +19,31 @@ class AppointmentRepository implements IAppointmentRepository {
 
   AppointmentRepository(this._apiClient, this._localDb);
 
+  Future<({Map<String, int> orderByPatient, Map<String, String> codeByPatient})>
+      _loadLocalPatientMeta() async {
+    final query = _localDb.select(_localDb.patientsLocal);
+    if (OfflineDemoSession.isActive) {
+      query.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
+    }
+    final rows = await query.get();
+    final patients = rows
+        .map((r) => Patient(
+              id: r.id,
+              fullName: r.fullName,
+              cpf: r.cpf,
+              prontuarioCode: r.prontuarioCode,
+              registrationOrder: r.registrationOrder,
+              birthDate: r.birthDate,
+              createdAt: r.createdAt,
+            ))
+        .toList();
+    final orderMap = computePatientRegistrationOrderMap(patients);
+    final codeMap = <String, String>{
+      for (final p in patients) p.id: p.displayProntuarioCode,
+    };
+    return (orderByPatient: orderMap, codeByPatient: codeMap);
+  }
+
   @override
   Future<List<Appointment>> getAppointments({
     required DateTime start,
@@ -21,6 +51,8 @@ class AppointmentRepository implements IAppointmentRepository {
     String? clinicId,
   }) async {
     final remoteClinicNames = <String, String>{};
+    final remoteOrderByPatient = <String, int>{};
+    final remoteCodeByPatient = <String, String>{};
     try {
       final response = await _apiClient.instance.get(
         '/appointments',
@@ -44,6 +76,12 @@ class AppointmentRepository implements IAppointmentRepository {
         if (app.clinicName != null && app.clinicName!.isNotEmpty) {
           remoteClinicNames[app.clinicId] = app.clinicName!;
         }
+        if (app.patientRegistrationOrder != null && app.patientRegistrationOrder! > 0) {
+          remoteOrderByPatient[app.patientId] = app.patientRegistrationOrder!;
+        }
+        if (app.patientProntuarioCode != null && app.patientProntuarioCode!.isNotEmpty) {
+          remoteCodeByPatient[app.patientId] = app.patientProntuarioCode!;
+        }
       }
       await _updateLocalCache(
         remoteAppointments,
@@ -60,6 +98,15 @@ class AppointmentRepository implements IAppointmentRepository {
       for (final c in localClinics) c.id: c.name,
       ...remoteClinicNames,
     };
+    final localMeta = await _loadLocalPatientMeta();
+    final orderByPatient = <String, int>{
+      ...localMeta.orderByPatient,
+      ...remoteOrderByPatient,
+    };
+    final codeByPatient = <String, String>{
+      ...localMeta.codeByPatient,
+      ...remoteCodeByPatient,
+    };
 
     final results = await (_localDb.select(_localDb.appointmentsLocal)
           ..where((t) {
@@ -73,8 +120,95 @@ class AppointmentRepository implements IAppointmentRepository {
         .get();
 
     return results
-        .map((row) => _mapSchemaToEntity(row, clinicName: clinicNamesById[row.clinicId]))
+        .map((row) => _mapSchemaToEntity(
+              row,
+              clinicName: clinicNamesById[row.clinicId],
+              patientRegistrationOrder: orderByPatient[row.patientId],
+              patientProntuarioCode: codeByPatient[row.patientId] ??
+                  ProntuarioCodeGenerator.fromPatientId(row.patientId),
+            ))
         .toList();
+  }
+
+  @override
+  Future<List<RegistrationQueueItem>> getRegistrationQueue({String? clinicId}) async {
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get(
+          '/appointments/registration-queue',
+          queryParameters: {
+            if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+          },
+        );
+        if (response.data is List) {
+          return (response.data as List)
+              .whereType<Map>()
+              .map((m) => RegistrationQueueItem.fromJson(Map<String, dynamic>.from(m)))
+              .toList();
+        }
+      } catch (e) {
+        _logger.warning('Usando fila local de ordem de cadastro (falha remota): $e');
+      }
+    }
+
+    final patientsQuery = _localDb.select(_localDb.patientsLocal);
+    final apptsQuery = _localDb.select(_localDb.appointmentsLocal);
+    if (OfflineDemoSession.isActive) {
+      patientsQuery.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
+      apptsQuery.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
+    }
+
+    final patientRows = await patientsQuery.get();
+    final apptRows = await apptsQuery.get();
+    final clinicRows = await _localDb.select(_localDb.clinicsLocal).get();
+    final treatmentRows = await _localDb.select(_localDb.treatmentItemsLocal).get();
+
+    final patients = patientRows
+        .map((r) => Patient(
+              id: r.id,
+              fullName: r.fullName,
+              cpf: r.cpf,
+              prontuarioCode: r.prontuarioCode,
+              registrationOrder: r.registrationOrder,
+              birthDate: r.birthDate,
+              createdAt: r.createdAt,
+            ))
+        .toList();
+
+    final clinics = clinicRows
+        .map((c) => Clinic(
+              id: c.id,
+              name: c.name,
+              description: c.description ?? '',
+              location: c.location ?? '',
+              capacity: c.capacity,
+              isActive: c.isActive,
+              startHour: c.startHour,
+              endHour: c.endHour,
+              slotDurationMinutes: c.slotDurationMinutes,
+            ))
+        .toList();
+    final clinicNames = <String, String>{for (final c in clinics) c.id: c.name};
+
+    final appointments = apptRows
+        .map((row) => _mapSchemaToEntity(row, clinicName: clinicNames[row.clinicId]))
+        .toList();
+
+    final treatmentSnapshots = treatmentRows
+        .map((t) => TreatmentItemSnapshot(
+              patientId: t.planId,
+              procedureName: t.procedureName,
+              status: t.status,
+            ))
+        .toList();
+
+    return buildLocalRegistrationQueue(
+      patients: patients,
+      appointments: appointments,
+      treatmentItems: treatmentSnapshots,
+      clinics: clinics,
+      clinicId: clinicId,
+    );
   }
 
   @override
@@ -308,6 +442,21 @@ class AppointmentRepository implements IAppointmentRepository {
         actualEndTime: actualEndTime != null ? Value(actualEndTime) : const Value.absent(),
       ),
     );
+
+    if (status == AppointmentStatus.completed) {
+      try {
+        final row = await (_localDb.select(_localDb.appointmentsLocal)
+              ..where((t) => t.id.equals(id)))
+            .getSingleOrNull();
+        if (row != null) {
+          await (_localDb.delete(_localDb.waitListLocal)
+                ..where((t) =>
+                    t.patientId.equals(row.patientId) &
+                    t.clinicId.equals(row.clinicId)))
+              .go();
+        }
+      } catch (_) {}
+    }
   }
 
   Future<void> _saveLocal(Appointment app, bool isSynced) async {
@@ -383,11 +532,18 @@ class AppointmentRepository implements IAppointmentRepository {
     return Appointment.fromJson(json);
   }
 
-  Appointment _mapSchemaToEntity(AppointmentsLocalData row, {String? clinicName}) {
+  Appointment _mapSchemaToEntity(
+    AppointmentsLocalData row, {
+    String? clinicName,
+    int? patientRegistrationOrder,
+    String? patientProntuarioCode,
+  }) {
     return Appointment(
       id: row.id,
       patientId: row.patientId,
       patientName: row.patientName,
+      patientRegistrationOrder: patientRegistrationOrder,
+      patientProntuarioCode: patientProntuarioCode,
       doctorId: row.doctorId,
       doctorName: row.doctorName,
       studentId: row.studentId,

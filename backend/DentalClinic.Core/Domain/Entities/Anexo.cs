@@ -31,8 +31,15 @@ public class Anexo : Entity
     [ForeignKey("CriadoPorId")]
     public virtual User? CriadoPor { get; set; }
 
-    public static Anexo Create(Guid pacienteId, string nome, string tipo, string url, long tamanho, Guid criadoPorId)
+    [MaxLength(255)]
+    public string? ResponsiblePair { get; set; }
+
+    public static Anexo Create(Guid pacienteId, string nome, string tipo, string url, long tamanho, Guid criadoPorId, string? responsiblePair = null)
     {
+        var normalizedPair = string.IsNullOrWhiteSpace(responsiblePair) ? null : responsiblePair.Trim();
+        if (normalizedPair != null && normalizedPair.Length > 255)
+            normalizedPair = normalizedPair[..255];
+
         return new Anexo
         {
             Id = Guid.NewGuid(),
@@ -42,6 +49,7 @@ public class Anexo : Entity
             Url = url,
             Tamanho = tamanho,
             CriadoPorId = criadoPorId,
+            ResponsiblePair = normalizedPair,
             CreatedAt = DateTime.UtcNow
         };
     }

@@ -30,6 +30,9 @@ import '../../features/procedures/data/repositories/procedures_repository.dart';
 import '../../features/reports/domain/repositories/i_reports_repository.dart';
 import '../../features/reports/data/repositories/reports_repository.dart';
 
+import '../../features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import '../../features/prontuario/presentation/viewmodels/responsible_pair_provider.dart';
+
 /// Centralização de Provedores de Repositório (Injeção de Dependência).
 
 final authRepositoryProvider = Provider<IAuthRepository>((ref) {
@@ -41,7 +44,11 @@ final authRepositoryProvider = Provider<IAuthRepository>((ref) {
 final patientRepositoryProvider = Provider<IPatientRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  return PatientRepository(apiClient, localDb);
+  return PatientRepository(
+    apiClient,
+    localDb,
+    (patientId) => ref.read(effectiveResponsiblePairProvider(patientId)),
+  );
 });
 
 final appointmentRepositoryProvider = Provider<IAppointmentRepository>((ref) {
@@ -53,7 +60,13 @@ final appointmentRepositoryProvider = Provider<IAppointmentRepository>((ref) {
 final prontuarioRepositoryProvider = Provider<IProntuarioRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  return ProntuarioRepository(apiClient, localDb);
+  final currentUser = ref.watch(authViewModelProvider.select((s) => s.user));
+  return ProntuarioRepository(
+    apiClient,
+    localDb,
+    currentUser,
+    (patientId) => ref.read(effectiveResponsiblePairProvider(patientId)),
+  );
 });
 
 final userManagementRepositoryProvider = Provider<IUserManagementRepository>((ref) {
@@ -70,7 +83,11 @@ final dashboardRepositoryProvider = Provider<IDashboardRepository>((ref) {
 final attachmentRepositoryProvider = Provider<IAttachmentRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  return AttachmentRepository(apiClient, localDb);
+  return AttachmentRepository(
+    apiClient,
+    localDb,
+    (patientId) => ref.read(effectiveResponsiblePairProvider(patientId)),
+  );
 });
 
 final notificationRepositoryProvider = Provider<INotificationRepository>((ref) {

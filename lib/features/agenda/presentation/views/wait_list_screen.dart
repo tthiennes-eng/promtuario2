@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
+import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 
 class WaitListScreen extends ConsumerWidget {
@@ -238,26 +240,62 @@ class _WaitListCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final patients = ref.watch(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+    final orderMap = computePatientRegistrationOrderMap(patients);
+    final matchedPatient = patients.where((p) => p.id == entry.patientId).firstOrNull;
+    final regOrder = orderMap[entry.patientId];
+    final code = matchedPatient?.displayProntuarioCode;
+
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: _getPriorityColor(entry.priority).withValues(alpha: 0.1),
           child: Text(
-            entry.patientName.trim().isNotEmpty
-                ? entry.patientName.trim().substring(0, 1).toUpperCase()
-                : '?',
-            style: TextStyle(color: _getPriorityColor(entry.priority), fontWeight: FontWeight.bold),
+            regOrder != null
+                ? '#$regOrder'
+                : (entry.patientName.trim().isNotEmpty
+                    ? entry.patientName.trim().substring(0, 1).toUpperCase()
+                    : '?'),
+            style: TextStyle(
+              color: _getPriorityColor(entry.priority),
+              fontWeight: FontWeight.bold,
+              fontSize: regOrder != null ? 12 : 14,
+            ),
           ),
         ),
-        title: Text(
-          entry.patientName.trim().isNotEmpty ? entry.patientName : 'Paciente',
-          style: const TextStyle(fontWeight: FontWeight.bold),
+        title: Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              entry.patientName.trim().isNotEmpty ? entry.patientName : 'Paciente',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            if (code != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  code,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+          ],
         ),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Especialidade: ${entry.specialty}'),
+            Text('Especialidade: ${entry.specialty}${regOrder != null ? " • Cadastro #$regOrder" : ""}'),
             Text('Aguardando desde: ${DateFormat('dd/MM/yyyy HH:mm').format(entry.createdAt)}',
                 style: const TextStyle(fontSize: 11, color: Colors.grey)),
           ],

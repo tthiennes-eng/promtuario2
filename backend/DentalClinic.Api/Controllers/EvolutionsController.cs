@@ -18,15 +18,21 @@ public class EvolutionsController : ControllerBase
     private readonly IProntuarioRepository _prontuarioRepository;
     private readonly ILogger<EvolutionsController> _logger;
     private readonly IHubContext<ClinicHub> _hubContext;
+    private readonly IAppointmentRepository? _appointmentRepository;
+    private readonly IUserRepository? _userRepository;
 
     public EvolutionsController(
         IProntuarioRepository prontuarioRepository,
         ILogger<EvolutionsController> logger,
-        IHubContext<ClinicHub> hubContext)
+        IHubContext<ClinicHub> hubContext,
+        IAppointmentRepository? appointmentRepository = null,
+        IUserRepository? userRepository = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _logger = logger;
         _hubContext = hubContext;
+        _appointmentRepository = appointmentRepository;
+        _userRepository = userRepository;
     }
 
     private async Task NotifyProntuarioUpdatedAsync(Guid patientId)
@@ -59,7 +65,8 @@ public class EvolutionsController : ControllerBase
             patientId = e.PatientId,
             patientName = e.Patient?.FullName ?? "Paciente",
             studentId = e.StudentId,
-            studentName = e.Student?.Name ?? "Aluno",
+            studentName = !string.IsNullOrWhiteSpace(e.ResponsiblePair) ? e.ResponsiblePair : (e.Student?.Name ?? "Aluno"),
+            responsiblePair = e.ResponsiblePair,
             professorId = e.ProfessorId,
             professorName = e.Professor?.Name ?? "Professor",
             clinicId = e.ClinicId,
@@ -89,12 +96,21 @@ public class EvolutionsController : ControllerBase
 
         try
         {
+            var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
+                request.PatientId,
+                studentId,
+                request.ResponsiblePair,
+                Request,
+                _appointmentRepository,
+                _userRepository);
+
             var created = await _prontuarioRepository.AddEvolutionAsync(
                 request.PatientId,
                 request.Description.Trim(),
                 request.ProfessorId ?? Guid.Empty,
                 studentId,
-                request.ClinicId);
+                request.ClinicId,
+                responsiblePair);
 
             await NotifyProntuarioUpdatedAsync(created.PatientId);
 
@@ -103,7 +119,8 @@ public class EvolutionsController : ControllerBase
                 id = created.Id,
                 patientId = created.PatientId,
                 studentId = created.StudentId,
-                studentName = created.Student?.Name ?? "Aluno",
+                studentName = !string.IsNullOrWhiteSpace(created.ResponsiblePair) ? created.ResponsiblePair : (created.Student?.Name ?? "Aluno"),
+                responsiblePair = created.ResponsiblePair,
                 professorId = created.ProfessorId,
                 professorName = created.Professor?.Name ?? "Professor",
                 clinicId = created.ClinicId,
@@ -199,4 +216,4 @@ public class EvolutionsController : ControllerBase
     }
 }
 
-public record CreateEvolutionRequest(Guid PatientId, string Description, Guid? ProfessorId, Guid? ClinicId);
+public record CreateEvolutionRequest(Guid PatientId, string Description, Guid? ProfessorId, Guid? ClinicId, string? ResponsiblePair = null);

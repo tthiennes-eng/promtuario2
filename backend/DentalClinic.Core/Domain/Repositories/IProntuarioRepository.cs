@@ -9,7 +9,7 @@ public interface IProntuarioRepository
     Task SaveOdontogramAsync(Odontogram odontogram);
 
     // Evoluções
-    Task<Evolution> AddEvolutionAsync(Guid patientId, string description, Guid professorId, Guid studentId, Guid? clinicId = null);
+    Task<Evolution> AddEvolutionAsync(Guid patientId, string description, Guid professorId, Guid studentId, Guid? clinicId = null, string? responsiblePair = null);
     Task<IEnumerable<Evolution>> GetEvolutionHistoryAsync(Guid patientId);
     Task<IEnumerable<Evolution>> GetPendingEvolutionsAsync(Guid? clinicId = null);
     Task<Evolution?> GetEvolutionByIdAsync(Guid id);
@@ -28,7 +28,7 @@ public interface IProntuarioRepository
 
     // Fichas Clínicas Versionadas (anamnese, extraoral, intraoral, periograma, endodontia, ppr, tcle)
     Task<ClinicalSheetRecord?> GetLatestClinicalSheetAsync(Guid patientId, string sheetType);
-    Task<ClinicalSheetRecord> SaveClinicalSheetAsync(Guid patientId, string sheetType, string dataJson, Guid userId);
+    Task<ClinicalSheetRecord> SaveClinicalSheetAsync(Guid patientId, string sheetType, string dataJson, Guid userId, string? responsiblePair = null);
     Task<IEnumerable<ClinicalSheetRecord>> GetClinicalSheetHistoryAsync(Guid patientId, string sheetType);
     Task<IEnumerable<ClinicalSheetRecord>> GetAllLatestClinicalSheetsAsync(Guid patientId);
     Task<IEnumerable<ClinicalSheetRecord>> GetAllClinicalSheetVersionsAsync(Guid patientId);

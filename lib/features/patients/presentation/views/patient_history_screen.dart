@@ -78,6 +78,17 @@ class PatientHistoryScreen extends ConsumerWidget {
                 ),
               ],
             ),
+            if (log.responsiblePair != null && log.responsiblePair!.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Dupla responsável: ${log.responsiblePair!.trim()}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF006494),
+                ),
+              ),
+            ],
             const Divider(height: 24),
             if (changes.isEmpty)
               const Text('Detalhes de alteração indisponíveis.', style: TextStyle(color: Colors.grey, fontSize: 12))

@@ -25,20 +25,26 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
     'all': 'Todos',
     'evolution': 'Evoluções',
     'sheet': 'Fichas / Versões',
+    'odontogram': 'Odontograma',
+    'treatment_plan': 'Plano de Tratamento',
     'appointment': 'Consultas',
     'prescription': 'Receitas',
     'certificate': 'Atestados',
     'exam': 'Exames',
+    'registration': 'Cadastro',
   };
 
   IconData _iconForCategory(String category) {
     return switch (category) {
       'evolution' => Icons.history_edu_outlined,
       'sheet' => Icons.assignment_outlined,
+      'odontogram' => Icons.medical_services_outlined,
+      'treatment_plan' => Icons.playlist_add_check_outlined,
       'appointment' => Icons.calendar_today_outlined,
       'prescription' => Icons.description_outlined,
       'certificate' => Icons.article_outlined,
       'exam' => Icons.photo_library_outlined,
+      'registration' => Icons.badge_outlined,
       _ => Icons.event_note,
     };
   }
@@ -47,10 +53,13 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
     return switch (category) {
       'evolution' => const Color(0xFF006494),
       'sheet' => Colors.teal,
+      'odontogram' => Colors.cyan.shade700,
+      'treatment_plan' => Colors.green.shade700,
       'appointment' => Colors.indigo,
       'prescription' => Colors.deepPurple,
       'certificate' => Colors.brown,
       'exam' => Colors.orange.shade800,
+      'registration' => Colors.blueGrey.shade700,
       _ => Colors.blueGrey,
     };
   }
@@ -88,6 +97,8 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
                     final dt = DateTime.tryParse((v['createdAt'] ?? '').toString())?.toLocal();
                     final formattedDate =
                         dt != null ? DateFormat('dd/MM/yyyy HH:mm').format(dt) : '-';
+                    final rawPair = (v['responsiblePair'] ?? v['ResponsiblePair'])?.toString().trim();
+                    final pairLabel = (rawPair != null && rawPair.isNotEmpty) ? rawPair : 'Não informada';
                     final preview = const JsonEncoder.withIndent('  ').convert(v['data'] ?? {});
                     return ExpansionTile(
                       leading: CircleAvatar(
@@ -103,7 +114,7 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
                         ),
                       ),
                       title: Text('Versão $ver'),
-                      subtitle: Text('Salvo em $formattedDate'),
+                      subtitle: Text('Salvo em $formattedDate • Dupla responsável: $pairLabel'),
                       children: [
                         Container(
                           width: double.infinity,
@@ -196,6 +207,11 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
                         : '';
                     final badge = e['badge']?.toString();
                     final metadata = e['metadata']?.toString();
+                    final sheetType = (e['sheetType'] ?? e['SheetType'] ?? (category == 'sheet' ? metadata : null))?.toString();
+                    final rawPair = (e['responsiblePair'] ?? e['ResponsiblePair'])?.toString().trim();
+                    final responsiblePair = (rawPair != null && rawPair.isNotEmpty)
+                        ? rawPair
+                        : 'Não informada';
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 12),
@@ -231,6 +247,32 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
                           children: [
                             const SizedBox(height: 4),
                             Text((e['description'] ?? '').toString(), maxLines: 3, overflow: TextOverflow.ellipsis),
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: cs.primary.withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: cs.primary.withValues(alpha: 0.2)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.groups_outlined, size: 14, color: cs.primary),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      'Dupla responsável: $responsiblePair',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: cs.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                             const SizedBox(height: 4),
                             Text(
                               metadata != null && metadata.isNotEmpty && category != 'sheet'
@@ -240,11 +282,11 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
                             ),
                           ],
                         ),
-                        trailing: category == 'sheet' && metadata != null
+                        trailing: category == 'sheet' && sheetType != null && sheetType.isNotEmpty
                             ? TextButton(
                                 onPressed: () => _showSheetVersionsDialog(
-                                  metadata,
-                                  (e['title'] ?? metadata).toString(),
+                                  sheetType,
+                                  (e['title'] ?? sheetType).toString(),
                                 ),
                                 child: const Text('Versões'),
                               )

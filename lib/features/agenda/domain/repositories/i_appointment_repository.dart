@@ -1,4 +1,5 @@
 import '../entities/appointment.dart';
+import '../entities/registration_queue_item.dart';
 
 /// Contrato para o Repositório de Agenda.
 abstract class IAppointmentRepository {
@@ -8,6 +9,10 @@ abstract class IAppointmentRepository {
     required DateTime end,
     String? clinicId,
   });
+
+  /// Recupera a fila de pacientes na ordem cronológica de cadastro,
+  /// atualizada automaticamente conforme os procedimentos são realizados.
+  Future<List<RegistrationQueueItem>> getRegistrationQueue({String? clinicId});
 
   /// Cria um novo agendamento.
   Future<Appointment> scheduleAppointment(Appointment appointment);

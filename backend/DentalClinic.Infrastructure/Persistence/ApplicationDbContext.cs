@@ -81,6 +81,7 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.DataJson).HasColumnName("dados_json").HasColumnType("jsonb").IsRequired();
             entity.Property(e => e.Version).HasColumnName("versao");
             entity.Property(e => e.CreatedByUserId).HasColumnName("criado_por");
+            entity.Property(e => e.ResponsiblePair).HasColumnName("dupla_responsavel").HasMaxLength(255);
             entity.Property(e => e.CreatedAt).HasColumnName("criado_em");
             entity.Property(e => e.UpdatedAt).HasColumnName("atualizado_em");
             entity.HasIndex(e => new { e.PatientId, e.SheetType, e.Version });

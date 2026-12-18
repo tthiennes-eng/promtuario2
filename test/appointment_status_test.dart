@@ -118,6 +118,9 @@ class _InMemoryAppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<void> syncAppointments() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => Future.value(const []);
 }
 
 void main() {

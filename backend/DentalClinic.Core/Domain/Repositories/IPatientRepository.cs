@@ -24,4 +24,7 @@ public interface IPatientRepository
     /// </summary>
     Task<IEnumerable<Patient>> GetModifiedSinceAsync(DateTime since, int page = 1, int pageSize = 50);
     Task<int> CountModifiedSinceAsync(DateTime since);
+
+    Task<bool> ExistsProntuarioCodeAsync(string code, Guid? excludePatientId = null);
+    Task<IEnumerable<Patient>> GetAllOrderedByRegistrationAsync();
 }

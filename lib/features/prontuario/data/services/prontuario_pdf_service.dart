@@ -830,9 +830,15 @@ class ProntuarioPdfService {
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(24),
         build: (context) => [
-          _header('Prontuário Odontológico Completo', patient.fullName, subtitle: 'Documento compilado conforme LGPD'),
+          _header(
+            'Prontuário Odontológico Completo',
+            patient.fullName,
+            subtitle: 'Código do Prontuário: ${patient.displayProntuarioCode}'
+                '${patient.registrationOrder != null && patient.registrationOrder! > 0 ? "  •  Cadastro #${patient.registrationOrder}" : ""}'
+                '  •  Documento compilado conforme LGPD',
+          ),
           pw.SizedBox(height: 8),
-          pw.Text('CPF: ${patient.cpf}  |  Nascimento: ${_dateFmt.format(patient.birthDate)} ($age anos)  |  Sexo: ${patient.gender ?? "N/I"}', style: const pw.TextStyle(fontSize: 9)),
+          pw.Text('Código do Prontuário: ${patient.displayProntuarioCode}  |  CPF: ${patient.cpf}  |  Nascimento: ${_dateFmt.format(patient.birthDate)} ($age anos)  |  Sexo: ${patient.gender ?? "N/I"}', style: const pw.TextStyle(fontSize: 9)),
           if (patient.susNumber != null && patient.susNumber!.isNotEmpty)
             pw.Text('Cartão SUS: ${patient.susNumber}', style: const pw.TextStyle(fontSize: 9)),
           if (patient.phone != null && patient.phone!.isNotEmpty)
@@ -893,7 +899,7 @@ class ProntuarioPdfService {
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       pw.Text(
-                        '${_dateTimeFmt.format(e.createdAt)} • ${e.clinicName ?? "Clínica"} • ${e.isSignedByProfessor ? "ASSINADO" : "PENDENTE"}',
+                        '${_dateTimeFmt.format(e.createdAt)} • ${e.clinicName ?? "Clínica"} • Dupla: ${e.studentName ?? "N/I"} • ${e.isSignedByProfessor ? "ASSINADO" : "PENDENTE"}',
                         style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
                       ),
                       pw.Text(e.displayDescription, style: const pw.TextStyle(fontSize: 9)),
@@ -977,7 +983,7 @@ class ProntuarioPdfService {
             _header(
               'Guia de Encaminhamento Interno',
               patient.fullName,
-              subtitle: 'Clínica Escola Odontológica • Emitido em $nowStr',
+              subtitle: 'Prontuário ${patient.displayProntuarioCode} • Clínica Escola Odontológica • Emitido em $nowStr',
             ),
             pw.SizedBox(height: 16),
             pw.Container(
@@ -991,7 +997,7 @@ class ProntuarioPdfService {
                 children: [
                   pw.Text('DADOS DO PACIENTE', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
                   pw.SizedBox(height: 6),
-                  pw.Text('Nome: ${patient.fullName}', style: const pw.TextStyle(fontSize: 10)),
+                  pw.Text('Nome: ${patient.fullName}  |  Prontuário: ${patient.displayProntuarioCode}', style: const pw.TextStyle(fontSize: 10)),
                   pw.Text(
                     'CPF: ${patient.cpf.isEmpty ? "N/I" : patient.cpf}  |  Idade: $age anos  |  Telefone: ${patient.phone ?? "N/I"}',
                     style: const pw.TextStyle(fontSize: 9.5),

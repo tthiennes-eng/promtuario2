@@ -19,6 +19,10 @@ public class PrescriptionConfiguration : IEntityTypeConfiguration<Prescription>
             .HasColumnType("jsonb")
             .IsRequired();
 
+        builder.Property(p => p.ResponsiblePair)
+            .HasColumnName("dupla_responsavel")
+            .HasMaxLength(255);
+
         builder.HasOne(p => p.Patient)
             .WithMany()
             .HasForeignKey(p => p.PatientId)

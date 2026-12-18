@@ -157,6 +157,15 @@ public static class DatabaseBootstrap
 
         // Garante que todas as tabelas e colunas do Prontuário, Notificações, Procedimentos e Auditoria existam mesmo em bancos legados
         ExecRawDdl(@"
+            ALTER TABLE IF EXISTS public.pacientes
+                ADD COLUMN IF NOT EXISTS codigo_prontuario character varying(20) NULL,
+                ADD COLUMN IF NOT EXISTS ordem_cadastro integer NOT NULL DEFAULT 0;
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_pacientes_codigo_prontuario
+                ON public.pacientes (codigo_prontuario)
+                WHERE codigo_prontuario IS NOT NULL AND codigo_prontuario <> '';
+        ", "pacientes_prontuario_code_order");
+
+        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.prontuario_fichas (
                 id uuid PRIMARY KEY,
                 paciente_id uuid NOT NULL,
@@ -164,12 +173,24 @@ public static class DatabaseBootstrap
                 dados_json jsonb NOT NULL DEFAULT '{}'::jsonb,
                 versao integer NOT NULL DEFAULT 1,
                 criado_por uuid NOT NULL,
+                dupla_responsavel character varying(255) NULL,
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
+            ALTER TABLE IF EXISTS public.prontuario_fichas
+                ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
             CREATE INDEX IF NOT EXISTS ix_prontuario_fichas_paciente_tipo
                 ON public.prontuario_fichas (paciente_id, tipo, versao DESC);
         ", "prontuario_fichas");
+
+        ExecRawDdl(@"
+            ALTER TABLE IF EXISTS public.odontogramas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.evolucoes ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.anexos ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.receitas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.atestados ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.patient_change_logs ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+        ", "dupla_responsavel_columns");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.odontogramas (
@@ -546,6 +567,66 @@ public static class DatabaseBootstrap
         catch (Exception cleanupEx)
         {
             Console.WriteLine($">>> AVISO ao remover paciente de teste: {cleanupEx.Message}");
+        }
+
+        try
+        {
+            var allPatientsOrdered = await context.Patients
+                .OrderBy(p => p.CreatedAt)
+                .ThenBy(p => p.Id)
+                .ToListAsync();
+
+            var usedCodes = new HashSet<string>(
+                allPatientsOrdered
+                    .Where(p => DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid(p.ProntuarioCode))
+                    .Select(p => DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(p.ProntuarioCode!)),
+                StringComparer.OrdinalIgnoreCase);
+
+            var nextOrder = allPatientsOrdered.Count > 0
+                ? allPatientsOrdered.Max(p => p.RegistrationOrder)
+                : 0;
+            var changedAny = false;
+
+            foreach (var p in allPatientsOrdered)
+            {
+                if (!DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid(p.ProntuarioCode))
+                {
+                    var salt = 0;
+                    string candidate;
+                    do
+                    {
+                        candidate = DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateDeterministic(p.Id, salt++);
+                    } while (!usedCodes.Add(candidate));
+                    p.ProntuarioCode = candidate;
+                    changedAny = true;
+                }
+                else
+                {
+                    var normalized = DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(p.ProntuarioCode!);
+                    if (p.ProntuarioCode != normalized)
+                    {
+                        p.ProntuarioCode = normalized;
+                        changedAny = true;
+                    }
+                }
+
+                if (p.RegistrationOrder <= 0)
+                {
+                    nextOrder++;
+                    p.RegistrationOrder = nextOrder;
+                    changedAny = true;
+                }
+            }
+
+            if (changedAny)
+            {
+                await context.SaveChangesAsync();
+                logger.LogInformation("Códigos de prontuário e ordem de cadastro normalizados para pacientes existentes.");
+            }
+        }
+        catch (Exception backfillEx)
+        {
+            logger.LogWarning(backfillEx, "Aviso ao preencher códigos de prontuário/ordem de cadastro; prosseguindo.");
         }
 
         var defaultClinicNames = new[]

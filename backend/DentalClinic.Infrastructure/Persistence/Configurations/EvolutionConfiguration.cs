@@ -38,6 +38,7 @@ public class EvolutionConfiguration : IEntityTypeConfiguration<Evolution>
 
         builder.Property(e => e.CreatedAt).HasColumnName("data_atendimento");
         builder.Property(e => e.SignedAt).HasColumnName("assinado_em");
+        builder.Property(e => e.ResponsiblePair).HasColumnName("dupla_responsavel").HasMaxLength(255);
         builder.Ignore(e => e.UpdatedAt);
 
         // Relacionamentos

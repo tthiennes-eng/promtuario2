@@ -15,17 +15,23 @@ public sealed class Prescription : Entity
     public List<PrescriptionItem> Items { get; private set; } = new();
 
     public Guid ClinicId { get; private set; }
+    public string? ResponsiblePair { get; private set; }
 
     private Prescription() { }
 
-    public static Prescription Create(Guid patientId, Guid doctorId, Guid clinicId, string? observations)
+    public static Prescription Create(Guid patientId, Guid doctorId, Guid clinicId, string? observations, string? responsiblePair = null)
     {
+        var normalizedPair = string.IsNullOrWhiteSpace(responsiblePair) ? null : responsiblePair.Trim();
+        if (normalizedPair != null && normalizedPair.Length > 255)
+            normalizedPair = normalizedPair[..255];
+
         return new Prescription
         {
             PatientId = patientId,
             DoctorId = doctorId,
             ClinicId = clinicId,
-            Observations = observations
+            Observations = observations,
+            ResponsiblePair = normalizedPair
         };
     }
 

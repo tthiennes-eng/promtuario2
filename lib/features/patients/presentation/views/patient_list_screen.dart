@@ -7,6 +7,7 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
+import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/core/utils/date_utils.dart';
@@ -72,6 +73,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
             child: state.patients.when(
               data: (patients) {
                 if (patients.isEmpty) return _buildEmptyState(context, ref);
+                final registrationOrderMap = computePatientRegistrationOrderMap(patients);
                 final showingCount = patients.length < _visibleCount ? patients.length : _visibleCount;
                 final hasMore = patients.length > showingCount;
 
@@ -121,6 +123,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                       lastApp,
                       nextApp,
                       history.length,
+                      registrationOrder: registrationOrderMap[patient.id],
                     );
                   },
                 );
@@ -190,7 +193,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
         shape: WidgetStateProperty.all(
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
-        hintText: 'Pesquisar por nome ou CPF...',
+        hintText: 'Pesquisar por nome, CPF ou código do prontuário...',
         hintStyle: WidgetStateProperty.all(TextStyle(color: cs.onSurfaceVariant)),
         leading: Icon(Icons.search, color: cs.primary),
         onChanged: _onSearchChanged,
@@ -204,8 +207,9 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     Patient patient,
     Appointment? last,
     Appointment? next,
-    int total,
-  ) {
+    int total, {
+    int? registrationOrder,
+  }) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
     final age = SafeDateParser.calculateAge(patient.birthDate);
@@ -270,6 +274,39 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                                   color: cs.onSurface,
                                 ),
                               ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: cs.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: cs.primary.withValues(alpha: 0.3)),
+                                ),
+                                child: Text(
+                                  patient.displayProntuarioCode,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    fontFamily: 'monospace',
+                                    color: cs.primary,
+                                  ),
+                                ),
+                              ),
+                              if (registrationOrder != null && registrationOrder > 0)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: cs.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'Cadastro #$registrationOrder',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
                               Builder(
                                 builder: (context) {
                                   final absence = ref.watch(patientAbsenceMapProvider)[patient.id];

@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/entities/registration_queue_item.dart';
+import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/network/realtime_service.dart';
@@ -9,7 +11,7 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 
 enum AgendaDayPeriod { all, morning, afternoon, night }
-enum AgendaViewMode { day, week }
+enum AgendaViewMode { day, week, registrationOrder }
 
 class TimeSlot {
   final DateTime startTime;
@@ -88,7 +90,7 @@ class AppointmentState {
     final endHour = selectedClinic!.endHour;
     final duration = selectedClinic!.slotDurationMinutes > 0 ? selectedClinic!.slotDurationMinutes : 60;
 
-    final dayAppointments = appointments.value ?? [];
+    final dayAppointments = appointments.valueOrNull ?? [];
     final placedIds = <String>{};
 
     for (int hour = startHour; hour < endHour; hour++) {
@@ -101,7 +103,14 @@ class AppointmentState {
         final appsInSlot = dayAppointments.where((a) {
           final startTime = a.startTime.isUtc ? a.startTime.toLocal() : a.startTime;
           return startTime.isAtSameMomentAs(slotStart) || (startTime.isAfter(slotStart) && startTime.isBefore(slotEnd));
-        }).toList();
+        }).toList()
+          ..sort((a, b) {
+            final timeCmp = a.startTime.compareTo(b.startTime);
+            if (timeCmp != 0) return timeCmp;
+            final oa = a.patientRegistrationOrder ?? 999999;
+            final ob = b.patientRegistrationOrder ?? 999999;
+            return oa.compareTo(ob);
+          });
 
         if (appsInSlot.isEmpty) {
           allSlots.add(TimeSlot(startTime: slotStart, endTime: slotEnd, isFree: true));
@@ -121,7 +130,13 @@ class AppointmentState {
         allSlots.add(TimeSlot(startTime: localStart, endTime: localEnd, appointment: app));
       }
     }
-    allSlots.sort((a, b) => a.startTime.compareTo(b.startTime));
+    allSlots.sort((a, b) {
+      final timeCmp = a.startTime.compareTo(b.startTime);
+      if (timeCmp != 0) return timeCmp;
+      final oa = a.appointment?.patientRegistrationOrder ?? 999999;
+      final ob = b.appointment?.patientRegistrationOrder ?? 999999;
+      return oa.compareTo(ob);
+    });
     return allSlots;
   }
 
@@ -172,6 +187,11 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   void _invalidateConsumers() {
     ref.invalidate(allAppointmentsProvider);
     ref.invalidate(dashboardSummaryProvider);
+    ref.invalidate(agendaRegistrationQueueProvider);
+    final clinicId = state.selectedClinic?.id;
+    if (clinicId != null && clinicId.isNotEmpty) {
+      ref.invalidate(waitListViewModelProvider(clinicId));
+    }
   }
 
   void _initRealtime() {
@@ -181,10 +201,22 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     });
   }
 
+  void _refreshAllFromRealtime() {
+    if (!mounted) return;
+    ref.invalidate(agendaRegistrationQueueProvider);
+    ref.invalidate(allAppointmentsProvider);
+    refresh();
+  }
+
   void _attachRealtime(RealtimeService realtime) {
-    realtime.on('AppointmentUpdated', (args) => refresh());
-    realtime.on('AppointmentCreated', (args) => refresh());
-    realtime.on('PatientArrived', (args) => refresh());
+    realtime.on('AppointmentUpdated', (args) => _refreshAllFromRealtime());
+    realtime.on('AppointmentCreated', (args) => _refreshAllFromRealtime());
+    realtime.on('PatientArrived', (args) => _refreshAllFromRealtime());
+    realtime.on('ProntuarioUpdated', (args) => _refreshAllFromRealtime());
+    realtime.on('WaitListUpdated', (args) => _refreshAllFromRealtime());
+    realtime.on('PatientCreated', (args) => ref.invalidate(agendaRegistrationQueueProvider));
+    realtime.on('PatientUpdated', (args) => ref.invalidate(agendaRegistrationQueueProvider));
+    realtime.on('PatientDeleted', (args) => ref.invalidate(agendaRegistrationQueueProvider));
   }
 
   Future<void> _loadInitialData() async {
@@ -233,6 +265,9 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   Future<void> setViewMode(AgendaViewMode mode) async {
     if (!mounted || state.viewMode == mode) return;
     state = state.copyWith(viewMode: mode);
+    if (mode == AgendaViewMode.registrationOrder) {
+      ref.invalidate(agendaRegistrationQueueProvider);
+    }
     await refresh();
   }
 
@@ -391,7 +426,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   }
 
   Map<String, dynamic> getDayStats() {
-    final list = state.appointments.value ?? [];
+    final list = state.appointments.valueOrNull ?? [];
     int total = list.length;
     int completed = list.where((a) => a.status == AppointmentStatus.completed).length;
     int missed = list.where((a) => a.status == AppointmentStatus.missed || a.status == AppointmentStatus.noShow).length;
@@ -422,4 +457,16 @@ final appointmentViewModelProvider = StateNotifierProvider<AppointmentViewModel,
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return AppointmentViewModel(ref);
+});
+
+/// Fila de pacientes ordenados por Ordem de Cadastro na Agenda (por clínica ou geral).
+/// Reage automaticamente a novos pacientes, atendimentos finalizados e procedimentos concluídos.
+final agendaRegistrationQueueProvider =
+    FutureProvider.family<List<RegistrationQueueItem>, String?>((ref, clinicId) async {
+  ref.watch(serverIpProvider);
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(patientViewModelProvider);
+  ref.watch(allAppointmentsProvider);
+  final repository = ref.watch(appointmentRepositoryProvider);
+  return repository.getRegistrationQueue(clinicId: clinicId);
 });

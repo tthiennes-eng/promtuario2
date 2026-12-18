@@ -13,6 +13,7 @@ public sealed class ClinicalSheetRecord : Entity
     public string DataJson { get; private set; } = "{}";
     public int Version { get; private set; }
     public Guid CreatedByUserId { get; private set; }
+    public string? ResponsiblePair { get; private set; }
 
     private ClinicalSheetRecord() { }
 
@@ -21,8 +22,13 @@ public sealed class ClinicalSheetRecord : Entity
         string sheetType,
         string dataJson,
         int version,
-        Guid createdByUserId)
+        Guid createdByUserId,
+        string? responsiblePair = null)
     {
+        var normalizedPair = string.IsNullOrWhiteSpace(responsiblePair) ? null : responsiblePair.Trim();
+        if (normalizedPair != null && normalizedPair.Length > 255)
+            normalizedPair = normalizedPair[..255];
+
         return new ClinicalSheetRecord
         {
             PatientId = patientId,
@@ -30,6 +36,7 @@ public sealed class ClinicalSheetRecord : Entity
             DataJson = string.IsNullOrWhiteSpace(dataJson) ? "{}" : dataJson,
             Version = version < 1 ? 1 : version,
             CreatedByUserId = createdByUserId,
+            ResponsiblePair = normalizedPair,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
         };

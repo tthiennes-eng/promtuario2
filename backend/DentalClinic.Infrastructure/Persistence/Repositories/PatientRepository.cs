@@ -41,6 +41,7 @@ public class PatientRepository : IPatientRepository
             query = query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||
                 (p.SocialName != null && p.SocialName.ToLower().Contains(term)) ||
+                (p.ProntuarioCode != null && p.ProntuarioCode.ToLower().Contains(term)) ||
                 p.CPF.Contains(term) ||
                 (digits.Length > 0 && p.CPF.Contains(digits)));
         }
@@ -58,6 +59,34 @@ public class PatientRepository : IPatientRepository
         if (patient.Id == Guid.Empty)
         {
             patient.Id = Guid.NewGuid();
+        }
+
+        if (!DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid(patient.ProntuarioCode) ||
+            await ExistsProntuarioCodeAsync(DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!), patient.Id))
+        {
+            string candidate;
+            var attempts = 0;
+            do
+            {
+                candidate = attempts < 8
+                    ? DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateRandom()
+                    : DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateDeterministic(patient.Id, attempts);
+                attempts++;
+            } while (await ExistsProntuarioCodeAsync(candidate, patient.Id) && attempts < 32);
+
+            patient.ProntuarioCode = candidate;
+        }
+        else
+        {
+            patient.ProntuarioCode = DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!);
+        }
+
+        if (patient.RegistrationOrder <= 0)
+        {
+            var currentMax = await _context.Patients
+                .Select(p => (int?)p.RegistrationOrder)
+                .MaxAsync() ?? 0;
+            patient.RegistrationOrder = currentMax + 1;
         }
 
         await _context.Patients.AddAsync(patient);
@@ -428,11 +457,36 @@ public class PatientRepository : IPatientRepository
             query = query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||
                 (p.SocialName != null && p.SocialName.ToLower().Contains(term)) ||
+                (p.ProntuarioCode != null && p.ProntuarioCode.ToLower().Contains(term)) ||
                 p.CPF.Contains(term) ||
                 (digits.Length > 0 && p.CPF.Contains(digits)));
         }
 
         return await query.CountAsync();
+    }
+
+    public async Task<bool> ExistsProntuarioCodeAsync(string code, Guid? excludePatientId = null)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return false;
+        var normalized = code.Trim().ToUpperInvariant();
+        var query = _context.Patients.AsNoTracking()
+            .Where(p => p.ProntuarioCode != null && p.ProntuarioCode.ToUpper() == normalized);
+        if (excludePatientId.HasValue && excludePatientId.Value != Guid.Empty)
+        {
+            query = query.Where(p => p.Id != excludePatientId.Value);
+        }
+        return await query.AnyAsync();
+    }
+
+    public async Task<IEnumerable<Patient>> GetAllOrderedByRegistrationAsync()
+    {
+        return await _context.Patients
+            .AsNoTracking()
+            .OrderBy(p => p.RegistrationOrder > 0 ? 0 : 1)
+            .ThenBy(p => p.RegistrationOrder)
+            .ThenBy(p => p.CreatedAt)
+            .ThenBy(p => p.Id)
+            .ToListAsync();
     }
 
     public async Task AnonymizeAsync(Guid id)

@@ -21,6 +21,7 @@ public class OdontogramConfiguration : IEntityTypeConfiguration<Odontogram>
             .IsRequired();
 
         builder.Property(o => o.UpdatedBy).HasColumnName("atualizado_por");
+        builder.Property(o => o.ResponsiblePair).HasColumnName("dupla_responsavel").HasMaxLength(255);
         builder.Property(o => o.CreatedAt).HasColumnName("criado_em");
         builder.Property(o => o.UpdatedAt).HasColumnName("atualizado_em");
 

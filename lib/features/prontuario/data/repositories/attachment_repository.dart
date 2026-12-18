@@ -12,9 +12,25 @@ import 'package:uuid/uuid.dart';
 class AttachmentRepository implements IAttachmentRepository {
   final ApiClient _apiClient;
   final AppDatabase _localDb;
+  final String? Function(String patientId)? _resolveResponsiblePair;
   final _logger = Logger('AttachmentRepository');
 
-  AttachmentRepository(this._apiClient, this._localDb);
+  AttachmentRepository(
+    this._apiClient,
+    this._localDb, [
+    this._resolveResponsiblePair,
+  ]);
+
+  String? _resolvedPair(String patientId) {
+    final pair = _resolveResponsiblePair?.call(patientId)?.trim();
+    return (pair != null && pair.isNotEmpty) ? pair : null;
+  }
+
+  Options? _pairOptions(String patientId) {
+    final pair = _resolvedPair(patientId);
+    if (pair == null) return null;
+    return Options(headers: {'X-Responsible-Pair': Uri.encodeComponent(pair)});
+  }
 
   String _resolveAuthenticatedFileUrl(String id, String? rawUrl) {
     final base = _apiClient.instance.options.baseUrl.replaceAll(RegExp(r'/+$'), '');
@@ -139,6 +155,7 @@ class AttachmentRepository implements IAttachmentRepository {
         'Anexos/upload/$patientId',
         queryParameters: {'tipo': _typeToApiLabel(type)},
         data: formData,
+        options: _pairOptions(patientId),
       );
       if (response.data is Map) {
         final map = Map<String, dynamic>.from(response.data as Map);
@@ -154,7 +171,11 @@ class AttachmentRepository implements IAttachmentRepository {
           createdAt: DateTime.now(),
           isSynced: true,
         );
-        await _saveLocal(uploaded);
+        await _saveLocal(
+          uploaded,
+          responsiblePair: (map['responsiblePair'] ?? map['ResponsiblePair'])?.toString() ??
+              _resolvedPair(patientId),
+        );
         return uploaded;
       }
     } on DioException catch (e) {
@@ -184,7 +205,7 @@ class AttachmentRepository implements IAttachmentRepository {
       createdAt: DateTime.now(),
       isSynced: false,
     );
-    await _saveLocal(attachment);
+    await _saveLocal(attachment, responsiblePair: _resolvedPair(patientId));
     return attachment;
   }
 
@@ -192,15 +213,22 @@ class AttachmentRepository implements IAttachmentRepository {
     String patientId,
     File file,
     AttachmentType type,
-    String fileName,
-  ) async {
+    String fileName, {
+    String? responsiblePair,
+  }) async {
     final formData = FormData.fromMap({
       'file': await MultipartFile.fromFile(file.path, filename: fileName),
     });
+    final effectivePair = (responsiblePair != null && responsiblePair.trim().isNotEmpty)
+        ? responsiblePair.trim()
+        : _resolvedPair(patientId);
     final response = await _apiClient.instance.post(
       'Anexos/upload/$patientId',
       queryParameters: {'tipo': _typeToApiLabel(type)},
       data: formData,
+      options: effectivePair != null
+          ? Options(headers: {'X-Responsible-Pair': Uri.encodeComponent(effectivePair)})
+          : null,
     );
     if (response.data is Map) {
       final map = Map<String, dynamic>.from(response.data as Map);
@@ -264,9 +292,15 @@ class AttachmentRepository implements IAttachmentRepository {
         fileName = '$fileName$fileExt';
       }
       try {
-        final uploaded = await _tryUploadRemote(row.patientId, file, type, fileName);
+        final uploaded = await _tryUploadRemote(
+          row.patientId,
+          file,
+          type,
+          fileName,
+          responsiblePair: row.responsiblePair,
+        );
         if (uploaded != null && uploaded.isSynced) {
-          await _saveLocal(uploaded);
+          await _saveLocal(uploaded, responsiblePair: row.responsiblePair);
           if (uploaded.id != id) {
             await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
           }
@@ -288,7 +322,7 @@ class AttachmentRepository implements IAttachmentRepository {
     }
   }
 
-  Future<void> _saveLocal(Attachment attachment) async {
+  Future<void> _saveLocal(Attachment attachment, {String? responsiblePair}) async {
     try {
       await _localDb.into(_localDb.attachmentsLocal).insertOnConflictUpdate(
         AttachmentsLocalCompanion(
@@ -297,6 +331,7 @@ class AttachmentRepository implements IAttachmentRepository {
           localPath: Value(attachment.localPath ?? attachment.remoteUrl ?? ''),
           type: Value(attachment.type.name),
           description: Value(attachment.description ?? ''),
+          responsiblePair: Value(responsiblePair),
           createdAt: Value(attachment.createdAt),
           isSynced: Value(attachment.isSynced),
         ),

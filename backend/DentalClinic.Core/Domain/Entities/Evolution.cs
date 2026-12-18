@@ -22,6 +22,7 @@ public sealed class Evolution : Entity
     public string Description { get; private set; } = string.Empty;
     public bool IsSignedByProfessor { get; private set; }
     public DateTime? SignedAt { get; private set; }
+    public string? ResponsiblePair { get; private set; }
 
     private Evolution() { }
 
@@ -30,10 +31,15 @@ public sealed class Evolution : Entity
         Guid studentId,
         Guid professorId,
         Guid clinicId,
-        string description)
+        string description,
+        string? responsiblePair = null)
     {
         if (string.IsNullOrWhiteSpace(description))
             throw new InvalidOperationException("A descrição da evolução não pode ser vazia.");
+
+        var normalizedPair = string.IsNullOrWhiteSpace(responsiblePair) ? null : responsiblePair.Trim();
+        if (normalizedPair != null && normalizedPair.Length > 255)
+            normalizedPair = normalizedPair[..255];
 
         return new Evolution
         {
@@ -42,6 +48,7 @@ public sealed class Evolution : Entity
             ProfessorId = professorId,
             ClinicId = clinicId,
             Description = description,
+            ResponsiblePair = normalizedPair,
             IsSignedByProfessor = false
         };
     }

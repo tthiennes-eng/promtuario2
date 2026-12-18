@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/core/providers/providers.dart';
 
@@ -8,7 +9,20 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
   final String clinicId;
 
   WaitListViewModel(this.ref, this.clinicId) : super(const AsyncValue.loading()) {
+    _initRealtime();
     _init();
+  }
+
+  void _initRealtime() {
+    _attachRealtime(ref.read(realtimeServiceProvider));
+    ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
+      _attachRealtime(next);
+    });
+  }
+
+  void _attachRealtime(RealtimeService realtime) {
+    realtime.on('WaitListUpdated', (_) => refresh());
+    realtime.on('AppointmentUpdated', (_) => refresh());
   }
 
   Future<void> _init() async {

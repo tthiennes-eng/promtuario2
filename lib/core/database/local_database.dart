@@ -31,6 +31,8 @@ class PatientsLocal extends Table {
   TextColumn get socialName => text().nullable()();
   TextColumn get cpf => text()();
   TextColumn get susNumber => text().nullable()();
+  TextColumn get prontuarioCode => text().nullable()();
+  IntColumn get registrationOrder => integer().nullable()();
   DateTimeColumn get birthDate => dateTime()();
   TextColumn get email => text().nullable()();
   TextColumn get phone => text().nullable()();
@@ -66,6 +68,7 @@ class AttachmentsLocal extends Table {
   TextColumn get localPath => text().nullable()();
   TextColumn get type => text()();
   TextColumn get description => text().nullable()();
+  TextColumn get responsiblePair => text().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
 
@@ -124,6 +127,7 @@ class WaitListLocal extends Table {
 class OdontogramLocal extends Table {
   TextColumn get patientId => text()();
   TextColumn get dataJson => text()();
+  TextColumn get responsiblePair => text().nullable()();
   DateTimeColumn get lastUpdated => dateTime()();
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
 
@@ -134,6 +138,7 @@ class OdontogramLocal extends Table {
 class AnamneseLocal extends Table {
   TextColumn get patientId => text()();
   TextColumn get responsesJson => text()();
+  TextColumn get responsiblePair => text().nullable()();
   DateTimeColumn get lastUpdated => dateTime()();
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
 
@@ -189,7 +194,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(

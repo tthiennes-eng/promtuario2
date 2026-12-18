@@ -75,6 +75,8 @@ Future<void> showSheetHistoryDialog({
                     : null;
 
                 final changes = _computeChangedFields(previousData, currentData);
+                final rawPair = (item['responsiblePair'] ?? item['ResponsiblePair'])?.toString().trim();
+                final pairText = (rawPair != null && rawPair.isNotEmpty) ? rawPair : 'Não informada';
 
                 return ExpansionTile(
                   tilePadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -92,9 +94,23 @@ Future<void> showSheetHistoryDialog({
                     ),
                   ),
                   title: Text('Versão $ver', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  subtitle: Text(
-                    '$formattedDate • ${changes.length} campo(s) ${previousData == null ? "registrado(s)" : "alterado(s)"}',
-                    style: TextStyle(fontSize: 12, color: Theme.of(dialogCtx).colorScheme.onSurfaceVariant),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$formattedDate • ${changes.length} campo(s) ${previousData == null ? "registrado(s)" : "alterado(s)"}',
+                        style: TextStyle(fontSize: 12, color: Theme.of(dialogCtx).colorScheme.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Dupla responsável: $pairText',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(dialogCtx).colorScheme.primary,
+                        ),
+                      ),
+                    ],
                   ),
                   children: [
                     if (changes.isEmpty)

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart' as drift_db;
+import 'package:promt/core/utils/prontuario_code_generator.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart' as entity;
 import 'package:promt/features/patients/domain/repositories/i_patient_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient_change_log.dart';
@@ -12,9 +13,47 @@ import 'package:uuid/uuid.dart';
 class PatientRepository implements IPatientRepository {
   final ApiClient _apiClient;
   final drift_db.AppDatabase _localDb;
+  final String? Function(String patientId)? _resolveResponsiblePair;
   final _uuid = const Uuid();
 
-  PatientRepository(this._apiClient, this._localDb);
+  PatientRepository(
+    this._apiClient,
+    this._localDb, [
+    this._resolveResponsiblePair,
+  ]);
+
+  Options? _pairOptions(String patientId) {
+    final pair = _resolveResponsiblePair?.call(patientId)?.trim();
+    if (pair == null || pair.isEmpty) return null;
+    return Options(headers: {'X-Responsible-Pair': Uri.encodeComponent(pair)});
+  }
+
+  Future<String> _generateUniqueLocalCode() async {
+    final existingRows = await _localDb.select(_localDb.patientsLocal).get();
+    final existingCodes = existingRows
+        .map((r) => (r.prontuarioCode ?? '').trim().toUpperCase())
+        .where((c) => c.isNotEmpty)
+        .toSet();
+    for (var i = 0; i < 40; i++) {
+      final candidate = ProntuarioCodeGenerator.generate();
+      if (!existingCodes.contains(candidate)) return candidate;
+    }
+    return ProntuarioCodeGenerator.generate();
+  }
+
+  Future<int> _nextLocalRegistrationOrder() async {
+    final query = _localDb.select(_localDb.patientsLocal);
+    if (OfflineDemoSession.isActive) {
+      query.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
+    }
+    final existingRows = await query.get();
+    var maxOrder = 0;
+    for (final row in existingRows) {
+      final ord = row.registrationOrder ?? 0;
+      if (ord > maxOrder) maxOrder = ord;
+    }
+    return maxOrder > 0 ? maxOrder + 1 : existingRows.length + 1;
+  }
 
   DateTime _safeParseDate(dynamic v) {
     if (v == null || v.toString().trim().isEmpty || v.toString() == 'null') {
@@ -122,12 +161,15 @@ class PatientRepository implements IPatientRepository {
     }
     if (query != null && query.trim().isNotEmpty) {
       final trimmed = query.trim();
+      final upper = trimmed.toUpperCase();
       final digits = trimmed.replaceAll(RegExp(r'[^\d]'), '');
       selectQuery.where(
         (t) {
           Expression<bool> cond = t.fullName.contains(trimmed) |
               t.socialName.contains(trimmed) |
-              t.cpf.contains(trimmed);
+              t.cpf.contains(trimmed) |
+              t.prontuarioCode.contains(trimmed) |
+              t.prontuarioCode.contains(upper);
           if (digits.isNotEmpty && digits != trimmed) {
             cond = cond | t.cpf.contains(digits);
           }
@@ -142,17 +184,36 @@ class PatientRepository implements IPatientRepository {
 
   @override
   Future<entity.Patient> createPatient(entity.Patient patient) async {
+    final assignedCode = ProntuarioCodeGenerator.isValid(patient.prontuarioCode)
+        ? ProntuarioCodeGenerator.normalize(patient.prontuarioCode!)
+        : await _generateUniqueLocalCode();
+
     if (OfflineDemoSession.isActive) {
       final demoId = OfflineDemoSession.isDemoId(patient.id)
           ? patient.id
           : OfflineDemoSession.newDemoUuid();
-      final patientWithId = patient.copyWith(id: demoId, isSynced: true);
+      final order = (patient.registrationOrder != null && patient.registrationOrder! > 0)
+          ? patient.registrationOrder!
+          : await _nextLocalRegistrationOrder();
+      final patientWithId = patient.copyWith(
+        id: demoId,
+        prontuarioCode: assignedCode,
+        registrationOrder: order,
+        isSynced: true,
+      );
       await _saveLocal(patientWithId, true);
       return patientWithId;
     }
 
     final id = patient.id.isEmpty ? _uuid.v4() : patient.id;
-    final patientWithId = patient.copyWith(id: id);
+    final localOrder = (patient.registrationOrder != null && patient.registrationOrder! > 0)
+        ? patient.registrationOrder!
+        : await _nextLocalRegistrationOrder();
+    final patientWithId = patient.copyWith(
+      id: id,
+      prontuarioCode: assignedCode,
+      registrationOrder: localOrder,
+    );
 
     await _saveLocal(patientWithId, false);
 
@@ -173,35 +234,47 @@ class PatientRepository implements IPatientRepository {
     }
 
     if (response.statusCode == 200 || response.statusCode == 201) {
-      await _saveLocal(patientWithId, true);
       final body = response.data;
-      if (body is Map<String, dynamic>) {
-        return _mapJsonToEntity(body);
+      if (body is Map) {
+        final serverPatient = _mapJsonToEntity(Map<String, dynamic>.from(body));
+        await _saveLocal(serverPatient, true);
+        return serverPatient;
       }
+      await _saveLocal(patientWithId, true);
     }
     return patientWithId;
   }
 
   @override
   Future<void> updatePatient(entity.Patient patient) async {
-    if (OfflineDemoSession.isActive) {
-      await _saveLocal(patient.copyWith(isSynced: true), true);
-      return;
-    }
-
     final previousLocal = await (_localDb.select(_localDb.patientsLocal)
           ..where((t) => t.id.equals(patient.id)))
         .getSingleOrNull();
 
-    await _saveLocal(patient, false);
+    final effectivePatient = patient.copyWith(
+      prontuarioCode: ProntuarioCodeGenerator.isValid(patient.prontuarioCode)
+          ? ProntuarioCodeGenerator.normalize(patient.prontuarioCode!)
+          : previousLocal?.prontuarioCode,
+      registrationOrder: (patient.registrationOrder != null && patient.registrationOrder! > 0)
+          ? patient.registrationOrder
+          : previousLocal?.registrationOrder,
+    );
+
+    if (OfflineDemoSession.isActive) {
+      await _saveLocal(effectivePatient.copyWith(isSynced: true), true);
+      return;
+    }
+
+    await _saveLocal(effectivePatient, false);
     try {
       final response = await _apiClient.instance.put(
-        'patients/${patient.id}',
-        data: _mapEntityToJson(patient),
+        'patients/${effectivePatient.id}',
+        data: _mapEntityToJson(effectivePatient),
+        options: _pairOptions(effectivePatient.id),
       );
       if (response.statusCode == 200 || response.statusCode == 204) {
         await (_localDb.update(_localDb.patientsLocal)
-              ..where((t) => t.id.equals(patient.id)))
+              ..where((t) => t.id.equals(effectivePatient.id)))
             .write(const drift_db.PatientsLocalCompanion(isSynced: Value(true)));
       }
     } on DioException catch (e) {
@@ -242,6 +315,7 @@ class PatientRepository implements IPatientRepository {
           response = await _apiClient.instance.put(
             'patients/${row.id}',
             data: _mapEntityToJson(patientEntity),
+            options: _pairOptions(row.id),
           );
         } on DioException catch (e) {
           if (e.response?.statusCode == 404) {
@@ -254,9 +328,13 @@ class PatientRepository implements IPatientRepository {
           }
         }
         if (response.statusCode == 200 || response.statusCode == 201 || response.statusCode == 204) {
-          await (_localDb.update(_localDb.patientsLocal)
-                ..where((t) => t.id.equals(row.id)))
-              .write(const drift_db.PatientsLocalCompanion(isSynced: Value(true)));
+          if (response.data is Map) {
+            await _saveLocal(_mapJsonToEntity(Map<String, dynamic>.from(response.data as Map)), true);
+          } else {
+            await (_localDb.update(_localDb.patientsLocal)
+                  ..where((t) => t.id.equals(row.id)))
+                .write(const drift_db.PatientsLocalCompanion(isSynced: Value(true)));
+          }
         }
       } on DioException catch (e) {
         final status = e.response?.statusCode;
@@ -296,12 +374,22 @@ class PatientRepository implements IPatientRepository {
       }
     }
 
+    final rawCode = (json['prontuarioCode'] ?? json['ProntuarioCode'])?.toString();
+    final rawOrder = json['registrationOrder'] ?? json['RegistrationOrder'];
+    final parsedOrder = rawOrder is num
+        ? rawOrder.toInt()
+        : int.tryParse((rawOrder ?? '').toString());
+
     return entity.Patient(
       id: json['id']?.toString() ?? json['Id']?.toString() ?? '',
       fullName: json['fullName'] ?? json['FullName'] ?? 'Sem Nome',
       socialName: json['socialName'] ?? json['SocialName'],
       cpf: json['cpf'] ?? json['CPF'] ?? '',
       susNumber: json['susNumber'] ?? json['SusNumber'],
+      prontuarioCode: ProntuarioCodeGenerator.isValid(rawCode)
+          ? ProntuarioCodeGenerator.normalize(rawCode!)
+          : null,
+      registrationOrder: (parsedOrder != null && parsedOrder > 0) ? parsedOrder : null,
       birthDate: _safeParseDate(json['birthDate'] ?? json['BirthDate']),
       email: json['email'] ?? json['Email'],
       phone: json['phone'] ?? json['Phone'],
@@ -325,6 +413,12 @@ class PatientRepository implements IPatientRepository {
       socialName: row.socialName,
       cpf: row.cpf,
       susNumber: row.susNumber,
+      prontuarioCode: ProntuarioCodeGenerator.isValid(row.prontuarioCode)
+          ? ProntuarioCodeGenerator.normalize(row.prontuarioCode!)
+          : null,
+      registrationOrder: (row.registrationOrder != null && row.registrationOrder! > 0)
+          ? row.registrationOrder
+          : null,
       birthDate: row.birthDate,
       email: row.email,
       phone: row.phone,
@@ -364,6 +458,10 @@ class PatientRepository implements IPatientRepository {
       'SocialName': patient.socialName,
       'CPF': patient.cpf,
       'SusNumber': patient.susNumber,
+      if (ProntuarioCodeGenerator.isValid(patient.prontuarioCode))
+        'ProntuarioCode': ProntuarioCodeGenerator.normalize(patient.prontuarioCode!),
+      if (patient.registrationOrder != null && patient.registrationOrder! > 0)
+        'RegistrationOrder': patient.registrationOrder,
       'Email': patient.email,
       'Phone': patient.phone,
       'BirthDate': birthDateUtc.toIso8601String(),
@@ -392,6 +490,8 @@ class PatientRepository implements IPatientRepository {
             socialName: Value(patient.socialName),
             cpf: patient.cpf,
             susNumber: Value(patient.susNumber),
+            prontuarioCode: Value(patient.displayProntuarioCode),
+            registrationOrder: Value(patient.registrationOrder),
             birthDate: patient.birthDate,
             createdAt: patient.createdAt,
             email: Value(patient.email),

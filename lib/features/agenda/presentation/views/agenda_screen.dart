@@ -9,6 +9,7 @@ import 'package:promt/core/utils/whatsapp_launcher.dart';
 import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
+import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
@@ -28,6 +29,7 @@ class AgendaScreen extends ConsumerStatefulWidget {
 class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   final ScrollController _scrollController = ScrollController();
   Timer? _waitClockTimer;
+  String _queueFilter = 'pending'; // 'pending', 'completed', 'all'
 
   @override
   void initState() {
@@ -60,8 +62,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final notifier = ref.read(appointmentViewModelProvider.notifier);
     final stats = notifier.getDayStats();
     final absenceMap = ref.watch(patientAbsenceMapProvider);
+    final patientsList = ref.watch(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+    final registrationOrderMap = computePatientRegistrationOrderMap(patientsList);
+    final patientById = <String, Patient>{for (final p in patientsList) p.id: p};
 
-    final List<Appointment> loadedAppointments = state.appointments.value ?? const [];
+    final List<Appointment> loadedAppointments = state.appointments.valueOrNull ?? const [];
     final today = DateTime.now();
     final waitingPatients = loadedAppointments
         .where((a) =>
@@ -73,8 +78,9 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final List<dynamic> displayItems = state.selectedClinic == null
         ? loadedAppointments
         : state.timeSlots;
-    final canManageAgenda =
-        ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? true;
+    final userRole = ref.watch(authViewModelProvider).user?.role;
+    final canManageAgenda = userRole?.canManageAgenda ?? true;
+    final canStartFinish = userRole?.canStartFinishAppointment ?? true;
 
     return Scaffold(
       appBar: AppBar(
@@ -92,6 +98,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             onPressed: () {
               ref.read(clinicsViewModelProvider.notifier).refresh();
               notifier.refresh();
+              ref.invalidate(agendaRegistrationQueueProvider);
             },
           ),
         ],
@@ -129,11 +136,10 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             ),
             child: Column(
               children: [
-                Row(
-                  children: [
-                    Expanded(child: _buildClinicSelector(state, notifier)),
-                    const SizedBox(width: 12),
-                    SegmentedButton<AgendaViewMode>(
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final selector = _buildClinicSelector(state, notifier);
+                    final segmented = SegmentedButton<AgendaViewMode>(
                       showSelectedIcon: false,
                       segments: const [
                         ButtonSegment(
@@ -146,79 +152,124 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                           icon: Icon(Icons.calendar_view_week_outlined, size: 16),
                           label: Text('Semana'),
                         ),
+                        ButtonSegment(
+                          value: AgendaViewMode.registrationOrder,
+                          icon: Icon(Icons.format_list_numbered, size: 16),
+                          label: Text('Ordem de Cadastro'),
+                        ),
                       ],
                       selected: {state.viewMode},
                       onSelectionChanged: (sel) => notifier.setViewMode(sel.first),
-                    ),
-                  ],
+                    );
+                    if (constraints.maxWidth >= 960) {
+                      return Row(
+                        children: [
+                          Expanded(child: selector),
+                          const SizedBox(width: 12),
+                          segmented,
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        selector,
+                        const SizedBox(height: 10),
+                        segmented,
+                      ],
+                    );
+                  },
                 ),
-                const SizedBox(height: 14),
-                _buildDateNavigator(state.selectedDate, state.viewMode, notifier),
+                if (state.viewMode != AgendaViewMode.registrationOrder) ...[
+                  const SizedBox(height: 14),
+                  _buildDateNavigator(state.selectedDate, state.viewMode, notifier),
+                ],
               ],
             ),
           ),
-          _buildSummaryDashboard(stats, waitingCount: waitingPatients.length),
-          if (waitingPatients.isNotEmpty)
-            _buildWaitingRoomBanner(
-              waitingPatients,
-              notifier,
-              state.clinics,
-              canStartFinish: ref.watch(authViewModelProvider).user?.role.canStartFinishAppointment ?? true,
-            ),
+          if (state.viewMode != AgendaViewMode.registrationOrder) ...[
+            _buildSummaryDashboard(stats, waitingCount: waitingPatients.length),
+            if (waitingPatients.isNotEmpty)
+              _buildWaitingRoomBanner(
+                waitingPatients,
+                notifier,
+                state.clinics,
+                canStartFinish: canStartFinish,
+              ),
+          ],
           const Divider(height: 1),
           Expanded(
-            child: state.appointments.when(
-              data: (_) {
-                if (state.viewMode == AgendaViewMode.week) {
-                  return _buildWeeklyView(
+            child: state.viewMode == AgendaViewMode.registrationOrder
+                ? _buildRegistrationOrderView(
                     context,
-                    state.selectedDate,
-                    loadedAppointments,
-                    state.selectedClinic,
-                    absenceMap,
+                    state: state,
+                    notifier: notifier,
+                    patientById: patientById,
                     canManageAgenda: canManageAgenda,
-                  );
-                }
-                return displayItems.isEmpty
-                    ? _buildEmptyState()
-                    : Scrollbar(
-                        controller: _scrollController,
-                        thumbVisibility: true,
-                        child: ListView.builder(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-                          itemCount: displayItems.length,
-                          itemBuilder: (context, index) {
-                            final item = displayItems[index];
-                            if (item is Appointment) {
-                              return _buildAppointmentCard(
-                                item,
-                                showClinic: state.selectedClinic == null,
-                                absenceSummary: absenceMap[item.patientId],
-                                canManageAgenda: canManageAgenda,
-                              );
-                            } else if (item is TimeSlot) {
-                              return item.isFree
-                                  ? _buildFreeSlotCard(
+                    canStartFinish: canStartFinish,
+                  )
+                : state.appointments.when(
+                    data: (_) {
+                      if (state.viewMode == AgendaViewMode.week) {
+                        return _buildWeeklyView(
+                          context,
+                          state.selectedDate,
+                          loadedAppointments,
+                          state.selectedClinic,
+                          absenceMap,
+                          registrationOrderMap: registrationOrderMap,
+                          patientById: patientById,
+                          canManageAgenda: canManageAgenda,
+                        );
+                      }
+                      return displayItems.isEmpty
+                          ? _buildEmptyState()
+                          : Scrollbar(
+                              controller: _scrollController,
+                              thumbVisibility: true,
+                              child: ListView.builder(
+                                controller: _scrollController,
+                                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+                                itemCount: displayItems.length,
+                                itemBuilder: (context, index) {
+                                  final item = displayItems[index];
+                                  if (item is Appointment) {
+                                    return _buildAppointmentCard(
                                       item,
-                                      state.selectedClinic,
-                                      canManageAgenda: canManageAgenda,
-                                    )
-                                  : _buildAppointmentCard(
-                                      item.appointment!,
-                                      showClinic: false,
-                                      absenceSummary: absenceMap[item.appointment!.patientId],
+                                      showClinic: state.selectedClinic == null,
+                                      absenceSummary: absenceMap[item.patientId],
+                                      registrationOrder: item.patientRegistrationOrder ??
+                                          registrationOrderMap[item.patientId],
+                                      prontuarioCode: item.patientProntuarioCode ??
+                                          patientById[item.patientId]?.displayProntuarioCode,
                                       canManageAgenda: canManageAgenda,
                                     );
-                            }
-                            return const SizedBox.shrink();
-                          },
-                        ),
-                      );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, stack) => _buildErrorState(err.toString(), notifier),
-            ),
+                                  } else if (item is TimeSlot) {
+                                    return item.isFree
+                                        ? _buildFreeSlotCard(
+                                            item,
+                                            state.selectedClinic,
+                                            canManageAgenda: canManageAgenda,
+                                          )
+                                        : _buildAppointmentCard(
+                                            item.appointment!,
+                                            showClinic: false,
+                                            absenceSummary: absenceMap[item.appointment!.patientId],
+                                            registrationOrder: item.appointment!.patientRegistrationOrder ??
+                                                registrationOrderMap[item.appointment!.patientId],
+                                            prontuarioCode: item.appointment!.patientProntuarioCode ??
+                                                patientById[item.appointment!.patientId]?.displayProntuarioCode,
+                                            canManageAgenda: canManageAgenda,
+                                          );
+                                  }
+                                  return const SizedBox.shrink();
+                                },
+                              ),
+                            );
+                    },
+                    loading: () => const Center(child: CircularProgressIndicator()),
+                    error: (err, stack) => _buildErrorState(err.toString(), notifier),
+                  ),
           ),
         ],
       ),
@@ -246,6 +297,413 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
               icon: const Icon(Icons.add),
             )
           : null,
+    );
+  }
+
+  Widget _buildRegistrationOrderView(
+    BuildContext context, {
+    required AppointmentState state,
+    required AppointmentViewModel notifier,
+    required Map<String, Patient> patientById,
+    required bool canManageAgenda,
+    required bool canStartFinish,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final successColor = AppTheme.successColor(context);
+    final warningColor = AppTheme.warningColor(context);
+    final queueAsync = ref.watch(agendaRegistrationQueueProvider(state.selectedClinic?.id));
+
+    return queueAsync.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (err, _) => _buildErrorState(err.toString(), notifier),
+      data: (allItems) {
+        final pendingItems = allItems.where((i) => !i.isProcedureCompleted).toList()
+          ..sort((a, b) => a.registrationOrder.compareTo(b.registrationOrder));
+        final completedItems = allItems.where((i) => i.isProcedureCompleted).toList()
+          ..sort((a, b) => a.registrationOrder.compareTo(b.registrationOrder));
+
+        final displayed = switch (_queueFilter) {
+          'completed' => completedItems,
+          'all' => [...pendingItems, ...completedItems],
+          _ => pendingItems,
+        };
+
+        return Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: cs.surface,
+                border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      _StatTile(
+                        label: 'Na Fila',
+                        value: '${pendingItems.length}',
+                        color: cs.primary,
+                        icon: Icons.format_list_numbered,
+                      ),
+                      const SizedBox(width: 8),
+                      _StatTile(
+                        label: 'Realizados',
+                        value: '${completedItems.length}',
+                        color: successColor,
+                        icon: Icons.task_alt,
+                      ),
+                      const SizedBox(width: 8),
+                      _StatTile(
+                        label: 'Total',
+                        value: '${allItems.length}',
+                        color: cs.secondary,
+                        icon: Icons.people_outline,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: Text('Na Fila / Pendentes (${pendingItems.length})'),
+                        selected: _queueFilter == 'pending',
+                        onSelected: (_) => setState(() => _queueFilter = 'pending'),
+                      ),
+                      ChoiceChip(
+                        label: Text('Procedimento Realizado (${completedItems.length})'),
+                        selected: _queueFilter == 'completed',
+                        onSelected: (_) => setState(() => _queueFilter = 'completed'),
+                      ),
+                      ChoiceChip(
+                        label: Text('Todos (${allItems.length})'),
+                        selected: _queueFilter == 'all',
+                        onSelected: (_) => setState(() => _queueFilter = 'all'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: displayed.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            _queueFilter == 'pending'
+                                ? Icons.check_circle_outline
+                                : Icons.format_list_numbered,
+                            size: 56,
+                            color: cs.outlineVariant,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            _queueFilter == 'pending'
+                                ? 'Todos os pacientes cadastrados já tiveram seus procedimentos realizados.'
+                                : 'Nenhum paciente nesta lista.',
+                            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+                      itemCount: displayed.length,
+                      itemBuilder: (context, index) {
+                        final item = displayed[index];
+                        final isDone = item.isProcedureCompleted;
+                        final queuePosition = !isDone ? (pendingItems.indexOf(item) + 1) : null;
+                        final badgeColor = isDone ? successColor : cs.primary;
+                        final matchedPatient = patientById[item.patientId] ??
+                            Patient(
+                              id: item.patientId,
+                              fullName: item.patientName,
+                              cpf: '',
+                              prontuarioCode: item.prontuarioCode,
+                              registrationOrder: item.registrationOrder,
+                              birthDate: DateTime(2000, 1, 1),
+                              createdAt: item.registeredAt,
+                            );
+
+                        final clinicName = item.nextAppointmentClinicName ??
+                            (item.nextAppointmentClinicId != null
+                                ? Clinic.resolveDisplayName(
+                                    clinicId: item.nextAppointmentClinicId!,
+                                    clinicName: item.nextAppointmentClinicName,
+                                    clinics: state.clinics,
+                                  )
+                                : null);
+
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: cs.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isDone
+                                  ? successColor.withValues(alpha: 0.45)
+                                  : cs.outlineVariant,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  CircleAvatar(
+                                    radius: 22,
+                                    backgroundColor: badgeColor.withValues(alpha: 0.14),
+                                    child: isDone
+                                        ? Icon(Icons.check_rounded, color: successColor, size: 22)
+                                        : Text(
+                                            '$queuePositionº',
+                                            style: TextStyle(
+                                              color: badgeColor,
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 14,
+                                            ),
+                                          ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
+                                          children: [
+                                            Text(
+                                              item.patientName.toUpperCase(),
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 14,
+                                                color: cs.onSurface,
+                                              ),
+                                            ),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: cs.primary.withValues(alpha: 0.12),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                item.prontuarioCode,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontFamily: 'monospace',
+                                                  fontWeight: FontWeight.w800,
+                                                  color: cs.primary,
+                                                ),
+                                              ),
+                                            ),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: cs.surfaceContainerHighest,
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                'Cadastro #${item.registrationOrder}',
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: cs.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Cadastrado em ${DateFormat('dd/MM/yyyy HH:mm').format(item.registeredAt.toLocal())}',
+                                          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                        ),
+                                        if (isDone) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'Procedimento realizado'
+                                            '${item.lastCompletedProcedure != null ? ": ${item.lastCompletedProcedure}" : ""}'
+                                            '${item.lastCompletedAt != null ? " (${DateFormat('dd/MM HH:mm').format(item.lastCompletedAt!.toLocal())})" : ""}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: successColor,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ] else ...[
+                                          if (item.hasActiveAppointment && item.nextAppointmentStart != null) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Consulta: ${DateFormat('dd/MM HH:mm').format(item.nextAppointmentStart!.toLocal())}'
+                                              '${clinicName != null ? " • $clinicName" : ""}'
+                                              '${item.nextAppointmentProcedure != null && item.nextAppointmentProcedure!.isNotEmpty ? " • ${item.nextAppointmentProcedure}" : ""}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: cs.primary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                          if (item.nextAppointmentStudentName != null &&
+                                              item.nextAppointmentStudentName!.isNotEmpty)
+                                            Text(
+                                              'Dupla: ${item.nextAppointmentStudentName}',
+                                              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                            ),
+                                          if (item.totalProceduresCount > 0)
+                                            Text(
+                                              'Plano de Tratamento: ${item.completedProceduresCount}/${item.totalProceduresCount} concluído(s)',
+                                              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                            )
+                                          else if (!item.hasActiveAppointment)
+                                            Text(
+                                              'Aguardando agendamento / início de procedimento',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: warningColor,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  if (item.nextAppointmentStatus != null && !isDone)
+                                    _buildStatusChip(item.nextAppointmentStatus!)
+                                  else if (isDone)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: successColor.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        'Realizado',
+                                        style: TextStyle(
+                                          color: successColor,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: () => context.push(
+                                      '/dashboard/patients/prontuario',
+                                      extra: matchedPatient,
+                                    ),
+                                    icon: const Icon(Icons.folder_shared_outlined, size: 16),
+                                    label: const Text('Abrir Prontuário'),
+                                  ),
+                                  if (!isDone &&
+                                      canStartFinish &&
+                                      item.nextAppointmentId != null &&
+                                      (item.nextAppointmentStatus == AppointmentStatus.scheduled ||
+                                          item.nextAppointmentStatus == AppointmentStatus.confirmed ||
+                                          item.nextAppointmentStatus == AppointmentStatus.arrived))
+                                    FilledButton.tonalIcon(
+                                      onPressed: () async {
+                                        final messenger = ScaffoldMessenger.of(context);
+                                        try {
+                                          await notifier.registerStart(item.nextAppointmentId!);
+                                          if (mounted) {
+                                            messenger.showSnackBar(
+                                              SnackBar(
+                                                content: Text('Atendimento de ${item.patientName} iniciado.'),
+                                                backgroundColor: Colors.green,
+                                              ),
+                                            );
+                                          }
+                                        } catch (e) {
+                                          if (mounted) {
+                                            messenger.showSnackBar(
+                                              SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
+                                            );
+                                          }
+                                        }
+                                      },
+                                      icon: const Icon(Icons.play_arrow, size: 16),
+                                      label: const Text('Iniciar Atendimento'),
+                                    ),
+                                  if (!isDone &&
+                                      canStartFinish &&
+                                      item.nextAppointmentId != null &&
+                                      item.nextAppointmentStatus == AppointmentStatus.inProgress)
+                                    FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: successColor,
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      onPressed: () async {
+                                        final messenger = ScaffoldMessenger.of(context);
+                                        try {
+                                          await notifier.registerFinish(item.nextAppointmentId!);
+                                          if (mounted) {
+                                            messenger.showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  'Procedimento de ${item.patientName} finalizado! Fila atualizada.',
+                                                ),
+                                                backgroundColor: Colors.green,
+                                              ),
+                                            );
+                                          }
+                                        } catch (e) {
+                                          if (mounted) {
+                                            messenger.showSnackBar(
+                                              SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
+                                            );
+                                          }
+                                        }
+                                      },
+                                      icon: const Icon(Icons.done_all, size: 16),
+                                      label: const Text('Finalizar Atendimento'),
+                                    ),
+                                  if (!isDone && !item.hasActiveAppointment && canManageAgenda)
+                                    FilledButton.tonalIcon(
+                                      onPressed: () => context.push(
+                                        '/dashboard/agenda/add',
+                                        extra: {
+                                          'clinic': state.selectedClinic,
+                                          'time': DateTime(
+                                            state.selectedDate.year,
+                                            state.selectedDate.month,
+                                            state.selectedDate.day,
+                                            state.selectedClinic?.startHour ?? 8,
+                                            0,
+                                          ),
+                                        },
+                                      ),
+                                      icon: const Icon(Icons.event_available, size: 16),
+                                      label: const Text('Agendar'),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -371,6 +829,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     List<Appointment> weekAppointments,
     Clinic? selectedClinic,
     Map<String, PatientAbsenceSummary> absenceMap, {
+    Map<String, int> registrationOrderMap = const {},
+    Map<String, Patient> patientById = const {},
     bool canManageAgenda = true,
   }) {
     final cs = Theme.of(context).colorScheme;
@@ -388,7 +848,13 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             final local = a.startTime.isUtc ? a.startTime.toLocal() : a.startTime;
             return local.year == day.year && local.month == day.month && local.day == day.day;
           }).toList()
-            ..sort((a, b) => a.startTime.compareTo(b.startTime));
+            ..sort((a, b) {
+              final timeCmp = a.startTime.compareTo(b.startTime);
+              if (timeCmp != 0) return timeCmp;
+              final oa = a.patientRegistrationOrder ?? registrationOrderMap[a.patientId] ?? 999999;
+              final ob = b.patientRegistrationOrder ?? registrationOrderMap[b.patientId] ?? 999999;
+              return oa.compareTo(ob);
+            });
 
           final isToday = day.year == today.year && day.month == today.month && day.day == today.day;
           final dayName = DateFormat('EEE', 'pt_BR').format(day).toUpperCase();
@@ -473,6 +939,10 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                             final appt = dayAppts[idx];
                             final localStart = appt.startTime.isUtc ? appt.startTime.toLocal() : appt.startTime;
                             final absence = absenceMap[appt.patientId];
+                            final regOrder = appt.patientRegistrationOrder ??
+                                registrationOrderMap[appt.patientId];
+                            final code = appt.patientProntuarioCode ??
+                                patientById[appt.patientId]?.displayProntuarioCode;
                             return InkWell(
                               borderRadius: BorderRadius.circular(10),
                               onTap: () => _showAppointmentDetails(appt),
@@ -511,6 +981,23 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                                         color: cs.onSurface,
                                       ),
                                     ),
+                                    if (regOrder != null || (code != null && code.isNotEmpty))
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                          [
+                                            if (regOrder != null) 'Cadastro #$regOrder',
+                                            if (code != null && code.isNotEmpty) code,
+                                          ].join(' • '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: cs.primary,
+                                          ),
+                                        ),
+                                      ),
                                     if (appt.procedureName != null && appt.procedureName!.isNotEmpty)
                                       Text(
                                         appt.procedureName!,
@@ -733,6 +1220,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     Appointment appt, {
     required bool showClinic,
     PatientAbsenceSummary? absenceSummary,
+    int? registrationOrder,
+    String? prontuarioCode,
     bool canManageAgenda = true,
   }) {
     final cs = Theme.of(context).colorScheme;
@@ -805,7 +1294,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             ),
           ),
           title: Wrap(
-            spacing: 8,
+            spacing: 6,
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
@@ -817,6 +1306,39 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   color: cs.onSurface,
                 ),
               ),
+              if (registrationOrder != null && registrationOrder > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    'Cadastro #$registrationOrder',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              if (prontuarioCode != null && prontuarioCode.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    prontuarioCode,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                      fontWeight: FontWeight.w800,
+                      color: cs.primary,
+                    ),
+                  ),
+                ),
               if (absenceSummary != null && absenceSummary.hasAbsences)
                 AbsenceBadge(summary: absenceSummary),
               if (delayMinutes != null && delayMinutes > 0)
@@ -846,7 +1368,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 style: TextStyle(fontSize: 11.5, color: cs.primary, fontWeight: FontWeight.w700),
               ),
               Text(
-                'Responsável: ${appt.studentName ?? "Não inf."}',
+                'Responsável (Dupla): ${appt.studentName ?? "Não inf."}',
                 style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
               ),
               if (appt.arrivalTime != null)
@@ -962,6 +1484,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final canManageAgenda = role?.canManageAgenda ?? true;
     final canStartFinish = role?.canStartFinishAppointment ?? true;
     final absenceSummary = ref.read(patientAbsenceMapProvider)[appt.patientId];
+    final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+    final orderMap = computePatientRegistrationOrderMap(patients);
+    final matchedPatient = patients.where((p) => p.id == appt.patientId).firstOrNull;
+    final resolvedOrder = appt.patientRegistrationOrder ?? orderMap[appt.patientId];
+    final resolvedCode = appt.patientProntuarioCode ?? matchedPatient?.displayProntuarioCode;
     final clinicLabel = Clinic.resolveDisplayName(
       clinicId: appt.clinicId,
       clinicName: appt.clinicName,
@@ -998,10 +1525,19 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
               AbsenceBadge(summary: absenceSummary, detailed: true),
             ],
             const SizedBox(height: 18),
+            if (resolvedOrder != null || (resolvedCode != null && resolvedCode.isNotEmpty))
+              _infoRow(
+                Icons.badge_outlined,
+                'Prontuário / Ordem de Cadastro',
+                [
+                  if (resolvedCode != null && resolvedCode.isNotEmpty) resolvedCode,
+                  if (resolvedOrder != null) 'Cadastro #$resolvedOrder',
+                ].join(' • '),
+              ),
             _infoRow(Icons.local_hospital_outlined, 'Local (Clínica)', clinicLabel),
             _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime)} às ${DateFormat('HH:mm').format(appt.endTime)}'),
             _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
-            _infoRow(Icons.school_outlined, 'Responsável (Aluno)', appt.studentName ?? 'Não atribuído'),
+            _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Não atribuído'),
             _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),
             if (appt.notes != null && appt.notes!.isNotEmpty) _infoRow(Icons.notes, 'Observações', appt.notes!),
             const SizedBox(height: 20),

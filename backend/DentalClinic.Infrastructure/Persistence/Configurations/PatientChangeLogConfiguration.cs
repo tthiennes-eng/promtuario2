@@ -35,6 +35,10 @@ public class PatientChangeLogConfiguration : IEntityTypeConfiguration<PatientCha
             .HasColumnType("jsonb")
             .IsRequired();
 
+        builder.Property(l => l.ResponsiblePair)
+            .HasColumnName("dupla_responsavel")
+            .HasMaxLength(255);
+
         // Relacionamento com o paciente (apenas para navegação, sem cascade delete)
         builder.HasOne(l => l.Patient)
             .WithMany()

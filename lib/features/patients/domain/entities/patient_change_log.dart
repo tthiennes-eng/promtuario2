@@ -5,6 +5,7 @@ class PatientChangeLog {
   final String patientId;
   final String userId;
   final String userName;
+  final String? responsiblePair;
   final DateTime timestamp;
   final String changesJson;
 
@@ -13,6 +14,7 @@ class PatientChangeLog {
     required this.patientId,
     required this.userId,
     required this.userName,
+    this.responsiblePair,
     required this.timestamp,
     required this.changesJson,
   });
@@ -22,6 +24,7 @@ class PatientChangeLog {
     String? patientId,
     String? userId,
     String? userName,
+    String? responsiblePair,
     DateTime? timestamp,
     String? changesJson,
   }) {
@@ -30,6 +33,7 @@ class PatientChangeLog {
       patientId: patientId ?? this.patientId,
       userId: userId ?? this.userId,
       userName: userName ?? this.userName,
+      responsiblePair: responsiblePair ?? this.responsiblePair,
       timestamp: timestamp ?? this.timestamp,
       changesJson: changesJson ?? this.changesJson,
     );
@@ -44,11 +48,13 @@ class PatientChangeLog {
       return '';
     }
 
+    final rawPair = getString(['responsiblePair', 'ResponsiblePair', 'dupla_responsavel']);
     return PatientChangeLog(
       id: (json['id'] ?? json['Id'] ?? '').toString(),
       patientId: getString(['patientId', 'PatientId', 'patient_id']),
       userId: getString(['userId', 'UserId', 'user_id']),
       userName: getString(['userName', 'UserName', 'user_name']),
+      responsiblePair: rawPair.isEmpty ? null : rawPair,
       timestamp: SafeDateParser.parse(json['timestamp'] ?? json['Timestamp']),
       changesJson: getString(['changesJson', 'ChangesJson', 'changes']),
     );
@@ -59,6 +65,7 @@ class PatientChangeLog {
     'patientId': patientId,
     'userId': userId,
     'userName': userName,
+    if (responsiblePair != null) 'responsiblePair': responsiblePair,
     'timestamp': timestamp.toIso8601String(),
     'changesJson': changesJson,
   };

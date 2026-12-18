@@ -19,15 +19,21 @@ public class TreatmentPlansController : ControllerBase
     private readonly ITreatmentPlanRepository _repository;
     private readonly ILogger<TreatmentPlansController> _logger;
     private readonly IHubContext<ClinicHub> _hubContext;
+    private readonly IAppointmentRepository? _appointmentRepository;
+    private readonly IWaitListRepository? _waitListRepository;
 
     public TreatmentPlansController(
         ITreatmentPlanRepository repository,
         ILogger<TreatmentPlansController> logger,
-        IHubContext<ClinicHub> hubContext)
+        IHubContext<ClinicHub> hubContext,
+        IAppointmentRepository? appointmentRepository = null,
+        IWaitListRepository? waitListRepository = null)
     {
         _repository = repository;
         _logger = logger;
         _hubContext = hubContext;
+        _appointmentRepository = appointmentRepository;
+        _waitListRepository = waitListRepository;
     }
 
     private bool IsSupervisor() =>
@@ -46,6 +52,69 @@ public class TreatmentPlansController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Falha ao notificar SignalR sobre atualização do plano de tratamento.");
+        }
+    }
+
+    private async Task SyncAgendaAfterProcedureCompletedAsync(TreatmentPlan plan, Guid completedItemId)
+    {
+        try
+        {
+            var completedItem = plan.Items.FirstOrDefault(i => i.Id == completedItemId);
+            if (_appointmentRepository != null)
+            {
+                var patientAppts = (await _appointmentRepository.GetByPatientIdAsync(plan.PatientId))
+                    .Where(a => a.Status == AppointmentStatus.InProgress ||
+                                a.Status == AppointmentStatus.Arrived)
+                    .OrderByDescending(a => a.Status == AppointmentStatus.InProgress ? 1 : 0)
+                    .ThenBy(a => a.StartTime)
+                    .ToList();
+
+                var matchingAppt = patientAppts.FirstOrDefault(a =>
+                    !string.IsNullOrWhiteSpace(a.ProcedureName) &&
+                    completedItem != null &&
+                    string.Equals(a.ProcedureName.Trim(), completedItem.ProcedureName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                if (matchingAppt == null && plan.Status == TreatmentPlanStatus.Completed)
+                {
+                    matchingAppt = patientAppts.FirstOrDefault(a => a.Status == AppointmentStatus.InProgress);
+                }
+
+                if (matchingAppt != null)
+                {
+                    matchingAppt.RegisterFinish();
+                    await _appointmentRepository.UpdateAsync(matchingAppt);
+
+                    if (_waitListRepository != null)
+                    {
+                        var waitEntries = (await _waitListRepository.GetActiveByClinicAsync(matchingAppt.ClinicId))
+                            .Where(w => w.PatientId == plan.PatientId && !w.IsResolved)
+                            .ToList();
+                        foreach (var w in waitEntries)
+                        {
+                            w.Resolve();
+                            await _waitListRepository.UpdateAsync(w);
+                        }
+                        if (waitEntries.Count > 0)
+                        {
+                            await _hubContext.Clients.All.SendAsync("WaitListUpdated", new
+                            {
+                                clinicId = matchingAppt.ClinicId,
+                                patientId = plan.PatientId
+                            });
+                        }
+                    }
+                }
+            }
+
+            await _hubContext.Clients.All.SendAsync("AppointmentUpdated", new
+            {
+                patientId = plan.PatientId,
+                procedureCompleted = true
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Aviso ao atualizar agenda após conclusão de procedimento do paciente {PatientId}.", plan.PatientId);
         }
     }
 
@@ -219,6 +288,10 @@ public class TreatmentPlansController : ControllerBase
 
         await _repository.UpdateAsync(plan);
         await NotifyProntuarioUpdatedAsync(plan.PatientId);
+        if (parsedStatus == TreatmentItemStatus.Completed)
+        {
+            await SyncAgendaAfterProcedureCompletedAsync(plan, itemId);
+        }
         return Ok(plan);
     }
 

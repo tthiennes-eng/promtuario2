@@ -35,6 +35,11 @@ public class PatientChangeLog
     /// </summary>
     public string ChangesJson { get; set; } = string.Empty;
     
+    /// <summary>
+    /// Nome da dupla responsável no momento da alteração, quando aplicável.
+    /// </summary>
+    public string? ResponsiblePair { get; set; }
+
     // Relacionamento com o paciente
     public Patient? Patient { get; set; }
 }

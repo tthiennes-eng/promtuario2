@@ -22,6 +22,10 @@ public class MedicalCertificateConfiguration : IEntityTypeConfiguration<MedicalC
         builder.Property(c => c.DaysOfRest)
             .IsRequired();
 
+        builder.Property(c => c.ResponsiblePair)
+            .HasColumnName("dupla_responsavel")
+            .HasMaxLength(255);
+
         builder.HasOne(c => c.Patient)
             .WithMany()
             .HasForeignKey(c => c.PatientId)

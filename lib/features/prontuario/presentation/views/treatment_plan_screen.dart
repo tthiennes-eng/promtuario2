@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:promt/core/theme/app_theme.dart';
+import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
+import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/procedures_viewmodel.dart';
@@ -128,6 +130,11 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     ref.invalidate(clinicalTimelineProvider(widget.patientId));
     ref.invalidate(pendingApprovalsProvider);
     ref.invalidate(dashboardSummaryProvider);
+    ref.invalidate(allAppointmentsProvider);
+    ref.invalidate(agendaRegistrationQueueProvider);
+    try {
+      ref.read(appointmentViewModelProvider.notifier).refresh();
+    } catch (_) {}
   }
 
   String _buildEvolutionTextForItem(TreatmentItem item) {

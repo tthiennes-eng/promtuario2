@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -6,6 +7,7 @@ import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
+import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
@@ -16,6 +18,7 @@ import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.d
 import 'package:promt/features/prontuario/domain/entities/anamnese_clinic_schema.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/responsible_pair_provider.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import '../widgets/clinic_referral_dialog.dart';
 import '../widgets/patient_menu_button.dart';
@@ -161,6 +164,8 @@ class ProntuarioScreen extends ConsumerWidget {
     final currentRole = ref.watch(authViewModelProvider).user?.role;
     final isStudent = currentRole?.isStudent ?? false;
     final canManagePatients = currentRole?.canManagePatients ?? true;
+    final registrationOrder = activePatient.registrationOrder ??
+        computePatientRegistrationOrderMap(patientsList)[activePatient.id];
 
     return Scaffold(
       appBar: AppBar(
@@ -176,8 +181,13 @@ class ProntuarioScreen extends ConsumerWidget {
               ),
             ),
             Text(
-              'Prontuário • ID ${activePatient.id.length >= 8 ? activePatient.id.substring(0, 8) : activePatient.id}',
-              style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+              'Prontuário • Código ${activePatient.displayProntuarioCode}',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: cs.primary,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'monospace',
+              ),
             ),
           ],
         ),
@@ -226,6 +236,7 @@ class ProntuarioScreen extends ConsumerWidget {
                   allAppointments,
                   clinics,
                   canManagePatients: canManagePatients,
+                  registrationOrder: registrationOrder,
                 ),
                 const SizedBox(height: 16),
                 _buildComorbidityAlert(context, anamneseData, pedData),
@@ -443,6 +454,83 @@ class ProntuarioScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _showResponsiblePairDialog(
+    BuildContext context,
+    WidgetRef ref,
+    Patient activePatient,
+    String currentPair,
+  ) async {
+    final controller = TextEditingController(
+      text: ref.read(activeResponsiblePairOverrideProvider(activePatient.id)) ?? currentPair,
+    );
+    final result = await showDialog<String?>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.groups_outlined, color: Color(0xFF006494)),
+            SizedBox(width: 8),
+            Expanded(child: Text('Dupla Responsável')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Informe o nome da dupla de alunos responsável pelas alterações registradas neste prontuário. Esse nome aparecerá automaticamente na Linha do Tempo.',
+              style: TextStyle(fontSize: 12.5),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Nome da dupla',
+                hintText: 'Ex.: Ana Paula e Lucas Mendes (Dupla 04)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, '__AUTO__'),
+            child: const Text('Usar automático'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, null),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, controller.text.trim()),
+            child: const Text('Salvar Dupla'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result == null) return;
+    if (result == '__AUTO__' || result.isEmpty) {
+      ref.read(activeResponsiblePairOverrideProvider(activePatient.id).notifier).state = null;
+    } else {
+      ref.read(activeResponsiblePairOverrideProvider(activePatient.id).notifier).state = result;
+    }
+    if (context.mounted) {
+      final resolved = ref.read(effectiveResponsiblePairProvider(activePatient.id));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            resolved.isNotEmpty
+                ? 'Dupla responsável definida: $resolved'
+                : 'Dupla responsável voltou para detecção automática.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   Widget _buildPatientHeaderCard(
     BuildContext context,
     WidgetRef ref,
@@ -450,12 +538,15 @@ class ProntuarioScreen extends ConsumerWidget {
     List<Appointment> allAppointments,
     List<Clinic> clinics, {
     bool canManagePatients = true,
+    int? registrationOrder,
   }) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
     final age = SafeDateParser.calculateAge(activePatient.birthDate);
     final patientApps = allAppointments.where((a) => a.patientId == activePatient.id).toList();
     final now = DateTime.now();
+    final effectivePair = ref.watch(effectiveResponsiblePairProvider(activePatient.id));
+    final prontuarioCode = activePatient.displayProntuarioCode;
 
     final past = patientApps.where((a) => a.startTime.isBefore(now)).toList()
       ..sort((a, b) => b.startTime.compareTo(a.startTime));
@@ -520,7 +611,7 @@ class ProntuarioScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Wrap(
-                          spacing: 10,
+                          spacing: 8,
                           runSpacing: 6,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
@@ -533,6 +624,63 @@ class ProntuarioScreen extends ConsumerWidget {
                                 letterSpacing: -0.2,
                               ),
                             ),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () async {
+                                await Clipboard.setData(ClipboardData(text: prontuarioCode));
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Código do prontuário copiado: $prontuarioCode'),
+                                      behavior: SnackBarBehavior.floating,
+                                      duration: const Duration(seconds: 2),
+                                    ),
+                                  );
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: cs.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.qr_code_2_outlined, size: 13, color: cs.primary),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Código: $prontuarioCode',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        fontFamily: 'monospace',
+                                        color: cs.primary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(Icons.copy_rounded, size: 12, color: cs.primary),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (registrationOrder != null && registrationOrder > 0)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: cs.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  'Cadastro #$registrationOrder',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
                             Builder(
                               builder: (context) {
                                 final absence = computePatientAbsenceMap(allAppointments)[activePatient.id];
@@ -544,7 +692,7 @@ class ProntuarioScreen extends ConsumerWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 6),
                         Wrap(
                           spacing: 12,
                           runSpacing: 4,
@@ -568,6 +716,43 @@ class ProntuarioScreen extends ConsumerWidget {
                                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                               ),
                           ],
+                        ),
+                        const SizedBox(height: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _showResponsiblePairDialog(
+                            context,
+                            ref,
+                            activePatient,
+                            effectivePair,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: cs.secondaryContainer.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: cs.secondary.withValues(alpha: 0.35)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.groups_outlined, size: 15, color: cs.secondary),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    'Dupla responsável: ${effectivePair.isNotEmpty ? effectivePair : "Definir dupla"}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: cs.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Icon(Icons.edit_outlined, size: 13, color: cs.secondary),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),

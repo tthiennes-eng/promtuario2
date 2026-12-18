@@ -28,13 +28,13 @@ public class ProntuarioRepository : IProntuarioRepository
         }
         else
         {
-            existing.ReplaceTeeth(odontogram.Teeth, odontogram.UpdatedBy);
+            existing.ReplaceTeeth(odontogram.Teeth, odontogram.UpdatedBy, odontogram.ResponsiblePair);
         }
 
         await _context.SaveChangesAsync();
     }
 
-    public async Task<Evolution> AddEvolutionAsync(Guid patientId, string description, Guid professorId, Guid studentId, Guid? clinicId = null)
+    public async Task<Evolution> AddEvolutionAsync(Guid patientId, string description, Guid professorId, Guid studentId, Guid? clinicId = null, string? responsiblePair = null)
     {
         Guid resolvedClinicId;
         if (clinicId.HasValue && clinicId.Value != Guid.Empty)
@@ -54,7 +54,8 @@ public class ProntuarioRepository : IProntuarioRepository
             studentId,
             resolvedProfessorId,
             resolvedClinicId,
-            description
+            description,
+            responsiblePair
         );
 
         _context.Evolutions.Add(evolution);
@@ -182,7 +183,7 @@ public class ProntuarioRepository : IProntuarioRepository
             .FirstOrDefaultAsync();
     }
 
-    public async Task<ClinicalSheetRecord> SaveClinicalSheetAsync(Guid patientId, string sheetType, string dataJson, Guid userId)
+    public async Task<ClinicalSheetRecord> SaveClinicalSheetAsync(Guid patientId, string sheetType, string dataJson, Guid userId, string? responsiblePair = null)
     {
         var normalized = sheetType.Trim().ToLowerInvariant();
         var latestVersion = await _context.ClinicalSheets
@@ -190,7 +191,7 @@ public class ProntuarioRepository : IProntuarioRepository
             .Select(s => (int?)s.Version)
             .MaxAsync() ?? 0;
 
-        var record = ClinicalSheetRecord.Create(patientId, normalized, dataJson, latestVersion + 1, userId);
+        var record = ClinicalSheetRecord.Create(patientId, normalized, dataJson, latestVersion + 1, userId, responsiblePair);
         _context.ClinicalSheets.Add(record);
         await _context.SaveChangesAsync();
         return record;

@@ -24,6 +24,8 @@ class Appointment {
   final String id;
   final String patientId;
   final String patientName;
+  final int? patientRegistrationOrder;
+  final String? patientProntuarioCode;
   final String doctorId;
   final String doctorName;
   final String? studentId;
@@ -45,6 +47,8 @@ class Appointment {
     required this.id,
     required this.patientId,
     required this.patientName,
+    this.patientRegistrationOrder,
+    this.patientProntuarioCode,
     required this.doctorId,
     required this.doctorName,
     this.studentId,
@@ -67,6 +71,8 @@ class Appointment {
     String? id,
     String? patientId,
     String? patientName,
+    int? patientRegistrationOrder,
+    String? patientProntuarioCode,
     String? doctorId,
     String? doctorName,
     String? studentId,
@@ -88,6 +94,8 @@ class Appointment {
       id: id ?? this.id,
       patientId: patientId ?? this.patientId,
       patientName: patientName ?? this.patientName,
+      patientRegistrationOrder: patientRegistrationOrder ?? this.patientRegistrationOrder,
+      patientProntuarioCode: patientProntuarioCode ?? this.patientProntuarioCode,
       doctorId: doctorId ?? this.doctorId,
       doctorName: doctorName ?? this.doctorName,
       studentId: studentId ?? this.studentId,
@@ -170,10 +178,18 @@ class Appointment {
       }
     }
 
+    final rawOrder = json['patientRegistrationOrder'] ?? json['PatientRegistrationOrder'];
+    final parsedOrder = rawOrder is num
+        ? rawOrder.toInt()
+        : int.tryParse((rawOrder ?? '').toString());
+    final parsedCode = getString(['patientProntuarioCode', 'PatientProntuarioCode']);
+
     return Appointment(
       id: (json['id'] ?? json['Id'])?.toString() ?? '',
       patientId: getString(['patientId', 'PatientId', 'patient_id']),
       patientName: parsedPatientName,
+      patientRegistrationOrder: (parsedOrder != null && parsedOrder > 0) ? parsedOrder : null,
+      patientProntuarioCode: parsedCode.isEmpty ? null : parsedCode,
       doctorId: getString(['doctorId', 'DoctorId', 'doctor_id']),
       doctorName: parsedDoctorName,
       studentId: (json['studentId'] ?? json['StudentId'])?.toString(),
@@ -197,6 +213,8 @@ class Appointment {
     'id': id,
     'patientId': patientId,
     'patientName': patientName,
+    if (patientRegistrationOrder != null) 'patientRegistrationOrder': patientRegistrationOrder,
+    if (patientProntuarioCode != null) 'patientProntuarioCode': patientProntuarioCode,
     'doctorId': doctorId,
     'doctorName': doctorName,
     'studentId': studentId,

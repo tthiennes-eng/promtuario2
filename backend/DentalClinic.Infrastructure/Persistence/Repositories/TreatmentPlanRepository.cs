@@ -23,6 +23,26 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
                                       p.Status == TreatmentPlanStatus.InProgress));
     }
 
+    public async Task<IEnumerable<TreatmentPlan>> GetAllByPatientIdAsync(Guid patientId)
+    {
+        return await _context.Set<TreatmentPlan>()
+            .AsNoTracking()
+            .Include(p => p.Items)
+            .Include(p => p.CreatedBy)
+            .Where(p => p.PatientId == patientId)
+            .OrderByDescending(p => p.UpdatedAt ?? p.CreatedAt)
+            .ToListAsync();
+    }
+
+    public async Task<IEnumerable<TreatmentPlan>> GetAllPlansAsync()
+    {
+        return await _context.Set<TreatmentPlan>()
+            .AsNoTracking()
+            .Include(p => p.Items)
+            .OrderByDescending(p => p.UpdatedAt ?? p.CreatedAt)
+            .ToListAsync();
+    }
+
     public async Task<IEnumerable<TreatmentPlan>> GetPendingApprovalPlansAsync()
     {
         return await _context.Set<TreatmentPlan>()

@@ -25,6 +25,8 @@ public class AppointmentsController : ControllerBase
     private readonly IClinicRepository _clinicRepository;
     private readonly ILogger<AppointmentsController> _logger;
     private readonly IHubContext<ClinicHub> _hubContext;
+    private readonly IWaitListRepository? _waitListRepository;
+    private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
 
     public AppointmentsController(
         IAppointmentRepository appointmentRepository,
@@ -32,7 +34,9 @@ public class AppointmentsController : ControllerBase
         IPatientRepository patientRepository,
         IClinicRepository clinicRepository,
         ILogger<AppointmentsController> logger,
-        IHubContext<ClinicHub> hubContext)
+        IHubContext<ClinicHub> hubContext,
+        IWaitListRepository? waitListRepository = null,
+        ITreatmentPlanRepository? treatmentPlanRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _userRepository = userRepository;
@@ -40,6 +44,8 @@ public class AppointmentsController : ControllerBase
         _clinicRepository = clinicRepository;
         _logger = logger;
         _hubContext = hubContext;
+        _waitListRepository = waitListRepository;
+        _treatmentPlanRepository = treatmentPlanRepository;
     }
 
     private static readonly Dictionary<Guid, string> LegacyDeterministicClinicNames = new()
@@ -72,13 +78,8 @@ public class AppointmentsController : ControllerBase
         return Regex.Replace(sb.ToString(), @"\s+", " ");
     }
 
-    /// <summary>
-    /// Recupera agendamentos em um intervalo de tempo.
-    /// </summary>
-    [HttpGet]
-    public async Task<IActionResult> GetByRange([FromQuery] DateTime start, [FromQuery] DateTime end, [FromQuery] Guid? clinicId = null)
+    private async Task<Guid?> ResolveClinicFilterAsync(Guid? clinicId, List<Clinic> clinics)
     {
-        var clinics = (await _clinicRepository.GetAllAsync(includeInactive: true)).ToList();
         var effectiveClinicId = clinicId;
         if (effectiveClinicId.HasValue &&
             !clinics.Any(c => c.Id == effectiveClinicId.Value) &&
@@ -88,6 +89,17 @@ public class AppointmentsController : ControllerBase
             var matched = clinics.FirstOrDefault(c => NormalizeName(c.Name) == normalizedTarget);
             if (matched != null) effectiveClinicId = matched.Id;
         }
+        return await Task.FromResult(effectiveClinicId);
+    }
+
+    /// <summary>
+    /// Recupera agendamentos em um intervalo de tempo.
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GetByRange([FromQuery] DateTime start, [FromQuery] DateTime end, [FromQuery] Guid? clinicId = null)
+    {
+        var clinics = (await _clinicRepository.GetAllAsync(includeInactive: true)).ToList();
+        var effectiveClinicId = await ResolveClinicFilterAsync(clinicId, clinics);
 
         var appointments = await _appointmentRepository.GetByRangeAsync(start, end, effectiveClinicId);
         var clinicNamesById = clinics.ToDictionary(c => c.Id, c => c.Name);
@@ -95,6 +107,129 @@ public class AppointmentsController : ControllerBase
         var responses = appointments.Select(a =>
             new AppointmentResponse(a, clinicNamesById.TryGetValue(a.ClinicId, out var name) ? name : null));
         return Ok(responses);
+    }
+
+    /// <summary>
+    /// Lista pacientes na ordem cronológica de cadastro para a Agenda, atualizando automaticamente
+    /// a fila quando os procedimentos/atendimentos são concluídos.
+    /// </summary>
+    [HttpGet("registration-queue")]
+    public async Task<IActionResult> GetRegistrationQueue([FromQuery] Guid? clinicId = null)
+    {
+        var clinics = (await _clinicRepository.GetAllAsync(includeInactive: true)).ToList();
+        var effectiveClinicId = await ResolveClinicFilterAsync(clinicId, clinics);
+        var clinicNamesById = clinics.ToDictionary(c => c.Id, c => c.Name);
+
+        var patients = (await _patientRepository.GetAllOrderedByRegistrationAsync())
+            .Where(p => p.IsActive)
+            .ToList();
+
+        var allAppointments = (await _appointmentRepository.GetByRangeAsync(
+            new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            effectiveClinicId)).ToList();
+
+        var allPlans = _treatmentPlanRepository != null
+            ? (await _treatmentPlanRepository.GetAllPlansAsync()).ToList()
+            : new List<TreatmentPlan>();
+
+        var apptsByPatient = allAppointments
+            .GroupBy(a => a.PatientId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var plansByPatient = allPlans
+            .GroupBy(p => p.PatientId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var rows = new List<RegistrationQueueItemDto>();
+        for (var i = 0; i < patients.Count; i++)
+        {
+            var patient = patients[i];
+            var registrationOrder = patient.RegistrationOrder > 0 ? patient.RegistrationOrder : (i + 1);
+            var prontuarioCode = DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid(patient.ProntuarioCode)
+                ? DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!)
+                : DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateDeterministic(patient.Id);
+
+            apptsByPatient.TryGetValue(patient.Id, out var patientAppts);
+            patientAppts ??= new List<Appointment>();
+
+            // Se filtrando por clínica, mantém pacientes com vínculo nessa clínica ou ainda sem agendamento em nenhuma clínica
+            if (effectiveClinicId.HasValue && patientAppts.Count == 0)
+            {
+                // Verifica se o paciente possui agendamentos em outras clínicas somente se quisermos manter não-agendados;
+                // manter todos os pacientes ativos sem agendamento na clínica garante visibilidade na fila de cadastro.
+            }
+
+            var activeAppts = patientAppts
+                .Where(a => a.Status == AppointmentStatus.Scheduled ||
+                            a.Status == AppointmentStatus.Confirmed ||
+                            a.Status == AppointmentStatus.Arrived ||
+                            a.Status == AppointmentStatus.InProgress)
+                .OrderBy(a => a.Status == AppointmentStatus.InProgress ? 0 :
+                              a.Status == AppointmentStatus.Arrived ? 1 : 2)
+                .ThenBy(a => a.StartTime)
+                .ToList();
+
+            var completedAppts = patientAppts
+                .Where(a => a.Status == AppointmentStatus.Completed)
+                .OrderByDescending(a => a.ActualEndTime ?? a.EndTime)
+                .ToList();
+
+            var nextAppt = activeAppts.FirstOrDefault();
+            var lastCompleted = completedAppts.FirstOrDefault();
+
+            plansByPatient.TryGetValue(patient.Id, out var patientPlans);
+            var allItems = patientPlans?.SelectMany(p => p.Items)
+                .Where(it => it.Status != TreatmentItemStatus.Cancelled)
+                .ToList() ?? new List<TreatmentItem>();
+
+            var pendingProcs = allItems.Count(it =>
+                it.Status == TreatmentItemStatus.Pending || it.Status == TreatmentItemStatus.InProgress);
+            var completedProcs = allItems.Count(it => it.Status == TreatmentItemStatus.Completed);
+
+            var hasActiveAppointment = nextAppt != null;
+            var hasCompletedProcedure = completedAppts.Count > 0 || completedProcs > 0;
+            var isProcedureCompleted = hasCompletedProcedure && !hasActiveAppointment && pendingProcs == 0;
+
+            var lastCompletedAt = lastCompleted?.ActualEndTime ?? lastCompleted?.EndTime;
+            var lastCompletedProc = lastCompleted?.ProcedureName;
+            if (string.IsNullOrWhiteSpace(lastCompletedProc) && completedProcs > 0)
+            {
+                var latestItem = allItems
+                    .Where(it => it.Status == TreatmentItemStatus.Completed)
+                    .OrderByDescending(it => it.UpdatedAt ?? it.CreatedAt)
+                    .FirstOrDefault();
+                lastCompletedProc = latestItem?.ProcedureName;
+                lastCompletedAt ??= latestItem?.UpdatedAt ?? latestItem?.CreatedAt;
+            }
+
+            string? nextClinicName = null;
+            if (nextAppt != null && clinicNamesById.TryGetValue(nextAppt.ClinicId, out var cname))
+                nextClinicName = cname;
+
+            rows.Add(new RegistrationQueueItemDto(
+                PatientId: patient.Id,
+                PatientName: patient.FullName,
+                ProntuarioCode: prontuarioCode,
+                RegistrationOrder: registrationOrder,
+                RegisteredAt: patient.CreatedAt,
+                IsProcedureCompleted: isProcedureCompleted,
+                PendingProceduresCount: pendingProcs,
+                CompletedProceduresCount: completedProcs,
+                TotalProceduresCount: allItems.Count,
+                HasActiveAppointment: hasActiveAppointment,
+                NextAppointmentId: nextAppt?.Id,
+                NextAppointmentStart: nextAppt?.StartTime,
+                NextAppointmentClinicId: nextAppt?.ClinicId,
+                NextAppointmentClinicName: nextClinicName,
+                NextAppointmentStatus: nextAppt?.Status.ToString(),
+                NextAppointmentProcedure: nextAppt?.ProcedureName,
+                NextAppointmentStudentName: nextAppt?.StudentName,
+                NextAppointmentProfessorName: nextAppt?.ProfessorName,
+                LastCompletedAt: lastCompletedAt,
+                LastCompletedProcedure: lastCompletedProc));
+        }
+
+        return Ok(rows);
     }
 
     private static DateTime NormalizeUtc(DateTime value) =>
@@ -339,9 +474,36 @@ public class AppointmentsController : ControllerBase
 
         appointment.UpdateStatus(status);
         await _appointmentRepository.UpdateAsync(appointment);
+        if (status == AppointmentStatus.Completed)
+        {
+            await ResolvePatientWaitListAsync(appointment.PatientId, appointment.ClinicId);
+        }
         await NotifyAppointmentUpdatedAsync(appointment.Id);
 
         return NoContent();
+    }
+
+    private async Task ResolvePatientWaitListAsync(Guid patientId, Guid clinicId)
+    {
+        if (_waitListRepository == null) return;
+        try
+        {
+            var entries = (await _waitListRepository.GetActiveByClinicAsync(clinicId))
+                .Where(e => e.PatientId == patientId && !e.IsResolved)
+                .ToList();
+            if (entries.Count == 0) return;
+
+            foreach (var entry in entries)
+            {
+                entry.Resolve();
+                await _waitListRepository.UpdateAsync(entry);
+            }
+            await _hubContext.Clients.All.SendAsync("WaitListUpdated", new { clinicId, patientId });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Aviso ao resolver fila de espera do paciente {PatientId} após conclusão.", patientId);
+        }
     }
 
     [HttpPatch("{id}/arrival")]
@@ -395,6 +557,7 @@ public class AppointmentsController : ControllerBase
         if (appointment == null) return NotFound();
         appointment.RegisterFinish();
         await _appointmentRepository.UpdateAsync(appointment);
+        await ResolvePatientWaitListAsync(appointment.PatientId, appointment.ClinicId);
         await NotifyAppointmentUpdatedAsync(appointment.Id);
         return NoContent();
     }
@@ -473,6 +636,14 @@ public record AppointmentResponse
         Id = appointment.Id;
         PatientId = appointment.PatientId;
         PatientName = appointment.Patient?.FullName ?? "Paciente não informado";
+        PatientRegistrationOrder = appointment.Patient != null && appointment.Patient.RegistrationOrder > 0
+            ? appointment.Patient.RegistrationOrder
+            : null;
+        PatientProntuarioCode = appointment.Patient != null
+            ? (DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid(appointment.Patient.ProntuarioCode)
+                ? DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(appointment.Patient.ProntuarioCode!)
+                : DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateDeterministic(appointment.Patient.Id))
+            : null;
         DoctorId = appointment.DoctorId;
         DoctorName = appointment.Doctor?.Name ?? "Não informado";
         StudentId = appointment.StudentId;
@@ -494,6 +665,8 @@ public record AppointmentResponse
     public Guid Id { get; init; }
     public Guid PatientId { get; init; }
     public string PatientName { get; init; } = "Paciente não informado";
+    public int? PatientRegistrationOrder { get; init; }
+    public string? PatientProntuarioCode { get; init; }
     public Guid DoctorId { get; init; }
     public string DoctorName { get; init; } = "Não informado";
     public Guid? StudentId { get; init; }
@@ -511,3 +684,25 @@ public record AppointmentResponse
     public DateTime? ActualStartTime { get; init; }
     public DateTime? ActualEndTime { get; init; }
 }
+
+public record RegistrationQueueItemDto(
+    Guid PatientId,
+    string PatientName,
+    string ProntuarioCode,
+    int RegistrationOrder,
+    DateTime RegisteredAt,
+    bool IsProcedureCompleted,
+    int PendingProceduresCount,
+    int CompletedProceduresCount,
+    int TotalProceduresCount,
+    bool HasActiveAppointment,
+    Guid? NextAppointmentId,
+    DateTime? NextAppointmentStart,
+    Guid? NextAppointmentClinicId,
+    string? NextAppointmentClinicName,
+    string? NextAppointmentStatus,
+    string? NextAppointmentProcedure,
+    string? NextAppointmentStudentName,
+    string? NextAppointmentProfessorName,
+    DateTime? LastCompletedAt,
+    string? LastCompletedProcedure);

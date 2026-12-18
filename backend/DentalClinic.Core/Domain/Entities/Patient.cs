@@ -21,6 +21,17 @@ public class Patient : Entity
     [MaxLength(15)]
     public string? SusNumber { get; set; }
 
+    /// <summary>
+    /// Código alfanumérico único do prontuário (sempre contém letras e números, ex.: PR-A7K9M2).
+    /// </summary>
+    [MaxLength(20)]
+    public string? ProntuarioCode { get; set; }
+
+    /// <summary>
+    /// Ordem sequencial de cadastro do paciente na clínica-escola (1, 2, 3...).
+    /// </summary>
+    public int RegistrationOrder { get; set; }
+
     // CORREÇÃO: Email e Telefone passam a ser opcionais.
     // Antes, o atributo [Required] fazia a validação de modelo do ASP.NET
     // rejeitar (HTTP 400) todo cadastro de paciente vindo do app Flutter

@@ -108,6 +108,8 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
               _susNumberController.text.replaceAll(RegExp(r'[^\d]'), '').isEmpty
               ? null
               : _susNumberController.text.replaceAll(RegExp(r'[^\d]'), ''),
+          prontuarioCode: widget.patient?.prontuarioCode,
+          registrationOrder: widget.patient?.registrationOrder,
           birthDate: _selectedBirthDate!,
           email: _emailController.text.trim().isEmpty
               ? null
