@@ -184,20 +184,12 @@ public static class DatabaseBootstrap
         ", "prontuario_fichas");
 
         ExecRawDdl(@"
-            ALTER TABLE IF EXISTS public.odontogramas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.evolucoes ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.anexos ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.receitas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.atestados ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.patient_change_logs ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-        ", "dupla_responsavel_columns");
-
-        ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.odontogramas (
                 id uuid PRIMARY KEY,
                 paciente_id uuid NOT NULL,
                 dados_dentes_json jsonb NOT NULL DEFAULT '[]'::jsonb,
                 atualizado_por uuid NOT NULL,
+                dupla_responsavel character varying(255) NULL,
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
@@ -222,6 +214,7 @@ public static class DatabaseBootstrap
                 ""Observations"" character varying(1000) NULL,
                 ""Items"" jsonb NOT NULL DEFAULT '[]'::jsonb,
                 ""ClinicId"" uuid NOT NULL,
+                dupla_responsavel character varying(255) NULL,
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
@@ -236,6 +229,7 @@ public static class DatabaseBootstrap
                 ""DaysOfRest"" integer NOT NULL DEFAULT 1,
                 ""CID"" character varying(10) NOT NULL DEFAULT '',
                 ""ClinicId"" uuid NOT NULL,
+                dupla_responsavel character varying(255) NULL,
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
@@ -249,11 +243,14 @@ public static class DatabaseBootstrap
                 ""CreatedByUserId"" uuid NOT NULL,
                 ""CreatedById"" uuid NULL,
                 ""Status"" integer NOT NULL DEFAULT 1,
+                ""ResponsiblePair"" character varying(255) NULL,
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
             ALTER TABLE IF EXISTS public.""TreatmentPlans""
                 ADD COLUMN IF NOT EXISTS ""CreatedById"" uuid NULL;
+            ALTER TABLE IF EXISTS public.""TreatmentPlans""
+                ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
         ", "TreatmentPlans");
 
         ExecRawDdl(@"
@@ -280,11 +277,41 @@ public static class DatabaseBootstrap
                 user_id uuid NOT NULL,
                 user_name character varying(255) NOT NULL DEFAULT '',
                 timestamp timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                changes_json jsonb NOT NULL DEFAULT '{}'::jsonb
+                changes_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+                dupla_responsavel character varying(255) NULL
             );
             CREATE INDEX IF NOT EXISTS ix_patient_change_logs_patient_id
                 ON public.patient_change_logs (patient_id, timestamp DESC);
         ", "patient_change_logs");
+
+        // Garante que tabelas legadas já existentes antes da criação deste bootstrap também recebam dupla_responsavel
+        ExecRawDdl(@"
+            ALTER TABLE IF EXISTS public.odontogramas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.evolucoes ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.anexos ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.receitas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.atestados ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.patient_change_logs ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.""TreatmentPlans"" ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
+        ", "dupla_responsavel_columns");
+
+        // Garante sequência atômica no PostgreSQL para ordem_cadastro de pacientes (evita colisão multi-computador)
+        ExecRawDdl(@"
+            CREATE SEQUENCE IF NOT EXISTS public.pacientes_ordem_cadastro_seq START WITH 1 INCREMENT BY 1;
+            DO $$
+            DECLARE
+                max_ord bigint;
+            BEGIN
+                IF to_regclass('public.pacientes') IS NOT NULL THEN
+                    SELECT COALESCE(MAX(ordem_cadastro), 0) INTO max_ord FROM public.pacientes;
+                    IF max_ord > 0 THEN
+                        PERFORM setval('public.pacientes_ordem_cadastro_seq', max_ord, true);
+                    ELSE
+                        PERFORM setval('public.pacientes_ordem_cadastro_seq', 1, false);
+                    END IF;
+                END IF;
+            END $$;
+        ", "pacientes_ordem_cadastro_seq");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.notificacoes (

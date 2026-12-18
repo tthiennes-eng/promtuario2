@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using DentalClinic.Core.Application.DTOs;
 using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Domain.Entities;
@@ -33,6 +34,15 @@ public class UsersController : ControllerBase
 
     private bool IsCoordinatorOnly =>
         User?.IsInRole("Coordinator") == true && !(User?.IsInRole("Admin") == true);
+
+    private Guid? CurrentUserId
+    {
+        get
+        {
+            var raw = User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            return Guid.TryParse(raw, out var id) ? id : null;
+        }
+    }
 
     private static bool TryParseUserRole(string? raw, out UserRole role)
     {
@@ -83,7 +93,7 @@ public class UsersController : ControllerBase
             userRole = parsedRole;
         }
 
-        var canViewSensitiveInfo = User.IsInRole("Admin") || User.IsInRole("Coordinator");
+        var canViewSensitiveInfo = User?.IsInRole("Admin") == true || User?.IsInRole("Coordinator") == true;
         var users = await _userRepository.GetAllAsync(userRole, search);
 
         var userDtos = users.Select(u => new UserDto(
@@ -95,6 +105,28 @@ public class UsersController : ControllerBase
         ));
 
         return Ok(userDtos);
+    }
+
+    /// <summary>
+    /// Obtém os detalhes de um usuário específico.
+    /// </summary>
+    [HttpGet("{id}")]
+    public async Task<IActionResult> GetById(Guid id)
+    {
+        var user = await _userRepository.GetByIdAsync(id);
+        if (user == null) return NotFound();
+
+        var canViewSensitiveInfo =
+            User?.IsInRole("Admin") == true ||
+            User?.IsInRole("Coordinator") == true ||
+            CurrentUserId == user.Id;
+
+        return Ok(new UserDto(
+            user.Id,
+            user.Name,
+            canViewSensitiveInfo ? user.EmailAddress.Value : string.Empty,
+            (user.Roles.FirstOrDefault() != default ? user.Roles.First() : user.Role).ToString(),
+            user.IsActive));
     }
 
     /// <summary>
@@ -157,7 +189,7 @@ public class UsersController : ControllerBase
             await _userRepository.AddAsync(user);
 
             return CreatedAtAction(
-                nameof(Get),
+                nameof(GetById),
                 new { id = user.Id },
                 new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString(), user.IsActive));
         }
@@ -185,6 +217,9 @@ public class UsersController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator")]
     public async Task<IActionResult> ToggleStatus(Guid id, [FromBody] ToggleStatusRequest request)
     {
+        if (!request.Active && CurrentUserId.HasValue && CurrentUserId.Value == id)
+            return BadRequest(new { message = "Você não pode desativar a própria conta." });
+
         var user = await _userRepository.GetByIdAsync(id);
         if (user == null) return NotFound();
 
@@ -210,6 +245,9 @@ public class UsersController : ControllerBase
 
         var user = await _userRepository.GetByIdAsync(id);
         if (user == null) return NotFound();
+
+        if (CurrentUserId.HasValue && CurrentUserId.Value == id && user.Role == UserRole.Admin && newRole != UserRole.Admin)
+            return BadRequest(new { message = "Você não pode remover o próprio perfil de Administrador." });
 
         if (IsCoordinatorOnly && (newRole == UserRole.Admin || user.Role == UserRole.Admin))
             return Forbid();

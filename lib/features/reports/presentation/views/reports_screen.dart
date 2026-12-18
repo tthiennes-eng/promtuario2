@@ -382,7 +382,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               Expanded(
                 flex: 2,
                 child: DropdownButtonFormField<Clinic>(
-                  initialValue: state.selectedClinic,
+                  initialValue: state.selectedClinic != null &&
+                          state.clinics.contains(state.selectedClinic)
+                      ? state.selectedClinic
+                      : null,
                   decoration: const InputDecoration(
                     labelText: 'Clínica',
                     border: OutlineInputBorder(),

@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/features/prontuario/domain/entities/attachment.dart';
@@ -146,6 +147,20 @@ class AttachmentRepository implements IAttachmentRepository {
     final fileName = (description != null && description.trim().isNotEmpty)
         ? description.trim()
         : p.basename(file.path);
+
+    if (OfflineDemoSession.isActive) {
+      final demoAttachment = Attachment(
+        id: OfflineDemoSession.newDemoUuid(),
+        patientId: patientId,
+        localPath: file.path,
+        type: type,
+        description: fileName,
+        createdAt: DateTime.now(),
+        isSynced: true,
+      );
+      await _saveLocal(demoAttachment, responsiblePair: _resolvedPair(patientId));
+      return demoAttachment;
+    }
 
     try {
       final formData = FormData.fromMap({

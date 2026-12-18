@@ -182,13 +182,24 @@ class ApiClient {
         }
       }
 
-      await _storage.clearSession();
-      _onSessionExpired?.call();
+      final status = refreshResponse.statusCode ?? 0;
+      if (status == 400 || status == 401 || status == 403) {
+        await _storage.clearSession();
+        _onSessionExpired?.call();
+      }
+      completer.complete(null);
+      return null;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      // Só encerra a sessão se o servidor explicitamente rejeitou o refresh token;
+      // quedas temporárias de rede/timeout não devem deslogar o usuário.
+      if (status == 400 || status == 401 || status == 403) {
+        await _storage.clearSession();
+        _onSessionExpired?.call();
+      }
       completer.complete(null);
       return null;
     } catch (_) {
-      await _storage.clearSession();
-      _onSessionExpired?.call();
       completer.complete(null);
       return null;
     } finally {

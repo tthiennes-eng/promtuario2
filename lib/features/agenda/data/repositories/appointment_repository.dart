@@ -269,6 +269,25 @@ class AppointmentRepository implements IAppointmentRepository {
     return appointment;
   }
 
+  bool _isConnectivityError(DioException e) =>
+      e.response == null ||
+      e.type == DioExceptionType.connectionTimeout ||
+      e.type == DioExceptionType.connectionError ||
+      e.type == DioExceptionType.receiveTimeout ||
+      e.type == DioExceptionType.sendTimeout;
+
+  String _extractDioError(DioException e, String fallback) {
+    final data = e.response?.data;
+    if (data is String && data.trim().isNotEmpty) return data.trim();
+    if (data is Map) {
+      final msg = data['message']?.toString() ??
+          data['title']?.toString() ??
+          data['error']?.toString();
+      if (msg != null && msg.trim().isNotEmpty) return msg.trim();
+    }
+    return '$fallback (HTTP ${e.response?.statusCode})';
+  }
+
   @override
   Future<void> syncAppointments() async {
     final unsynced = await (_localDb.select(_localDb.appointmentsLocal)..where((t) => t.isSynced.equals(false))).get();
@@ -276,32 +295,58 @@ class AppointmentRepository implements IAppointmentRepository {
       final entity = _mapSchemaToEntity(row);
       try {
         // Primeiro tenta atualizar agendamento já existente no servidor (status + horário)
-        await _apiClient.instance.patch(
-          '/appointments/${entity.id}/status',
-          data: {'status': entity.status.apiValue},
-        );
-        try {
-          await _apiClient.instance.put(
-            '/appointments/${entity.id}/reschedule',
-            data: {
-              'startTime': entity.startTime.toUtc().toIso8601String(),
-              'endTime': entity.endTime.toUtc().toIso8601String(),
-            },
+        if (entity.status == AppointmentStatus.inProgress) {
+          await _apiClient.instance.patch('/appointments/${entity.id}/start');
+        } else if (entity.status == AppointmentStatus.completed) {
+          await _apiClient.instance.patch('/appointments/${entity.id}/finish');
+        } else if (entity.status == AppointmentStatus.arrived) {
+          await _apiClient.instance.patch('/appointments/${entity.id}/arrival');
+        } else {
+          await _apiClient.instance.patch(
+            '/appointments/${entity.id}/status',
+            data: {'status': entity.status.apiValue},
           );
-        } on DioException catch (rescheduleErr) {
-          if (rescheduleErr.response?.statusCode != 409) rethrow;
+          try {
+            await _apiClient.instance.put(
+              '/appointments/${entity.id}/reschedule',
+              data: {
+                'startTime': entity.startTime.toUtc().toIso8601String(),
+                'endTime': entity.endTime.toUtc().toIso8601String(),
+              },
+            );
+          } on DioException catch (rescheduleErr) {
+            final rs = rescheduleErr.response?.statusCode;
+            if (rs != 403 && rs != 409) rethrow;
+          }
         }
         await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(entity.id))).write(
           const AppointmentsLocalCompanion(isSynced: Value(true)),
         );
       } on DioException catch (e) {
-        if (e.response?.statusCode == 404) {
+        final status = e.response?.statusCode;
+        if (status == 404) {
           // Agendamento foi criado offline e ainda não existe no servidor -> cria via POST
           try {
             await scheduleAppointment(entity);
+          } on DioException catch (postErr) {
+            final postStatus = postErr.response?.statusCode;
+            if (postStatus == 400 || postStatus == 403 || postStatus == 409) {
+              await (_localDb.delete(_localDb.appointmentsLocal)
+                    ..where((t) => t.id.equals(entity.id)))
+                  .go();
+              _logger.info('Agendamento offline inválido/sem permissão descartado: ${entity.id} (HTTP $postStatus)');
+            } else {
+              _logger.warning('Falha ao criar agendamento offline ${entity.id} no servidor: $postErr');
+            }
           } catch (postErr) {
             _logger.warning('Falha ao criar agendamento offline ${entity.id} no servidor: $postErr');
           }
+        } else if (status == 400 || status == 403 || status == 409) {
+          // Servidor rejeitou definitivamente a alteração (sem permissão ou conflito): reconcilia flag local
+          await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(entity.id))).write(
+            const AppointmentsLocalCompanion(isSynced: Value(true)),
+          );
+          _logger.info('Pendência de agendamento reconciliada após HTTP $status: ${entity.id}');
         } else {
           _logger.warning('Falha ao sincronizar agendamento ${entity.id}: $e');
         }
@@ -324,19 +369,8 @@ class AppointmentRepository implements IAppointmentRepository {
       );
       await _updateLocalStatus(id, status, true);
     } on DioException catch (e) {
-      if (e.response != null) {
-        final data = e.response?.data;
-        String? message;
-        if (data is String && data.trim().isNotEmpty) {
-          message = data.trim();
-        } else if (data is Map) {
-          message = data['message']?.toString() ??
-              data['title']?.toString() ??
-              data['error']?.toString();
-        }
-        throw Exception(
-          message ?? 'Erro ao atualizar status no servidor (HTTP ${e.response?.statusCode})',
-        );
+      if (!_isConnectivityError(e)) {
+        throw Exception(_extractDioError(e, 'Erro ao atualizar status no servidor'));
       }
       await _updateLocalStatus(id, status, false);
       _logger.warning('Sem conexão ao atualizar status; mantido localmente: $e');
@@ -350,8 +384,16 @@ class AppointmentRepository implements IAppointmentRepository {
       await _updateLocalStatus(id, AppointmentStatus.arrived, true, arrivalTime: now);
       return;
     }
-    await _apiClient.instance.patch('/appointments/$id/arrival');
-    await _updateLocalStatus(id, AppointmentStatus.arrived, true, arrivalTime: now);
+    try {
+      await _apiClient.instance.patch('/appointments/$id/arrival');
+      await _updateLocalStatus(id, AppointmentStatus.arrived, true, arrivalTime: now);
+    } on DioException catch (e) {
+      if (!_isConnectivityError(e)) {
+        throw Exception(_extractDioError(e, 'Erro ao registrar chegada'));
+      }
+      await _updateLocalStatus(id, AppointmentStatus.arrived, false, arrivalTime: now);
+      _logger.warning('Sem conexão ao registrar chegada; mantido localmente: $e');
+    }
   }
 
   @override
@@ -361,8 +403,16 @@ class AppointmentRepository implements IAppointmentRepository {
       await _updateLocalStatus(id, AppointmentStatus.inProgress, true, actualStartTime: now);
       return;
     }
-    await _apiClient.instance.patch('/appointments/$id/start');
-    await _updateLocalStatus(id, AppointmentStatus.inProgress, true, actualStartTime: now);
+    try {
+      await _apiClient.instance.patch('/appointments/$id/start');
+      await _updateLocalStatus(id, AppointmentStatus.inProgress, true, actualStartTime: now);
+    } on DioException catch (e) {
+      if (!_isConnectivityError(e)) {
+        throw Exception(_extractDioError(e, 'Erro ao iniciar atendimento'));
+      }
+      await _updateLocalStatus(id, AppointmentStatus.inProgress, false, actualStartTime: now);
+      _logger.warning('Sem conexão ao iniciar atendimento; mantido localmente: $e');
+    }
   }
 
   @override
@@ -372,8 +422,16 @@ class AppointmentRepository implements IAppointmentRepository {
       await _updateLocalStatus(id, AppointmentStatus.completed, true, actualEndTime: now);
       return;
     }
-    await _apiClient.instance.patch('/appointments/$id/finish');
-    await _updateLocalStatus(id, AppointmentStatus.completed, true, actualEndTime: now);
+    try {
+      await _apiClient.instance.patch('/appointments/$id/finish');
+      await _updateLocalStatus(id, AppointmentStatus.completed, true, actualEndTime: now);
+    } on DioException catch (e) {
+      if (!_isConnectivityError(e)) {
+        throw Exception(_extractDioError(e, 'Erro ao finalizar atendimento'));
+      }
+      await _updateLocalStatus(id, AppointmentStatus.completed, false, actualEndTime: now);
+      _logger.warning('Sem conexão ao finalizar atendimento; mantido localmente: $e');
+    }
   }
 
   @override
@@ -513,17 +571,24 @@ class AppointmentRepository implements IAppointmentRepository {
     }
 
     // Remove eventuais cópias locais antigas (ex.: salvas com clinicId legado)
-    // do mesmo paciente e horário quando o registro oficial chega do servidor.
+    // do mesmo paciente e horário quando o registro oficial chega do servidor,
+    // preservando histórico legítimo de consultas canceladas ou faltas.
     for (final app in appointments) {
       if (unsyncedIds.contains(app.id)) continue;
-      await (_localDb.delete(_localDb.appointmentsLocal)
-            ..where(
-              (t) =>
-                  t.id.isNotValue(app.id) &
-                  t.patientId.equals(app.patientId) &
-                  t.startTime.equals(app.startTime),
-            ))
-          .go();
+      final isAppTerminal = app.status == AppointmentStatus.cancelled ||
+          app.status == AppointmentStatus.noShow ||
+          app.status == AppointmentStatus.missed;
+      if (!isAppTerminal) {
+        await (_localDb.delete(_localDb.appointmentsLocal)
+              ..where(
+                (t) =>
+                    t.id.isNotValue(app.id) &
+                    t.patientId.equals(app.patientId) &
+                    t.startTime.equals(app.startTime) &
+                    t.status.isNotIn(const ['cancelled', 'noShow', 'missed']),
+              ))
+            .go();
+      }
       await _saveLocal(app, true);
     }
   }

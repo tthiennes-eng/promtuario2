@@ -135,6 +135,23 @@ class ProntuarioRepository implements IProntuarioRepository {
     updatedBy: _currentUser?.id ?? 'system',
   );
 
+  bool _isConnectivityError(DioException e) =>
+      e.response == null ||
+      e.type == DioExceptionType.connectionTimeout ||
+      e.type == DioExceptionType.connectionError ||
+      e.type == DioExceptionType.receiveTimeout ||
+      e.type == DioExceptionType.sendTimeout;
+
+  String _extractDioError(DioException e, String fallback) {
+    final data = e.response?.data;
+    if (data is String && data.trim().isNotEmpty) return data.trim();
+    if (data is Map) {
+      final msg = (data['message'] ?? data['Message'] ?? data['title'] ?? data['error'])?.toString();
+      if (msg != null && msg.trim().isNotEmpty) return msg.trim();
+    }
+    return '$fallback (HTTP ${e.response?.statusCode})';
+  }
+
   @override
   Future<void> saveOdontogram(Odontogram odontogram) async {
     if (OfflineDemoSession.isActive) {
@@ -146,6 +163,15 @@ class ProntuarioRepository implements IProntuarioRepository {
     try {
       await _sendOdontogramToApi(odontogram);
       await _saveLocalOdontogram(odontogram, true);
+    } on DioException catch (e) {
+      if (!_isConnectivityError(e)) {
+        // Rejeição explícita do servidor (400/403/500): não deixa pendência presa nem finge sucesso
+        await (_localDb.update(_localDb.odontogramLocal)
+              ..where((t) => t.patientId.equals(odontogram.patientId)))
+            .write(const drift_db.OdontogramLocalCompanion(isSynced: Value(true)));
+        throw Exception(_extractDioError(e, 'Erro ao salvar odontograma no servidor'));
+      }
+      debugPrint('Odontograma salvo localmente para sincronização posterior: $e');
     } catch (e) {
       debugPrint('Erro ao sincronizar odontograma: $e');
     }
@@ -292,11 +318,11 @@ class ProntuarioRepository implements IProntuarioRepository {
               .write(const drift_db.OdontogramLocalCompanion(isSynced: Value(true)));
         } on DioException catch (e) {
           final status = e.response?.statusCode;
-          if (status == 400 || status == 404) {
+          if (status == 400 || status == 403 || status == 404) {
             await (_localDb.delete(_localDb.odontogramLocal)
                   ..where((t) => t.patientId.equals(row.patientId)))
                 .go();
-            _logger.info('Pendência órfã/inválida removida do cache local: ${row.patientId} (HTTP $status)');
+            _logger.info('Pendência órfã/inválida/sem permissão removida do cache local: ${row.patientId} (HTTP $status)');
           } else {
             _logger.warning('Falha de sincronização/leitura no prontuário: $e');
           }
@@ -331,11 +357,11 @@ class ProntuarioRepository implements IProntuarioRepository {
               .write(const drift_db.AnamneseLocalCompanion(isSynced: Value(true)));
         } on DioException catch (e) {
           final status = e.response?.statusCode;
-          if (status == 400 || status == 404) {
+          if (status == 400 || status == 403 || status == 404) {
             await (_localDb.delete(_localDb.anamneseLocal)
                   ..where((t) => t.patientId.equals(anam.patientId)))
                 .go();
-            _logger.info('Anamnese pendente órfã removida do cache local: ${anam.patientId} (HTTP $status)');
+            _logger.info('Anamnese pendente órfã/sem permissão removida do cache local: ${anam.patientId} (HTTP $status)');
           } else {
             _logger.warning('Falha ao sincronizar anamnese offline ${anam.patientId}: $e');
           }
@@ -403,11 +429,11 @@ class ProntuarioRepository implements IProntuarioRepository {
           }
         } on DioException catch (e) {
           final status = e.response?.statusCode;
-          if (status == 400 || status == 404) {
+          if (status == 400 || status == 403 || status == 404) {
             await (_localDb.delete(_localDb.evolutionsLocal)
                   ..where((t) => t.id.equals(evo.id)))
                 .go();
-            _logger.info('Evolução pendente órfã removida do cache local: ${evo.id} (HTTP $status)');
+            _logger.info('Evolução pendente órfã/sem permissão removida do cache local: ${evo.id} (HTTP $status)');
           } else {
             _logger.warning('Falha ao sincronizar evolução offline ${evo.id}: $e');
           }
@@ -524,29 +550,66 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
   }
 
-  Future<void> _syncLocalAgendaAfterProcedureCompleted(String patientId) async {
+  Future<void> _syncLocalAgendaAfterProcedureCompleted(
+    TreatmentPlan plan,
+    String completedItemId,
+  ) async {
     try {
       final now = DateTime.now();
+      final completedItem = plan.items
+          .where((i) => i.id == completedItemId)
+          .firstOrNull;
+      final activeItems = plan.items
+          .where((i) => i.status != TreatmentItemStatus.canceled)
+          .toList();
+      final isPlanCompleted = plan.status == TreatmentPlanStatus.completed ||
+          (activeItems.isNotEmpty &&
+              activeItems.every((i) => i.status == TreatmentItemStatus.completed));
+
       final patientAppts = await (_localDb.select(_localDb.appointmentsLocal)
-            ..where((t) => t.patientId.equals(patientId)))
+            ..where((t) => t.patientId.equals(plan.patientId)))
           .get();
       final active = patientAppts
           .where((a) => a.status == 'inProgress' || a.status == 'arrived')
           .toList()
-        ..sort((a, b) => a.startTime.compareTo(b.startTime));
-      if (active.isNotEmpty) {
+        ..sort((a, b) {
+          final rankA = a.status == 'inProgress' ? 0 : 1;
+          final rankB = b.status == 'inProgress' ? 0 : 1;
+          final r = rankA.compareTo(rankB);
+          if (r != 0) return r;
+          return a.startTime.compareTo(b.startTime);
+        });
+
+      final targetProc = completedItem?.procedureName.trim().toLowerCase() ?? '';
+      drift_db.AppointmentsLocalData? matchingAppt;
+      if (targetProc.isNotEmpty) {
+        matchingAppt = active
+            .where((a) => (a.procedureName ?? '').trim().toLowerCase() == targetProc)
+            .firstOrNull;
+      }
+      if (matchingAppt == null && isPlanCompleted) {
+        matchingAppt = active
+            .where((a) => a.status == 'inProgress')
+            .firstOrNull;
+      }
+
+      if (matchingAppt != null) {
         await (_localDb.update(_localDb.appointmentsLocal)
-              ..where((t) => t.id.equals(active.first.id)))
+              ..where((t) => t.id.equals(matchingAppt!.id)))
             .write(
           drift_db.AppointmentsLocalCompanion(
             status: const Value('completed'),
             actualEndTime: Value(now),
           ),
         );
+        await (_localDb.delete(_localDb.waitListLocal)
+              ..where(
+                (t) =>
+                    t.patientId.equals(plan.patientId) &
+                    t.clinicId.equals(matchingAppt!.clinicId),
+              ))
+            .go();
       }
-      await (_localDb.delete(_localDb.waitListLocal)
-            ..where((t) => t.patientId.equals(patientId)))
-          .go();
     } catch (_) {}
   }
 
@@ -566,14 +629,31 @@ class ProntuarioRepository implements IProntuarioRepository {
         'cancelled' || 'canceled' => TreatmentItemStatus.canceled,
         _ => TreatmentItemStatus.pending,
       };
-      final updated = local.copyWith(
-        items: local.items
-            .map((i) => i.id == itemId ? i.copyWith(status: parsed) : i)
-            .toList(),
-      );
+      final updatedItems = local.items
+          .map((i) => i.id == itemId ? i.copyWith(status: parsed) : i)
+          .toList();
+      final activeItems = updatedItems
+          .where((i) => i.status != TreatmentItemStatus.canceled)
+          .toList();
+      var nextStatus = local.status;
+      if (activeItems.isNotEmpty &&
+          activeItems.every((i) => i.status == TreatmentItemStatus.completed)) {
+        nextStatus = TreatmentPlanStatus.completed;
+      } else if (activeItems.any((i) =>
+          i.status == TreatmentItemStatus.inProgress ||
+          i.status == TreatmentItemStatus.completed)) {
+        if (nextStatus == TreatmentPlanStatus.draft ||
+            nextStatus == TreatmentPlanStatus.approved ||
+            nextStatus == TreatmentPlanStatus.completed) {
+          nextStatus = TreatmentPlanStatus.inProgress;
+        }
+      } else if (nextStatus == TreatmentPlanStatus.completed && activeItems.isNotEmpty) {
+        nextStatus = TreatmentPlanStatus.approved;
+      }
+      final updated = local.copyWith(items: updatedItems, status: nextStatus);
       await _saveLocalTreatmentPlan(updated, isSynced: true);
       if (parsed == TreatmentItemStatus.completed) {
-        await _syncLocalAgendaAfterProcedureCompleted(updated.patientId);
+        await _syncLocalAgendaAfterProcedureCompleted(updated, itemId);
       }
       return updated;
     }
@@ -585,7 +665,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       final updated = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
       await _saveLocalTreatmentPlan(updated, isSynced: true);
       if (status.toLowerCase() == 'completed') {
-        await _syncLocalAgendaAfterProcedureCompleted(updated.patientId);
+        await _syncLocalAgendaAfterProcedureCompleted(updated, itemId);
       }
       return updated;
     }
@@ -1073,6 +1153,14 @@ class ProntuarioRepository implements IProntuarioRepository {
         options: _pairOptions(id),
       );
       await _saveLocalAnamnese(id, r, true);
+    } on DioException catch (e) {
+      if (!_isConnectivityError(e)) {
+        await (_localDb.update(_localDb.anamneseLocal)
+              ..where((t) => t.patientId.equals(id)))
+            .write(const drift_db.AnamneseLocalCompanion(isSynced: Value(true)));
+        throw Exception(_extractDioError(e, 'Erro ao salvar anamnese no servidor'));
+      }
+      _logger.warning('Anamnese salva localmente para sincronização posterior: $e');
     } catch (e) {
       _logger.warning('Falha de sincronização/leitura no prontuário: $e');
     }
@@ -1146,6 +1234,14 @@ class ProntuarioRepository implements IProntuarioRepository {
         options: _pairOptions(realPatientId),
       );
       await _saveLocalEndo(patientId, data, isSynced: true);
+    } on DioException catch (e) {
+      if (!_isConnectivityError(e)) {
+        await (_localDb.update(_localDb.odontogramLocal)
+              ..where((t) => t.patientId.equals('endo_$patientId')))
+            .write(const drift_db.OdontogramLocalCompanion(isSynced: Value(true)));
+        throw Exception(_extractDioError(e, 'Erro ao salvar ficha $sheetType no servidor'));
+      }
+      debugPrint('Ficha $sheetType salva localmente para sincronização posterior: $e');
     } catch (e) {
       debugPrint('Ficha $sheetType salva localmente. Erro ao sincronizar: $e');
     }
@@ -1200,6 +1296,14 @@ class ProntuarioRepository implements IProntuarioRepository {
         options: _pairOptions(patientId),
       );
       await _saveLocalPeri(patientId, data, isSynced: true);
+    } on DioException catch (e) {
+      if (!_isConnectivityError(e)) {
+        await (_localDb.update(_localDb.odontogramLocal)
+              ..where((t) => t.patientId.equals('peri_$patientId')))
+            .write(const drift_db.OdontogramLocalCompanion(isSynced: Value(true)));
+        throw Exception(_extractDioError(e, 'Erro ao salvar periograma no servidor'));
+      }
+      debugPrint('Periograma salvo localmente para sincronização posterior: $e');
     } catch (e) {
       debugPrint('Periograma salvo localmente. Erro ao sincronizar: $e');
     }

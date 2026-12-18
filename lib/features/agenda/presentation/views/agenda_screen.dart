@@ -681,6 +681,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                                         '/dashboard/agenda/add',
                                         extra: {
                                           'clinic': state.selectedClinic,
+                                          'patientId': item.patientId,
+                                          'patientName': item.patientName,
                                           'time': DateTime(
                                             state.selectedDate.year,
                                             state.selectedDate.month,

@@ -194,11 +194,20 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     }
   }
 
+  RealtimeService? _attachedRealtime;
+
   void _initRealtime() {
     _attachRealtime(ref.read(realtimeServiceProvider));
     ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
       _attachRealtime(next);
     });
+  }
+
+  void _onRealtimeRefresh(List<Object?>? args) => _refreshAllFromRealtime();
+
+  void _onPatientRealtimeEvent(List<Object?>? args) {
+    if (!mounted) return;
+    ref.invalidate(agendaRegistrationQueueProvider);
   }
 
   void _refreshAllFromRealtime() {
@@ -208,15 +217,37 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     refresh();
   }
 
+  void _detachRealtime() {
+    final rt = _attachedRealtime;
+    if (rt == null) return;
+    rt.off('AppointmentUpdated', _onRealtimeRefresh);
+    rt.off('AppointmentCreated', _onRealtimeRefresh);
+    rt.off('PatientArrived', _onRealtimeRefresh);
+    rt.off('ProntuarioUpdated', _onRealtimeRefresh);
+    rt.off('WaitListUpdated', _onRealtimeRefresh);
+    rt.off('PatientCreated', _onPatientRealtimeEvent);
+    rt.off('PatientUpdated', _onPatientRealtimeEvent);
+    rt.off('PatientDeleted', _onPatientRealtimeEvent);
+    _attachedRealtime = null;
+  }
+
   void _attachRealtime(RealtimeService realtime) {
-    realtime.on('AppointmentUpdated', (args) => _refreshAllFromRealtime());
-    realtime.on('AppointmentCreated', (args) => _refreshAllFromRealtime());
-    realtime.on('PatientArrived', (args) => _refreshAllFromRealtime());
-    realtime.on('ProntuarioUpdated', (args) => _refreshAllFromRealtime());
-    realtime.on('WaitListUpdated', (args) => _refreshAllFromRealtime());
-    realtime.on('PatientCreated', (args) => ref.invalidate(agendaRegistrationQueueProvider));
-    realtime.on('PatientUpdated', (args) => ref.invalidate(agendaRegistrationQueueProvider));
-    realtime.on('PatientDeleted', (args) => ref.invalidate(agendaRegistrationQueueProvider));
+    _detachRealtime();
+    _attachedRealtime = realtime;
+    realtime.on('AppointmentUpdated', _onRealtimeRefresh);
+    realtime.on('AppointmentCreated', _onRealtimeRefresh);
+    realtime.on('PatientArrived', _onRealtimeRefresh);
+    realtime.on('ProntuarioUpdated', _onRealtimeRefresh);
+    realtime.on('WaitListUpdated', _onRealtimeRefresh);
+    realtime.on('PatientCreated', _onPatientRealtimeEvent);
+    realtime.on('PatientUpdated', _onPatientRealtimeEvent);
+    realtime.on('PatientDeleted', _onPatientRealtimeEvent);
+  }
+
+  @override
+  void dispose() {
+    _detachRealtime();
+    super.dispose();
   }
 
   Future<void> _loadInitialData() async {
@@ -427,7 +458,13 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
 
   Map<String, dynamic> getDayStats() {
     final list = state.appointments.valueOrNull ?? [];
-    int total = list.length;
+    final activeList = list
+        .where((a) =>
+            a.status != AppointmentStatus.cancelled &&
+            a.status != AppointmentStatus.noShow &&
+            a.status != AppointmentStatus.missed)
+        .toList();
+    int total = activeList.length;
     int completed = list.where((a) => a.status == AppointmentStatus.completed).length;
     int missed = list.where((a) => a.status == AppointmentStatus.missed || a.status == AppointmentStatus.noShow).length;
 

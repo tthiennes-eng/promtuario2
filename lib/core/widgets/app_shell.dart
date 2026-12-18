@@ -191,6 +191,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       '/dashboard',
       '/dashboard/agenda',
       '/dashboard/patients',
+      '/dashboard/pending-approvals',
       '/dashboard/reports',
       '/dashboard/clinics',
       '/dashboard/users',

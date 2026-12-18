@@ -18,6 +18,8 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
     await refresh();
   }
 
+  RealtimeService? _attachedRealtime;
+
   void _setupRealtime() {
     _attachRealtime(ref.read(realtimeServiceProvider));
     ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
@@ -25,8 +27,28 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
     });
   }
 
+  void _onNotificationEvent(List<Object?>? _) {
+    if (!mounted) return;
+    refresh();
+  }
+
+  void _detachRealtime() {
+    final rt = _attachedRealtime;
+    if (rt == null) return;
+    rt.off('ReceiveNotification', _onNotificationEvent);
+    _attachedRealtime = null;
+  }
+
   void _attachRealtime(RealtimeService realtime) {
-    realtime.on('ReceiveNotification', (_) => refresh());
+    _detachRealtime();
+    _attachedRealtime = realtime;
+    realtime.on('ReceiveNotification', _onNotificationEvent);
+  }
+
+  @override
+  void dispose() {
+    _detachRealtime();
+    super.dispose();
   }
 
   Future<void> refresh() async {

@@ -34,14 +34,18 @@ class EndodontiaViewModel extends StateNotifier<AsyncValue<Map<String, dynamic>?
   }
 
   Future<void> load() async {
+    if (!mounted) return;
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() =>
+    final result = await AsyncValue.guard(() =>
       ref.read(prontuarioRepositoryProvider).getEndodontia(patientId)
     );
+    if (!mounted) return;
+    state = result;
   }
 
   Future<void> save(Map<String, dynamic> data) async {
     await ref.read(prontuarioRepositoryProvider).saveEndodontia(patientId, data);
+    if (!mounted) return;
     state = AsyncValue.data(data);
     final baseId = _basePatientId;
     ref.invalidate(prontuarioSummaryProvider(baseId));

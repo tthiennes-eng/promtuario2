@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart' as drift_db;
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
@@ -135,6 +136,25 @@ class ProceduresRepository implements IProceduresRepository {
   @override
   Future<void> saveClinic(Clinic clinic) async {
     final trimmedId = clinic.id.trim();
+    if (OfflineDemoSession.isActive) {
+      final effectiveId = trimmedId.isNotEmpty
+          ? trimmedId
+          : OfflineDemoSession.newDemoUuid();
+      await _localDb.into(_localDb.clinicsLocal).insertOnConflictUpdate(
+            drift_db.ClinicsLocalCompanion.insert(
+              id: effectiveId,
+              name: clinic.name,
+              description: Value(clinic.description),
+              location: Value(clinic.location),
+              capacity: Value(clinic.capacity),
+              isActive: Value(clinic.isActive),
+              startHour: Value(clinic.startHour),
+              endHour: Value(clinic.endHour),
+              slotDurationMinutes: Value(clinic.slotDurationMinutes),
+            ),
+          );
+      return;
+    }
     if (trimmedId.isNotEmpty) {
       await _apiClient.instance.put('/clinics/$trimmedId', data: clinic.toJson());
     } else {

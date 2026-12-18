@@ -132,6 +132,11 @@ class WaitListRepository implements IWaitListRepository {
         await (_localDb.update(_localDb.waitListLocal)..where((t) => t.id.equals(row.id))).write(
           const WaitListLocalCompanion(isSynced: Value(true)),
         );
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 400 || status == 403 || status == 404 || status == 409) {
+          await (_localDb.delete(_localDb.waitListLocal)..where((t) => t.id.equals(row.id))).go();
+        }
       } catch (_) {}
     }
   }

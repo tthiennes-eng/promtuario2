@@ -15,12 +15,23 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
 
     public async Task<TreatmentPlan?> GetActivePlanByPatientIdAsync(Guid patientId)
     {
+        var active = await _context.Set<TreatmentPlan>()
+            .Include(p => p.Items)
+            .Where(p => p.PatientId == patientId &&
+                        (p.Status == TreatmentPlanStatus.Draft ||
+                         p.Status == TreatmentPlanStatus.Approved ||
+                         p.Status == TreatmentPlanStatus.InProgress))
+            .OrderByDescending(p => p.UpdatedAt ?? p.CreatedAt)
+            .FirstOrDefaultAsync();
+
+        if (active != null) return active;
+
         return await _context.Set<TreatmentPlan>()
             .Include(p => p.Items)
-            .FirstOrDefaultAsync(p => p.PatientId == patientId &&
-                                     (p.Status == TreatmentPlanStatus.Draft ||
-                                      p.Status == TreatmentPlanStatus.Approved ||
-                                      p.Status == TreatmentPlanStatus.InProgress));
+            .Where(p => p.PatientId == patientId &&
+                        p.Status == TreatmentPlanStatus.Completed)
+            .OrderByDescending(p => p.UpdatedAt ?? p.CreatedAt)
+            .FirstOrDefaultAsync();
     }
 
     public async Task<IEnumerable<TreatmentPlan>> GetAllByPatientIdAsync(Guid patientId)

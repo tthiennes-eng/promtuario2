@@ -20,23 +20,42 @@ public sealed class TreatmentPlan : Entity
     public User CreatedBy { get; private set; } = null!;
 
     public TreatmentPlanStatus Status { get; private set; }
+    public string? ResponsiblePair { get; private set; }
 
     private TreatmentPlan() { }
 
-    public static TreatmentPlan Create(Guid patientId, Guid createdByUserId, string description)
+    public static TreatmentPlan Create(
+        Guid patientId,
+        Guid createdByUserId,
+        string description,
+        string? responsiblePair = null)
     {
         return new TreatmentPlan
         {
             PatientId = patientId,
             CreatedByUserId = createdByUserId,
             Description = description,
-            Status = TreatmentPlanStatus.Draft
+            Status = TreatmentPlanStatus.Draft,
+            ResponsiblePair = string.IsNullOrWhiteSpace(responsiblePair) ? null : responsiblePair.Trim()
         };
+    }
+
+    public void SetResponsiblePair(string? responsiblePair)
+    {
+        if (!string.IsNullOrWhiteSpace(responsiblePair))
+        {
+            ResponsiblePair = responsiblePair.Trim();
+            UpdatedAt = DateTime.UtcNow;
+        }
     }
 
     public void AddItem(Guid procedureId, string procedureName, decimal value, int? toothNumber, string? observation = null, Guid? itemId = null)
     {
         Items.Add(TreatmentItem.Create(Id, procedureId, procedureName, value, toothNumber, observation, itemId));
+        if (Status == TreatmentPlanStatus.Completed)
+        {
+            Status = TreatmentPlanStatus.InProgress;
+        }
         UpdatedAt = DateTime.UtcNow;
     }
 
@@ -46,18 +65,7 @@ public sealed class TreatmentPlan : Entity
         if (item == null) return false;
 
         item.UpdateStatus(status);
-
-        var activeItems = Items.FindAll(i => i.Status != TreatmentItemStatus.Cancelled);
-        if (activeItems.Count > 0 && activeItems.TrueForAll(i => i.Status == TreatmentItemStatus.Completed))
-        {
-            Status = TreatmentPlanStatus.Completed;
-        }
-        else if (activeItems.Exists(i => i.Status == TreatmentItemStatus.InProgress || i.Status == TreatmentItemStatus.Completed))
-        {
-            if (Status == TreatmentPlanStatus.Draft || Status == TreatmentPlanStatus.Approved)
-                Status = TreatmentPlanStatus.InProgress;
-        }
-
+        RecalculateStatusFromItems();
         UpdatedAt = DateTime.UtcNow;
         return true;
     }
@@ -67,8 +75,32 @@ public sealed class TreatmentPlan : Entity
         var item = Items.Find(i => i.Id == itemId);
         if (item == null) return false;
         Items.Remove(item);
+        RecalculateStatusFromItems();
         UpdatedAt = DateTime.UtcNow;
         return true;
+    }
+
+    private void RecalculateStatusFromItems()
+    {
+        if (Status == TreatmentPlanStatus.Cancelled) return;
+        var activeItems = Items.FindAll(i => i.Status != TreatmentItemStatus.Cancelled);
+        if (activeItems.Count > 0 && activeItems.TrueForAll(i => i.Status == TreatmentItemStatus.Completed))
+        {
+            Status = TreatmentPlanStatus.Completed;
+        }
+        else if (activeItems.Exists(i => i.Status == TreatmentItemStatus.InProgress || i.Status == TreatmentItemStatus.Completed))
+        {
+            if (Status == TreatmentPlanStatus.Draft ||
+                Status == TreatmentPlanStatus.Approved ||
+                Status == TreatmentPlanStatus.Completed)
+            {
+                Status = TreatmentPlanStatus.InProgress;
+            }
+        }
+        else if (Status == TreatmentPlanStatus.Completed && activeItems.Count > 0)
+        {
+            Status = TreatmentPlanStatus.Approved;
+        }
     }
 
     public void Approve()

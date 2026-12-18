@@ -124,6 +124,7 @@ class StatisticalStudiesRepository {
     String? extractPatientIdFromSheetKey(String key) {
       const prefixes = [
         'endo_odontograma_dentes_',
+        'endo_pressao_arterial_',
         'endo_odontopediatria_',
         'endo_encaminhamentos_',
         'endo_periograma_',
@@ -489,6 +490,49 @@ class StatisticalStudiesRepository {
         if (anamRes.bloodPressureReadings > 0) bpEvaluatedPatients++;
         bpNormalReadings += anamRes.normalBpReadings;
         bpElevatedReadings += anamRes.elevatedBpReadings;
+      }
+
+      // 1b) Parse Histórico dedicado de Pressão Arterial (pressao_arterial_<patientId>)
+      final standaloneBpSheet = sheetsByKey['endo_pressao_arterial_${p.id}'];
+      if (standaloneBpSheet != null) {
+        final rawEntries = standaloneBpSheet['entries'] ?? standaloneBpSheet['afericoes'];
+        if (rawEntries is List) {
+          int standaloneCount = 0;
+          bool standaloneElevated = false;
+          for (final item in rawEntries) {
+            if (item is! Map) continue;
+            final bpRaw = (item['pressure'] ?? item['qual'])?.toString().trim();
+            final pulseRaw = item['pulso']?.toString().trim();
+            if ((bpRaw == null || bpRaw.isEmpty) && (pulseRaw == null || pulseRaw.isEmpty)) {
+              continue;
+            }
+            standaloneCount++;
+            final parsed = _tryParseBloodPressure(bpRaw);
+            if (parsed.systolic != null && parsed.diastolic != null) {
+              bpSystolicValues.add(parsed.systolic!);
+              bpDiastolicValues.add(parsed.diastolic!);
+              if (parsed.systolic! >= 140 || parsed.diastolic! >= 90) {
+                standaloneElevated = true;
+                bpElevatedReadings++;
+              } else if (parsed.systolic! >= 90 && parsed.diastolic! >= 60) {
+                bpNormalReadings++;
+              }
+            }
+            final pulse = _tryParseFirstDouble(pulseRaw);
+            if (pulse != null && pulse >= 30 && pulse <= 250) {
+              bpPulseValues.add(pulse);
+            }
+          }
+          if (standaloneCount > 0) {
+            if (patientBpReadings == 0) bpEvaluatedPatients++;
+            patientBpReadings += standaloneCount;
+            totalBloodPressureReadings += standaloneCount;
+            if (standaloneElevated && !hasHypertension) {
+              hasHypertension = true;
+              bpHypertensivePatients++;
+            }
+          }
+        }
       }
 
       // 2) Parse Exame Extraoral

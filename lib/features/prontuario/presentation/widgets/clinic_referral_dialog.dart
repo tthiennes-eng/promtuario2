@@ -45,6 +45,15 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
   String _priority = 'Normal';
   bool _generatePdf = true;
   bool _isSaving = false;
+  late final Future<Map<String, dynamic>?> _readOnlyHistoryFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _readOnlyHistoryFuture = ref
+        .read(prontuarioRepositoryProvider)
+        .getEndodontia('encaminhamentos_${widget.patient.id}');
+  }
 
   static const _specialties = [
     'Clínica Integrada',
@@ -325,9 +334,6 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
   }
 
   Widget _buildReadOnlyHistoryDialog(BuildContext context, ColorScheme cs) {
-    final future = ref
-        .read(prontuarioRepositoryProvider)
-        .getEndodontia('encaminhamentos_${widget.patient.id}');
     return AlertDialog(
       title: Row(
         children: [
@@ -364,7 +370,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
               ),
             ),
             FutureBuilder<Map<String, dynamic>?>(
-              future: future,
+              future: _readOnlyHistoryFuture,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Padding(

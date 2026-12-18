@@ -190,8 +190,13 @@ class AuthRepository implements IAuthRepository {
         await _storage.saveUserJson(jsonEncode(user.toJson()), persist: false);
       }
       return newAccess;
-    } catch (e) {
-      await _storage.clearSession();
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 400 || status == 401 || status == 403) {
+        await _storage.clearSession();
+      }
+      return null;
+    } catch (_) {
       return null;
     }
   }

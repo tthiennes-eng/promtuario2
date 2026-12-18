@@ -13,6 +13,8 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
     _init();
   }
 
+  RealtimeService? _attachedRealtime;
+
   void _initRealtime() {
     _attachRealtime(ref.read(realtimeServiceProvider));
     ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
@@ -20,9 +22,30 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
     });
   }
 
+  void _onRealtimeEvent(List<Object?>? _) {
+    if (!mounted) return;
+    refresh();
+  }
+
+  void _detachRealtime() {
+    final rt = _attachedRealtime;
+    if (rt == null) return;
+    rt.off('WaitListUpdated', _onRealtimeEvent);
+    rt.off('AppointmentUpdated', _onRealtimeEvent);
+    _attachedRealtime = null;
+  }
+
   void _attachRealtime(RealtimeService realtime) {
-    realtime.on('WaitListUpdated', (_) => refresh());
-    realtime.on('AppointmentUpdated', (_) => refresh());
+    _detachRealtime();
+    _attachedRealtime = realtime;
+    realtime.on('WaitListUpdated', _onRealtimeEvent);
+    realtime.on('AppointmentUpdated', _onRealtimeEvent);
+  }
+
+  @override
+  void dispose() {
+    _detachRealtime();
+    super.dispose();
   }
 
   Future<void> _init() async {

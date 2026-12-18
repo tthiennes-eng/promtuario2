@@ -202,7 +202,12 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.person),
                       ),
-                      validator: (v) => v!.isEmpty ? 'Obrigatório' : null,
+                      validator: (v) {
+                        final trimmed = (v ?? '').trim();
+                        if (trimmed.isEmpty) return 'Obrigatório';
+                        if (trimmed.length < 2) return 'Informe pelo menos 2 caracteres';
+                        return null;
+                      },
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -300,7 +305,7 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                           firstDate: DateTime(1900),
                           lastDate: now,
                         );
-                        if (date != null) {
+                        if (date != null && mounted) {
                           setState(() {
                             _selectedBirthDate = date;
                             _birthDateController.text = DateFormat(

@@ -125,24 +125,54 @@ public class PatientsController : ControllerBase
         return null;
     }
 
+    public sealed record CreatePatientRequest(
+        Guid? Id,
+        string FullName,
+        string? SocialName,
+        string CPF,
+        string? SusNumber,
+        string? ProntuarioCode,
+        string? Email,
+        string? Phone,
+        DateTime BirthDate,
+        string? Gender,
+        DentalClinic.Core.Domain.ValueObjects.Address? Address,
+        bool LgpdConsent,
+        DateTime? CreatedAt);
+
     [HttpPost]
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
-    public async Task<IActionResult> Create([FromBody] Patient patient)
+    public async Task<IActionResult> Create([FromBody] CreatePatientRequest request)
     {
+        var patient = new Patient
+        {
+            Id = request.Id.HasValue && request.Id.Value != Guid.Empty ? request.Id.Value : Guid.NewGuid(),
+            FullName = request.FullName ?? string.Empty,
+            SocialName = request.SocialName,
+            CPF = request.CPF ?? string.Empty,
+            SusNumber = request.SusNumber,
+            ProntuarioCode = request.ProntuarioCode,
+            RegistrationOrder = 0, // Sempre atribuído de forma autoritativa pelo servidor
+            Email = request.Email,
+            Phone = request.Phone,
+            BirthDate = request.BirthDate,
+            Gender = request.Gender,
+            Address = request.Address,
+            LgpdConsent = request.LgpdConsent,
+            IsActive = true,
+            CreatedAt = request.CreatedAt.HasValue && request.CreatedAt.Value != default
+                ? NormalizeUtc(request.CreatedAt.Value)
+                : DateTime.UtcNow,
+            LastModifiedAt = DateTime.UtcNow
+        };
+
         var validationError = ValidatePatient(patient);
         if (validationError != null)
             return BadRequest(new { message = validationError });
 
-        // Previne overposting de coleções de navegação enviadas no payload JSON
-        patient.Appointments?.Clear();
-        patient.Evolutions?.Clear();
-        patient.Anexos?.Clear();
-
         try
         {
             patient.BirthDate = NormalizeUtc(patient.BirthDate);
-            patient.CreatedAt = patient.CreatedAt == default ? DateTime.UtcNow : NormalizeUtc(patient.CreatedAt);
-            patient.LastModifiedAt = DateTime.UtcNow;
 
             await _patientRepository.AddAsync(patient);
 
@@ -168,10 +198,18 @@ public class PatientsController : ControllerBase
             _logger.LogError(ex, "Erro ao criar paciente: {RootMessage}", root.Message);
 
             var rootMsg = root.Message;
-            if (rootMsg.Contains("23505", StringComparison.OrdinalIgnoreCase) &&
-                rootMsg.Contains("cpf", StringComparison.OrdinalIgnoreCase))
+            if (rootMsg.Contains("23505", StringComparison.OrdinalIgnoreCase))
             {
-                return Conflict(new { message = "Já existe um paciente cadastrado com este CPF." });
+                if (rootMsg.Contains("cpf", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Conflict(new { message = "Já existe um paciente cadastrado com este CPF." });
+                }
+                if (rootMsg.Contains("codigo_prontuario", StringComparison.OrdinalIgnoreCase) ||
+                    rootMsg.Contains("prontuario_code", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Conflict(new { message = "Já existe um paciente cadastrado com este código de prontuário. Tente novamente." });
+                }
+                return Conflict(new { message = "Já existe um paciente cadastrado com estes dados." });
             }
 
             return BadRequest(new { message = "Não foi possível cadastrar o paciente. Verifique os dados informados." });

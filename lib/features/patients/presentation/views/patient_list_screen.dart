@@ -94,7 +94,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                       );
                     }
                     final patient = patients[index];
-                    final history = (state.allHistory.value ?? [])
+                    final history = (state.allHistory.valueOrNull ?? [])
                         .where((a) => a.patientId == patient.id)
                         .toList();
 
@@ -152,9 +152,9 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
   Widget _buildSummaryBar(BuildContext context, PatientListState state) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
-    final count = state.patients.value?.length ?? 0;
+    final count = state.patients.valueOrNull?.length ?? 0;
     final now = DateTime.now();
-    final todayCount = (state.allHistory.value ?? []).where((a) {
+    final todayCount = (state.allHistory.valueOrNull ?? []).where((a) {
       return a.startTime.year == now.year &&
           a.startTime.month == now.month &&
           a.startTime.day == now.day &&
@@ -218,7 +218,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
         : '?';
 
     String getClinic(Appointment app) {
-      final clinics = ref.read(clinicsViewModelProvider).value ?? [];
+      final clinics = ref.read(clinicsViewModelProvider).valueOrNull ?? [];
       return Clinic.resolveDisplayName(
         clinicId: app.clinicId,
         clinicName: app.clinicName,

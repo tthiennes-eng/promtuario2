@@ -176,6 +176,8 @@ final routerProvider = Provider<GoRouter>((ref) {
                         return AddAppointmentScreen(
                           initialClinic: extra['clinic'] is Clinic ? extra['clinic'] as Clinic : null,
                           initialDateTime: extra['time'] is DateTime ? extra['time'] as DateTime : null,
+                          initialPatientId: extra['patientId']?.toString(),
+                          initialPatientName: extra['patientName']?.toString(),
                         );
                       }
                       return AddAppointmentScreen(initialClinic: state.extra is Clinic ? state.extra as Clinic : null);

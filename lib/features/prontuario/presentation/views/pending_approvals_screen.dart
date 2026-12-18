@@ -285,6 +285,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       ref.invalidate(pendingApprovalsProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
+      ref.invalidate(clinicalTimelineProvider(item.patientId));
       ref.invalidate(evolutionViewModelProvider(item.patientId));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -312,6 +313,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       ref.invalidate(pendingApprovalsProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
+      ref.invalidate(clinicalTimelineProvider(item.patientId));
       ref.invalidate(treatmentPlanViewModelProvider(item.patientId));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -46,6 +46,17 @@ public class ProceduresController : ControllerBase
     }
 
     /// <summary>
+    /// Obtém um procedimento específico pelo ID.
+    /// </summary>
+    [HttpGet("{id}")]
+    public async Task<IActionResult> GetById(Guid id)
+    {
+        var procedure = await _repository.GetByIdAsync(id);
+        if (procedure == null) return NotFound();
+        return Ok(MapProcedure(procedure));
+    }
+
+    /// <summary>
     /// Lista procedimentos filtrados por especialidade.
     /// </summary>
     [HttpGet("specialty/{specialty}")]
@@ -118,7 +129,7 @@ public class ProceduresController : ControllerBase
             request.EstimatedTimeMinutes > 0 ? request.EstimatedTimeMinutes : 60);
 
         await _repository.AddAsync(procedure);
-        return CreatedAtAction(nameof(GetAll), new { id = procedure.Id }, MapProcedure(procedure));
+        return CreatedAtAction(nameof(GetById), new { id = procedure.Id }, MapProcedure(procedure));
     }
 }
 

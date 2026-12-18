@@ -29,7 +29,7 @@ public class AuthService : IAuthService
         _logger = logger;
     }
 
-    public async Task<Result<TokenDto>> AuthenticateAsync(LoginDto loginDto)
+    public async Task<Result<TokenDto>> AuthenticateAsync(LoginDto loginDto, string? ipAddress = null)
     {
         _logger.LogInformation(">>> Tentativa de login: {Email}", loginDto.Email);
 
@@ -65,7 +65,9 @@ public class AuthService : IAuthService
         var accessToken = _tokenService.GenerateAccessToken(user);
         var refreshToken = _tokenService.GenerateRefreshToken();
 
-        var session = UserSession.Create(user.Id, refreshToken, 7, "127.0.0.1");
+        var effectiveIp = string.IsNullOrWhiteSpace(ipAddress) ? "127.0.0.1" : ipAddress.Trim();
+        if (effectiveIp.Length > 45) effectiveIp = effectiveIp[..45];
+        var session = UserSession.Create(user.Id, refreshToken, 7, effectiveIp);
         await _sessionRepository.AddAsync(session);
 
         user.UpdateLoginInfo();

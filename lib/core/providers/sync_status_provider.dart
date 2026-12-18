@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:promt/core/network/sync_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
@@ -119,8 +121,11 @@ Future<SyncNowOutcome> syncWithServerNow(WidgetRef ref) async {
 
     if (result.success) {
       ref.read(lastSyncTimeProvider.notifier).state = result.syncedAt;
+      final role = ref.read(authViewModelProvider).user?.role;
+      final canAccessReports = role == UserRole.admin || role == UserRole.coordenador;
       // Atualiza imediatamente todas as telas/providers com os dados baixados do servidor
       ref.invalidate(allAppointmentsProvider);
+      ref.invalidate(agendaRegistrationQueueProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(statisticalStudiesProvider);
       ref.invalidate(pendingApprovalsProvider);
@@ -129,7 +134,8 @@ Future<SyncNowOutcome> syncWithServerNow(WidgetRef ref) async {
         ref.read(appointmentViewModelProvider.notifier).refresh().catchError((_) {}),
         ref.read(clinicsViewModelProvider.notifier).refresh().catchError((_) {}),
         ref.read(userManagementViewModelProvider.notifier).refresh().catchError((_) {}),
-        ref.read(reportsViewModelProvider.notifier).refresh().catchError((_) {}),
+        if (canAccessReports)
+          ref.read(reportsViewModelProvider.notifier).refresh().catchError((_) {}),
       ]);
     }
 

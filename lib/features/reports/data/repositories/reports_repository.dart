@@ -92,7 +92,6 @@ class ReportsRepository implements IReportsRepository {
       return true;
     }).toList();
 
-    final total = filtered.length;
     final absences = filtered.where((a) {
       final st = a.status.toLowerCase();
       return st == 'noshow' || st == 'missed';
@@ -120,11 +119,16 @@ class ReportsRepository implements IReportsRepository {
     }).toList()
       ..sort((a, b) => b.appointmentCount.compareTo(a.appointmentCount));
 
-    final absenceRate = total == 0 ? 0.0 : (absences / total) * 100.0;
-    final occupancyRate = total == 0 ? 0.0 : ((total - absences) / total) * 100.0;
+    final occupied = filtered.where((a) {
+      final st = a.status.toLowerCase();
+      return st == 'completed' || st == 'inprogress' || st == 'arrived';
+    }).length;
+    final nonCancelled = filtered.where((a) => a.status.toLowerCase() != 'cancelled').length;
+    final absenceRate = nonCancelled == 0 ? 0.0 : (absences / nonCancelled) * 100.0;
+    final occupancyRate = nonCancelled == 0 ? 0.0 : (occupied / nonCancelled) * 100.0;
 
     return ClinicPerformanceMetrics(
-      totalProceduresThisMonth: completed > 0 ? completed : total,
+      totalProceduresThisMonth: completed,
       occupancyRate: occupancyRate,
       absenceRate: absenceRate,
       specialtyProduction: specialtyProduction,

@@ -188,6 +188,7 @@ class _EditClinicDialogState extends ConsumerState<_EditClinicDialog> {
   late final TextEditingController _startController;
   late final TextEditingController _endController;
   late final TextEditingController _slotController;
+  bool _isSaving = false;
 
   @override
   void initState() {
@@ -282,63 +283,70 @@ class _EditClinicDialogState extends ConsumerState<_EditClinicDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
         FilledButton(
-          onPressed: () async {
-            final trimmedName = _nameController.text.trim();
-            final parsedStart = int.tryParse(_startController.text) ?? 8;
-            final parsedEnd = int.tryParse(_endController.text) ?? 18;
-            if (trimmedName.length < 3) {
-              widget.messenger?.showSnackBar(
-                const SnackBar(
-                  content: Text('Informe um nome de clínica com pelo menos 3 caracteres.'),
-                  backgroundColor: Colors.red,
-                ),
-              );
-              return;
-            }
-            if (parsedStart < 0 || parsedStart > 23 || parsedEnd < 0 || parsedEnd > 23 || parsedEnd <= parsedStart) {
-              widget.messenger?.showSnackBar(
-                const SnackBar(
-                  content: Text('Horários inválidos: a hora fim deve ser maior que a hora início (0 a 23).'),
-                  backgroundColor: Colors.red,
-                ),
-              );
-              return;
-            }
+          onPressed: _isSaving
+              ? null
+              : () async {
+                  final trimmedName = _nameController.text.trim();
+                  final parsedStart = int.tryParse(_startController.text) ?? 8;
+                  final parsedEnd = int.tryParse(_endController.text) ?? 18;
+                  if (trimmedName.length < 3 || trimmedName.length > 100) {
+                    widget.messenger?.showSnackBar(
+                      const SnackBar(
+                        content: Text('Informe um nome de clínica entre 3 e 100 caracteres.'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                    return;
+                  }
+                  if (parsedStart < 0 || parsedStart > 23 || parsedEnd < 0 || parsedEnd > 23 || parsedEnd <= parsedStart) {
+                    widget.messenger?.showSnackBar(
+                      const SnackBar(
+                        content: Text('Horários inválidos: a hora fim deve ser maior que a hora início (0 a 23).'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                    return;
+                  }
 
-            final newClinic = Clinic(
-              id: clinic?.id ?? '',
-              name: trimmedName,
-              location: _locationController.text.trim(),
-              description: _descController.text.trim(),
-              capacity: (int.tryParse(_capacityController.text) ?? 1).clamp(1, 500),
-              startHour: parsedStart,
-              endHour: parsedEnd,
-              slotDurationMinutes: (int.tryParse(_slotController.text) ?? 60).clamp(10, 240),
-              isActive: clinic?.isActive ?? true,
-              metadata: clinic?.metadata ?? {},
-            );
+                  final newClinic = Clinic(
+                    id: clinic?.id ?? '',
+                    name: trimmedName,
+                    location: _locationController.text.trim(),
+                    description: _descController.text.trim(),
+                    capacity: (int.tryParse(_capacityController.text) ?? 1).clamp(1, 500),
+                    startHour: parsedStart,
+                    endHour: parsedEnd,
+                    slotDurationMinutes: (int.tryParse(_slotController.text) ?? 60).clamp(10, 240),
+                    isActive: clinic?.isActive ?? true,
+                    metadata: clinic?.metadata ?? {},
+                  );
 
-            try {
-              await ref.read(clinicsViewModelProvider.notifier).saveClinic(newClinic);
-              if (context.mounted) Navigator.pop(context);
-              widget.messenger?.showSnackBar(
-                const SnackBar(
-                  content: Text('Clínica salva com sucesso!'),
-                  backgroundColor: Colors.green,
-                ),
-              );
-            } catch (e) {
-              widget.messenger?.showSnackBar(
-                SnackBar(
-                  content: Text('Erro ao salvar clínica: $e'),
-                  backgroundColor: Colors.red,
-                ),
-              );
-            }
-          },
-          child: const Text('Salvar Alterações'),
+                  setState(() => _isSaving = true);
+                  try {
+                    await ref.read(clinicsViewModelProvider.notifier).saveClinic(newClinic);
+                    if (context.mounted) Navigator.pop(context);
+                    widget.messenger?.showSnackBar(
+                      const SnackBar(
+                        content: Text('Clínica salva com sucesso!'),
+                        backgroundColor: Colors.green,
+                      ),
+                    );
+                  } catch (e) {
+                    if (mounted) setState(() => _isSaving = false);
+                    widget.messenger?.showSnackBar(
+                      SnackBar(
+                        content: Text('Erro ao salvar clínica: $e'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                },
+          child: Text(_isSaving ? 'Salvando...' : 'Salvar Alterações'),
         ),
       ],
     );

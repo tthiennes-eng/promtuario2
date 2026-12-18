@@ -172,15 +172,23 @@ class AuthViewModel extends StateNotifier<AuthState> {
       return;
     }
 
-    if (user != null) {
-      await ref.read(auditRepositoryProvider).registerAccess(user.id, 'USER_LOGOUT');
+    try {
+      if (user != null) {
+        try {
+          await ref.read(auditRepositoryProvider).registerAccess(user.id, 'USER_LOGOUT');
+        } catch (_) {}
+      }
+
+      try {
+        await ref.read(realtimeServiceProvider).stop();
+      } catch (_) {}
+
+      try {
+        await ref.read(authRepositoryProvider).logout();
+      } catch (_) {}
+    } finally {
+      state = AuthState(isInitialized: true);
     }
-
-    final repository = ref.read(authRepositoryProvider);
-    await ref.read(realtimeServiceProvider).stop();
-    await repository.logout();
-
-    state = AuthState(isInitialized: true);
   }
 
   /// Solicita redefinição de senha via backend.

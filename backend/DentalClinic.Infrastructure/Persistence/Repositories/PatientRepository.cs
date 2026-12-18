@@ -28,10 +28,12 @@ public class PatientRepository : IPatientRepository
             .FirstOrDefaultAsync(p => p.Id == id);
     }
 
+    private static readonly SemaphoreSlim RegistrationOrderLock = new(1, 1);
+
     public async Task<IEnumerable<Patient>> GetAllAsync(int page, int pageSize, string? searchTerm)
     {
         var safePage = Math.Max(1, page);
-        var safePageSize = Math.Clamp(pageSize, 1, 200);
+        var safePageSize = Math.Clamp(pageSize, 1, 500);
         var query = _context.Patients.AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
@@ -53,6 +55,56 @@ public class PatientRepository : IPatientRepository
             .ToListAsync();
     }
 
+    private async Task<int> AllocateNextRegistrationOrderAsync()
+    {
+        if (_context.Database.IsRelational())
+        {
+            try
+            {
+                var connection = _context.Database.GetDbConnection();
+                var shouldClose = connection.State != ConnectionState.Open;
+                if (shouldClose) await connection.OpenAsync();
+                try
+                {
+                    await using var cmd = connection.CreateCommand();
+                    cmd.CommandText = "SELECT nextval('public.pacientes_ordem_cadastro_seq')";
+                    var raw = await cmd.ExecuteScalarAsync();
+                    if (raw != null && raw != DBNull.Value)
+                    {
+                        var seqVal = Convert.ToInt32(raw);
+                        var currentMax = await _context.Patients
+                            .Select(p => (int?)p.RegistrationOrder)
+                            .MaxAsync() ?? 0;
+                        if (seqVal > currentMax)
+                        {
+                            return seqVal;
+                        }
+
+                        var syncedNext = currentMax + 1;
+                        await using var syncCmd = connection.CreateCommand();
+                        syncCmd.CommandText = $"SELECT setval('public.pacientes_ordem_cadastro_seq', {syncedNext}, true)";
+                        await syncCmd.ExecuteScalarAsync();
+                        return syncedNext;
+                    }
+                }
+                finally
+                {
+                    if (shouldClose && connection.State == ConnectionState.Open)
+                        await connection.CloseAsync();
+                }
+            }
+            catch
+            {
+                // Fallback seguro caso a sequência ainda não exista ou o provider não seja PostgreSQL
+            }
+        }
+
+        var fallbackMax = await _context.Patients
+            .Select(p => (int?)p.RegistrationOrder)
+            .MaxAsync() ?? 0;
+        return fallbackMax + 1;
+    }
+
     public async Task AddAsync(Patient patient)
     {
         // Se o Id vier vazio do Flutter (improvável), gera um novo
@@ -61,36 +113,41 @@ public class PatientRepository : IPatientRepository
             patient.Id = Guid.NewGuid();
         }
 
-        if (!DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid(patient.ProntuarioCode) ||
-            await ExistsProntuarioCodeAsync(DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!), patient.Id))
+        await RegistrationOrderLock.WaitAsync();
+        try
         {
-            string candidate;
-            var attempts = 0;
-            do
+            if (!DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid(patient.ProntuarioCode) ||
+                await ExistsProntuarioCodeAsync(DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!), patient.Id))
             {
-                candidate = attempts < 8
-                    ? DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateRandom()
-                    : DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateDeterministic(patient.Id, attempts);
-                attempts++;
-            } while (await ExistsProntuarioCodeAsync(candidate, patient.Id) && attempts < 32);
+                string candidate;
+                var attempts = 0;
+                do
+                {
+                    candidate = attempts < 8
+                        ? DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateRandom()
+                        : DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateDeterministic(patient.Id, attempts);
+                    attempts++;
+                } while (await ExistsProntuarioCodeAsync(candidate, patient.Id) && attempts < 32);
 
-            patient.ProntuarioCode = candidate;
+                patient.ProntuarioCode = candidate;
+            }
+            else
+            {
+                patient.ProntuarioCode = DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!);
+            }
+
+            if (patient.RegistrationOrder <= 0)
+            {
+                patient.RegistrationOrder = await AllocateNextRegistrationOrderAsync();
+            }
+
+            await _context.Patients.AddAsync(patient);
+            await _context.SaveChangesAsync();
         }
-        else
+        finally
         {
-            patient.ProntuarioCode = DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!);
+            RegistrationOrderLock.Release();
         }
-
-        if (patient.RegistrationOrder <= 0)
-        {
-            var currentMax = await _context.Patients
-                .Select(p => (int?)p.RegistrationOrder)
-                .MaxAsync() ?? 0;
-            patient.RegistrationOrder = currentMax + 1;
-        }
-
-        await _context.Patients.AddAsync(patient);
-        await _context.SaveChangesAsync();
     }
 
     public async Task UpdateAsync(Patient patient)

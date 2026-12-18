@@ -212,11 +212,20 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
                     Expanded(
                       child: TextFormField(
                         controller: _cidController,
+                        maxLength: 10,
                         decoration: const InputDecoration(
                           labelText: 'CID-10 (Opcional)',
                           hintText: 'Ex.: K04.0',
                           border: OutlineInputBorder(),
+                          counterText: '',
                         ),
+                        validator: (v) {
+                          final trimmed = (v ?? '').trim();
+                          if (trimmed.length > 10) {
+                            return 'Máximo de 10 caracteres';
+                          }
+                          return null;
+                        },
                       ),
                     ),
                   ],

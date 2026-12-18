@@ -611,6 +611,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                           .read(attachmentViewModelProvider(widget.patientId).notifier)
                           .removeAttachment(attachment.id);
                       ref.invalidate(prontuarioSummaryProvider(widget.patientId));
+                      ref.invalidate(clinicalTimelineProvider(widget.patientId));
                       if (dialogContext.mounted) Navigator.pop(dialogContext);
                     } catch (e) {
                       if (mounted) {

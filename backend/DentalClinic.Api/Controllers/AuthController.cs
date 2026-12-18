@@ -63,6 +63,17 @@ public class AuthController : ControllerBase
         return Ok(userDto);
     }
 
+    private string? ResolveClientIp()
+    {
+        var forwarded = HttpContext?.Request?.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(forwarded))
+        {
+            var first = forwarded.Split(',')[0].Trim();
+            if (!string.IsNullOrWhiteSpace(first)) return first;
+        }
+        return HttpContext?.Connection?.RemoteIpAddress?.ToString();
+    }
+
     /// <summary>
     /// Realiza o login do usuário.
     /// </summary>
@@ -74,7 +85,7 @@ public class AuthController : ControllerBase
     {
         _logger.LogInformation("Tentativa de login para: {Email}", loginDto.Email);
 
-        var result = await _authService.AuthenticateAsync(loginDto);
+        var result = await _authService.AuthenticateAsync(loginDto, ResolveClientIp());
 
         if (!result.Success)
         {

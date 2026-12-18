@@ -11,7 +11,7 @@ public interface IAuthService
     /// <summary>
     /// Autentica um usuário e gera os tokens de acesso.
     /// </summary>
-    Task<Result<TokenDto>> AuthenticateAsync(LoginDto loginDto);
+    Task<Result<TokenDto>> AuthenticateAsync(LoginDto loginDto, string? ipAddress = null);
 
     /// <summary>
     /// Renova o token de acesso utilizando um refresh token válido.

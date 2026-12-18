@@ -146,23 +146,25 @@ class SettingsScreen extends ConsumerWidget {
   void _showThemeDialog(BuildContext context, WidgetRef ref) {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Escolha o Tema'),
-        content: RadioGroup<ThemeMode>(
-          groupValue: ref.watch(themeViewModelProvider),
-          onChanged: (val) {
-            if (val != null) {
-              ref.read(themeViewModelProvider.notifier).setThemeMode(val);
-              Navigator.pop(context);
-            }
-          },
-          child: const Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              RadioListTile<ThemeMode>(title: Text('Claro'), value: ThemeMode.light),
-              RadioListTile<ThemeMode>(title: Text('Escuro'), value: ThemeMode.dark),
-              RadioListTile<ThemeMode>(title: Text('Sistema'), value: ThemeMode.system),
-            ],
+        content: Consumer(
+          builder: (_, dialogRef, __) => RadioGroup<ThemeMode>(
+            groupValue: dialogRef.watch(themeViewModelProvider),
+            onChanged: (val) {
+              if (val != null) {
+                dialogRef.read(themeViewModelProvider.notifier).setThemeMode(val);
+                Navigator.pop(dialogContext);
+              }
+            },
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RadioListTile<ThemeMode>(title: Text('Claro'), value: ThemeMode.light),
+                RadioListTile<ThemeMode>(title: Text('Escuro'), value: ThemeMode.dark),
+                RadioListTile<ThemeMode>(title: Text('Sistema'), value: ThemeMode.system),
+              ],
+            ),
           ),
         ),
       ),

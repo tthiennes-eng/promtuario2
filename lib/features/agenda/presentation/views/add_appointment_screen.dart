@@ -19,11 +19,15 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 class AddAppointmentScreen extends ConsumerStatefulWidget {
   final Clinic? initialClinic;
   final DateTime? initialDateTime;
+  final String? initialPatientId;
+  final String? initialPatientName;
 
   const AddAppointmentScreen({
     super.key,
     this.initialClinic,
     this.initialDateTime,
+    this.initialPatientId,
+    this.initialPatientName,
   });
 
   @override
@@ -86,6 +90,11 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
     _startTime = widget.initialDateTime != null
         ? TimeOfDay.fromDateTime(widget.initialDateTime!)
         : const TimeOfDay(hour: 8, minute: 0);
+
+    if (widget.initialPatientId != null && widget.initialPatientId!.trim().isNotEmpty) {
+      _selectedPatientId = widget.initialPatientId!.trim();
+      _selectedPatientName = widget.initialPatientName?.trim();
+    }
 
     if (widget.initialClinic != null) {
       _selectedClinicName = widget.initialClinic!.name;

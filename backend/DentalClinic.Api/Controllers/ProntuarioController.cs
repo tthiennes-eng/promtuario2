@@ -321,6 +321,18 @@ public class ProntuarioController : ControllerBase
                 actor,
                 appointments,
                 v.CreatedAt);
+            JsonElement parsedData;
+            try
+            {
+                parsedData = string.IsNullOrWhiteSpace(v.DataJson)
+                    ? JsonDocument.Parse("{}").RootElement.Clone()
+                    : JsonSerializer.Deserialize<JsonElement>(v.DataJson);
+            }
+            catch
+            {
+                parsedData = JsonDocument.Parse("{}").RootElement.Clone();
+            }
+
             return new
             {
                 id = v.Id,
@@ -328,7 +340,7 @@ public class ProntuarioController : ControllerBase
                 version = v.Version,
                 createdAt = v.CreatedAt,
                 responsiblePair = pair,
-                data = JsonSerializer.Deserialize<JsonElement>(v.DataJson)
+                data = parsedData
             };
         }));
     }
@@ -460,7 +472,7 @@ public class ProntuarioController : ControllerBase
             foreach (var plan in plans)
             {
                 var planDate = plan.UpdatedAt ?? plan.CreatedAt;
-                var pair = ResolvePair(null, plan.CreatedByUserId, planDate, plan.CreatedBy?.Name);
+                var pair = ResolvePair(plan.ResponsiblePair, plan.CreatedByUserId, planDate, plan.CreatedBy?.Name);
                 var doneCount = plan.Items.Count(i => i.Status == TreatmentItemStatus.Completed);
                 var totalCount = plan.Items.Count(i => i.Status != TreatmentItemStatus.Cancelled);
                 var procSummary = plan.Items.Count > 0

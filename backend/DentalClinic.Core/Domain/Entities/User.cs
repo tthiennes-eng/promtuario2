@@ -93,6 +93,12 @@ public class User : Entity
 
     public void IncrementFailedLogin(int maxAttempts = 5, int lockoutMinutes = 15)
     {
+        if (BlockedAt.HasValue && BlockedAt.Value <= DateTime.UtcNow)
+        {
+            FailedLoginAttempts = 0;
+            BlockedAt = null;
+        }
+
         FailedLoginAttempts++;
         if (FailedLoginAttempts >= maxAttempts)
         {

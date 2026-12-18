@@ -124,16 +124,16 @@ public class AppointmentsController : ControllerBase
             .Where(p => p.IsActive)
             .ToList();
 
-        var allAppointments = (await _appointmentRepository.GetByRangeAsync(
+        var allSystemAppointments = (await _appointmentRepository.GetByRangeAsync(
             new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            effectiveClinicId)).ToList();
+            null)).ToList();
 
         var allPlans = _treatmentPlanRepository != null
             ? (await _treatmentPlanRepository.GetAllPlansAsync()).ToList()
             : new List<TreatmentPlan>();
 
-        var apptsByPatient = allAppointments
+        var allApptsByPatient = allSystemAppointments
             .GroupBy(a => a.PatientId)
             .ToDictionary(g => g.Key, g => g.ToList());
         var plansByPatient = allPlans
@@ -149,14 +149,24 @@ public class AppointmentsController : ControllerBase
                 ? DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!)
                 : DentalClinic.Core.Common.ProntuarioCodeGenerator.GenerateDeterministic(patient.Id);
 
-            apptsByPatient.TryGetValue(patient.Id, out var patientAppts);
-            patientAppts ??= new List<Appointment>();
+            allApptsByPatient.TryGetValue(patient.Id, out var allPatientAppts);
+            allPatientAppts ??= new List<Appointment>();
 
-            // Se filtrando por clínica, mantém pacientes com vínculo nessa clínica ou ainda sem agendamento em nenhuma clínica
-            if (effectiveClinicId.HasValue && patientAppts.Count == 0)
+            List<Appointment> patientAppts;
+            if (effectiveClinicId.HasValue)
             {
-                // Verifica se o paciente possui agendamentos em outras clínicas somente se quisermos manter não-agendados;
-                // manter todos os pacientes ativos sem agendamento na clínica garante visibilidade na fila de cadastro.
+                patientAppts = allPatientAppts.Where(a => a.ClinicId == effectiveClinicId.Value).ToList();
+                var hasAnyAppointmentElsewhere = allPatientAppts.Any(a => a.ClinicId != effectiveClinicId.Value);
+                // Quando filtrado por clínica, mantém apenas pacientes vinculados a esta clínica
+                // ou pacientes recém-cadastrados que ainda não possuem agendamento em nenhuma clínica.
+                if (patientAppts.Count == 0 && hasAnyAppointmentElsewhere)
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                patientAppts = allPatientAppts;
             }
 
             var activeAppts = patientAppts
@@ -187,12 +197,14 @@ public class AppointmentsController : ControllerBase
             var completedProcs = allItems.Count(it => it.Status == TreatmentItemStatus.Completed);
 
             var hasActiveAppointment = nextAppt != null;
-            var hasCompletedProcedure = completedAppts.Count > 0 || completedProcs > 0;
+            var hasCompletedProcedure = effectiveClinicId.HasValue
+                ? (completedAppts.Count > 0 || (patientAppts.Count > 0 && completedProcs > 0))
+                : (completedAppts.Count > 0 || completedProcs > 0);
             var isProcedureCompleted = hasCompletedProcedure && !hasActiveAppointment && pendingProcs == 0;
 
             var lastCompletedAt = lastCompleted?.ActualEndTime ?? lastCompleted?.EndTime;
             var lastCompletedProc = lastCompleted?.ProcedureName;
-            if (string.IsNullOrWhiteSpace(lastCompletedProc) && completedProcs > 0)
+            if (string.IsNullOrWhiteSpace(lastCompletedProc) && hasCompletedProcedure && completedProcs > 0)
             {
                 var latestItem = allItems
                     .Where(it => it.Status == TreatmentItemStatus.Completed)
@@ -297,23 +309,27 @@ public class AppointmentsController : ControllerBase
         if (overlappingAll.Any(a => a.PatientId == request.PatientId))
             return Conflict("Este paciente já possui outro agendamento neste mesmo horário.");
 
+        var hasStudentId = request.StudentId.HasValue && request.StudentId.Value != Guid.Empty;
         var normStudent = NormalizeName(request.StudentName);
-        if (!string.IsNullOrEmpty(normStudent) &&
+        if ((hasStudentId || !string.IsNullOrEmpty(normStudent)) &&
             overlappingAll.Any(a =>
-                (request.StudentId.HasValue && request.StudentId != Guid.Empty && a.StudentId == request.StudentId) ||
-                (!string.IsNullOrEmpty(a.StudentName) && NormalizeName(a.StudentName) == normStudent)))
+                (hasStudentId && a.StudentId == request.StudentId) ||
+                (!string.IsNullOrEmpty(normStudent) && !string.IsNullOrEmpty(a.StudentName) && NormalizeName(a.StudentName) == normStudent)))
         {
-            return Conflict($"A dupla/aluno \"{request.StudentName}\" já possui atendimento agendado neste horário.");
+            var label = string.IsNullOrWhiteSpace(request.StudentName) ? "selecionada" : $"\"{request.StudentName}\"";
+            return Conflict($"A dupla/aluno {label} já possui atendimento agendado neste horário.");
         }
 
+        var hasProfessorId = request.ProfessorId.HasValue && request.ProfessorId.Value != Guid.Empty;
         var normProfessor = NormalizeName(request.ProfessorName);
-        if (!string.IsNullOrEmpty(normProfessor) &&
+        if ((hasProfessorId || !string.IsNullOrEmpty(normProfessor)) &&
             overlappingAll.Any(a =>
                 a.ClinicId != effectiveClinicId &&
-                ((request.ProfessorId.HasValue && request.ProfessorId != Guid.Empty && a.ProfessorId == request.ProfessorId) ||
-                 (!string.IsNullOrEmpty(a.ProfessorName) && NormalizeName(a.ProfessorName) == normProfessor))))
+                ((hasProfessorId && a.ProfessorId == request.ProfessorId) ||
+                 (!string.IsNullOrEmpty(normProfessor) && !string.IsNullOrEmpty(a.ProfessorName) && NormalizeName(a.ProfessorName) == normProfessor))))
         {
-            return Conflict($"O professor \"{request.ProfessorName}\" já está alocado em outra clínica neste horário.");
+            var label = string.IsNullOrWhiteSpace(request.ProfessorName) ? "selecionado" : $"\"{request.ProfessorName}\"";
+            return Conflict($"O professor {label} já está alocado em outra clínica neste horário.");
         }
 
         var doctorId = request.DoctorId ?? request.ProfessorId ?? request.StudentId ?? Guid.Empty;
@@ -451,6 +467,24 @@ public class AppointmentsController : ControllerBase
     /// <summary>
     /// Atualiza o status de um agendamento.
     /// </summary>
+    private bool CanManageSchedule()
+    {
+        if (User?.Identity?.IsAuthenticated != true) return true;
+        return User.IsInRole("Admin") ||
+               User.IsInRole("Coordinator") ||
+               User.IsInRole("Professor") ||
+               User.IsInRole("Receptionist") ||
+               User.IsInRole("Secretary");
+    }
+
+    private bool IsStudentAllowedForAppointment(Appointment appointment)
+    {
+        if (CanManageSchedule()) return true;
+        if (!appointment.StudentId.HasValue || appointment.StudentId.Value == Guid.Empty) return true;
+        var rawUserId = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        return Guid.TryParse(rawUserId, out var currentUserId) && currentUserId == appointment.StudentId.Value;
+    }
+
     [HttpPatch("{id}/status")]
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> UpdateStatus(Guid id, [FromBody] UpdateStatusRequest request)
@@ -461,12 +495,7 @@ public class AppointmentsController : ControllerBase
         var isCancellationOrNoShow = status == AppointmentStatus.Cancelled ||
                                      status == AppointmentStatus.NoShow ||
                                      status == AppointmentStatus.Missed;
-        var canManageSchedule = User.IsInRole("Admin") ||
-                                User.IsInRole("Coordinator") ||
-                                User.IsInRole("Professor") ||
-                                User.IsInRole("Receptionist") ||
-                                User.IsInRole("Secretary");
-        if (isCancellationOrNoShow && !canManageSchedule)
+        if (isCancellationOrNoShow && !CanManageSchedule())
             return Forbid();
 
         var appointment = await _appointmentRepository.GetByIdAsync(id);
@@ -498,7 +527,10 @@ public class AppointmentsController : ControllerBase
                 entry.Resolve();
                 await _waitListRepository.UpdateAsync(entry);
             }
-            await _hubContext.Clients.All.SendAsync("WaitListUpdated", new { clinicId, patientId });
+            if (_hubContext != null)
+            {
+                await _hubContext.Clients.All.SendAsync("WaitListUpdated", new { clinicId, patientId });
+            }
         }
         catch (Exception ex)
         {
@@ -512,23 +544,31 @@ public class AppointmentsController : ControllerBase
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);
         if (appointment == null) return NotFound();
+        if (appointment.IsTerminalStatus)
+            return Conflict(new { message = "Não é possível registrar chegada para um agendamento cancelado ou com falta." });
+
         appointment.RegisterArrival();
         await _appointmentRepository.UpdateAsync(appointment);
         await NotifyAppointmentUpdatedAsync(appointment.Id);
         try
         {
-            var clinic = await _clinicRepository.GetByIdAsync(appointment.ClinicId);
-            await _hubContext.Clients.All.SendAsync("PatientArrived", new
+            var clinic = _clinicRepository != null
+                ? await _clinicRepository.GetByIdAsync(appointment.ClinicId)
+                : null;
+            if (_hubContext != null)
             {
-                appointmentId = appointment.Id,
-                patientId = appointment.PatientId,
-                patientName = appointment.Patient?.FullName ?? "Paciente",
-                clinicId = appointment.ClinicId,
-                clinicName = clinic?.Name ?? "Clínica",
-                studentName = appointment.StudentName,
-                professorName = appointment.ProfessorName,
-                arrivalTime = appointment.ArrivalTime
-            });
+                await _hubContext.Clients.All.SendAsync("PatientArrived", new
+                {
+                    appointmentId = appointment.Id,
+                    patientId = appointment.PatientId,
+                    patientName = appointment.Patient?.FullName ?? "Paciente",
+                    clinicId = appointment.ClinicId,
+                    clinicName = clinic?.Name ?? "Clínica",
+                    studentName = appointment.StudentName,
+                    professorName = appointment.ProfessorName,
+                    arrivalTime = appointment.ArrivalTime
+                });
+            }
         }
         catch (Exception hubEx)
         {
@@ -543,6 +583,11 @@ public class AppointmentsController : ControllerBase
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);
         if (appointment == null) return NotFound();
+        if (appointment.IsTerminalStatus)
+            return Conflict(new { message = "Não é possível iniciar um agendamento cancelado ou com falta." });
+        if (!IsStudentAllowedForAppointment(appointment))
+            return Forbid();
+
         appointment.RegisterStart();
         await _appointmentRepository.UpdateAsync(appointment);
         await NotifyAppointmentUpdatedAsync(appointment.Id);
@@ -555,6 +600,11 @@ public class AppointmentsController : ControllerBase
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);
         if (appointment == null) return NotFound();
+        if (appointment.IsTerminalStatus)
+            return Conflict(new { message = "Não é possível finalizar um agendamento cancelado ou com falta." });
+        if (!IsStudentAllowedForAppointment(appointment))
+            return Forbid();
+
         appointment.RegisterFinish();
         await _appointmentRepository.UpdateAsync(appointment);
         await ResolvePatientWaitListAsync(appointment.PatientId, appointment.ClinicId);
@@ -583,7 +633,9 @@ public class AppointmentsController : ControllerBase
         if (endTime <= startTime)
             return BadRequest("O horário de término deve ser posterior ao início.");
 
-        var clinic = await _clinicRepository.GetByIdAsync(appointment.ClinicId);
+        var clinic = _clinicRepository != null
+            ? await _clinicRepository.GetByIdAsync(appointment.ClinicId)
+            : null;
         var clinicCapacity = Math.Max(1, clinic?.MaxCapacity ?? 1);
         var overlappingAll = (await _appointmentRepository.GetByRangeAsync(startTime, endTime, null))
             .Where(a => a.Id != id && IsBlockingStatus(a.Status) && a.StartTime < endTime && a.EndTime > startTime)
@@ -596,13 +648,27 @@ public class AppointmentsController : ControllerBase
         if (overlappingAll.Any(a => a.PatientId == appointment.PatientId))
             return Conflict("Este paciente já possui outro agendamento neste mesmo horário.");
 
+        var hasStudentId = appointment.StudentId.HasValue && appointment.StudentId.Value != Guid.Empty;
         var normStudent = NormalizeName(appointment.StudentName);
-        if (!string.IsNullOrEmpty(normStudent) &&
+        if ((hasStudentId || !string.IsNullOrEmpty(normStudent)) &&
             overlappingAll.Any(a =>
-                (appointment.StudentId.HasValue && appointment.StudentId != Guid.Empty && a.StudentId == appointment.StudentId) ||
-                (!string.IsNullOrEmpty(a.StudentName) && NormalizeName(a.StudentName) == normStudent)))
+                (hasStudentId && a.StudentId == appointment.StudentId) ||
+                (!string.IsNullOrEmpty(normStudent) && !string.IsNullOrEmpty(a.StudentName) && NormalizeName(a.StudentName) == normStudent)))
         {
-            return Conflict($"A dupla/aluno \"{appointment.StudentName}\" já possui atendimento agendado neste horário.");
+            var label = string.IsNullOrWhiteSpace(appointment.StudentName) ? "selecionada" : $"\"{appointment.StudentName}\"";
+            return Conflict($"A dupla/aluno {label} já possui atendimento agendado neste horário.");
+        }
+
+        var hasProfessorId = appointment.ProfessorId.HasValue && appointment.ProfessorId.Value != Guid.Empty;
+        var normProfessor = NormalizeName(appointment.ProfessorName);
+        if ((hasProfessorId || !string.IsNullOrEmpty(normProfessor)) &&
+            overlappingAll.Any(a =>
+                a.ClinicId != appointment.ClinicId &&
+                ((hasProfessorId && a.ProfessorId == appointment.ProfessorId) ||
+                 (!string.IsNullOrEmpty(normProfessor) && !string.IsNullOrEmpty(a.ProfessorName) && NormalizeName(a.ProfessorName) == normProfessor))))
+        {
+            var label = string.IsNullOrWhiteSpace(appointment.ProfessorName) ? "selecionado" : $"\"{appointment.ProfessorName}\"";
+            return Conflict($"O professor {label} já está alocado em outra clínica neste horário.");
         }
 
         appointment.Reschedule(startTime, endTime);

@@ -460,8 +460,6 @@ class PatientRepository implements IPatientRepository {
       'SusNumber': patient.susNumber,
       if (ProntuarioCodeGenerator.isValid(patient.prontuarioCode))
         'ProntuarioCode': ProntuarioCodeGenerator.normalize(patient.prontuarioCode!),
-      if (patient.registrationOrder != null && patient.registrationOrder! > 0)
-        'RegistrationOrder': patient.registrationOrder,
       'Email': patient.email,
       'Phone': patient.phone,
       'BirthDate': birthDateUtc.toIso8601String(),
@@ -585,8 +583,14 @@ class PatientRepository implements IPatientRepository {
                 t.patientId.equals('endo_pressao_arterial_$patientId') |
                 t.patientId.equals('endo_odontograma_dentes_$patientId') |
                 t.patientId.equals('endo_oclusal_$patientId') |
-                t.patientId.equals('tp_$patientId'),
+                t.patientId.equals('endo_encaminhamentos_$patientId') |
+                t.patientId.equals('tp_$patientId') |
+                t.patientId.equals('rx_$patientId') |
+                t.patientId.equals('cert_$patientId'),
           ))
+        .go();
+    await (_localDb.delete(_localDb.treatmentItemsLocal)
+          ..where((t) => t.planId.equals(patientId)))
         .go();
     await (_localDb.delete(_localDb.anamneseLocal)
           ..where((t) => t.patientId.equals(patientId)))

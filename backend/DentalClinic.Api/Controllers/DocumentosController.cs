@@ -160,6 +160,7 @@ public class DocumentosController : ControllerBase
         clinicId = p.ClinicId,
         doctorId = p.DoctorId,
         doctorName = p.Doctor?.Name ?? "Profissional",
+        responsiblePair = p.ResponsiblePair,
         observations = p.Observations,
         items = p.Items.Select(i => new
         {
@@ -178,6 +179,7 @@ public class DocumentosController : ControllerBase
         clinicId = c.ClinicId,
         doctorId = c.DoctorId,
         doctorName = c.Doctor?.Name ?? "Profissional",
+        responsiblePair = c.ResponsiblePair,
         content = c.Content,
         daysOfRest = c.DaysOfRest,
         cid = c.CID,

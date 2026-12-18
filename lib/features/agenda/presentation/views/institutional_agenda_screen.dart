@@ -16,7 +16,23 @@ class InstitutionalAgendaScreen extends ConsumerStatefulWidget {
 }
 
 class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaScreen> {
-  final List<int> _workingHours = List.generate(13, (index) => index + 7);
+  List<int> _computeWorkingHours(List<Clinic> clinics, List<Appointment> appointments) {
+    var minHour = 7;
+    var maxHour = 21;
+    for (final c in clinics) {
+      if (c.startHourSafe < minHour) minHour = c.startHourSafe;
+      if (c.endHourSafe > maxHour) maxHour = c.endHourSafe;
+    }
+    for (final a in appointments) {
+      if (a.startTime.hour < minHour) minHour = a.startTime.hour;
+      if (a.startTime.hour > maxHour) maxHour = a.startTime.hour;
+    }
+    minHour = minHour.clamp(0, 23);
+    maxHour = maxHour.clamp(minHour, 23);
+    return List.generate(maxHour - minHour + 1, (index) => minHour + index);
+  }
+
+  List<int> _workingHours = List.generate(15, (index) => index + 7);
 
   @override
   void initState() {
@@ -40,13 +56,17 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
         children: [
           _buildDateHeader(state.selectedDate, notifier),
           Expanded(
-            child: state.clinics.isEmpty
-                ? const Center(child: Text('Nenhuma clínica cadastrada'))
-                : state.institutionalAppointments.when(
-                    data: (appointments) => _buildGrid(state.clinics, appointments),
-                    loading: () => const Center(child: CircularProgressIndicator()),
-                    error: (err, _) => Center(child: Text('Erro: $err')),
-                  ),
+            child: state.institutionalAppointments.when(
+              data: (appointments) {
+                if (state.clinics.isEmpty) {
+                  return const Center(child: Text('Nenhuma clínica cadastrada'));
+                }
+                _workingHours = _computeWorkingHours(state.clinics, appointments);
+                return _buildGrid(state.clinics, appointments);
+              },
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => Center(child: Text('Erro: $err')),
+            ),
           ),
         ],
       ),
@@ -86,7 +106,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                 firstDate: DateTime(2020),
                 lastDate: DateTime(2100),
               );
-              if (picked != null) {
+              if (picked != null && mounted) {
                 notifier.selectDate(picked);
                 notifier.fetchInstitutionalData();
               }

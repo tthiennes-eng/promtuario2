@@ -37,6 +37,8 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
 
   final Ref ref;
 
+  RealtimeService? _attachedRealtime;
+
   /// Assina os eventos do SignalR para atualizar a lista automaticamente
   void _initRealtime() {
     _attachRealtime(ref.read(realtimeServiceProvider));
@@ -45,10 +47,32 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
     });
   }
 
+  void _onPatientEvent(List<Object?>? args) {
+    if (!mounted) return;
+    refresh();
+  }
+
+  void _detachRealtime() {
+    final rt = _attachedRealtime;
+    if (rt == null) return;
+    rt.off('PatientCreated', _onPatientEvent);
+    rt.off('PatientUpdated', _onPatientEvent);
+    rt.off('PatientDeleted', _onPatientEvent);
+    _attachedRealtime = null;
+  }
+
   void _attachRealtime(RealtimeService realtime) {
-    realtime.on('PatientCreated', (args) => refresh());
-    realtime.on('PatientUpdated', (args) => refresh());
-    realtime.on('PatientDeleted', (args) => refresh());
+    _detachRealtime();
+    _attachedRealtime = realtime;
+    realtime.on('PatientCreated', _onPatientEvent);
+    realtime.on('PatientUpdated', _onPatientEvent);
+    realtime.on('PatientDeleted', _onPatientEvent);
+  }
+
+  @override
+  void dispose() {
+    _detachRealtime();
+    super.dispose();
   }
 
   Future<void> refresh() async {

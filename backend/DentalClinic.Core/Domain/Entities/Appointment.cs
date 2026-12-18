@@ -67,8 +67,15 @@ public sealed class Appointment : Entity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    public bool IsTerminalStatus =>
+        Status == AppointmentStatus.Cancelled ||
+        Status == AppointmentStatus.NoShow ||
+        Status == AppointmentStatus.Missed;
+
     public void RegisterArrival()
     {
+        if (IsTerminalStatus)
+            throw new InvalidOperationException("Não é possível registrar chegada para um agendamento cancelado ou com falta.");
         ArrivalTime ??= DateTime.UtcNow;
         Status = AppointmentStatus.Arrived;
         UpdatedAt = DateTime.UtcNow;
@@ -76,6 +83,8 @@ public sealed class Appointment : Entity
 
     public void RegisterStart()
     {
+        if (IsTerminalStatus)
+            throw new InvalidOperationException("Não é possível iniciar um agendamento cancelado ou com falta.");
         ActualStartTime ??= DateTime.UtcNow;
         Status = AppointmentStatus.InProgress;
         UpdatedAt = DateTime.UtcNow;
@@ -83,6 +92,8 @@ public sealed class Appointment : Entity
 
     public void RegisterFinish()
     {
+        if (IsTerminalStatus)
+            throw new InvalidOperationException("Não é possível finalizar um agendamento cancelado ou com falta.");
         ActualEndTime ??= DateTime.UtcNow;
         Status = AppointmentStatus.Completed;
         UpdatedAt = DateTime.UtcNow;

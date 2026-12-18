@@ -171,7 +171,9 @@ public class AnexosController : ControllerBase
         var uploadsDir = _configuration["Storage:LocalPath"]
             ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads");
         var fullPath = Path.GetFullPath(Path.Combine(uploadsDir, safeFileName));
-        var normalizedRoot = Path.GetFullPath(uploadsDir);
+        var normalizedRoot = Path.GetFullPath(uploadsDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
 
         if (!fullPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(fullPath))
         {

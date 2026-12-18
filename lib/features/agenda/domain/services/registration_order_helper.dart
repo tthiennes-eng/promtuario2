@@ -76,13 +76,10 @@ List<RegistrationQueueItem> buildLocalRegistrationQueue({
       return a.id.compareTo(b.id);
     });
 
-  final filteredAppointments = clinicId != null && clinicId.isNotEmpty
-      ? appointments.where((a) => a.clinicId == clinicId).toList()
-      : appointments;
-
-  final apptsByPatient = <String, List<Appointment>>{};
-  for (final a in filteredAppointments) {
-    apptsByPatient.putIfAbsent(a.patientId, () => []).add(a);
+  final hasClinicFilter = clinicId != null && clinicId.isNotEmpty;
+  final allApptsByPatient = <String, List<Appointment>>{};
+  for (final a in appointments) {
+    allApptsByPatient.putIfAbsent(a.patientId, () => []).add(a);
   }
 
   final itemsByPatient = <String, List<TreatmentItemSnapshot>>{};
@@ -96,7 +93,19 @@ List<RegistrationQueueItem> buildLocalRegistrationQueue({
   for (var i = 0; i < sortedPatients.length; i++) {
     final p = sortedPatients[i];
     final regOrder = orderMap[p.id] ?? (i + 1);
-    final pAppts = apptsByPatient[p.id] ?? const <Appointment>[];
+    final allPatientAppts = allApptsByPatient[p.id] ?? const <Appointment>[];
+
+    final List<Appointment> pAppts;
+    if (hasClinicFilter) {
+      pAppts = allPatientAppts.where((a) => a.clinicId == clinicId).toList();
+      final hasAnyAppointmentElsewhere =
+          allPatientAppts.any((a) => a.clinicId != clinicId);
+      if (pAppts.isEmpty && hasAnyAppointmentElsewhere) {
+        continue;
+      }
+    } else {
+      pAppts = allPatientAppts;
+    }
 
     final activeAppts = pAppts
         .where((a) =>
@@ -137,13 +146,16 @@ List<RegistrationQueueItem> buildLocalRegistrationQueue({
         pItems.where((it) => it.status.toLowerCase() == 'completed').length;
 
     final hasActiveAppointment = nextAppt != null;
-    final hasCompletedProcedure = completedAppts.isNotEmpty || completedProcs > 0;
+    final hasCompletedProcedure = hasClinicFilter
+        ? (completedAppts.isNotEmpty || (pAppts.isNotEmpty && completedProcs > 0))
+        : (completedAppts.isNotEmpty || completedProcs > 0);
     final isProcedureCompleted =
         hasCompletedProcedure && !hasActiveAppointment && pendingProcs == 0;
 
     final lastCompletedAt = lastCompleted?.actualEndTime ?? lastCompleted?.endTime;
     String? lastCompletedProc = lastCompleted?.procedureName;
     if ((lastCompletedProc == null || lastCompletedProc.trim().isEmpty) &&
+        hasCompletedProcedure &&
         completedProcs > 0) {
       final doneItem = pItems.lastWhere(
         (it) => it.status.toLowerCase() == 'completed',

@@ -21,23 +21,46 @@ public class TreatmentPlansController : ControllerBase
     private readonly IHubContext<ClinicHub> _hubContext;
     private readonly IAppointmentRepository? _appointmentRepository;
     private readonly IWaitListRepository? _waitListRepository;
+    private readonly IUserRepository? _userRepository;
 
     public TreatmentPlansController(
         ITreatmentPlanRepository repository,
         ILogger<TreatmentPlansController> logger,
         IHubContext<ClinicHub> hubContext,
         IAppointmentRepository? appointmentRepository = null,
-        IWaitListRepository? waitListRepository = null)
+        IWaitListRepository? waitListRepository = null,
+        IUserRepository? userRepository = null)
     {
         _repository = repository;
         _logger = logger;
         _hubContext = hubContext;
         _appointmentRepository = appointmentRepository;
         _waitListRepository = waitListRepository;
+        _userRepository = userRepository;
     }
 
     private bool IsSupervisor() =>
-        User.IsInRole("Professor") || User.IsInRole("Admin") || User.IsInRole("Coordinator");
+        User?.IsInRole("Professor") == true ||
+        User?.IsInRole("Admin") == true ||
+        User?.IsInRole("Coordinator") == true;
+
+    private async Task<string?> ResolveResponsiblePairAsync(Guid patientId, Guid actorUserId)
+    {
+        try
+        {
+            return await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
+                patientId,
+                actorUserId,
+                null,
+                Request,
+                _appointmentRepository,
+                _userRepository);
+        }
+        catch
+        {
+            return DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ExtractFromHeader(Request);
+        }
+    }
 
     private async Task NotifyProntuarioUpdatedAsync(Guid patientId)
     {
@@ -119,7 +142,7 @@ public class TreatmentPlansController : ControllerBase
     }
 
     /// <summary>
-    /// Obtém o plano de tratamento ativo de um paciente.
+    /// Obtém o plano de tratamento ativo (ou último plano concluído) de um paciente.
     /// </summary>
     [HttpGet("active/{patientId}")]
     public async Task<IActionResult> GetActive(Guid patientId)
@@ -146,6 +169,7 @@ public class TreatmentPlansController : ControllerBase
             status = p.Status.ToString(),
             createdByUserId = p.CreatedByUserId,
             createdByName = p.CreatedBy?.Name ?? "Aluno",
+            responsiblePair = p.ResponsiblePair,
             createdAt = p.CreatedAt,
             updatedAt = p.UpdatedAt,
             itemsCount = p.Items.Count,
@@ -170,12 +194,14 @@ public class TreatmentPlansController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> Create([FromBody] CreateTreatmentPlanRequest request)
     {
-        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        var userIdStr = User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
             return Unauthorized();
 
         if (request.PatientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
+
+        var responsiblePair = await ResolveResponsiblePairAsync(request.PatientId, userId);
 
         var existing = await _repository.GetActivePlanByPatientIdAsync(request.PatientId);
         if (existing != null)
@@ -212,6 +238,7 @@ public class TreatmentPlansController : ControllerBase
                 }
                 if (addedAny)
                 {
+                    existing.SetResponsiblePair(responsiblePair);
                     await _repository.UpdateAsync(existing);
                     await NotifyProntuarioUpdatedAsync(existing.PatientId);
                 }
@@ -219,7 +246,7 @@ public class TreatmentPlansController : ControllerBase
             return Ok(existing);
         }
 
-        var plan = TreatmentPlan.Create(request.PatientId, userId, request.Description ?? "Plano de tratamento");
+        var plan = TreatmentPlan.Create(request.PatientId, userId, request.Description ?? "Plano de tratamento", responsiblePair);
         if (request.Items != null)
         {
             foreach (var item in request.Items)
@@ -247,6 +274,10 @@ public class TreatmentPlansController : ControllerBase
 
         var plan = await _repository.GetByIdAsync(id);
         if (plan == null) return NotFound();
+
+        Guid.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actorId);
+        var responsiblePair = await ResolveResponsiblePairAsync(plan.PatientId, actorId);
+        plan.SetResponsiblePair(responsiblePair);
 
         var procId = request.ProcedureId == Guid.Empty ? Guid.NewGuid() : request.ProcedureId;
         plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation, request.Id);
@@ -285,6 +316,10 @@ public class TreatmentPlansController : ControllerBase
 
         if (!plan.UpdateItemStatus(itemId, parsedStatus))
             return NotFound(new { message = "Item não encontrado no plano." });
+
+        Guid.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actorId);
+        var responsiblePair = await ResolveResponsiblePairAsync(plan.PatientId, actorId);
+        plan.SetResponsiblePair(responsiblePair);
 
         await _repository.UpdateAsync(plan);
         await NotifyProntuarioUpdatedAsync(plan.PatientId);

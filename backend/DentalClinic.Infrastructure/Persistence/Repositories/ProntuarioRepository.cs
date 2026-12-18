@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -7,6 +8,7 @@ namespace DentalClinic.Infrastructure.Persistence.Repositories;
 public class ProntuarioRepository : IProntuarioRepository
 {
     private readonly ApplicationDbContext _context;
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> SheetVersionLocks = new();
 
     public ProntuarioRepository(ApplicationDbContext context)
     {
@@ -36,12 +38,17 @@ public class ProntuarioRepository : IProntuarioRepository
 
     public async Task<Evolution> AddEvolutionAsync(Guid patientId, string description, Guid professorId, Guid studentId, Guid? clinicId = null, string? responsiblePair = null)
     {
-        Guid resolvedClinicId;
+        Guid resolvedClinicId = Guid.Empty;
         if (clinicId.HasValue && clinicId.Value != Guid.Empty)
         {
-            resolvedClinicId = clinicId.Value;
+            var clinicExists = await _context.Clinics.AnyAsync(c => c.Id == clinicId.Value);
+            if (clinicExists)
+            {
+                resolvedClinicId = clinicId.Value;
+            }
         }
-        else
+
+        if (resolvedClinicId == Guid.Empty)
         {
             var clinic = await _context.Clinics.FirstOrDefaultAsync();
             resolvedClinicId = clinic?.Id ?? Guid.Empty;
@@ -186,15 +193,25 @@ public class ProntuarioRepository : IProntuarioRepository
     public async Task<ClinicalSheetRecord> SaveClinicalSheetAsync(Guid patientId, string sheetType, string dataJson, Guid userId, string? responsiblePair = null)
     {
         var normalized = sheetType.Trim().ToLowerInvariant();
-        var latestVersion = await _context.ClinicalSheets
-            .Where(s => s.PatientId == patientId && s.SheetType == normalized)
-            .Select(s => (int?)s.Version)
-            .MaxAsync() ?? 0;
+        var lockKey = $"{patientId:N}:{normalized}";
+        var gate = SheetVersionLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            var latestVersion = await _context.ClinicalSheets
+                .Where(s => s.PatientId == patientId && s.SheetType == normalized)
+                .Select(s => (int?)s.Version)
+                .MaxAsync() ?? 0;
 
-        var record = ClinicalSheetRecord.Create(patientId, normalized, dataJson, latestVersion + 1, userId, responsiblePair);
-        _context.ClinicalSheets.Add(record);
-        await _context.SaveChangesAsync();
-        return record;
+            var record = ClinicalSheetRecord.Create(patientId, normalized, dataJson, latestVersion + 1, userId, responsiblePair);
+            _context.ClinicalSheets.Add(record);
+            await _context.SaveChangesAsync();
+            return record;
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public async Task<IEnumerable<ClinicalSheetRecord>> GetClinicalSheetHistoryAsync(Guid patientId, string sheetType)

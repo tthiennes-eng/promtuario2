@@ -304,7 +304,13 @@ class _WaitListCard extends ConsumerWidget {
             ? PopupMenuButton<String>(
                 onSelected: (val) async {
                   if (val == 'schedule') {
-                    context.push('/dashboard/agenda/add');
+                    context.push(
+                      '/dashboard/agenda/add',
+                      extra: {
+                        'patientId': entry.patientId,
+                        'patientName': entry.patientName,
+                      },
+                    );
                   } else if (val == 'resolve' || val == 'remove') {
                     try {
                       await ref.read(waitListViewModelProvider(clinicId).notifier).resolve(entry.id);

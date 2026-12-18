@@ -396,6 +396,129 @@ await RunTest("AppointmentService.HasConflictAsync ignores Cancelled, NoShow, an
     Assert(!await service.HasConflictAsync(doctorId, t1, t2), "Missed appointment must not block slot");
 });
 
+await RunTest("TreatmentPlan reopens Completed status on item reopen/add and stores ResponsiblePair", () =>
+{
+    var plan = TreatmentPlan.Create(Guid.NewGuid(), Guid.NewGuid(), "Plano Reabilitador", "Dupla 01 — Ana & João");
+    Assert(plan.ResponsiblePair == "Dupla 01 — Ana & João", "ResponsiblePair should be persisted on Create");
+
+    plan.Approve();
+    plan.AddItem(Guid.NewGuid(), "Restauração", 0m, 16, null);
+    var item = plan.Items[0];
+
+    Assert(plan.UpdateItemStatus(item.Id, TreatmentItemStatus.Completed), "Complete should succeed");
+    Assert(plan.Status == TreatmentPlanStatus.Completed, "Plan should be Completed");
+
+    // Reabrir item deve tirar o plano de Completed
+    Assert(plan.UpdateItemStatus(item.Id, TreatmentItemStatus.Pending), "Reopen to Pending should succeed");
+    Assert(plan.Status == TreatmentPlanStatus.Approved, $"Expected Approved when all items reopened to Pending, got {plan.Status}");
+
+    // Concluir novamente e adicionar novo item deve voltar para InProgress
+    Assert(plan.UpdateItemStatus(item.Id, TreatmentItemStatus.Completed), "Re-complete should succeed");
+    Assert(plan.Status == TreatmentPlanStatus.Completed, "Plan should return to Completed");
+    plan.AddItem(Guid.NewGuid(), "Profilaxia", 0m, null, null);
+    Assert(plan.Status == TreatmentPlanStatus.InProgress, $"Expected InProgress after adding item to Completed plan, got {plan.Status}");
+    return Task.CompletedTask;
+});
+
+await RunTest("User.IncrementFailedLogin resets counter after lockout window expires", () =>
+{
+    var user = User.Create("Teste", "lockout@ufma.br", "", null, null, null, UserRole.Student);
+    for (int i = 0; i < 5; i++)
+    {
+        user.IncrementFailedLogin(maxAttempts: 5, lockoutMinutes: 15);
+    }
+    Assert(user.IsLockedOut, "User must be locked out after 5 attempts");
+
+    // Simula janela de bloqueio expirada (BlockedAt no passado)
+    typeof(User).GetProperty(nameof(User.BlockedAt))!.SetValue(user, DateTime.UtcNow.AddMinutes(-1));
+    Assert(!user.IsLockedOut, "User should no longer be locked out once BlockedAt has passed");
+
+    user.IncrementFailedLogin(maxAttempts: 5, lockoutMinutes: 15);
+    Assert(!user.IsLockedOut && user.FailedLoginAttempts == 1,
+        $"Expected counter reset to 1 without immediate re-lockout, got attempts={user.FailedLoginAttempts}, locked={user.IsLockedOut}");
+    return Task.CompletedTask;
+});
+
+await RunTest("AppointmentsController blocks RegisterStart/Finish on Cancelled/NoShow and checks professor conflict on Reschedule", async () =>
+{
+    var clinicA = Guid.NewGuid();
+    var clinicB = Guid.NewGuid();
+    var profId = Guid.NewGuid();
+    var studentA = Guid.NewGuid();
+    var studentB = Guid.NewGuid();
+    var t1 = new DateTime(2026, 12, 15, 9, 0, 0, DateTimeKind.Utc);
+    var t2 = new DateTime(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc);
+
+    var aCancelled = Appointment.Create(Guid.NewGuid(), profId, t1, t1.AddHours(1), clinicA,
+        studentId: studentA, studentName: "Aluno A", professorId: profId, professorName: "Prof. Silva");
+    aCancelled.UpdateStatus(AppointmentStatus.Cancelled);
+
+    var aActiveA = Appointment.Create(Guid.NewGuid(), profId, t1, t1.AddHours(1), clinicA,
+        studentId: studentA, studentName: "Aluno A", professorId: profId, professorName: null);
+    var aActiveB = Appointment.Create(Guid.NewGuid(), profId, t2, t2.AddHours(1), clinicB,
+        studentId: studentB, studentName: "Aluno B", professorId: profId, professorName: null);
+
+    var repo = new InMemoryAppointmentRepo(aCancelled, aActiveA, aActiveB);
+    var controller = new AppointmentsController(
+        repo, null!, null!, null!, NullLogger<AppointmentsController>.Instance, null!);
+
+    var startCancelled = await controller.RegisterStart(aCancelled.Id);
+    Assert(startCancelled is ConflictObjectResult, $"Expected 409 on RegisterStart for Cancelled, got {startCancelled.GetType().Name}");
+
+    var finishCancelled = await controller.RegisterFinish(aCancelled.Id);
+    Assert(finishCancelled is ConflictObjectResult, $"Expected 409 on RegisterFinish for Cancelled, got {finishCancelled.GetType().Name}");
+
+    // Professor alocado em clinicA no horário t1 (mesmo sem ProfessorName) deve bloquear Reschedule em clinicB para t1
+    var profConflict = await controller.Reschedule(aActiveB.Id, new RescheduleRequest(t1, t1.AddHours(1)));
+    Assert(profConflict is ConflictObjectResult, $"Expected 409 for cross-clinic professor conflict on Reschedule, got {profConflict.GetType().Name}");
+
+    // Estudante B não pode iniciar atendimento explicitamente atribuído ao Estudante A
+    controller.ControllerContext = new ControllerContext
+    {
+        HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, studentB.ToString()),
+                new Claim(ClaimTypes.Role, "Student")
+            }, "TestAuth"))
+        }
+    };
+    var wrongStudentStart = await controller.RegisterStart(aActiveA.Id);
+    Assert(wrongStudentStart is ForbidResult, $"Expected 403 when another Student starts StudentA appointment, got {wrongStudentStart.GetType().Name}");
+});
+
+await RunTest("UsersController prevents self-deactivation and Admin self-demotion", async () =>
+{
+    var repo = new InMemoryUserRepo();
+    var admin = User.Create("Admin", "selfadmin@ufma.br", "", null, null, null, UserRole.Admin);
+    admin.Activate();
+    await repo.AddAsync(admin);
+
+    var controller = new UsersController(repo, new StubHasher(), NullLogger<UsersController>.Instance)
+    {
+        ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim(ClaimTypes.NameIdentifier, admin.Id.ToString()),
+                    new Claim(ClaimTypes.Role, "Admin")
+                }, "TestAuth"))
+            }
+        }
+    };
+
+    var selfDeactivate = await controller.ToggleStatus(admin.Id, new ToggleStatusRequest(false));
+    Assert(selfDeactivate is BadRequestObjectResult, $"Expected 400 on self-deactivation, got {selfDeactivate.GetType().Name}");
+    Assert(admin.IsActive, "Admin must remain active after blocked self-deactivation");
+
+    var selfDemote = await controller.UpdateRole(admin.Id, new UpdateRoleRequest("Student"));
+    Assert(selfDemote is BadRequestObjectResult, $"Expected 400 on Admin self-demotion, got {selfDemote.GetType().Name}");
+    Assert(admin.Role == UserRole.Admin, "Admin role must remain Admin after blocked self-demotion");
+});
+
 Console.WriteLine($"\nBackend test summary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

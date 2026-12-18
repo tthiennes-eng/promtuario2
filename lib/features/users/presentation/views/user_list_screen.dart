@@ -67,7 +67,9 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                       separatorBuilder: (_, __) => const Divider(),
                       itemBuilder: (context, index) {
                         final user = users[index];
-                        final isCurrentAdmin = ref.watch(authViewModelProvider).user?.role == UserRole.admin;
+                        final currentUser = ref.watch(authViewModelProvider).user;
+                        final isCurrentAdmin = currentUser?.role == UserRole.admin;
+                        final isSelf = currentUser?.id == user.id;
                         final canModifyUser = isCurrentAdmin || user.role != UserRole.admin;
                         return ListTile(
                           leading: CircleAvatar(
@@ -81,13 +83,26 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                           subtitle: Text('${user.email} • ${user.role.displayName}'),
                           trailing: Switch(
                             value: user.isActive,
-                            onChanged: canModifyUser
-                                ? (val) => ref
-                                    .read(userManagementViewModelProvider.notifier)
-                                    .toggleStatus(user.id, val)
+                            onChanged: (canModifyUser && !isSelf)
+                                ? (val) async {
+                                    try {
+                                      await ref
+                                          .read(userManagementViewModelProvider.notifier)
+                                          .toggleStatus(user.id, val);
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text('Erro ao alterar status: $e'),
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        );
+                                      }
+                                    }
+                                  }
                                 : null,
                           ),
-                          onTap: canModifyUser ? () => _showEditRoleDialog(context, user, isCurrentAdmin) : null,
+                          onTap: (canModifyUser && !isSelf) ? () => _showEditRoleDialog(context, user, isCurrentAdmin) : null,
                         );
                       },
                     ),

@@ -12,15 +12,18 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
   }
 
   Future<void> _init() async {
+    if (!mounted) return;
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _ref.read(prontuarioRepositoryProvider).getTreatmentPlans(_patientId));
+    final result = await AsyncValue.guard(() => _ref.read(prontuarioRepositoryProvider).getTreatmentPlans(_patientId));
+    if (!mounted) return;
+    state = result;
   }
 
   Future<void> refresh() async => _init();
 
   Future<TreatmentItem> addItem(TreatmentItem item) async {
-    final currentState = state.value ?? [];
-    state = const AsyncValue.loading();
+    final currentState = state.valueOrNull ?? [];
+    if (mounted) state = const AsyncValue.loading();
 
     final result = await AsyncValue.guard(() async {
       final repo = _ref.read(prontuarioRepositoryProvider);
@@ -44,10 +47,10 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
     });
 
     if (result is AsyncError) {
-      state = AsyncValue.data(currentState);
+      if (mounted) state = AsyncValue.data(currentState);
       throw result.error!;
     }
-    state = result;
+    if (mounted) state = result;
     final plans = result.valueOrNull ?? const <TreatmentPlan>[];
     if (plans.isNotEmpty) {
       final savedItems = plans.first.items;
@@ -69,7 +72,7 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
   }
 
   Future<void> updateItemStatus(String planId, String itemId, TreatmentItemStatus status) async {
-    final currentState = state.value ?? [];
+    final currentState = state.valueOrNull ?? [];
     final apiStatus = switch (status) {
       TreatmentItemStatus.pending => 'Pending',
       TreatmentItemStatus.inProgress => 'InProgress',
@@ -82,38 +85,38 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
       return repo.getTreatmentPlans(_patientId);
     });
     if (result is AsyncError) {
-      state = AsyncValue.data(currentState);
+      if (mounted) state = AsyncValue.data(currentState);
       throw result.error!;
     }
-    state = result;
+    if (mounted) state = result;
   }
 
   Future<void> approvePlan(String planId) async {
-    final currentState = state.value ?? [];
+    final currentState = state.valueOrNull ?? [];
     final result = await AsyncValue.guard(() async {
       final repo = _ref.read(prontuarioRepositoryProvider);
       await repo.approveTreatmentPlan(planId);
       return repo.getTreatmentPlans(_patientId);
     });
     if (result is AsyncError) {
-      state = AsyncValue.data(currentState);
+      if (mounted) state = AsyncValue.data(currentState);
       throw result.error!;
     }
-    state = result;
+    if (mounted) state = result;
   }
 
   Future<void> removeItem(String planId, String itemId) async {
-    final currentState = state.value ?? [];
+    final currentState = state.valueOrNull ?? [];
     final result = await AsyncValue.guard(() async {
       final repo = _ref.read(prontuarioRepositoryProvider);
       await repo.removeTreatmentItem(planId, itemId);
       return repo.getTreatmentPlans(_patientId);
     });
     if (result is AsyncError) {
-      state = AsyncValue.data(currentState);
+      if (mounted) state = AsyncValue.data(currentState);
       throw result.error!;
     }
-    state = result;
+    if (mounted) state = result;
   }
 }
 
