@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../../domain/entities/user.dart';
 import '../../../../core/security/storage_service.dart';
 import '../../../../core/widgets/server_ip_dialog.dart';
 
@@ -406,9 +407,47 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       ),
                                     ),
                                   ),
+                                  const SizedBox(height: 8),
+                                  OutlinedButton.icon(
+                                    onPressed: authState.isLoading
+                                        ? null
+                                        : () async {
+                                            await ref
+                                                .read(authViewModelProvider.notifier)
+                                                .loginOfflineDemo(role: UserRole.aluno);
+                                            if (!context.mounted) return;
+                                            final state = ref.read(authViewModelProvider);
+                                            if (state.errorMessage != null) {
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(state.errorMessage!),
+                                                  backgroundColor:
+                                                      Theme.of(context).colorScheme.error,
+                                                  behavior: SnackBarBehavior.floating,
+                                                ),
+                                              );
+                                            }
+                                          },
+                                    icon: const Icon(Icons.school_outlined, size: 18),
+                                    label: const Text(
+                                      'Entrar como Aluno (Demo Offline)',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(vertical: 12),
+                                      foregroundColor: cs.secondary,
+                                      side: BorderSide(color: cs.secondary.withValues(alpha: 0.7)),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                  ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    'Abre o sistema sem login para cadastrar pacientes teste e avaliar as funcionalidades.',
+                                    'Abre o sistema sem servidor para avaliação (Admin ou Aluno com acesso restrito às fichas clínicas).',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 11,

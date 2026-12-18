@@ -1,7 +1,7 @@
 import 'package:promt/core/utils/date_utils.dart';
 
 enum ToothSurface { mesial, distal, occlusal, buccal, lingual, palatal, root }
-enum ConditionType { healthy, decayed, restored, missing, implant, endodontic, prosthesis }
+enum ConditionType { healthy, decayed, restored, missing, implant, endodontic, prosthesis, extracted }
 
 class ToothCondition {
   final int toothNumber;

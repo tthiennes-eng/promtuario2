@@ -94,6 +94,14 @@ final routerProvider = Provider<GoRouter>((ref) {
             !isAdminOrCoordinator) {
           return '/dashboard';
         }
+        if (role.isStudent) {
+          if (location.startsWith('/dashboard/patients/add')) {
+            return '/dashboard/patients';
+          }
+          if (location.startsWith('/dashboard/agenda/add')) {
+            return '/dashboard/agenda';
+          }
+        }
       }
 
       return null;

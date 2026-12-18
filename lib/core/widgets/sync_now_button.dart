@@ -98,7 +98,7 @@ class SyncNowButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authViewModelProvider.select((s) => s.user));
-    if (user == null || OfflineDemoSession.isActive || user.id == kDemoOfflineUserId) {
+    if (user == null || OfflineDemoSession.isActive || OfflineDemoSession.isDemoUserId(user.id)) {
       return const SizedBox.shrink();
     }
 

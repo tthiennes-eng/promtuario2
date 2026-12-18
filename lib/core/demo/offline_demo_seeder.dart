@@ -7,6 +7,13 @@ import 'package:uuid/uuid.dart';
 /// ID fixo (UUID v4 válido) do usuário administrador no Modo Demo Offline.
 const String kDemoOfflineUserId = 'd0000000-0000-4000-8000-000000000000';
 
+/// ID fixo (UUID v4 válido) do usuário aluno no Modo Demo Offline.
+const String kDemoOfflineStudentUserId = 'd0000000-0000-4000-8000-000000000001';
+
+/// ID fixo de paciente exemplo criado apenas no Modo Demo Offline do perfil Aluno
+/// (pois o aluno não pode cadastrar novos pacientes, apenas preencher fichas clínicas).
+const String kDemoOfflineSamplePatientId = 'd0000000-0000-4000-8000-000000000101';
+
 /// Prefixo exclusivo de todos os IDs gerados para o Modo Demo Offline.
 /// Permite isolar a sessão de testes e limpar integralmente os dados teste ao sair
 /// ou fazer login real, preservando quaisquer dados reais do banco local.
@@ -22,6 +29,9 @@ class OfflineDemoSession {
   static bool isDemoId(String? id) =>
       id != null && id.startsWith(kDemoOfflineIdPrefix);
 
+  static bool isDemoUserId(String? id) =>
+      id == kDemoOfflineUserId || id == kDemoOfflineStudentUserId;
+
   /// Gera um UUID v4 válido com o prefixo de demo para isolamento e limpeza automática ao sair.
   static String newDemoUuid() {
     final tail = _uuid.v4().split('-').last;
@@ -35,15 +45,24 @@ class OfflineDemoSession {
         role: UserRole.admin,
         isActive: true,
       );
+
+  static User createDemoStudentUser() => const User(
+        id: kDemoOfflineStudentUserId,
+        name: 'Aluno Padrão (Offline)',
+        email: 'aluno@odontoclinica.edu.br',
+        role: UserRole.aluno,
+        isActive: true,
+      );
 }
 
 /// Prepara o ambiente do Modo Demo Offline limpo (sem pacientes nem usuários pré-cadastrados),
 /// garantindo apenas as 11 clínicas oficiais para que o usuário cadastre seus próprios
 /// pacientes e equipe de teste livremente.
 class OfflineDemoSeeder {
-  /// Inicializa a sessão Demo Offline limpa (0 pacientes e 0 alunos/professores pré-cadastrados),
-  /// garantindo apenas as 11 clínicas oficiais no cache local.
-  static Future<void> seed(AppDatabase db) async {
+  /// Inicializa a sessão Demo Offline limpa (0 pacientes e 0 alunos/professores pré-cadastrados
+  /// para Admin; 1 paciente exemplo quando aberto como Aluno para permitir testar fichas clínicas),
+  /// garantindo as 11 clínicas oficiais no cache local.
+  static Future<void> seed(AppDatabase db, {UserRole forRole = UserRole.admin}) async {
     // Limpa eventuais registros demo antigos para iniciar completamente zerado
     await cleanup(db);
 
@@ -65,6 +84,21 @@ class OfflineDemoSeeder {
               ),
             );
       }
+    }
+
+    if (forRole == UserRole.aluno) {
+      await db.into(db.patientsLocal).insertOnConflictUpdate(
+            PatientsLocalCompanion.insert(
+              id: kDemoOfflineSamplePatientId,
+              fullName: 'Paciente Exemplo (Demo Aluno)',
+              cpf: '000.000.000-00',
+              birthDate: DateTime(1995, 5, 15),
+              phone: const Value('(98) 99999-0000'),
+              gender: const Value('F'),
+              createdAt: DateTime.now(),
+              isSynced: const Value(true),
+            ),
+          );
     }
   }
 

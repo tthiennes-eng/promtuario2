@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
@@ -155,42 +156,44 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                       .toList();
                   return DataCell(
                     InkWell(
-                      onTap: () {
-                        if (appts.isEmpty) {
-                          final sel = ref.read(appointmentViewModelProvider).selectedDate;
-                          final targetTime = DateTime(sel.year, sel.month, sel.day, hour, 0);
-                          context.push('/dashboard/agenda/add', extra: {'clinic': clinic, 'time': targetTime});
-                        } else if (appts.length == 1) {
-                          _showAppointmentDetails(appts.first);
-                        } else {
-                          showModalBottomSheet(
-                            context: context,
-                            builder: (sheetCtx) => SafeArea(
-                              child: ListView(
-                                shrinkWrap: true,
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.all(16),
-                                    child: Text(
-                                      '${clinic.name} — ${hour.toString().padLeft(2, '0')}:00 (${appts.length} agendamentos)',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                      onTap: (appts.isEmpty && !(ref.read(authViewModelProvider).user?.role.canManageAgenda ?? true))
+                          ? null
+                          : () {
+                              if (appts.isEmpty) {
+                                final sel = ref.read(appointmentViewModelProvider).selectedDate;
+                                final targetTime = DateTime(sel.year, sel.month, sel.day, hour, 0);
+                                context.push('/dashboard/agenda/add', extra: {'clinic': clinic, 'time': targetTime});
+                              } else if (appts.length == 1) {
+                                _showAppointmentDetails(appts.first);
+                              } else {
+                                showModalBottomSheet(
+                                  context: context,
+                                  builder: (sheetCtx) => SafeArea(
+                                    child: ListView(
+                                      shrinkWrap: true,
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.all(16),
+                                          child: Text(
+                                            '${clinic.name} — ${hour.toString().padLeft(2, '0')}:00 (${appts.length} agendamentos)',
+                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                          ),
+                                        ),
+                                        ...appts.map((a) => ListTile(
+                                              leading: const Icon(Icons.event),
+                                              title: Text(a.patientName),
+                                              subtitle: Text('${DateFormat('HH:mm').format(a.startTime.toLocal())} • ${a.procedureName ?? 'Consulta'}'),
+                                              onTap: () {
+                                                Navigator.pop(sheetCtx);
+                                                _showAppointmentDetails(a);
+                                              },
+                                            )),
+                                      ],
                                     ),
                                   ),
-                                  ...appts.map((a) => ListTile(
-                                        leading: const Icon(Icons.event),
-                                        title: Text(a.patientName),
-                                        subtitle: Text('${DateFormat('HH:mm').format(a.startTime.toLocal())} • ${a.procedureName ?? 'Consulta'}'),
-                                        onTap: () {
-                                          Navigator.pop(sheetCtx);
-                                          _showAppointmentDetails(a);
-                                        },
-                                      )),
-                                ],
-                              ),
-                            ),
-                          );
-                        }
-                      },
+                                );
+                              }
+                            },
                       child: _buildCellContent(appts),
                     ),
                   );
@@ -204,8 +207,16 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
   }
 
   Widget _buildCellContent(List<Appointment> appts) {
+    final canManageAgenda =
+        ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? true;
     if (appts.isEmpty) {
-      return Container(width: 160, alignment: Alignment.center, child: Icon(Icons.add_circle_outline, color: Colors.grey.shade300, size: 20));
+      return Container(
+        width: 160,
+        alignment: Alignment.center,
+        child: canManageAgenda
+            ? Icon(Icons.add_circle_outline, color: Colors.grey.shade300, size: 20)
+            : Text('—', style: TextStyle(color: Colors.grey.shade400)),
+      );
     }
     final appt = appts.first;
     final Color color = switch (appt.status) {
@@ -271,6 +282,8 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
 
   void _showAppointmentDetails(Appointment appt) {
     final notifier = ref.read(appointmentViewModelProvider.notifier);
+    final canManageAgenda =
+        ref.read(authViewModelProvider).user?.role.canManageAgenda ?? true;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -309,7 +322,8 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                   icon: const Icon(Icons.folder_shared_outlined, size: 18),
                   label: const Text('Abrir Prontuário'),
                 ),
-                if (appt.arrivalTime == null &&
+                if (canManageAgenda &&
+                    appt.arrivalTime == null &&
                     appt.status != AppointmentStatus.completed &&
                     appt.status != AppointmentStatus.cancelled &&
                     appt.status != AppointmentStatus.noShow &&
@@ -319,21 +333,23 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                     icon: const Icon(Icons.hail, size: 18),
                     label: const Text('Chegada'),
                   ),
-                if (appt.status == AppointmentStatus.scheduled ||
-                    appt.status == AppointmentStatus.confirmed ||
-                    appt.status == AppointmentStatus.arrived)
+                if (canManageAgenda &&
+                    (appt.status == AppointmentStatus.scheduled ||
+                        appt.status == AppointmentStatus.confirmed ||
+                        appt.status == AppointmentStatus.arrived))
                   OutlinedButton.icon(
                     onPressed: () => _runAction(sheetCtx, () => notifier.registerStart(appt.id), 'Atendimento iniciado.'),
                     icon: const Icon(Icons.play_arrow, size: 18),
                     label: const Text('Iniciar'),
                   ),
-                if (appt.status == AppointmentStatus.inProgress)
+                if (canManageAgenda && appt.status == AppointmentStatus.inProgress)
                   OutlinedButton.icon(
                     onPressed: () => _runAction(sheetCtx, () => notifier.registerFinish(appt.id), 'Atendimento finalizado.'),
                     icon: const Icon(Icons.done_all, size: 18),
                     label: const Text('Finalizar'),
                   ),
-                if (appt.status != AppointmentStatus.noShow &&
+                if (canManageAgenda &&
+                    appt.status != AppointmentStatus.noShow &&
                     appt.status != AppointmentStatus.missed &&
                     appt.status != AppointmentStatus.cancelled &&
                     appt.status != AppointmentStatus.completed)
@@ -343,7 +359,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                     icon: const Icon(Icons.person_off, size: 18),
                     label: const Text('Falta'),
                   ),
-                if (appt.status != AppointmentStatus.cancelled && appt.status != AppointmentStatus.completed)
+                if (canManageAgenda && appt.status != AppointmentStatus.cancelled && appt.status != AppointmentStatus.completed)
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.grey.shade700),
                     onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.cancelled), 'Agendamento cancelado.'),

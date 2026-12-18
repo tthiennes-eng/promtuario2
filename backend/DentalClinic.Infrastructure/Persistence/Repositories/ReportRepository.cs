@@ -410,7 +410,7 @@ public class ReportRepository : IReportRepository
                 {
                     toothCounts[tooth.ToothNumber] = toothCounts.GetValueOrDefault(tooth.ToothNumber) + 1;
                 }
-                if (tooth.Condition is ConditionType.Decayed or ConditionType.Missing or ConditionType.Restored)
+                if (tooth.Condition is ConditionType.Decayed or ConditionType.Missing or ConditionType.Extracted or ConditionType.Restored)
                 {
                     cpod++;
                 }
@@ -597,11 +597,11 @@ public class ReportRepository : IReportRepository
             {
                 foreach (var t in pOdo.Teeth)
                 {
-                    if (t.Condition is ConditionType.Decayed or ConditionType.Missing or ConditionType.Restored)
+                    if (t.Condition is ConditionType.Decayed or ConditionType.Missing or ConditionType.Extracted or ConditionType.Restored)
                         patientCpod++;
                     if (t.Condition == ConditionType.Decayed)
                         hasCaries = true;
-                    if (t.Condition is ConditionType.Missing or ConditionType.Endodontic)
+                    if (t.Condition is ConditionType.Missing or ConditionType.Extracted or ConditionType.Endodontic)
                         hasExtractionOrEndo = true;
                 }
             }

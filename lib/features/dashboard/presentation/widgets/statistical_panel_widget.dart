@@ -456,6 +456,8 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
       'implant': 'Implante',
       'Prosthesis': 'Prótese',
       'prosthesis': 'Prótese',
+      'Extracted': 'Extraído',
+      'extracted': 'Extraído',
     };
     conditions.forEach((k, v) {
       final label = condLabels[k] ?? k;

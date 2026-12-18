@@ -812,6 +812,47 @@ public static class DatabaseBootstrap
             }
         }
 
+        var enableDefaultStudent = config.GetValue<bool?>("Seed:EnableDefaultStudent") ?? enableDefaultAdmin;
+        if (enableDefaultStudent)
+        {
+            var studentEmail = config["Seed:StudentEmail"] ?? "aluno@odontoclinica.edu.br";
+            var studentPassword = Environment.GetEnvironmentVariable("SEED_STUDENT_PASSWORD")
+                ?? config["Seed:StudentPassword"]
+                ?? (env.IsDevelopment() ? "aluno123" : null);
+            var resetStudentPassword = config.GetValue<bool>("Seed:ResetStudentPassword");
+
+            if (!string.IsNullOrWhiteSpace(studentPassword))
+            {
+                var student = await context.Users.FirstOrDefaultAsync(u => u.EmailAddress.Value == studentEmail);
+                if (student == null)
+                {
+                    student = User.Create(
+                        name: "Aluno Padrão",
+                        email: studentEmail,
+                        cpf: "",
+                        dateOfBirth: null,
+                        phone: null,
+                        address: null,
+                        role: UserRole.Student
+                    );
+                    student.SetPasswordHash(hasher.HashPassword(studentPassword));
+                    student.ConfirmEmail();
+                    student.Activate();
+                    context.Users.Add(student);
+                    await context.SaveChangesAsync();
+                    logger.LogInformation("Usuário aluno inicial criado: {Email}", studentEmail);
+                }
+                else if (resetStudentPassword)
+                {
+                    student.SetPasswordHash(hasher.HashPassword(studentPassword));
+                    student.Activate();
+                    context.Users.Update(student);
+                    await context.SaveChangesAsync();
+                    logger.LogInformation("Senha do aluno padrão redefinida via configuração: {Email}", studentEmail);
+                }
+            }
+        }
+
         logger.LogInformation("Backend inicializado com sucesso. Swagger disponível em /swagger.");
     }
     catch (Exception ex)

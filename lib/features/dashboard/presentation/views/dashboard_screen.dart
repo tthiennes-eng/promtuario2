@@ -66,10 +66,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ],
         ),
         actions: [
-          if (user?.id == kDemoOfflineUserId) ...[
+          if (OfflineDemoSession.isDemoUserId(user?.id)) ...[
             Tooltip(
-              message:
-                  'Sessão de avaliação offline. Cadastre pacientes teste livremente; ao sair, os dados de teste são removidos automaticamente.',
+              message: user?.role.isStudent == true
+                  ? 'Sessão de avaliação offline como Aluno (acesso liberado apenas para preencher fichas clínicas).'
+                  : 'Sessão de avaliação offline. Cadastre pacientes teste livremente; ao sair, os dados de teste são removidos automaticamente.',
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
@@ -82,10 +83,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.science_outlined, size: 15, color: cs.primary),
+                    Icon(
+                      user?.role.isStudent == true ? Icons.school_outlined : Icons.science_outlined,
+                      size: 15,
+                      color: cs.primary,
+                    ),
                     const SizedBox(width: 5),
                     Text(
-                      'Modo Demo Offline',
+                      user?.role.isStudent == true ? 'Modo Demo (Aluno)' : 'Modo Demo Offline',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.bold,
@@ -135,6 +140,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
     final warningColor = AppTheme.warningColor(context);
+    final canManagePatients = user?.role.canManagePatients ?? true;
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -187,11 +193,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       icon: const Icon(Icons.calendar_today_outlined, size: 16),
                       label: const Text('Agenda Clínica'),
                     ),
-                    FilledButton.icon(
-                      onPressed: () => context.push('/dashboard/patients/add'),
-                      icon: const Icon(Icons.person_add_alt_1_outlined, size: 17),
-                      label: const Text('Novo Paciente'),
-                    ),
+                    if (canManagePatients)
+                      FilledButton.icon(
+                        onPressed: () => context.push('/dashboard/patients/add'),
+                        icon: const Icon(Icons.person_add_alt_1_outlined, size: 17),
+                        label: const Text('Novo Paciente'),
+                      ),
                   ],
                 ),
               ],

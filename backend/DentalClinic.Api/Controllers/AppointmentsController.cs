@@ -108,6 +108,7 @@ public class AppointmentsController : ControllerBase
     /// Cria um novo agendamento.
     /// </summary>
     [HttpPost]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> Create([FromBody] CreateAppointmentRequest request)
     {
         if (request.PatientId == Guid.Empty || request.ClinicId == Guid.Empty)
@@ -316,6 +317,7 @@ public class AppointmentsController : ControllerBase
     /// Atualiza o status de um agendamento.
     /// </summary>
     [HttpPatch("{id}/status")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> UpdateStatus(Guid id, [FromBody] UpdateStatusRequest request)
     {
         if (!TryParseAppointmentStatus(request.Status, out var status))
@@ -343,6 +345,7 @@ public class AppointmentsController : ControllerBase
     }
 
     [HttpPatch("{id}/arrival")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> RegisterArrival(Guid id)
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);
@@ -373,7 +376,7 @@ public class AppointmentsController : ControllerBase
     }
 
     [HttpPatch("{id}/start")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> RegisterStart(Guid id)
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);
@@ -385,7 +388,7 @@ public class AppointmentsController : ControllerBase
     }
 
     [HttpPatch("{id}/finish")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> RegisterFinish(Guid id)
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);

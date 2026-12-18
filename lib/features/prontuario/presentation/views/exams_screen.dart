@@ -224,6 +224,8 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   @override
   Widget build(BuildContext context) {
     final attachmentsAsync = ref.watch(attachmentViewModelProvider(widget.patientId));
+    final canManageDocs =
+        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? true;
 
     return Scaffold(
       appBar: AppBar(
@@ -244,25 +246,53 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _isUploading ? null : _showUploadOptions,
-        label: Text(
-          _isUploading ? 'Enviando...' : 'Anexar Exame / Arquivo',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        icon: _isUploading
-            ? SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Theme.of(context).colorScheme.onPrimary,
-                ),
-              )
-            : const Icon(Icons.upload_file),
-      ),
+      floatingActionButton: canManageDocs
+          ? FloatingActionButton.extended(
+              onPressed: _isUploading ? null : _showUploadOptions,
+              label: Text(
+                _isUploading ? 'Enviando...' : 'Anexar Exame / Arquivo',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              icon: _isUploading
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                      ),
+                    )
+                  : const Icon(Icons.upload_file),
+            )
+          : null,
       body: Column(
         children: [
+          if (!canManageDocs)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade700.withValues(alpha: 0.14),
+                border: Border(
+                  bottom: BorderSide(color: Colors.amber.shade700.withValues(alpha: 0.45)),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.lock_outline, size: 18, color: Colors.amber.shade700),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Modo somente leitura (Aluno): você pode visualizar e abrir os exames e fotos abaixo.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Container(
             width: double.infinity,
             decoration: BoxDecoration(

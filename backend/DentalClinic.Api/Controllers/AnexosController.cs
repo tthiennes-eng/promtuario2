@@ -62,6 +62,7 @@ public class AnexosController : ControllerBase
     private const long MaxFileSizeBytes = 20 * 1024 * 1024; // 20 MB
 
     [HttpPost("upload/{pacienteId}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     [RequestSizeLimit(MaxFileSizeBytes)]
     public async Task<IActionResult> Upload(Guid pacienteId, IFormFile file, [FromQuery] string? tipo)
     {

@@ -240,6 +240,14 @@ public class ProntuarioController : ControllerBase
         if (string.IsNullOrWhiteSpace(trimmedSheetType) || trimmedSheetType.Length > 64)
             return BadRequest(new { message = "Tipo de ficha clínica inválido." });
 
+        var isReadOnlySheetForStudent =
+            string.Equals(trimmedSheetType, "tcle", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmedSheetType, "encaminhamentos", StringComparison.OrdinalIgnoreCase);
+        var isPrivileged = User.IsInRole("Admin") || User.IsInRole("Coordinator") ||
+                           User.IsInRole("Professor") || User.IsInRole("Receptionist") || User.IsInRole("Secretary");
+        if (isReadOnlySheetForStudent && !isPrivileged)
+            return Forbid();
+
         var rawJson = data.GetRawText();
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, trimmedSheetType, rawJson, userId);
 

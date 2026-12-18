@@ -171,6 +171,11 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final canManageDocs =
+        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? true;
+    if (!canManageDocs) {
+      return _buildReadOnlyHistoryDialog(context, cs);
+    }
     final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? Clinic.defaultClinics())
         .where((c) => c.isActive)
         .toList();
@@ -314,6 +319,118 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
               ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.send_outlined, size: 18),
           label: const Text('Confirmar Encaminhamento'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildReadOnlyHistoryDialog(BuildContext context, ColorScheme cs) {
+    final future = ref
+        .read(prontuarioRepositoryProvider)
+        .getEndodontia('encaminhamentos_${widget.patient.id}');
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(Icons.swap_horiz_rounded, color: cs.primary),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Encaminhamentos (Somente Leitura)')),
+        ],
+      ),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade700.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.amber.shade700.withValues(alpha: 0.45)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.lock_outline, size: 18, color: Colors.amber.shade700),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Perfil Aluno: apenas visualização dos encaminhamentos registrados.',
+                      style: TextStyle(fontSize: 12.5, color: cs.onSurface),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            FutureBuilder<Map<String, dynamic>?>(
+              future: future,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                final raw = snapshot.data?['registros'];
+                final items = raw is List
+                    ? raw.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+                    : const <Map<String, dynamic>>[];
+                if (items.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      'Nenhum encaminhamento registrado para ${widget.patient.fullName}.',
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    ),
+                  );
+                }
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final r = items[idx];
+                      return Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: cs.outlineVariant),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${r['origem'] ?? 'Origem'} → ${r['destino'] ?? 'Destino'}',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${r['data'] ?? ''} • ${r['especialidade'] ?? ''} • Prioridade: ${r['prioridade'] ?? 'Normal'}',
+                              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                            ),
+                            if ((r['motivo'] ?? '').toString().trim().isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(r['motivo'].toString(), style: const TextStyle(fontSize: 12.5)),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Fechar'),
         ),
       ],
     );

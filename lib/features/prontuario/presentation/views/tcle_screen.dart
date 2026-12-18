@@ -149,6 +149,8 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
   Widget build(BuildContext context) {
     final asyncData = ref.watch(endodontiaViewModelProvider(_storageKey));
     asyncData.whenData(_hydrateFromData);
+    final canEdit =
+        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? true;
 
     return Scaffold(
       appBar: AppBar(
@@ -174,6 +176,31 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (!canEdit)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 16),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade700.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.amber.shade700.withValues(alpha: 0.5)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.lock_outline, color: Colors.amber.shade700),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Modo somente leitura (Aluno): você pode consultar o Termo de Consentimento e exportar o PDF.',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.onSurface,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (_accepted && _acceptedAt != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 16),
@@ -212,6 +239,7 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
                           const SizedBox(height: 12),
                           TextField(
                             controller: _termController,
+                            readOnly: !canEdit,
                             maxLines: 8,
                             decoration: const InputDecoration(
                               border: OutlineInputBorder(),
@@ -226,7 +254,9 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
                               'Li, compreendi e concordo com os termos acima e com o tratamento de dados (LGPD).',
                               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                             ),
-                            onChanged: (v) => setState(() => _accepted = v ?? false),
+                            onChanged: canEdit
+                                ? (v) => setState(() => _accepted = v ?? false)
+                                : null,
                           ),
                         ],
                       ),
@@ -248,11 +278,12 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                                 ),
                               ),
-                              TextButton.icon(
-                                onPressed: () => setState(() => _strokes.clear()),
-                                icon: const Icon(Icons.clear, size: 16),
-                                label: const Text('Limpar'),
-                              ),
+                              if (canEdit)
+                                TextButton.icon(
+                                  onPressed: () => setState(() => _strokes.clear()),
+                                  icon: const Icon(Icons.clear, size: 16),
+                                  label: const Text('Limpar'),
+                                ),
                             ],
                           ),
                           const SizedBox(height: 8),
@@ -264,18 +295,22 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
                               border: Border.all(color: Colors.grey.shade400),
                             ),
                             child: GestureDetector(
-                              onPanStart: (details) {
-                                setState(() {
-                                  _currentStroke = [details.localPosition];
-                                  _strokes.add(_currentStroke);
-                                });
-                              },
-                              onPanUpdate: (details) {
-                                setState(() {
-                                  _currentStroke.add(details.localPosition);
-                                });
-                              },
-                              onPanEnd: (_) => _currentStroke = [],
+                              onPanStart: canEdit
+                                  ? (details) {
+                                      setState(() {
+                                        _currentStroke = [details.localPosition];
+                                        _strokes.add(_currentStroke);
+                                      });
+                                    }
+                                  : null,
+                              onPanUpdate: canEdit
+                                  ? (details) {
+                                      setState(() {
+                                        _currentStroke.add(details.localPosition);
+                                      });
+                                    }
+                                  : null,
+                              onPanEnd: canEdit ? (_) => _currentStroke = [] : null,
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
                                 child: CustomPaint(
@@ -289,22 +324,24 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  FilledButton.icon(
-                    onPressed: _isSaving ? null : _save,
-                    icon: _isSaving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Icon(Icons.check_circle_outline),
-                    label: const Text('Registrar Consentimento (TCLE)'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF006494),
-                      padding: const EdgeInsets.symmetric(vertical: 16),
+                  if (canEdit) ...[
+                    const SizedBox(height: 24),
+                    FilledButton.icon(
+                      onPressed: _isSaving ? null : _save,
+                      icon: _isSaving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.check_circle_outline),
+                      label: const Text('Registrar Consentimento (TCLE)'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF006494),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

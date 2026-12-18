@@ -65,17 +65,18 @@ class AuthViewModel extends StateNotifier<AuthState> {
     }
   }
 
-  /// Entra em Modo Demo Offline populando pacientes fictícios e fichas clínicas locais
-  /// para avaliação completa das funcionalidades sem necessidade de servidor ou login.
-  Future<void> loginOfflineDemo() async {
+  /// Entra em Modo Demo Offline para avaliação das funcionalidades sem necessidade de servidor.
+  Future<void> loginOfflineDemo({UserRole role = UserRole.admin}) async {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       await ref.read(realtimeServiceProvider).stop();
       OfflineDemoSession.isActive = true;
       final db = ref.read(databaseProvider);
-      await OfflineDemoSeeder.seed(db);
+      await OfflineDemoSeeder.seed(db, forRole: role);
       state = AuthState(
-        user: OfflineDemoSession.createDemoUser(),
+        user: role == UserRole.aluno
+            ? OfflineDemoSession.createDemoStudentUser()
+            : OfflineDemoSession.createDemoUser(),
         isLoading: false,
         isInitialized: true,
       );
@@ -159,7 +160,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
   /// Realiza o logout e encerra os serviços de fundo.
   Future<void> logout() async {
     final user = state.user;
-    final wasDemo = OfflineDemoSession.isActive || user?.id == kDemoOfflineUserId;
+    final wasDemo = OfflineDemoSession.isActive || OfflineDemoSession.isDemoUserId(user?.id);
 
     if (wasDemo) {
       OfflineDemoSession.isActive = false;
@@ -199,7 +200,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
 
   /// Encerra o estado autenticado quando o refresh token expira.
   void handleSessionExpired() {
-    if (OfflineDemoSession.isActive || state.user?.id == kDemoOfflineUserId) {
+    if (OfflineDemoSession.isActive || OfflineDemoSession.isDemoUserId(state.user?.id)) {
       return;
     }
     if (state.user != null) {

@@ -126,6 +126,7 @@ public class PatientsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> Create([FromBody] Patient patient)
     {
         var validationError = ValidatePatient(patient);
@@ -178,6 +179,7 @@ public class PatientsController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> Update(Guid id, [FromBody] Patient patient)
     {
         if (id != patient.Id) return BadRequest();

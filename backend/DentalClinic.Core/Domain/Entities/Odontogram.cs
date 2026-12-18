@@ -58,5 +58,5 @@ public enum ToothSurface
 
 public enum ConditionType
 {
-    Healthy, Decayed, Restored, Missing, Implant, Endodontic, Prosthesis
+    Healthy, Decayed, Restored, Missing, Implant, Endodontic, Prosthesis, Extracted
 }

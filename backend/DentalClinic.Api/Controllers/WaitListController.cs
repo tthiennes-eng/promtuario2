@@ -97,6 +97,7 @@ public class WaitListController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> Create([FromBody] CreateWaitListRequest request)
     {
         if (request.PatientId == Guid.Empty || request.ClinicId == Guid.Empty)
@@ -137,6 +138,7 @@ public class WaitListController : ControllerBase
     }
 
     [HttpPatch("{id}/resolve")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> Resolve(Guid id)
     {
         var entry = await _repository.GetByIdAsync(id);

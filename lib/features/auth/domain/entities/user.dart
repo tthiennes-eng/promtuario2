@@ -68,4 +68,16 @@ enum UserRole {
       secretaria => 'Secretaria',
     };
   }
+
+  /// Indica se o usuário pertence ao perfil Aluno (somente preenchimento de fichas clínicas).
+  bool get isStudent => this == UserRole.aluno;
+
+  /// Cadastro/edição de pacientes na lista e no prontuário.
+  bool get canManagePatients => this != UserRole.aluno;
+
+  /// Criação/alteração/cancelamento de agendamentos e fila de espera.
+  bool get canManageAgenda => this != UserRole.aluno;
+
+  /// Edição de TCLE, upload de exames/fotos e encaminhamentos internos.
+  bool get canManageProntuarioDocuments => this != UserRole.aluno;
 }

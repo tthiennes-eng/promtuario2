@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 
 class WaitListScreen extends ConsumerWidget {
@@ -20,6 +21,8 @@ class WaitListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final waitListAsync = ref.watch(waitListViewModelProvider(clinicId));
+    final canManageAgenda =
+        ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? true;
 
     return Scaffold(
       appBar: AppBar(
@@ -33,17 +36,23 @@ class WaitListScreen extends ConsumerWidget {
                 itemCount: entries.length,
                 itemBuilder: (context, index) {
                   final entry = entries[index];
-                  return _WaitListCard(entry: entry, clinicId: clinicId);
+                  return _WaitListCard(
+                    entry: entry,
+                    clinicId: clinicId,
+                    canManageAgenda: canManageAgenda,
+                  );
                 },
               ),
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Erro ao carregar lista: $err')),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddEntryDialog(context, ref),
-        label: const Text('Adicionar à Fila'),
-        icon: const Icon(Icons.person_add_alt_1),
-      ),
+      floatingActionButton: canManageAgenda
+          ? FloatingActionButton.extended(
+              onPressed: () => _showAddEntryDialog(context, ref),
+              label: const Text('Adicionar à Fila'),
+              icon: const Icon(Icons.person_add_alt_1),
+            )
+          : null,
     );
   }
 
@@ -219,8 +228,13 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
 class _WaitListCard extends ConsumerWidget {
   final WaitListEntry entry;
   final String clinicId;
+  final bool canManageAgenda;
 
-  const _WaitListCard({required this.entry, required this.clinicId});
+  const _WaitListCard({
+    required this.entry,
+    required this.clinicId,
+    this.canManageAgenda = true,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -248,28 +262,30 @@ class _WaitListCard extends ConsumerWidget {
                 style: const TextStyle(fontSize: 11, color: Colors.grey)),
           ],
         ),
-        trailing: PopupMenuButton<String>(
-          onSelected: (val) async {
-            if (val == 'schedule') {
-              context.push('/dashboard/agenda/add');
-            } else if (val == 'resolve' || val == 'remove') {
-              try {
-                await ref.read(waitListViewModelProvider(clinicId).notifier).resolve(entry.id);
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Erro ao atualizar fila: $e'), backgroundColor: Colors.red),
-                  );
-                }
-              }
-            }
-          },
-          itemBuilder: (context) => [
-            const PopupMenuItem(value: 'schedule', child: Text('Agendar Agora')),
-            const PopupMenuItem(value: 'resolve', child: Text('Marcar como Resolvido')),
-            const PopupMenuItem(value: 'remove', child: Text('Remover da Fila', style: TextStyle(color: Colors.red))),
-          ],
-        ),
+        trailing: canManageAgenda
+            ? PopupMenuButton<String>(
+                onSelected: (val) async {
+                  if (val == 'schedule') {
+                    context.push('/dashboard/agenda/add');
+                  } else if (val == 'resolve' || val == 'remove') {
+                    try {
+                      await ref.read(waitListViewModelProvider(clinicId).notifier).resolve(entry.id);
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Erro ao atualizar fila: $e'), backgroundColor: Colors.red),
+                        );
+                      }
+                    }
+                  }
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(value: 'schedule', child: Text('Agendar Agora')),
+                  const PopupMenuItem(value: 'resolve', child: Text('Marcar como Resolvido')),
+                  const PopupMenuItem(value: 'remove', child: Text('Remover da Fila', style: TextStyle(color: Colors.red))),
+                ],
+              )
+            : null,
       ),
     );
   }

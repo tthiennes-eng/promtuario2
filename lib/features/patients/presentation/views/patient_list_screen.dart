@@ -131,16 +131,18 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: cs.primary,
-        foregroundColor: cs.onPrimary,
-        onPressed: () => context.push('/dashboard/patients/add'),
-        label: const Text(
-          'ADMITIR PACIENTE',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        icon: const Icon(Icons.add),
-      ),
+      floatingActionButton: (ref.watch(authViewModelProvider).user?.role.canManagePatients ?? true)
+          ? FloatingActionButton.extended(
+              backgroundColor: cs.primary,
+              foregroundColor: cs.onPrimary,
+              onPressed: () => context.push('/dashboard/patients/add'),
+              label: const Text(
+                'ADMITIR PACIENTE',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              icon: const Icon(Icons.add),
+            )
+          : null,
     );
   }
 
@@ -487,6 +489,8 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
 
   Widget _buildEmptyState(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
+    final canManagePatients =
+        ref.watch(authViewModelProvider).user?.role.canManagePatients ?? true;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -494,7 +498,9 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
           Icon(Icons.person_search, size: 64, color: cs.outlineVariant),
           const SizedBox(height: 16),
           Text(
-            'Pesquise por um paciente ou cadastre um novo.',
+            canManagePatients
+                ? 'Pesquise por um paciente ou cadastre um novo.'
+                : 'Nenhum paciente encontrado. Selecione um paciente para abrir o prontuário.',
             style: TextStyle(color: cs.onSurfaceVariant),
           ),
         ],

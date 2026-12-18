@@ -71,6 +71,7 @@ class OdontogramWidget extends ConsumerWidget {
       ConditionType.implant => 'Implante',
       ConditionType.endodontic => 'Endodontia',
       ConditionType.prosthesis => 'Prótese',
+      ConditionType.extracted => 'Extraído',
     };
   }
 
@@ -169,6 +170,7 @@ class OdontogramWidget extends ConsumerWidget {
       ConditionType.implant => Colors.purple.shade600,
       ConditionType.endodontic => Colors.orange.shade600,
       ConditionType.prosthesis => Colors.amber.shade600,
+      ConditionType.extracted => Colors.teal.shade700,
     };
   }
 }
@@ -255,6 +257,7 @@ class _ToothTile extends StatelessWidget {
               ConditionType.prosthesis => 'Prótese Parcial Removível (PPR)',
               ConditionType.implant => 'Avaliação de Implante',
               ConditionType.missing => 'Reabilitação Protética',
+              ConditionType.extracted => 'Reabilitação Protética / Pós-Exodontia',
               ConditionType.restored => 'Revisão de Restauração',
               ConditionType.healthy => 'Avaliação Clínica',
             };

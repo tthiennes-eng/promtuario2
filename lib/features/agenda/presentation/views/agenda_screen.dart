@@ -73,6 +73,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final List<dynamic> displayItems = state.selectedClinic == null
         ? loadedAppointments
         : state.timeSlots;
+    final canManageAgenda =
+        ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? true;
 
     return Scaffold(
       appBar: AppBar(
@@ -96,6 +98,29 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
       ),
       body: Column(
         children: [
+          if (!canManageAgenda)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade700.withValues(alpha: 0.14),
+                border: Border(
+                  bottom: BorderSide(color: Colors.amber.shade700.withValues(alpha: 0.45)),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.lock_outline, size: 17, color: Colors.amber.shade700),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Modo somente leitura (Aluno): visualize a agenda e abra o prontuário do paciente.',
+                      style: TextStyle(fontSize: 12, color: cs.onSurface),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -134,7 +159,12 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
           ),
           _buildSummaryDashboard(stats, waitingCount: waitingPatients.length),
           if (waitingPatients.isNotEmpty)
-            _buildWaitingRoomBanner(waitingPatients, notifier, state.clinics),
+            _buildWaitingRoomBanner(
+              waitingPatients,
+              notifier,
+              state.clinics,
+              canManageAgenda: canManageAgenda,
+            ),
           const Divider(height: 1),
           Expanded(
             child: state.appointments.when(
@@ -146,6 +176,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     loadedAppointments,
                     state.selectedClinic,
                     absenceMap,
+                    canManageAgenda: canManageAgenda,
                   );
                 }
                 return displayItems.isEmpty
@@ -164,14 +195,20 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                                 item,
                                 showClinic: state.selectedClinic == null,
                                 absenceSummary: absenceMap[item.patientId],
+                                canManageAgenda: canManageAgenda,
                               );
                             } else if (item is TimeSlot) {
                               return item.isFree
-                                  ? _buildFreeSlotCard(item, state.selectedClinic)
+                                  ? _buildFreeSlotCard(
+                                      item,
+                                      state.selectedClinic,
+                                      canManageAgenda: canManageAgenda,
+                                    )
                                   : _buildAppointmentCard(
                                       item.appointment!,
                                       showClinic: false,
                                       absenceSummary: absenceMap[item.appointment!.patientId],
+                                      canManageAgenda: canManageAgenda,
                                     );
                             }
                             return const SizedBox.shrink();
@@ -185,36 +222,39 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: cs.primary,
-        foregroundColor: cs.onPrimary,
-        onPressed: () {
-          final freeSlots = state.timeSlots.where((s) => s.isFree);
-          final defaultTime = freeSlots.isNotEmpty
-              ? freeSlots.first.startTime
-              : DateTime(
-                  state.selectedDate.year,
-                  state.selectedDate.month,
-                  state.selectedDate.day,
-                  state.selectedClinic?.startHour ?? 8,
-                  0,
+      floatingActionButton: canManageAgenda
+          ? FloatingActionButton.extended(
+              backgroundColor: cs.primary,
+              foregroundColor: cs.onPrimary,
+              onPressed: () {
+                final freeSlots = state.timeSlots.where((s) => s.isFree);
+                final defaultTime = freeSlots.isNotEmpty
+                    ? freeSlots.first.startTime
+                    : DateTime(
+                        state.selectedDate.year,
+                        state.selectedDate.month,
+                        state.selectedDate.day,
+                        state.selectedClinic?.startHour ?? 8,
+                        0,
+                      );
+                context.push(
+                  '/dashboard/agenda/add',
+                  extra: {'clinic': state.selectedClinic, 'time': defaultTime},
                 );
-          context.push(
-            '/dashboard/agenda/add',
-            extra: {'clinic': state.selectedClinic, 'time': defaultTime},
-          );
-        },
-        label: const Text('NOVO AGENDAMENTO', style: TextStyle(fontWeight: FontWeight.bold)),
-        icon: const Icon(Icons.add),
-      ),
+              },
+              label: const Text('NOVO AGENDAMENTO', style: TextStyle(fontWeight: FontWeight.bold)),
+              icon: const Icon(Icons.add),
+            )
+          : null,
     );
   }
 
   Widget _buildWaitingRoomBanner(
     List<Appointment> waiting,
     AppointmentViewModel notifier,
-    List<Clinic> clinics,
-  ) {
+    List<Clinic> clinics, {
+    bool canManageAgenda = true,
+  }) {
     final cs = Theme.of(context).colorScheme;
     const waitingColor = Color(0xFF818CF8);
     final now = DateTime.now();
@@ -284,34 +324,36 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonal(
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-                          minimumSize: const Size(0, 30),
-                          visualDensity: VisualDensity.compact,
+                      if (canManageAgenda) ...[
+                        const SizedBox(width: 8),
+                        FilledButton.tonal(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                            minimumSize: const Size(0, 30),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () async {
+                            try {
+                              await notifier.registerStart(appt.id);
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Atendimento de ${appt.patientName} iniciado.'),
+                                    backgroundColor: Colors.green,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
+                                );
+                              }
+                            }
+                          },
+                          child: const Text('Iniciar', style: TextStyle(fontSize: 11.5)),
                         ),
-                        onPressed: () async {
-                          try {
-                            await notifier.registerStart(appt.id);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Atendimento de ${appt.patientName} iniciado.'),
-                                  backgroundColor: Colors.green,
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
-                              );
-                            }
-                          }
-                        },
-                        child: const Text('Iniciar', style: TextStyle(fontSize: 11.5)),
-                      ),
+                      ],
                     ],
                   ),
                 );
@@ -328,8 +370,9 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     DateTime selectedDate,
     List<Appointment> weekAppointments,
     Clinic? selectedClinic,
-    Map<String, PatientAbsenceSummary> absenceMap,
-  ) {
+    Map<String, PatientAbsenceSummary> absenceMap, {
+    bool canManageAgenda = true,
+  }) {
     final cs = Theme.of(context).colorScheme;
     final monday = AppointmentViewModel.startOfWeek(selectedDate);
     final days = List.generate(7, (i) => monday.add(Duration(days: i)));
@@ -392,24 +435,25 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                           ),
                         ],
                       ),
-                      IconButton(
-                        tooltip: 'Agendar neste dia',
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(Icons.add_circle_outline, size: 19, color: cs.primary),
-                        onPressed: () => context.push(
-                          '/dashboard/agenda/add',
-                          extra: {
-                            'clinic': selectedClinic,
-                            'time': DateTime(
-                              day.year,
-                              day.month,
-                              day.day,
-                              selectedClinic?.startHour ?? 8,
-                              0,
-                            ),
-                          },
+                      if (canManageAgenda)
+                        IconButton(
+                          tooltip: 'Agendar neste dia',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(Icons.add_circle_outline, size: 19, color: cs.primary),
+                          onPressed: () => context.push(
+                            '/dashboard/agenda/add',
+                            extra: {
+                              'clinic': selectedClinic,
+                              'time': DateTime(
+                                day.year,
+                                day.month,
+                                day.day,
+                                selectedClinic?.startHour ?? 8,
+                                0,
+                              ),
+                            },
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -636,7 +680,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     );
   }
 
-  Widget _buildFreeSlotCard(TimeSlot slot, Clinic? selectedClinic) {
+  Widget _buildFreeSlotCard(
+    TimeSlot slot,
+    Clinic? selectedClinic, {
+    bool canManageAgenda = true,
+  }) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
     return Container(
@@ -667,11 +715,15 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             'Horário Disponível',
             style: TextStyle(color: successColor, fontWeight: FontWeight.bold, fontSize: 13),
           ),
-          trailing: Icon(Icons.add_circle_outline, color: successColor, size: 20),
-          onTap: () => context.push(
-            '/dashboard/agenda/add',
-            extra: {'clinic': selectedClinic, 'time': slot.startTime},
-          ),
+          trailing: canManageAgenda
+              ? Icon(Icons.add_circle_outline, color: successColor, size: 20)
+              : null,
+          onTap: canManageAgenda
+              ? () => context.push(
+                    '/dashboard/agenda/add',
+                    extra: {'clinic': selectedClinic, 'time': slot.startTime},
+                  )
+              : null,
         ),
       ),
     );
@@ -681,6 +733,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     Appointment appt, {
     required bool showClinic,
     PatientAbsenceSummary? absenceSummary,
+    bool canManageAgenda = true,
   }) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
@@ -706,7 +759,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     }
 
     final leadColor = isLate ? dangerColor : cs.primary;
-    final canQuickCheckIn = appt.arrivalTime == null &&
+    final canQuickCheckIn = canManageAgenda &&
+        appt.arrivalTime == null &&
         (appt.status == AppointmentStatus.scheduled || appt.status == AppointmentStatus.confirmed);
 
     return Container(
@@ -905,6 +959,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final notifier = ref.read(appointmentViewModelProvider.notifier);
     final clinics = ref.read(appointmentViewModelProvider).clinics;
     final role = ref.read(authViewModelProvider).user?.role;
+    final canManageAgenda = role?.canManageAgenda ?? true;
     final absenceSummary = ref.read(patientAbsenceMapProvider)[appt.patientId];
     final clinicLabel = Clinic.resolveDisplayName(
       clinicId: appt.clinicId,
@@ -964,7 +1019,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     _openPatientProntuario(appt);
                   },
                 ),
-                if (_canUseWhatsApp(role) &&
+                if (canManageAgenda &&
+                    _canUseWhatsApp(role) &&
                     appt.status != AppointmentStatus.completed &&
                     appt.status != AppointmentStatus.cancelled)
                   _ActionBtn(
@@ -976,7 +1032,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       _openWhatsAppConfirmation(appt, clinicLabel);
                     },
                   ),
-                if (appt.status != AppointmentStatus.completed &&
+                if (canManageAgenda &&
+                    appt.status != AppointmentStatus.completed &&
                     appt.status != AppointmentStatus.cancelled)
                   _ActionBtn(
                     icon: Icons.edit_calendar_outlined,
@@ -987,7 +1044,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       _showRescheduleDialog(appt, notifier);
                     },
                   ),
-                if (appt.arrivalTime == null &&
+                if (canManageAgenda &&
+                    appt.arrivalTime == null &&
                     appt.status != AppointmentStatus.completed &&
                     appt.status != AppointmentStatus.cancelled &&
                     appt.status != AppointmentStatus.noShow &&
@@ -1002,9 +1060,10 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Chegada registrada com sucesso.',
                     ),
                   ),
-                if (appt.status == AppointmentStatus.scheduled ||
-                    appt.status == AppointmentStatus.confirmed ||
-                    appt.status == AppointmentStatus.arrived)
+                if (canManageAgenda &&
+                    (appt.status == AppointmentStatus.scheduled ||
+                        appt.status == AppointmentStatus.confirmed ||
+                        appt.status == AppointmentStatus.arrived))
                   _ActionBtn(
                     icon: Icons.play_arrow,
                     label: 'Iniciar Atendimento',
@@ -1015,7 +1074,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Atendimento iniciado.',
                     ),
                   ),
-                if (appt.status == AppointmentStatus.inProgress)
+                if (canManageAgenda && appt.status == AppointmentStatus.inProgress)
                   _ActionBtn(
                     icon: Icons.done_all,
                     label: 'Finalizar Atendimento',
@@ -1026,7 +1085,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Atendimento finalizado.',
                     ),
                   ),
-                if (appt.status == AppointmentStatus.scheduled)
+                if (canManageAgenda && appt.status == AppointmentStatus.scheduled)
                   _ActionBtn(
                     icon: Icons.check_circle,
                     label: 'Confirmar',
@@ -1037,7 +1096,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Agendamento confirmado.',
                     ),
                   ),
-                if (appt.status != AppointmentStatus.noShow &&
+                if (canManageAgenda &&
+                    appt.status != AppointmentStatus.noShow &&
                     appt.status != AppointmentStatus.missed &&
                     appt.status != AppointmentStatus.completed)
                   _ActionBtn(
@@ -1050,7 +1110,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Falta registrada com sucesso.',
                     ),
                   ),
-                if (appt.status != AppointmentStatus.cancelled &&
+                if (canManageAgenda &&
+                    appt.status != AppointmentStatus.cancelled &&
                     appt.status != AppointmentStatus.completed)
                   _ActionBtn(
                     icon: Icons.cancel,

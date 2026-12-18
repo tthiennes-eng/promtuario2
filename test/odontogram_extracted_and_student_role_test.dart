@@ -1,0 +1,354 @@
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
+import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/auth/presentation/views/login_screen.dart';
+import 'package:promt/features/patients/domain/entities/patient.dart';
+import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/patients/presentation/views/patient_list_screen.dart';
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/procedures/domain/entities/procedure.dart';
+import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
+import 'package:promt/features/prontuario/domain/entities/attachment.dart';
+import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/attachment_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/views/exams_screen.dart';
+import 'package:promt/features/prontuario/presentation/views/prontuario_screen.dart';
+import 'package:promt/features/prontuario/presentation/views/tcle_screen.dart';
+import 'package:promt/features/prontuario/presentation/widgets/odontogram_widget.dart';
+
+class _StaticAuthNotifier extends AuthViewModel {
+  _StaticAuthNotifier(super.ref, User user) {
+    state = AuthState(user: user, isInitialized: true);
+  }
+}
+
+class _FakeProceduresRepository implements IProceduresRepository {
+  @override
+  Future<List<Clinic>> getClinics({bool onlyActive = false}) async => const [];
+
+  @override
+  Future<void> saveClinic(Clinic clinic) async {}
+
+  @override
+  Future<void> syncClinics() async {}
+
+  @override
+  Future<List<Procedure>> getProceduresByClinic(String clinicId) async => const [];
+
+  @override
+  Future<List<Procedure>> getAllProcedures() async => const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeSheetNotifier extends EndodontiaViewModel {
+  _FakeSheetNotifier(super.ref, super.patientId, Map<String, dynamic>? initial) {
+    state = AsyncValue.data(initial);
+  }
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> save(Map<String, dynamic> data) async {
+    state = AsyncValue.data(data);
+  }
+}
+
+class _FakeOdontogramNotifier extends ProntuarioViewModel {
+  final Odontogram _initial;
+
+  _FakeOdontogramNotifier(super.ref, super.patientId, this._initial) {
+    state = AsyncValue.data(_initial);
+  }
+
+  @override
+  Future<void> refresh() async {
+    state = AsyncValue.data(_initial);
+  }
+}
+
+class _FakeAttachmentNotifier extends AttachmentViewModel {
+  _FakeAttachmentNotifier(super.ref, super.patientId) {
+    state = const AsyncValue.data(<Attachment>[]);
+  }
+
+  @override
+  Future<void> refresh() async {
+    state = const AsyncValue.data(<Attachment>[]);
+  }
+}
+
+void main() {
+  const studentUser = User(
+    id: 'student-1',
+    name: 'Aluno Teste',
+    email: 'aluno@odontoclinica.edu.br',
+    role: UserRole.aluno,
+    isActive: true,
+  );
+
+  final samplePatient = Patient(
+    id: 'pat-student-1',
+    fullName: 'João Paciente',
+    cpf: '123.456.789-00',
+    birthDate: DateTime(1992, 4, 10),
+    createdAt: DateTime(2026, 1, 1),
+  );
+
+  group('Odontograma — categoria Extraído', () {
+    test('ConditionType.extracted serializes and parses by string and index 7', () {
+      const tooth = ToothCondition(
+        toothNumber: 36,
+        surfaces: [ToothSurface.occlusal],
+        condition: ConditionType.extracted,
+        observation: 'Exodontia prévia',
+      );
+
+      final json = tooth.toJson();
+      expect(json['condition'], 'extracted');
+      expect(ToothCondition.fromJson(json).condition, ConditionType.extracted);
+
+      final fromBackendInt = ToothCondition.fromJson({
+        'ToothNumber': 36,
+        'Surfaces': [2],
+        'Condition': 7,
+      });
+      expect(fromBackendInt.condition, ConditionType.extracted);
+
+      final fromBackendPascal = ToothCondition.fromJson({
+        'ToothNumber': 36,
+        'Surfaces': ['Occlusal'],
+        'Condition': 'Extracted',
+      });
+      expect(fromBackendPascal.condition, ConditionType.extracted);
+    });
+
+    testWidgets('OdontogramWidget displays Extraído in the legend with specific color', (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final odo = Odontogram(
+        id: 'odo-1',
+        patientId: 'pat-1',
+        teeth: const [
+          ToothCondition(
+            toothNumber: 18,
+            surfaces: [ToothSurface.occlusal],
+            condition: ConditionType.extracted,
+          ),
+        ],
+        updatedAt: DateTime(2026, 12, 17),
+        updatedBy: 'user-1',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            prontuarioViewModelProvider('pat-1').overrideWith(
+              (ref) => _FakeOdontogramNotifier(ref, 'pat-1', odo),
+            ),
+            endodontiaViewModelProvider('odontograma_dentes_pat-1').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'odontograma_dentes_pat-1', null),
+            ),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: OdontogramWidget(patientId: 'pat-1')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Extraído'), findsOneWidget);
+      expect(find.text('Ausente'), findsOneWidget);
+    });
+  });
+
+  group('Perfil Aluno — permissões e login Demo Offline', () {
+    test('UserRole helpers restrict only UserRole.aluno to read-only outside clinical sheets', () {
+      expect(UserRole.aluno.isStudent, isTrue);
+      expect(UserRole.aluno.canManagePatients, isFalse);
+      expect(UserRole.aluno.canManageAgenda, isFalse);
+      expect(UserRole.aluno.canManageProntuarioDocuments, isFalse);
+
+      for (final role in [
+        UserRole.admin,
+        UserRole.coordenador,
+        UserRole.professor,
+        UserRole.recepcionista,
+        UserRole.secretaria,
+      ]) {
+        expect(role.isStudent, isFalse);
+        expect(role.canManagePatients, isTrue);
+        expect(role.canManageAgenda, isTrue);
+        expect(role.canManageProntuarioDocuments, isTrue);
+      }
+    });
+
+    test('OfflineDemoSeeder seeds sample patient for Student role and cleans up completely', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async {
+        OfflineDemoSession.isActive = false;
+        await db.close();
+      });
+
+      await OfflineDemoSeeder.seed(db, forRole: UserRole.aluno);
+      final patients = await db.select(db.patientsLocal).get();
+      expect(patients.any((p) => p.id == kDemoOfflineSamplePatientId), isTrue);
+
+      await OfflineDemoSeeder.cleanup(db);
+      final afterCleanup = await db.select(db.patientsLocal).get();
+      expect(afterCleanup, isEmpty);
+    });
+
+    testWidgets('LoginScreen displays Demo Student button', (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: LoginScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Entrar em Modo Demo (Offline)'), findsOneWidget);
+      expect(find.text('Entrar como Aluno (Demo Offline)'), findsOneWidget);
+    });
+
+    testWidgets('ProntuarioScreen hides patient edit actions and marks documents section as read-only for Student', (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
+            endodontiaViewModelProvider('anamnese_${samplePatient.id}').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'anamnese_${samplePatient.id}', null),
+            ),
+            endodontiaViewModelProvider('odontopediatria_${samplePatient.id}').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'odontopediatria_${samplePatient.id}', null),
+            ),
+            prontuarioSummaryProvider(samplePatient.id).overrideWith(
+              (ref) async => const <String, dynamic>{},
+            ),
+            allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+            proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository()),
+          ],
+          child: MaterialApp(home: ProntuarioScreen(patient: samplePatient)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Edição de dados cadastrais oculta para Aluno
+      expect(find.byTooltip('Editar Dados Cadastrais'), findsNothing);
+      expect(find.text('Editar'), findsNothing);
+
+      // Seção de documentos marcada como somente leitura
+      expect(find.text('DOCUMENTOS, EXAMES E CONSENTIMENTO (SOMENTE LEITURA)'), findsOneWidget);
+      expect(find.text('Encaminhamentos'), findsOneWidget);
+      expect(find.text('Somente leitura'), findsOneWidget);
+      expect(find.text('Encaminhar Clínica'), findsNothing);
+    });
+
+    testWidgets('TcleScreen is strictly read-only for Student', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
+            endodontiaViewModelProvider('tcle_${samplePatient.id}').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'tcle_${samplePatient.id}', {
+                'accepted': true,
+                'acceptedAt': '17/12/2026 10:00',
+                'termText': 'Termo de teste assinado.',
+              }),
+            ),
+          ],
+          child: MaterialApp(
+            home: TcleScreen(
+              patientId: samplePatient.id,
+              patientName: samplePatient.fullName,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Modo somente leitura (Aluno)'), findsOneWidget);
+      expect(find.text('Registrar Consentimento (TCLE)'), findsNothing);
+      expect(find.text('Limpar'), findsNothing);
+
+      final textField = tester.widget<TextField>(find.byType(TextField).first);
+      expect(textField.readOnly, isTrue);
+
+      final checkbox = tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+      expect(checkbox.onChanged, isNull);
+    });
+
+    testWidgets('ExamsScreen hides upload FAB and shows read-only banner for Student', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
+            attachmentViewModelProvider(samplePatient.id).overrideWith(
+              (ref) => _FakeAttachmentNotifier(ref, samplePatient.id),
+            ),
+          ],
+          child: MaterialApp(
+            home: ExamsScreen(
+              patientId: samplePatient.id,
+              patientName: samplePatient.fullName,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Modo somente leitura (Aluno)'), findsOneWidget);
+      expect(find.text('Anexar Exame / Arquivo'), findsNothing);
+    });
+
+    testWidgets('PatientListScreen hides ADMITIR PACIENTE FAB for Student', (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() => db.close());
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
+            patientListWithHistoryProvider.overrideWithValue(
+              PatientListState(
+                patients: AsyncValue.data([samplePatient]),
+                allHistory: const AsyncValue.data(<Appointment>[]),
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: PatientListScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('João Paciente'), findsOneWidget);
+      expect(find.text('ADMITIR PACIENTE'), findsNothing);
+    });
+  });
+}

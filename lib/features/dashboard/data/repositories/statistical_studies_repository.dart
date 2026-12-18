@@ -322,9 +322,9 @@ class StatisticalStudiesRepository {
           conditionCounts[cond] = (conditionCounts[cond] ?? 0) + 1;
           final lc = cond.toLowerCase();
           if (lc != 'healthy' && tn > 0) toothCounts[tn] = (toothCounts[tn] ?? 0) + 1;
-          if (lc == 'decayed' || lc == 'missing' || lc == 'restored') pCpod++;
+          if (lc == 'decayed' || lc == 'missing' || lc == 'extracted' || lc == 'restored') pCpod++;
           if (lc == 'decayed') hasCaries = true;
-          if (lc == 'missing' || lc == 'endodontic') hasExtractionOrEndo = true;
+          if (lc == 'missing' || lc == 'extracted' || lc == 'endodontic') hasExtractionOrEndo = true;
         }
         if (teeth.isNotEmpty) cpodValues.add(pCpod.toDouble());
       }
