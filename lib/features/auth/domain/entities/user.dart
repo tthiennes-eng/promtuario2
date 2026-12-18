@@ -78,6 +78,9 @@ enum UserRole {
   /// Criação/alteração/cancelamento de agendamentos e fila de espera.
   bool get canManageAgenda => this != UserRole.aluno;
 
+  /// Marcação de início e fim do atendimento clínico na agenda (permitido também para Aluno).
+  bool get canStartFinishAppointment => true;
+
   /// Edição de TCLE, upload de exames/fotos e encaminhamentos internos.
   bool get canManageProntuarioDocuments => this != UserRole.aluno;
 }

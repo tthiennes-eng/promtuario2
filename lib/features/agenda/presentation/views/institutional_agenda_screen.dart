@@ -282,8 +282,9 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
 
   void _showAppointmentDetails(Appointment appt) {
     final notifier = ref.read(appointmentViewModelProvider.notifier);
-    final canManageAgenda =
-        ref.read(authViewModelProvider).user?.role.canManageAgenda ?? true;
+    final role = ref.read(authViewModelProvider).user?.role;
+    final canManageAgenda = role?.canManageAgenda ?? true;
+    final canStartFinish = role?.canStartFinishAppointment ?? true;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -333,7 +334,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                     icon: const Icon(Icons.hail, size: 18),
                     label: const Text('Chegada'),
                   ),
-                if (canManageAgenda &&
+                if (canStartFinish &&
                     (appt.status == AppointmentStatus.scheduled ||
                         appt.status == AppointmentStatus.confirmed ||
                         appt.status == AppointmentStatus.arrived))
@@ -342,7 +343,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                     icon: const Icon(Icons.play_arrow, size: 18),
                     label: const Text('Iniciar'),
                   ),
-                if (canManageAgenda && appt.status == AppointmentStatus.inProgress)
+                if (canStartFinish && appt.status == AppointmentStatus.inProgress)
                   OutlinedButton.icon(
                     onPressed: () => _runAction(sheetCtx, () => notifier.registerFinish(appt.id), 'Atendimento finalizado.'),
                     icon: const Icon(Icons.done_all, size: 18),

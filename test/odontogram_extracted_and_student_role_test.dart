@@ -2,10 +2,14 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
+import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
+import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/auth/presentation/views/login_screen.dart';
@@ -182,6 +186,7 @@ void main() {
       expect(UserRole.aluno.isStudent, isTrue);
       expect(UserRole.aluno.canManagePatients, isFalse);
       expect(UserRole.aluno.canManageAgenda, isFalse);
+      expect(UserRole.aluno.canStartFinishAppointment, isTrue);
       expect(UserRole.aluno.canManageProntuarioDocuments, isFalse);
 
       for (final role in [
@@ -350,5 +355,148 @@ void main() {
       expect(find.text('João Paciente'), findsOneWidget);
       expect(find.text('ADMITIR PACIENTE'), findsNothing);
     });
+
+    testWidgets('AgendaScreen for Student is read-only except starting and finishing appointments', (tester) async {
+      await initializeDateFormatting('pt_BR', null);
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final now = DateTime.now();
+      final arrivedStart = DateTime(now.year, now.month, now.day, 9, 0);
+      final inProgressStart = DateTime(now.year, now.month, now.day, 10, 0);
+      final repo = _FakeAppointmentRepository([
+        Appointment(
+          id: 'appt-arrived',
+          patientId: samplePatient.id,
+          patientName: 'Paciente Aguardando',
+          doctorId: 'prof-1',
+          doctorName: 'Prof. Ana',
+          clinicId: 'clinic-1',
+          clinicName: 'Clínica I',
+          startTime: arrivedStart,
+          endTime: arrivedStart.add(const Duration(hours: 1)),
+          status: AppointmentStatus.arrived,
+          arrivalTime: arrivedStart,
+        ),
+        Appointment(
+          id: 'appt-inprogress',
+          patientId: samplePatient.id,
+          patientName: 'Paciente Em Cadeira',
+          doctorId: 'prof-1',
+          doctorName: 'Prof. Ana',
+          clinicId: 'clinic-1',
+          clinicName: 'Clínica I',
+          startTime: inProgressStart,
+          endTime: inProgressStart.add(const Duration(hours: 1)),
+          status: AppointmentStatus.inProgress,
+          arrivalTime: inProgressStart,
+          actualStartTime: inProgressStart,
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
+            appointmentRepositoryProvider.overrideWithValue(repo),
+            proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository()),
+            realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
+            allAppointmentsProvider.overrideWith((ref) async => repo.store),
+          ],
+          child: const MaterialApp(home: AgendaScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Sem botão de criar agendamento, mas com aviso do modo aluno e botão Iniciar na sala de espera
+      expect(find.text('NOVO AGENDAMENTO'), findsNothing);
+      expect(find.textContaining('Modo Aluno: agenda somente leitura'), findsOneWidget);
+      expect(find.text('Iniciar'), findsOneWidget);
+
+      // Abre detalhes do paciente aguardando -> pode Iniciar Atendimento e Abrir Prontuário, mas NÃO reagendar/falta/cancelar
+      await tester.tap(find.text('PACIENTE AGUARDANDO'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Abrir Prontuário'), findsOneWidget);
+      expect(find.text('Iniciar Atendimento'), findsOneWidget);
+      expect(find.text('Reagendar'), findsNothing);
+      expect(find.text('Falta'), findsNothing);
+      expect(find.text('Cancelar'), findsNothing);
+      expect(find.text('Confirmar via WhatsApp'), findsNothing);
+
+      // Clica em Iniciar Atendimento e verifica chamada ao repositório
+      await tester.tap(find.text('Iniciar Atendimento'));
+      await tester.pumpAndSettle();
+      expect(repo.startedIds, contains('appt-arrived'));
+
+      // Abre detalhes do paciente em andamento -> pode Finalizar Atendimento, mas NÃO falta/cancelar
+      await tester.tap(find.text('PACIENTE EM CADEIRA'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Abrir Prontuário'), findsOneWidget);
+      expect(find.text('Finalizar Atendimento'), findsOneWidget);
+      expect(find.text('Falta'), findsNothing);
+      expect(find.text('Cancelar'), findsNothing);
+
+      await tester.tap(find.text('Finalizar Atendimento'));
+      await tester.pumpAndSettle();
+      expect(repo.finishedIds, contains('appt-inprogress'));
+    });
   });
+}
+
+class _FakeRealtimeService implements RealtimeService {
+  @override
+  void on(String eventName, void Function(List<Object?>?) handler) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeAppointmentRepository implements IAppointmentRepository {
+  final List<Appointment> store;
+  final List<String> startedIds = [];
+  final List<String> finishedIds = [];
+
+  _FakeAppointmentRepository(this.store);
+
+  @override
+  Future<List<Appointment>> getAppointments({
+    required DateTime start,
+    required DateTime end,
+    String? clinicId,
+  }) async {
+    return store.where((a) {
+      if (clinicId != null && a.clinicId != clinicId) return false;
+      return !a.startTime.isBefore(start) && !a.startTime.isAfter(end);
+    }).toList();
+  }
+
+  @override
+  Future<void> registerStart(String id) async {
+    startedIds.add(id);
+    for (int i = 0; i < store.length; i++) {
+      if (store[i].id == id) {
+        store[i] = store[i].copyWith(status: AppointmentStatus.inProgress);
+      }
+    }
+  }
+
+  @override
+  Future<void> registerFinish(String id) async {
+    finishedIds.add(id);
+    for (int i = 0; i < store.length; i++) {
+      if (store[i].id == id) {
+        store[i] = store[i].copyWith(status: AppointmentStatus.completed);
+      }
+    }
+  }
+
+  @override
+  Future<void> syncAppointments() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

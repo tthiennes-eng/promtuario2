@@ -376,7 +376,7 @@ public class AppointmentsController : ControllerBase
     }
 
     [HttpPatch("{id}/start")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary,Student")]
     public async Task<IActionResult> RegisterStart(Guid id)
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);
@@ -388,7 +388,7 @@ public class AppointmentsController : ControllerBase
     }
 
     [HttpPatch("{id}/finish")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary,Student")]
     public async Task<IActionResult> RegisterFinish(Guid id)
     {
         var appointment = await _appointmentRepository.GetByIdAsync(id);

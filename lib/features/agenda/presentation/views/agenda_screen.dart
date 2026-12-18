@@ -114,7 +114,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Modo somente leitura (Aluno): visualize a agenda e abra o prontuário do paciente.',
+                      'Modo Aluno: agenda somente leitura — você pode abrir o prontuário e marcar início ou fim do atendimento.',
                       style: TextStyle(fontSize: 12, color: cs.onSurface),
                     ),
                   ),
@@ -163,7 +163,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
               waitingPatients,
               notifier,
               state.clinics,
-              canManageAgenda: canManageAgenda,
+              canStartFinish: ref.watch(authViewModelProvider).user?.role.canStartFinishAppointment ?? true,
             ),
           const Divider(height: 1),
           Expanded(
@@ -253,7 +253,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     List<Appointment> waiting,
     AppointmentViewModel notifier,
     List<Clinic> clinics, {
-    bool canManageAgenda = true,
+    bool canStartFinish = true,
   }) {
     final cs = Theme.of(context).colorScheme;
     const waitingColor = Color(0xFF818CF8);
@@ -324,7 +324,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                           ),
                         ],
                       ),
-                      if (canManageAgenda) ...[
+                      if (canStartFinish) ...[
                         const SizedBox(width: 8),
                         FilledButton.tonal(
                           style: FilledButton.styleFrom(
@@ -960,6 +960,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final clinics = ref.read(appointmentViewModelProvider).clinics;
     final role = ref.read(authViewModelProvider).user?.role;
     final canManageAgenda = role?.canManageAgenda ?? true;
+    final canStartFinish = role?.canStartFinishAppointment ?? true;
     final absenceSummary = ref.read(patientAbsenceMapProvider)[appt.patientId];
     final clinicLabel = Clinic.resolveDisplayName(
       clinicId: appt.clinicId,
@@ -1060,7 +1061,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Chegada registrada com sucesso.',
                     ),
                   ),
-                if (canManageAgenda &&
+                if (canStartFinish &&
                     (appt.status == AppointmentStatus.scheduled ||
                         appt.status == AppointmentStatus.confirmed ||
                         appt.status == AppointmentStatus.arrived))
@@ -1074,7 +1075,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Atendimento iniciado.',
                     ),
                   ),
-                if (canManageAgenda && appt.status == AppointmentStatus.inProgress)
+                if (canStartFinish && appt.status == AppointmentStatus.inProgress)
                   _ActionBtn(
                     icon: Icons.done_all,
                     label: 'Finalizar Atendimento',
