@@ -72,35 +72,138 @@ class Contingency2x2Result {
   }
 }
 
+class ContinuousCorrelationResult {
+  final String xLabel;
+  final String yLabel;
+  final int sampleSize;
+  final double? r;
+  final double? rSquared;
+  final double? tStatistic;
+  final double? pValue;
+
+  const ContinuousCorrelationResult({
+    required this.xLabel,
+    required this.yLabel,
+    required this.sampleSize,
+    this.r,
+    this.rSquared,
+    this.tStatistic,
+    this.pValue,
+  });
+
+  bool get hasSufficientSample => sampleSize >= 3 && r != null && pValue != null;
+  bool get isSignificant => hasSufficientSample && pValue! < 0.05;
+
+  String get strengthLabel {
+    if (r == null) return '—';
+    final a = r!.abs();
+    if (a >= 0.7) return 'Forte';
+    if (a >= 0.4) return 'Moderada';
+    if (a >= 0.2) return 'Fraca';
+    return 'Desprezível';
+  }
+
+  String get interpretation {
+    if (!hasSufficientSample) {
+      return 'Amostra pareada insuficiente (mínimo 3 pacientes com ambas as variáveis preenchidas e variância não nula).';
+    }
+    final dir = r! >= 0 ? 'positiva (direta)' : 'negativa (inversa)';
+    if (isSignificant) {
+      return 'Correlação $strengthLabel $dir estatisticamente significativa (r = ${r!.toStringAsFixed(2)}, p < 0,05, n = $sampleSize).';
+    }
+    return 'Correlação $strengthLabel $dir sem significância estatística ao nível de 5% (r = ${r!.toStringAsFixed(2)}, p = ${pValue!.toStringAsFixed(4)}, n = $sampleSize).';
+  }
+}
+
 class StatisticalEngine {
   static const List<StatisticalVariableSpec> binaryVariables = [
+    // Exposições clínicas e comportamentais
     StatisticalVariableSpec(key: 'hasSugaryDiet', label: 'Dieta açucarada / ultraprocessados', group: 'Exposição'),
     StatisticalVariableSpec(key: 'hasDeleteriousHabit', label: 'Hábitos deletérios / respiração bucal', group: 'Exposição'),
-    StatisticalVariableSpec(key: 'hasComorbidity', label: 'Comorbidade sistêmica (Anamnese)', group: 'Exposição'),
-    StatisticalVariableSpec(key: 'hasAllergy', label: 'Histórico de alergia', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'hasComorbidity', label: 'Comorbidade sistêmica (qualquer)', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'hasHypertension', label: 'Hipertensão / P.A. alterada (≥ 140/90)', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'hasDiabetes', label: 'Diabetes', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'isSmoker', label: 'Tabagismo (fumante)', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'usesAlcohol', label: 'Etilismo / consumo de álcool', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'usesContinuousMedication', label: 'Uso de medicação contínua', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'hasStressSymptoms', label: 'Sintomas de estresse (Anamnese)', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'hasPoorHygiene', label: 'Higiene bucal deficiente / inadequada', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'hasAllergy', label: 'Histórico de alergia / anestésicos', group: 'Exposição'),
+    StatisticalVariableSpec(key: 'usesProsthesisOrAppliance', label: 'Uso de prótese ou aparelho ortodôntico', group: 'Exposição'),
     StatisticalVariableSpec(key: 'highDtmRisk', label: 'Risco clínico alto (DTM / Oclusal / Cárie)', group: 'Exposição'),
+
+    // Desfechos clínicos
     StatisticalVariableSpec(key: 'hasCaries', label: 'Experiência / atividade de cárie', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasHighCpod', label: 'CPO-D elevado (≥ 4 dentes)', group: 'Desfecho'),
     StatisticalVariableSpec(key: 'highIpv', label: 'IPV elevado (≥ 20%)', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'highIsg', label: 'ISG elevado (≥ 10% — gengivite)', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasPeriodontalPocket', label: 'Bolsa periodontal (PS ≥ 4 mm)', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasSeverePeriodontitis', label: 'Periodontite severa (PS ≥ 6 mm / furca / mob.)', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasToothMobility', label: 'Mobilidade dentária', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasSuppuration', label: 'Supuração periodontal', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasFurcation', label: 'Envolvimento de furca', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasCurrentPain', label: 'Dor odontológica atual (Anamnese)', group: 'Desfecho'),
     StatisticalVariableSpec(key: 'hasMalocclusion', label: 'Alteração oclusal / má oclusão', group: 'Desfecho'),
     StatisticalVariableSpec(key: 'hasExtractionOrEndo', label: 'Necessidade de exodontia / endodontia', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasExtraoralFindings', label: 'Alteração no Exame Extraoral', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasIntraoralFindings', label: 'Alteração no Exame Intraoral', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasOdontogramFindings', label: 'Achados adicionais no Odontograma', group: 'Desfecho'),
+    StatisticalVariableSpec(key: 'hasDentalAnomaly', label: 'Anomalias dentárias (Odontopediatria)', group: 'Desfecho'),
+
+    // Demográficos
+    StatisticalVariableSpec(key: 'isFemale', label: 'Sexo feminino', group: 'Demográfico'),
+    StatisticalVariableSpec(key: 'isChildOrTeen', label: 'Faixa pediátrica / adolescente (< 18 anos)', group: 'Demográfico'),
+    StatisticalVariableSpec(key: 'isElderly', label: 'Pessoa idosa (≥ 60 anos)', group: 'Demográfico'),
+
+    // Gestão e Fluxo
     StatisticalVariableSpec(key: 'hasMissedAppointment', label: 'Absenteísmo (ao menos 1 falta)', group: 'Gestão'),
+    StatisticalVariableSpec(key: 'hasReferral', label: 'Encaminhamento interno registrado', group: 'Gestão'),
+
+    // Qualidade / Cobertura de Fichas
     StatisticalVariableSpec(key: 'hasAnamnese', label: 'Anamnese preenchida', group: 'Qualidade'),
     StatisticalVariableSpec(key: 'hasOdontogram', label: 'Odontograma preenchido', group: 'Qualidade'),
-    StatisticalVariableSpec(key: 'hasOdontogramFindings', label: 'Achados adicionais no Odontograma', group: 'Desfecho'),
     StatisticalVariableSpec(key: 'hasOclusal', label: 'Exame Oclusal preenchido', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasExtraoral', label: 'Exame Extraoral preenchido', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasIntraoral', label: 'Exame Intraoral preenchido', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasPeriograma', label: 'Periograma preenchido', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasEndodontia', label: 'Ficha de Endodontia preenchida', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasPpr', label: 'Ficha de PPR preenchida', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasDtm', label: 'Ficha de DTM preenchida', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasOdontopediatria', label: 'Odontopediatria preenchida', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasTreatmentPlan', label: 'Plano de Tratamento cadastrado', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasEvolution', label: 'Evolução clínica registrada', group: 'Qualidade'),
+    StatisticalVariableSpec(key: 'hasAttachments', label: 'Exames / Fotos anexados', group: 'Qualidade'),
     StatisticalVariableSpec(key: 'hasLgpdConsent', label: 'TCLE / Consentimento LGPD assinado', group: 'Qualidade'),
+  ];
+
+  static const List<StatisticalVariableSpec> continuousVariables = [
+    StatisticalVariableSpec(key: 'age', label: 'Idade (anos)', group: 'Contínua'),
+    StatisticalVariableSpec(key: 'cpod', label: 'Índice CPO-D (dentes)', group: 'Contínua'),
+    StatisticalVariableSpec(key: 'ipvPercent', label: 'IPV — Índice de Placa Visível (%)', group: 'Contínua'),
+    StatisticalVariableSpec(key: 'isgPercent', label: 'ISG — Índice de Sangramento Gengival (%)', group: 'Contínua'),
+    StatisticalVariableSpec(key: 'maxProbingDepthMm', label: 'Profundidade máx. de sondagem (mm)', group: 'Contínua'),
+    StatisticalVariableSpec(key: 'bloodPressureReadings', label: 'Aferições de P.A. registradas', group: 'Contínua'),
+    StatisticalVariableSpec(key: 'totalAppointments', label: 'Total de agendamentos', group: 'Contínua'),
+    StatisticalVariableSpec(key: 'completedProcedures', label: 'Procedimentos concluídos', group: 'Contínua'),
   ];
 
   static const List<(String title, String exposureKey, String outcomeKey)> presetAssociations = [
     ('Dieta açucarada × Experiência de Cárie', 'hasSugaryDiet', 'hasCaries'),
     ('Dieta açucarada × IPV elevado (≥ 20%)', 'hasSugaryDiet', 'highIpv'),
+    ('IPV elevado (≥ 20%) × ISG elevado (≥ 10%)', 'highIpv', 'highIsg'),
     ('Hábitos deletérios × Má Oclusão', 'hasDeleteriousHabit', 'hasMalocclusion'),
+    ('Diabetes × Bolsa periodontal (PS ≥ 4 mm)', 'hasDiabetes', 'hasPeriodontalPocket'),
+    ('Tabagismo × Bolsa periodontal (PS ≥ 4 mm)', 'isSmoker', 'hasPeriodontalPocket'),
+    ('Hipertensão / P.A. alterada × Exodontia / Endodontia', 'hasHypertension', 'hasExtractionOrEndo'),
     ('Comorbidade sistêmica × Exodontia / Endodontia', 'hasComorbidity', 'hasExtractionOrEndo'),
     ('Risco clínico alto (DTM) × Absenteísmo (Falta)', 'highDtmRisk', 'hasMissedAppointment'),
   ];
 
   static String labelForKey(String key) {
     for (final v in binaryVariables) {
+      if (v.key == key) return v.label;
+    }
+    for (final v in continuousVariables) {
       if (v.key == key) return v.label;
     }
     return key;
@@ -185,6 +288,154 @@ class StatisticalEngine {
     );
   }
 
+  /// Calcula correlação linear de Pearson (r, R², estatística t e p-valor bicaudal)
+  /// entre duas variáveis contínuas do patientDataset (pareando registros não nulos).
+  static ContinuousCorrelationResult computePearsonCorrelation(
+    List<Map<String, dynamic>> dataset,
+    String xKey,
+    String yKey,
+  ) {
+    final xs = <double>[];
+    final ys = <double>[];
+    for (final row in dataset) {
+      final rx = row[xKey];
+      final ry = row[yKey];
+      if (rx == null || ry == null) continue;
+      final vx = rx is num ? rx.toDouble() : double.tryParse(rx.toString());
+      final vy = ry is num ? ry.toDouble() : double.tryParse(ry.toString());
+      if (vx != null && vy != null && vx.isFinite && vy.isFinite) {
+        xs.add(vx);
+        ys.add(vy);
+      }
+    }
+
+    final n = xs.length;
+    if (n < 3) {
+      return ContinuousCorrelationResult(
+        xLabel: labelForKey(xKey),
+        yLabel: labelForKey(yKey),
+        sampleSize: n,
+      );
+    }
+
+    final mx = mean(xs);
+    final my = mean(ys);
+    double sumXY = 0, sumX2 = 0, sumY2 = 0;
+    for (int i = 0; i < n; i++) {
+      final dx = xs[i] - mx;
+      final dy = ys[i] - my;
+      sumXY += dx * dy;
+      sumX2 += dx * dx;
+      sumY2 += dy * dy;
+    }
+
+    if (sumX2 <= 1e-12 || sumY2 <= 1e-12) {
+      return ContinuousCorrelationResult(
+        xLabel: labelForKey(xKey),
+        yLabel: labelForKey(yKey),
+        sampleSize: n,
+      );
+    }
+
+    final r = (sumXY / math.sqrt(sumX2 * sumY2)).clamp(-1.0, 1.0);
+    final r2 = r * r;
+    final df = n - 2;
+    double tStat;
+    double pVal;
+    if (r.abs() >= 1.0 - 1e-12) {
+      tStat = double.infinity;
+      pVal = 0.0;
+    } else {
+      tStat = r * math.sqrt(df / (1.0 - r2));
+      pVal = _studentTTwoTailedPValue(tStat.abs(), df);
+    }
+
+    return ContinuousCorrelationResult(
+      xLabel: labelForKey(xKey),
+      yLabel: labelForKey(yKey),
+      sampleSize: n,
+      r: r,
+      rSquared: r2,
+      tStatistic: tStat.isFinite ? tStat : null,
+      pValue: pVal.clamp(0.0, 1.0),
+    );
+  }
+
+  /// p-valor bicaudal da distribuição t de Student via função beta incompleta regularizada I_x(df/2, 1/2).
+  static double _studentTTwoTailedPValue(double absT, int df) {
+    if (df <= 0 || absT.isNaN) return 1.0;
+    if (absT == 0) return 1.0;
+    final x = df / (df + absT * absT);
+    return _regularizedIncompleteBeta(x, df / 2.0, 0.5).clamp(0.0, 1.0);
+  }
+
+  static double _regularizedIncompleteBeta(double x, double a, double b) {
+    if (x <= 0.0) return 0.0;
+    if (x >= 1.0) return 1.0;
+    final bt = math.exp(
+      _logGamma(a + b) - _logGamma(a) - _logGamma(b) + a * math.log(x) + b * math.log(1.0 - x),
+    );
+    if (x < (a + 1.0) / (a + b + 2.0)) {
+      return bt * _betaCf(x, a, b) / a;
+    }
+    return 1.0 - bt * _betaCf(1.0 - x, b, a) / b;
+  }
+
+  static double _betaCf(double x, double a, double b) {
+    const maxIter = 200;
+    const eps = 3e-7;
+    const fpMin = 1e-30;
+    final qab = a + b;
+    final qap = a + 1.0;
+    final qam = a - 1.0;
+    double c = 1.0;
+    double d = 1.0 - qab * x / qap;
+    if (d.abs() < fpMin) d = fpMin;
+    d = 1.0 / d;
+    double h = d;
+    for (int m = 1; m <= maxIter; m++) {
+      final m2 = 2 * m;
+      double aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+      d = 1.0 + aa * d;
+      if (d.abs() < fpMin) d = fpMin;
+      c = 1.0 + aa / c;
+      if (c.abs() < fpMin) c = fpMin;
+      d = 1.0 / d;
+      h *= d * c;
+      aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+      d = 1.0 + aa * d;
+      if (d.abs() < fpMin) d = fpMin;
+      c = 1.0 + aa / c;
+      if (c.abs() < fpMin) c = fpMin;
+      d = 1.0 / d;
+      final del = d * c;
+      h *= del;
+      if ((del - 1.0).abs() < eps) break;
+    }
+    return h;
+  }
+
+  static double _logGamma(double z) {
+    const cof = [
+      76.18009172947146,
+      -86.50532032941677,
+      24.01409824083091,
+      -1.231739572450155,
+      0.1208650973866179e-2,
+      -0.5395239384953e-5,
+    ];
+    double x = z;
+    double y = z;
+    double tmp = x + 5.5;
+    tmp -= (x + 0.5) * math.log(tmp);
+    double ser = 1.000000000190015;
+    for (int j = 0; j < cof.length; j++) {
+      y += 1.0;
+      ser += cof[j] / y;
+    }
+    return -tmp + math.log(2.5066282746310005 * ser / x);
+  }
+
   /// Para 1 grau de liberdade, P(X² >= x) = erfc(sqrt(x / 2)).
   static double _chiSquareDf1PValue(double chi2) {
     if (chi2 <= 0) return 1.0;
@@ -235,9 +486,19 @@ class StatisticalEngine {
       'gender',
       'city',
       'cpod',
+      'hasHighCpod',
       'hasCaries',
       'hasExtractionOrEndo',
       'hasComorbidity',
+      'hasHypertension',
+      'hasDiabetes',
+      'isSmoker',
+      'usesAlcohol',
+      'usesContinuousMedication',
+      'hasStressSymptoms',
+      'hasPoorHygiene',
+      'hasCurrentPain',
+      'usesProsthesisOrAppliance',
       'hasAllergy',
       'hasSugaryDiet',
       'hasDeleteriousHabit',
@@ -245,23 +506,42 @@ class StatisticalEngine {
       'ipvPercent',
       'isgPercent',
       'highIpv',
+      'highIsg',
+      'maxProbingDepthMm',
+      'hasPeriodontalPocket',
+      'hasSeverePeriodontitis',
+      'hasToothMobility',
+      'hasSuppuration',
+      'hasFurcation',
       'highDtmRisk',
+      'hasExtraoralFindings',
+      'hasIntraoralFindings',
+      'hasOdontogramFindings',
+      'hasDentalAnomaly',
       'hasMissedAppointment',
       'totalAppointments',
       'completedProcedures',
+      'bloodPressureReadings',
+      'attachmentsCount',
+      'referralsCount',
+      'isFemale',
+      'isChildOrTeen',
+      'isElderly',
       'hasAnamnese',
       'hasOdontogram',
-      'hasOdontogramFindings',
       'hasOclusal',
-      'bloodPressureReadings',
+      'hasExtraoral',
+      'hasIntraoral',
+      'hasPeriograma',
+      'hasEndodontia',
+      'hasPpr',
+      'hasDtm',
+      'hasOdontopediatria',
       'hasTreatmentPlan',
       'hasEvolution',
+      'hasAttachments',
+      'hasReferral',
       'hasLgpdConsent',
-      'hasOdontopediatria',
-      'hasDtm',
-      'hasPpr',
-      'hasEndodontia',
-      'hasPeriograma',
     ];
 
     String escapeCsv(dynamic val) {
@@ -296,16 +576,28 @@ class StatisticalEngine {
     final comorbidities = _asMap(epi['comorbidities']);
     final odoAdditional = _asMap(odo['additionalFindings']);
     final occlusalFindings = _asMap(epi['occlusalFindings']);
+    final bpStats = _asMap(epi['bloodPressureStats']);
     final bpReadingsTotal = epi['bloodPressureReadingsTotal'] ?? 0;
+    final anamProfile = _asMap(epi['anamneseProfile']);
+    final extraoralFindings = _asMap(epi['extraoralFindings']);
+    final intraoral = _asMap(epi['intraoral']);
+    final perio = _asMap(epi['periodontal']);
+    final endo = _asMap(epi['endodontia']);
+    final ppr = _asMap(epi['ppr']);
+    final dtmDetails = _asMap(epi['dtmDetails']);
     final lon = _asMap(payload['longitudinal']);
     final plans = _asMap(lon['treatmentPlans']);
+    final rxCert = _asMap(lon['prescriptionsAndCertificates']);
     final mgmt = _asMap(payload['management']);
     final timing = _asMap(mgmt['timing']);
+    final referrals = _asMap(mgmt['referrals']);
     final qual = _asMap(payload['quality']);
     final completeness = _asMap(qual['completeness']);
     final oclusalComp = _asMap(completeness['oclusal']);
     final gov = _asMap(qual['governance']);
     final lgpd = _asMap(qual['lgpd']);
+    final attach = _asMap(qual['attachments']);
+    final audit = _asMap(qual['audit']);
     final dataset = _asListOfMaps(payload['patientDataset']);
 
     String formatTopMap(Map<String, dynamic> map, {int limit = 8}) {
@@ -364,22 +656,42 @@ class StatisticalEngine {
           pw.Text('1. Estudo Epidemiológico Descritivo', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: primary)),
           pw.SizedBox(height: 4),
           pw.Text(
-            'Pacientes: ${epi['totalPatients'] ?? 0} | Idade média: ${epi['averageAge'] ?? 0} ± ${epi['stdDevAge'] ?? 0} anos (mediana ${epi['medianAge'] ?? 0}) | CPO-D médio: ${odo['cpodMean'] ?? 0} | IPV médio (Periograma + Odontopediatria): ${ped['ipvMean'] ?? 0}% | ISG médio (Periograma + Odontopediatria): ${ped['isgMean'] ?? 0}% | Aferições de P.A.: $bpReadingsTotal',
+            'Pacientes: ${epi['totalPatients'] ?? 0} | Idade média: ${epi['averageAge'] ?? 0} ± ${epi['stdDevAge'] ?? 0} anos (mediana ${epi['medianAge'] ?? 0}) | CPO-D médio (OMS): ${odo['cpodMean'] ?? 0} | IPV médio: ${ped['ipvMean'] ?? 0}% | ISG médio: ${ped['isgMean'] ?? 0}% | Aferições de P.A.: $bpReadingsTotal (média ${bpStats['avgSystolic'] ?? 0}/${bpStats['avgDiastolic'] ?? 0} mmHg)',
             style: const pw.TextStyle(fontSize: 9),
           ),
           pw.SizedBox(height: 4),
           pw.Text(
-            'Comorbidades / Hábitos (Anamnese): ${formatTopMap(comorbidities, limit: 10)}',
+            'Comorbidades / Hábitos: ${formatTopMap(comorbidities, limit: 10)}',
             style: const pw.TextStyle(fontSize: 8.5),
           ),
           pw.SizedBox(height: 2),
           pw.Text(
-            'Achados Adicionais do Odontograma: ${formatTopMap(odoAdditional)}',
+            'Perfil Anamnese: Medicação contínua (${anamProfile['usesContinuousMedication'] ?? 0}) • Dor atual (${anamProfile['hasCurrentPain'] ?? 0}, média ${anamProfile['avgPainIntensity'] ?? 0}/10) • Estresse (${anamProfile['hasStressSymptoms'] ?? 0}) • Tratamento médico (${anamProfile['underMedicalTreatment'] ?? 0})',
             style: const pw.TextStyle(fontSize: 8.5),
           ),
           pw.SizedBox(height: 2),
           pw.Text(
-            'Alterações no Exame Oclusal: ${formatTopMap(occlusalFindings)}',
+            'Exame Extraoral: ${formatTopMap(extraoralFindings)} | Intraoral (Moles): ${formatTopMap(_asMap(intraoral['softTissue']))} | Intraoral (Dentais): ${formatTopMap(_asMap(intraoral['dental']))}',
+            style: const pw.TextStyle(fontSize: 8.5),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            'Periograma (${perio['evaluatedPatients'] ?? 0} aval.): PS média ${perio['avgProbingDepthMm'] ?? 0} mm • NIC médio ${perio['avgClinicalAttachmentLossMm'] ?? 0} mm • Bolsas >= 4mm: ${perio['patientsWithPockets4mm'] ?? 0} • Bolsas >= 6mm: ${perio['patientsWithPockets6mm'] ?? 0} • Mobilidade: ${perio['patientsWithMobility'] ?? 0} • Furca: ${perio['patientsWithFurcation'] ?? 0}',
+            style: const pw.TextStyle(fontSize: 8.5),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            'Endodontia (${endo['evaluatedPatients'] ?? 0} aval.): Canais (${endo['totalCanalsTreated'] ?? 0}) • Intervenções (${endo['totalInterventions'] ?? 0}) • Pulpar: ${formatTopMap(_asMap(endo['pulparDiagnoses']), limit: 5)} | PPR (${ppr['evaluatedPatients'] ?? 0} aval.): ${formatTopMap(_asMap(ppr['kennedyClasses']), limit: 5)}',
+            style: const pw.TextStyle(fontSize: 8.5),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            'Achados Adicionais do Odontograma: ${formatTopMap(odoAdditional)} | Exame Oclusal: ${formatTopMap(occlusalFindings)} | DTM Tratamentos: ${dtmDetails['totalTreatments'] ?? 0}',
+            style: const pw.TextStyle(fontSize: 8.5),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            'Odontopediatria — Anomalias: ${formatTopMap(_asMap(ped['dentalAnomalies']))} | RX: ${formatTopMap(_asMap(ped['radiographicFindings']))} | Invasivos: ${formatTopMap(_asMap(ped['invasiveProcedures']))}',
             style: const pw.TextStyle(fontSize: 8.5),
           ),
           pw.SizedBox(height: 12),
@@ -396,21 +708,21 @@ class StatisticalEngine {
           pw.Text('3. Estudo Longitudinal e Efetividade Clínica', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: primary)),
           pw.SizedBox(height: 4),
           pw.Text(
-            'Planos de Tratamento: ${plans['totalPlans'] ?? 0} (Concluídos: ${plans['completedPlans'] ?? 0} • ${plans['completionRate'] ?? 0}%) | Tempo médio conclusão: ${plans['avgDaysToComplete'] ?? 0} dias',
+            'Planos de Tratamento: ${plans['totalPlans'] ?? 0} (Concluídos: ${plans['completedPlans'] ?? 0} • ${plans['completionRate'] ?? 0}%) | Tempo médio conclusão: ${plans['avgDaysToComplete'] ?? 0} dias | Receitas: ${rxCert['totalPrescriptions'] ?? 0} | Atestados: ${rxCert['totalCertificates'] ?? 0} (média ${rxCert['avgRestDays'] ?? 0} dias)',
             style: const pw.TextStyle(fontSize: 9),
           ),
           pw.SizedBox(height: 12),
           pw.Text('4. Gestão, Produtividade e Fluxo Assistencial', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: primary)),
           pw.SizedBox(height: 4),
           pw.Text(
-            'Agendamentos: ${mgmt['totalAppointments'] ?? 0} | Concluídos: ${mgmt['completionRate'] ?? 0}% | Absenteísmo (Faltas): ${mgmt['absenteeismRate'] ?? 0}% | Espera média: ${timing['avgWaitMinutes'] ?? 0} min | Duração média: ${timing['avgDurationMinutes'] ?? 0} min',
+            'Agendamentos: ${mgmt['totalAppointments'] ?? 0} | Concluídos: ${mgmt['completionRate'] ?? 0}% | Absenteísmo (Faltas): ${mgmt['absenteeismRate'] ?? 0}% | Espera média: ${timing['avgWaitMinutes'] ?? 0} min | Duração média: ${timing['avgDurationMinutes'] ?? 0} min | Encaminhamentos: ${referrals['totalReferrals'] ?? 0} (${referrals['patientsReferred'] ?? 0} pac.)',
             style: const pw.TextStyle(fontSize: 9),
           ),
           pw.SizedBox(height: 12),
-          pw.Text('5. Qualidade do Prontuário e Conformidade LGPD', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: primary)),
+          pw.Text('5. Qualidade do Prontuário, Anexos, Auditoria e LGPD', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: primary)),
           pw.SizedBox(height: 4),
           pw.Text(
-            'Evoluções assinadas: ${gov['signedEvolutions'] ?? 0}/${gov['totalEvolutions'] ?? 0} (${gov['signedRate'] ?? 0}%) | Pendentes: ${gov['pendingSignatures'] ?? 0} | Exame Oclusal: ${oclusalComp['count'] ?? 0} (${oclusalComp['percent'] ?? 0}%) | Adesão TCLE/LGPD: ${lgpd['adherenceRate'] ?? 0}%',
+            'Evoluções assinadas: ${gov['signedEvolutions'] ?? 0}/${gov['totalEvolutions'] ?? 0} (${gov['signedRate'] ?? 0}%) | Pendentes: ${gov['pendingSignatures'] ?? 0} | Exame Oclusal: ${oclusalComp['count'] ?? 0} (${oclusalComp['percent'] ?? 0}%) | Anexos: ${attach['totalFiles'] ?? 0} (${attach['patientsWithFiles'] ?? 0} pac.) | Logs Auditoria: ${audit['totalChangeLogs'] ?? 0} | Adesão TCLE/LGPD: ${lgpd['adherenceRate'] ?? 0}%',
             style: const pw.TextStyle(fontSize: 9),
           ),
         ],

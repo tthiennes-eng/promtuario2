@@ -18,6 +18,8 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
   int _selectedTab = 0;
   String _exposureKey = 'hasSugaryDiet';
   String _outcomeKey = 'hasCaries';
+  String _corrXKey = 'age';
+  String _corrYKey = 'cpod';
   bool _isExporting = false;
 
   static const _tabs = [
@@ -426,6 +428,14 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     final odo = _asMap(epi['odontogram']);
     final ped = _asMap(epi['pediatric']);
     final dtmRisks = _asMap(epi['dtmRisks']);
+    final dtmDetails = _asMap(epi['dtmDetails']);
+    final bpStats = _asMap(epi['bloodPressureStats']);
+    final anamProfile = _asMap(epi['anamneseProfile']);
+    final extraoralFindings = _asMap(epi['extraoralFindings']);
+    final intraoral = _asMap(epi['intraoral']);
+    final perio = _asMap(epi['periodontal']);
+    final endo = _asMap(epi['endodontia']);
+    final ppr = _asMap(epi['ppr']);
 
     final ageGroups = _asMap(epi['ageGroups']);
     final genderDist = _asMap(epi['genderDistribution']);
@@ -436,9 +446,19 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     final comorbidities = _asMap(epi['comorbidities']);
     final occlusalFindings = _asMap(epi['occlusalFindings']);
     final bpReadingsTotal = _asNum(epi['bloodPressureReadingsTotal']).toInt();
+    final avgSys = _asNum(bpStats['avgSystolic']);
+    final avgDia = _asNum(bpStats['avgDiastolic']);
+    final elevatedBp = _asNum(bpStats['elevatedReadings']).toInt();
     final angleOcclusion = _asMap(ped['angleOcclusion']);
     final facialProfile = _asMap(ped['facialProfile']);
     final cariesProfile = _asMap(ped['cariesProfile']);
+    final pedRx = _asMap(ped['radiographicFindings']);
+    final pedAnomalies = _asMap(ped['dentalAnomalies']);
+    final pedInvasive = _asMap(ped['invasiveProcedures']);
+    final pedPrePost = _asMap(ped['prePostNatalAndHygiene']);
+    final pedBehavior = _asMap(ped['behaviorProfile']);
+    final pedMotherEdu = _asMap(ped['motherEducation']);
+    final pedDentition = _asMap(ped['dentitionClassification']);
 
     final translatedConditions = <String, dynamic>{};
     const condLabels = {
@@ -464,17 +484,39 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
       translatedConditions[label] = (_asNum(translatedConditions[label]) + _asNum(v)).toInt();
     });
 
+    final anamSummaryMap = <String, dynamic>{
+      if (_asNum(anamProfile['usesContinuousMedication']) > 0)
+        'Medicação contínua': anamProfile['usesContinuousMedication'],
+      if (_asNum(anamProfile['usesNonContinuousMedication']) > 0)
+        'Medicação não contínua': anamProfile['usesNonContinuousMedication'],
+      if (_asNum(anamProfile['underMedicalTreatment']) > 0)
+        'Em tratamento médico': anamProfile['underMedicalTreatment'],
+      if (_asNum(anamProfile['hasCurrentPain']) > 0)
+        'Dor odontológica atual (média ${anamProfile['avgPainIntensity'] ?? 0}/10)':
+            anamProfile['hasCurrentPain'],
+      if (_asNum(anamProfile['hasStressSymptoms']) > 0)
+        'Sintomas de estresse': anamProfile['hasStressSymptoms'],
+      if (_asNum(anamProfile['dryMouthOrBurning']) > 0)
+        'Boca seca / ardor': anamProfile['dryMouthOrBurning'],
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _kpiWrap([
           _kpiCard('Pacientes (N)', '${epi['totalPatients'] ?? 0}', 'Base analisada', Icons.groups_outlined, Colors.blue),
           _kpiCard('Idade Média', '${epi['averageAge'] ?? 0} anos', 'DP ±${epi['stdDevAge'] ?? 0} • Med ${epi['medianAge'] ?? 0}', Icons.cake_outlined, Colors.indigo),
-          _kpiCard('CPO-D Médio', '${odo['cpodMean'] ?? 0}', 'Mediana ${odo['cpodMedian'] ?? 0} (${odo['evaluatedPatients'] ?? 0} aval.)', Icons.medical_services_outlined, Colors.teal),
+          _kpiCard('CPO-D Médio', '${odo['cpodMean'] ?? 0}', 'Mediana ${odo['cpodMedian'] ?? 0} (${odo['evaluatedPatients'] ?? 0} aval. • OMS)', Icons.medical_services_outlined, Colors.teal),
           _kpiCard('IPV Médio', '${ped['ipvMean'] ?? 0}%', 'Med ${ped['ipvMedian'] ?? 0}% • Perio + Ped', Icons.cleaning_services_outlined, Colors.orange),
           _kpiCard('ISG Médio', '${ped['isgMean'] ?? 0}%', 'Med ${ped['isgMedian'] ?? 0}% • Perio + Ped', Icons.water_drop_outlined, Colors.red),
           if (bpReadingsTotal > 0)
-            _kpiCard('Aferições de P.A.', '$bpReadingsTotal', 'Registradas na Anamnese', Icons.favorite_outline, Colors.pink),
+            _kpiCard(
+              'Aferições de P.A.',
+              avgSys > 0 ? '${avgSys.round()}/${avgDia.round()} mmHg' : '$bpReadingsTotal',
+              '$bpReadingsTotal reg. • $elevatedBp elevada(s)',
+              Icons.favorite_outline,
+              Colors.pink,
+            ),
         ]),
         const SizedBox(height: 16),
         _twoColResponsive(
@@ -483,7 +525,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
         ),
         const SizedBox(height: 14),
         _twoColResponsive(
-          _distributionCard('Condições no Odontograma', Icons.grid_view, translatedConditions, Colors.teal),
+          _distributionCard('Condições no Odontograma (por dente)', Icons.grid_view, translatedConditions, Colors.teal),
           _distributionCard(
             'Dentes Mais Acometidos',
             Icons.troubleshoot_outlined,
@@ -503,18 +545,140 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
         ),
         const SizedBox(height: 14),
         _twoColResponsive(
-          _buildDtmRiskCard(dtmRisks),
           _subCard(
-            'Odontopediatria — Oclusão, Perfil Facial e Cárie',
+            'Anamnese — Medicação, Dor, Higiene e Perfil Gengival',
+            Icons.medical_information_outlined,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _miniGroup('Indicadores Gerais', anamSummaryMap, Colors.red.shade700),
+                const SizedBox(height: 10),
+                _miniGroup('História Dental / Gengival', _asMap(anamProfile['dentalGingivalFindings']), Colors.teal),
+                const SizedBox(height: 10),
+                _miniGroup('Controle de Placa / Higiene Bucal', _asMap(anamProfile['oralHygiene']), Colors.blue.shade700),
+                const SizedBox(height: 10),
+                _miniGroup('Fatores Retentivos de Placa', _asMap(anamProfile['plaqueRetentionFactors']), Colors.orange.shade800),
+                const SizedBox(height: 10),
+                _miniGroup('Prótese / Aparelho e Tipos de Dor', {
+                  ..._asMap(anamProfile['applianceOrProsthesis']),
+                  ..._asMap(anamProfile['painTypes']),
+                }, Colors.deepPurple),
+              ],
+            ),
+          ),
+          _subCard(
+            'Saúde Periodontal Completa (Periograma)',
+            Icons.health_and_safety_outlined,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _miniGroup('Métricas Periodontais (${perio['evaluatedPatients'] ?? 0} pac.)', {
+                  if (_asNum(perio['avgProbingDepthMm']) > 0)
+                    'PS média: ${perio['avgProbingDepthMm']} mm': 1,
+                  if (_asNum(perio['avgMaxProbingDepthMm']) > 0)
+                    'PS máx. média: ${perio['avgMaxProbingDepthMm']} mm': 1,
+                  if (_asNum(perio['avgRecessionMm']) > 0)
+                    'Recessão média: ${perio['avgRecessionMm']} mm': 1,
+                  if (_asNum(perio['avgClinicalAttachmentLossMm']) > 0)
+                    'NIC médio: ${perio['avgClinicalAttachmentLossMm']} mm': 1,
+                }, Colors.teal),
+                const SizedBox(height: 10),
+                _miniGroup('Severidade e Sinais Clínicos (nº pacientes)', {
+                  'Bolsas ≥ 4 mm': perio['patientsWithPockets4mm'] ?? 0,
+                  'Bolsas ≥ 6 mm': perio['patientsWithPockets6mm'] ?? 0,
+                  'Supuração': perio['patientsWithSuppuration'] ?? 0,
+                  'Mobilidade': perio['patientsWithMobility'] ?? 0,
+                  'Envolvimento de Furca': perio['patientsWithFurcation'] ?? 0,
+                }, Colors.red.shade700),
+                const SizedBox(height: 10),
+                _miniGroup('Mobilidade, Furca e Tipo de Exame', {
+                  ..._asMap(perio['mobilityBreakdown']),
+                  ..._asMap(perio['furcationBreakdown']),
+                  ..._asMap(perio['examTypes']),
+                }, Colors.indigo),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        _twoColResponsive(
+          _distributionCard('Exame Extraoral — Achados Clínicos', Icons.face_outlined, extraoralFindings, Colors.brown.shade600),
+          _subCard(
+            'Exame Intraoral (${intraoral['evaluatedPatients'] ?? 0} aval. • Prof. média ${intraoral['avgPocketDepthMm'] ?? 0} mm)',
+            Icons.search_outlined,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _miniGroup('Tecidos Moles (Gengiva e Mucosa)', _asMap(intraoral['softTissue']), Colors.pink.shade700),
+                const SizedBox(height: 10),
+                _miniGroup('Tecidos Dentais', _asMap(intraoral['dental']), Colors.teal),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        _twoColResponsive(
+          _subCard(
+            'Endodontia (${endo['evaluatedPatients'] ?? 0} aval. • ${endo['totalCanalsTreated'] ?? 0} canais • ${endo['totalInterventions'] ?? 0} interv.)',
+            Icons.healing_outlined,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _miniGroup('Diagnóstico Pulpar', _asMap(endo['pulparDiagnoses']), Colors.red.shade700),
+                const SizedBox(height: 10),
+                _miniGroup('Diagnóstico Periapical', _asMap(endo['periapicalDiagnoses']), Colors.deepOrange),
+                const SizedBox(height: 10),
+                _miniGroup('Tratamento Indicado', _asMap(endo['indicatedTreatments']), Colors.teal),
+                const SizedBox(height: 10),
+                _miniGroup('Testes de Vitalidade e Radiográfico', {
+                  ..._asMap(endo['vitalityTests']),
+                  ..._asMap(endo['radiographicFindings']),
+                }, Colors.indigo),
+              ],
+            ),
+          ),
+          _subCard(
+            'PPR — Prótese Parcial Removível (${ppr['evaluatedPatients'] ?? 0} aval.)',
+            Icons.architecture_outlined,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _miniGroup('Classificação de Kennedy', _asMap(ppr['kennedyClasses']), Colors.deepPurple),
+                const SizedBox(height: 10),
+                _miniGroup('Arcada Avaliada', _asMap(ppr['arches']), Colors.teal),
+                const SizedBox(height: 10),
+                _miniGroup('Planejamento Protético', {
+                  'Retentores diretos': ppr['totalDirectRetainers'] ?? 0,
+                  'Retentores indiretos': ppr['totalIndirectRetainers'] ?? 0,
+                  'Planos-guia': ppr['totalGuidePlanes'] ?? 0,
+                  ..._asMap(ppr['preparations']),
+                }, Colors.blue.shade700),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        _twoColResponsive(
+          _buildDtmRiskCard(dtmRisks, dtmDetails),
+          _subCard(
+            'Odontopediatria — Oclusão, Cárie, RX, Anomalias e Comportamento',
             Icons.child_care_outlined,
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _miniGroup('Classificação da Oclusão (Angle)', angleOcclusion, Colors.teal),
                 const SizedBox(height: 10),
-                _miniGroup('Perfil Facial', facialProfile, Colors.indigo),
+                _miniGroup('Perfil Facial e Dentição', {...facialProfile, ...pedDentition}, Colors.indigo),
                 const SizedBox(height: 10),
-                _miniGroup('Perfil de Cárie', cariesProfile, Colors.orange.shade800),
+                _miniGroup('Perfil de Cárie e Achados Radiográficos (RX)', {...cariesProfile, ...pedRx}, Colors.orange.shade800),
+                const SizedBox(height: 10),
+                _miniGroup('Anomalias Dentárias e Procedimentos Invasivos', {...pedAnomalies, ...pedInvasive}, Colors.red.shade700),
+                const SizedBox(height: 10),
+                _miniGroup('Pré/Pós-natal, Comportamento e Escolaridade Materna', {
+                  ...pedPrePost,
+                  ...pedBehavior,
+                  ...pedMotherEdu,
+                }, Colors.purple.shade700),
               ],
             ),
           ),
@@ -523,7 +687,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     );
   }
 
-  Widget _buildDtmRiskCard(Map<String, dynamic> dtmRisks) {
+  Widget _buildDtmRiskCard(Map<String, dynamic> dtmRisks, Map<String, dynamic> dtmDetails) {
     final cs = Theme.of(context).colorScheme;
     Widget riskRow(String label, String key) {
       final m = _asMap(dtmRisks[key]);
@@ -564,21 +728,33 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
       );
     }
 
+    final dtmExtra = <String, dynamic>{
+      'Tratamentos registrados': dtmDetails['totalTreatments'] ?? 0,
+      'Pacientes com cor registrada': dtmDetails['patientsWithShadeRecord'] ?? 0,
+      'Pacientes com clareamento': dtmDetails['patientsWithWhitening'] ?? 0,
+      ..._asMap(dtmDetails['topTreatments']),
+    };
+
     return _subCard(
       'Avaliação de Risco Clínico (Ficha DTM)',
       Icons.warning_amber_outlined,
       Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           riskRow('Risco de Cárie', 'carie'),
           riskRow('Risco Oclusal', 'oclusal'),
           riskRow('Risco DTM', 'dtm'),
+          if (dtmExtra.values.any((v) => _asNum(v) > 0)) ...[
+            const SizedBox(height: 8),
+            _miniGroup('Tratamentos e Registro de Cor (DTM)', dtmExtra, Colors.teal),
+          ],
         ],
       ),
     );
   }
 
   // ---------------------------------------------------------------------------
-  // ABA 2 — ESTUDOS ANALÍTICOS DE ASSOCIAÇÃO E FATORES DE RISCO (2×2)
+  // ABA 2 — ESTUDOS ANALÍTICOS DE ASSOCIAÇÃO (2×2) E CORRELAÇÃO CONTÍNUA
   // ---------------------------------------------------------------------------
   Widget _buildAssociationsTab(Map<String, dynamic> payload) {
     final cs = Theme.of(context).colorScheme;
@@ -587,6 +763,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     final successColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
     final dataset = _asListOfMaps(payload['patientDataset']);
     final currentResult = StatisticalEngine.compute2x2(dataset, _exposureKey, _outcomeKey);
+    final corrResult = StatisticalEngine.computePearsonCorrelation(dataset, _corrXKey, _corrYKey);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -612,7 +789,10 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     items: StatisticalEngine.binaryVariables
-                        .map((v) => DropdownMenuItem(value: v.key, child: Text(v.label, style: const TextStyle(fontSize: 12.5))))
+                        .map((v) => DropdownMenuItem(
+                              value: v.key,
+                              child: Text('[${v.group}] ${v.label}', style: const TextStyle(fontSize: 12.5)),
+                            ))
                         .toList(),
                     onChanged: (v) {
                       if (v != null) setState(() => _exposureKey = v);
@@ -631,7 +811,10 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     items: StatisticalEngine.binaryVariables
-                        .map((v) => DropdownMenuItem(value: v.key, child: Text(v.label, style: const TextStyle(fontSize: 12.5))))
+                        .map((v) => DropdownMenuItem(
+                              value: v.key,
+                              child: Text('[${v.group}] ${v.label}', style: const TextStyle(fontSize: 12.5)),
+                            ))
                         .toList(),
                     onChanged: (v) {
                       if (v != null) setState(() => _outcomeKey = v);
@@ -712,6 +895,91 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        _subCard(
+          'Análise de Correlação entre Variáveis Contínuas (Pearson r e Teste t)',
+          Icons.scatter_plot_outlined,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final xDrop = DropdownButtonFormField<String>(
+                    key: ValueKey('corr_x_$_corrXKey'),
+                    initialValue: _corrXKey,
+                    isExpanded: true,
+                    dropdownColor: cs.surface,
+                    decoration: InputDecoration(
+                      labelText: 'Variável Contínua X',
+                      isDense: true,
+                      filled: true,
+                      fillColor: cs.surfaceContainerHigh,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    items: StatisticalEngine.continuousVariables
+                        .map((v) => DropdownMenuItem(value: v.key, child: Text(v.label, style: const TextStyle(fontSize: 12.5))))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _corrXKey = v);
+                    },
+                  );
+                  final yDrop = DropdownButtonFormField<String>(
+                    key: ValueKey('corr_y_$_corrYKey'),
+                    initialValue: _corrYKey,
+                    isExpanded: true,
+                    dropdownColor: cs.surface,
+                    decoration: InputDecoration(
+                      labelText: 'Variável Contínua Y',
+                      isDense: true,
+                      filled: true,
+                      fillColor: cs.surfaceContainerHigh,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    items: StatisticalEngine.continuousVariables
+                        .map((v) => DropdownMenuItem(value: v.key, child: Text(v.label, style: const TextStyle(fontSize: 12.5))))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _corrYKey = v);
+                    },
+                  );
+                  if (constraints.maxWidth < 640) {
+                    return Column(children: [xDrop, const SizedBox(height: 10), yDrop]);
+                  }
+                  return Row(children: [Expanded(child: xDrop), const SizedBox(width: 12), Expanded(child: yDrop)]);
+                },
+              ),
+              const SizedBox(height: 12),
+              _kpiWrap([
+                _kpiCard(
+                  'Pearson (r)',
+                  corrResult.hasSufficientSample ? corrResult.r!.toStringAsFixed(3) : '—',
+                  'Força: ${corrResult.strengthLabel}',
+                  Icons.show_chart,
+                  primary,
+                ),
+                _kpiCard(
+                  'Determinação (R²)',
+                  corrResult.hasSufficientSample ? '${(corrResult.rSquared! * 100).toStringAsFixed(1)}%' : '—',
+                  'Variância explicada',
+                  Icons.pie_chart_outline,
+                  const Color(0xFF818CF8),
+                ),
+                _kpiCard(
+                  'p-valor (bicaudal)',
+                  corrResult.hasSufficientSample ? corrResult.pValue!.toStringAsFixed(4) : '—',
+                  corrResult.isSignificant ? 'Significativo (p < 0,05)' : 'Amostra n = ${corrResult.sampleSize}',
+                  Icons.verified_outlined,
+                  corrResult.isSignificant ? successColor : cs.onSurfaceVariant,
+                ),
+              ]),
+              const SizedBox(height: 10),
+              Text(
+                corrResult.interpretation,
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
               ),
             ],
           ),
@@ -1026,6 +1294,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     final mgmt = _asMap(payload['management']);
     final timing = _asMap(mgmt['timing']);
     final waitList = _asMap(mgmt['waitList']);
+    final referrals = _asMap(mgmt['referrals']);
     final byClinic = _asListOfMaps(mgmt['absenteeismByClinic']);
     final byWeekday = _asListOfMaps(mgmt['absenteeismByWeekday']);
     final byPeriod = _asListOfMaps(mgmt['absenteeismByPeriod']);
@@ -1041,6 +1310,7 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           _kpiCard('Absenteísmo (Faltas)', '${mgmt['absenteeismRate'] ?? 0}%', '${mgmt['missedAppointments'] ?? 0} faltas • ${mgmt['cancelledAppointments'] ?? 0} canc.', Icons.person_off_outlined, dangerColor),
           _kpiCard('Tempo Médio Espera', '${timing['avgWaitMinutes'] ?? 0} min', 'Atraso: ${timing['avgDelayMinutes'] ?? 0} min • Dur: ${timing['avgDurationMinutes'] ?? 0} min', Icons.timer_outlined, const Color(0xFF818CF8)),
           _kpiCard('Lista de Espera', '${waitList['pending'] ?? 0} pend.', 'Total ${waitList['total'] ?? 0} • Média ${waitList['avgWaitDays'] ?? 0} dias', Icons.hourglass_bottom, Colors.orange.shade600),
+          _kpiCard('Encaminhamentos', '${referrals['totalReferrals'] ?? 0}', '${referrals['patientsReferred'] ?? 0} paciente(s) encaminhado(s)', Icons.swap_horiz_outlined, Colors.teal),
         ]),
         const SizedBox(height: 16),
         _subCard(
@@ -1133,12 +1403,35 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             _primaryOf(context),
           ),
         ),
+        const SizedBox(height: 14),
+        _twoColResponsive(
+          _distributionCard(
+            'Encaminhamentos Internos — Por Clínica de Destino',
+            Icons.alt_route_outlined,
+            _asMap(referrals['byDestination']),
+            Colors.teal,
+          ),
+          _subCard(
+            'Encaminhamentos — Especialidade, Origem e Prioridade',
+            Icons.swap_horiz_outlined,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _miniGroup('Por Especialidade', _asMap(referrals['bySpecialty']), Colors.indigo),
+                const SizedBox(height: 10),
+                _miniGroup('Por Clínica de Origem', _asMap(referrals['byOrigin']), Colors.blue.shade700),
+                const SizedBox(height: 10),
+                _miniGroup('Por Prioridade', _asMap(referrals['byPriority']), Colors.orange.shade800),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
 
   // ---------------------------------------------------------------------------
-  // ABA 5 — QUALIDADE DO PRONTUÁRIO, AUDITORIA E LGPD
+  // ABA 5 — QUALIDADE DO PRONTUÁRIO, AUDITORIA, ANEXOS E LGPD
   // ---------------------------------------------------------------------------
   Widget _buildQualityTab(Map<String, dynamic> payload) {
     final cs = Theme.of(context).colorScheme;
@@ -1148,6 +1441,9 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
     final completeness = _asMap(qual['completeness']);
     final gov = _asMap(qual['governance']);
     final lgpd = _asMap(qual['lgpd']);
+    final attachments = _asMap(qual['attachments']);
+    final audit = _asMap(qual['audit']);
+    final topEditors = _asListOfMaps(audit['topEditors']);
 
     const labels = <String, String>{
       'anamnese': 'Anamnese',
@@ -1163,6 +1459,8 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
       'ppr': 'PPR',
       'dtm': 'DTM',
       'odontopediatria': 'Odontopediatria',
+      'anexos': 'Exames & Fotos (Anexos)',
+      'encaminhamentos': 'Encaminhamentos Internos',
     };
 
     final completenessRows = labels.entries.map((entry) {
@@ -1205,6 +1503,20 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             Icons.access_time,
             const Color(0xFF818CF8),
           ),
+          _kpiCard(
+            'Exames & Fotos (Anexos)',
+            '${attachments['totalFiles'] ?? 0}',
+            '${attachments['patientsWithFiles'] ?? 0} pac. • média ${attachments['avgPerPatient'] ?? 0}/pac.',
+            Icons.attach_file_outlined,
+            Colors.teal,
+          ),
+          _kpiCard(
+            'Auditoria Cadastral',
+            '${audit['totalChangeLogs'] ?? 0}',
+            '${audit['recentChanges30d'] ?? 0} nos últimos 30d • ${audit['patientsWithChanges'] ?? 0} pac.',
+            Icons.history_edu_outlined,
+            Colors.indigo,
+          ),
         ]),
         const SizedBox(height: 16),
         _rateListCard(
@@ -1212,6 +1524,21 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
           Icons.fact_check_outlined,
           completenessRows,
           _primaryOf(context),
+        ),
+        const SizedBox(height: 14),
+        _twoColResponsive(
+          _distributionCard(
+            'Exames & Fotos Anexados por Tipo',
+            Icons.photo_library_outlined,
+            _asMap(attachments['byType']),
+            Colors.teal,
+          ),
+          _distributionCard(
+            'Auditoria Cadastral — Registros por Usuário / Ação',
+            Icons.admin_panel_settings_outlined,
+            {for (final e in topEditors) (e['name'] ?? '').toString(): e['changes']},
+            Colors.indigo,
+          ),
         ),
       ],
     );

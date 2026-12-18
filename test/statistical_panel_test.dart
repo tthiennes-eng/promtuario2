@@ -429,4 +429,402 @@ void main() {
     expect(dataset.first['hasMalocclusion'], isTrue);
     expect(dataset.first['bloodPressureReadings'], 2);
   });
+
+  test('Fixes BP false positive, WHO per-tooth CPO-D, comorbidity deduplication, period filter and integrates all clinical sheets & local modules', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    const pid1 = '22222222-2222-4222-8222-222222222221';
+    const pid2 = '22222222-2222-4222-8222-222222222222';
+    final now = DateTime(2026, 12, 15, 10, 0);
+    final oldDate = DateTime(2025, 1, 10, 10, 0);
+
+    await db.into(db.patientsLocal).insert(
+      PatientsLocalCompanion.insert(
+        id: pid1,
+        fullName: 'Paciente Completo Recente',
+        cpf: '11122233344',
+        birthDate: DateTime(1985, 6, 1),
+        gender: const Value('M'),
+        city: const Value('São Luís'),
+        createdAt: now,
+      ),
+    );
+    await db.into(db.patientsLocal).insert(
+      PatientsLocalCompanion.insert(
+        id: pid2,
+        fullName: 'Paciente Antigo Fora Periodo',
+        cpf: '55566677788',
+        birthDate: DateTime(1995, 3, 1),
+        gender: const Value('F'),
+        city: const Value('Imperatriz'),
+        createdAt: oldDate,
+      ),
+    );
+
+    // 1) Anamnese com P.A. normal (120/80) e sim=false -> NÃO deve marcar Hipertensão nem Comorbidade
+    //    além de Alergia + Respiração Bucal + Medicação + Dor + Estresse + Higiene deficiente
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_anamnese_$pid1',
+        dataJson: jsonEncode({
+          'usaMedicamentos': true,
+          'medicamentosAtuais': 'Losartana',
+          'tratamentoMedico': {'sim': true},
+          'sistemico': {
+            'alergia': {'sim': true, 'qual': 'Dipirona'},
+            'pressao': {
+              'sim': false,
+              'usaMeds': false,
+              'tipoPressao': 'Normal',
+              'afericoes': [
+                {'qual': '120/80', 'pulso': '72', 'data': '15/12/2026', 'hora': '09:00'},
+              ],
+            },
+          },
+          'habitosBucais': {'respiradorBucal': true},
+          'estresse': {'sintomas': ['Taquicardia', 'Sono conturbado']},
+          'dentalGengival': {'sangraFacil': true, 'halitose': true},
+          'fatoresRetentivosPlaca': ['Cálculo supragengival'],
+          'higiene': {'condicaoClinica4': 'Deficiente', 'usaFio': false},
+          'aparelhoProtese': {'usaProtese': true},
+          'dor': 'Presente',
+          'dorIntensidadeEscala': '7',
+          'dorTipos': ['Pulsátil'],
+        }),
+        lastUpdated: now,
+      ),
+    );
+
+    // 2) Odontograma com múltiplas faces no mesmo dente 36 (Decayed Oclusal + Decayed Mesial + Restored Distal)
+    //    e dente 16 Extracted -> CPO-D OMS deve ser EXATAMENTE 2 (não 4!)
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: pid1,
+        dataJson: jsonEncode({
+          'teeth': [
+            {'toothNumber': 36, 'condition': 'decayed', 'surfaces': ['occlusal']},
+            {'toothNumber': 36, 'condition': 'decayed', 'surfaces': ['mesial']},
+            {'toothNumber': 36, 'condition': 'restored', 'surfaces': ['distal']},
+            {'toothNumber': 16, 'condition': 'extracted', 'surfaces': ['root']},
+          ],
+        }),
+        lastUpdated: now,
+      ),
+    );
+
+    // 3) Extraoral + Intraoral
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_extraoral_$pid1',
+        dataJson: jsonEncode({'Assimetria facial': true, 'Fístula Cutânea': false}),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_intraoral_$pid1',
+        dataJson: jsonEncode({
+          'moles': {'Ulceração': true, 'Bolsa Periodontal': true},
+          'profundidade': '5',
+          'dentais': {'Cárie': true, 'Exposição Pulpar Aparente': true},
+        }),
+        lastUpdated: now,
+      ),
+    );
+
+    // 4) Endodontia + PPR + DTM + Periograma + Odontopediatria (com alergia e respiração bucal repetidas!)
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_$pid1',
+        dataJson: jsonEncode({
+          'vitalidade': {'suspeitoPositivo': true, 'percussaoVPositiva': true},
+          'radiografico': {
+            'periapice': {'Rarefação Difusa': true},
+          },
+          'diagnostico': {
+            'pulpar': ['Necrose Pulpar'],
+            'periapical': ['Periodontite Apical Crônica'],
+            'indicado': ['Necropulpectomia'],
+          },
+          'canais': [
+            {'canal': 'MV', 'crd': '20'},
+            {'canal': 'ML', 'crd': '19'},
+          ],
+          'historico': [
+            {'intervencao': 'Acesso e odontometria'},
+          ],
+        }),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_ppr_$pid1',
+        dataJson: jsonEncode({
+          'maxila': true,
+          'mandibula': false,
+          'classificacaoKennedy': 'Classe I',
+          'retentoresDiretos': [
+            {'dente': '13', 'apoio': 'Cíngulo', 'grampos': 'RPI'},
+          ],
+          'preparos': {'Nicho': 'Mesial 13'},
+        }),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_dtm_$pid1',
+        dataJson: jsonEncode({
+          'riscoCarie': 'moderado',
+          'riscoOclusal': 'alto',
+          'riscoDtm': 'alto',
+          'corAtual': {'anterior': 'A2'},
+          'aposClareamento': {'anterior': 'A1'},
+          'tratamentos': [
+            {'tratamentoRealizado': 'Placa miorrelaxante'},
+          ],
+        }),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'peri_$pid1',
+        dataJson: jsonEncode({
+          'tipo': 'primeiro',
+          'dentes': [
+            {
+              'toothNumber': 26,
+              'mobilidade': 2,
+              'furca': 'II',
+              'pontos': [
+                {'profundidade': 6, 'recessao': 1, 'nivelInsercao': 7, 'placa': true, 'sangramento': true, 'supuracao': true},
+                {'profundidade': 4, 'recessao': 0, 'nivelInsercao': 4, 'placa': false, 'sangramento': false, 'supuracao': false},
+              ],
+            },
+          ],
+        }),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_odontopediatria_$pid1',
+        dataJson: jsonEncode({
+          't2_q1_instrucao_mae': 'Ensino Médio Completo',
+          't4_pn_q3_prematura': '(1) Sim',
+          't5_hma_alergia': '(1) Sim', // duplicata da Anamnese -> deve contar só 1!
+          't5_hmat_respiracao': 'Bucal', // duplicata da Anamnese -> deve contar só 1!
+          't5_hma_doencas_infancia': ['Asma'],
+          't8_clinico_grid': {
+            '55': {'O': '3'},
+          },
+          't8_rx_grid': {
+            '55': {'M': '5'},
+          },
+          't9_hipoplasia_esmalte': '11, 21',
+          't10_inv_55': 'Pulpotomia',
+        }),
+        lastUpdated: now,
+      ),
+    );
+
+    // 5) Encaminhamentos, Plano de Tratamento concluído (tp_), Receita (rx_), Atestado (cert_), Agendamento com tempos, Anexo e Auditoria
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'endo_encaminhamentos_$pid1',
+        dataJson: jsonEncode({
+          'registros': [
+            {
+              'origem': 'Triagem',
+              'destino': 'Clínica de Endodontia',
+              'especialidade': 'Endodontia',
+              'prioridade': 'Urgente',
+            },
+          ],
+        }),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'tp_$pid1',
+        dataJson: jsonEncode({
+          'id': 'plan-1',
+          'patientId': pid1,
+          'status': 'completed',
+          'createdAt': now.subtract(const Duration(days: 10)).toIso8601String(),
+          'items': [
+            {'id': 'it-1', 'procedureName': 'Tratamento Endodôntico', 'status': 'completed'},
+          ],
+        }),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'rx_$pid1',
+        dataJson: jsonEncode([
+          {
+            'id': 'rx-1',
+            'patientId': pid1,
+            'date': now.toIso8601String(),
+            'items': [
+              {'medicineName': 'Amoxicilina 500mg', 'dosage': '8/8h', 'instructions': '7 dias'},
+            ],
+          },
+        ]),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'cert_$pid1',
+        dataJson: jsonEncode([
+          {
+            'id': 'cert-1',
+            'patientId': pid1,
+            'date': now.toIso8601String(),
+            'daysOfRest': 3,
+            'cid': 'K04.1',
+          },
+        ]),
+        lastUpdated: now,
+      ),
+    );
+    await db.into(db.appointmentsLocal).insert(
+      AppointmentsLocalCompanion.insert(
+        id: 'appt-1',
+        patientId: const Value(pid1),
+        patientName: 'Paciente Completo Recente',
+        startTime: now,
+        endTime: now.add(const Duration(minutes: 60)),
+        arrivalTime: Value(now.subtract(const Duration(minutes: 10))),
+        actualStartTime: Value(now.add(const Duration(minutes: 5))),
+        actualEndTime: Value(now.add(const Duration(minutes: 50))),
+        status: 'completed',
+      ),
+    );
+    await db.into(db.attachmentsLocal).insert(
+      AttachmentsLocalCompanion.insert(
+        id: 'att-1',
+        patientId: pid1,
+        type: 'Radiografia',
+        createdAt: now,
+      ),
+    );
+    await db.into(db.auditLocal).insert(
+      AuditLocalCompanion.insert(
+        resourceId: pid1,
+        action: 'UPDATE_PATIENT',
+        timestamp: now,
+      ),
+    );
+
+    final api = ApiClient(StorageService(), '127.0.0.1:1');
+    final repo = StatisticalStudiesRepository(api, db);
+
+    // Testa filtro de período (últimos 30 dias em torno de `now`) — pid2 (2025) deve ser excluído!
+    final payload = await repo.getStatisticalStudies(
+      start: now.subtract(const Duration(days: 30)),
+      end: now.add(const Duration(days: 1)),
+    );
+
+    final epi = payload['epidemiological'] as Map<String, dynamic>;
+    final odo = epi['odontogram'] as Map<String, dynamic>;
+    final ped = epi['pediatric'] as Map<String, dynamic>;
+    final comorbidities = epi['comorbidities'] as Map<String, dynamic>;
+    final bpStats = epi['bloodPressureStats'] as Map<String, dynamic>;
+    final perio = epi['periodontal'] as Map<String, dynamic>;
+    final endo = epi['endodontia'] as Map<String, dynamic>;
+    final ppr = epi['ppr'] as Map<String, dynamic>;
+    final dtmDetails = epi['dtmDetails'] as Map<String, dynamic>;
+    final lon = payload['longitudinal'] as Map<String, dynamic>;
+    final plans = lon['treatmentPlans'] as Map<String, dynamic>;
+    final rxCert = lon['prescriptionsAndCertificates'] as Map<String, dynamic>;
+    final mgmt = payload['management'] as Map<String, dynamic>;
+    final timing = mgmt['timing'] as Map<String, dynamic>;
+    final referrals = mgmt['referrals'] as Map<String, dynamic>;
+    final qual = payload['quality'] as Map<String, dynamic>;
+    final attach = qual['attachments'] as Map<String, dynamic>;
+    final audit = qual['audit'] as Map<String, dynamic>;
+    final dataset = (payload['patientDataset'] as List).cast<Map<String, dynamic>>();
+
+    // Filtro de período excluiu pid2 (de 2025)
+    expect(epi['totalPatients'], 1);
+    expect(dataset.length, 1);
+
+    // Pressão normal (120/80) NÃO gera falso positivo de Hipertensão!
+    expect(bpStats['totalReadings'], 1);
+    expect(bpStats['avgSystolic'], closeTo(120.0, 0.1));
+    expect(bpStats['avgDiastolic'], closeTo(80.0, 0.1));
+    expect(bpStats['normalReadings'], 1);
+    expect(bpStats['elevatedReadings'], 0);
+    expect(comorbidities.containsKey('Hipertensão / Pressão Arterial'), isFalse);
+    expect(dataset.first['hasHypertension'], isFalse);
+
+    // CPO-D critério OMS por dente único = 2 (dente 36 + dente 16, não 4 faces)
+    expect(odo['cpodMean'], closeTo(2.0, 0.1));
+    expect(dataset.first['cpod'], 2);
+
+    // Deduplicação de comorbidades (Alergia + Respiração Bucal presentes na Anamnese e Odontopediatria) e evaluatedSheets
+    expect(comorbidities['Alergias'], 1);
+    expect(comorbidities['Respiração Bucal'], 1);
+    expect(comorbidities['Asma'], 1);
+    expect(ped['evaluatedSheets'], 1);
+
+    // Novas fichas: Extraoral, Intraoral, Periograma completo, Endodontia, PPR, DTM, Odontopediatria
+    expect((epi['extraoralFindings'] as Map)['Assimetria facial'], 1);
+    expect(((epi['intraoral'] as Map)['softTissue'] as Map)['Ulceração'], 1);
+    expect(perio['patientsWithPockets4mm'], 1);
+    expect(perio['patientsWithPockets6mm'], 1);
+    expect(perio['patientsWithSuppuration'], 1);
+    expect(perio['patientsWithMobility'], 1);
+    expect(perio['patientsWithFurcation'], 1);
+    expect(endo['totalCanalsTreated'], 2);
+    expect(endo['totalInterventions'], 1);
+    expect((ppr['kennedyClasses'] as Map)['Classe I'], 1);
+    expect(dtmDetails['totalTreatments'], 1);
+    expect(dtmDetails['patientsWithWhitening'], 1);
+    expect((ped['dentalAnomalies'] as Map)['Hipoplasia de Esmalte'], 1);
+    expect((ped['radiographicFindings'] as Map)['Comunicação pulpar (RX)'], 1);
+    expect((ped['invasiveProcedures'] as Map)['Endodontia / Pulpotomia'], 1);
+
+    // Fallback local completo: Planos, Receitas, Atestados, Tempos, Encaminhamentos, Anexos, Auditoria
+    expect(plans['completedPlans'], 1);
+    expect(plans['completionRate'], closeTo(100.0, 0.1));
+    expect(plans['avgDaysToComplete'], closeTo(10.0, 0.2));
+    expect(rxCert['totalPrescriptions'], 1);
+    expect(rxCert['totalCertificates'], 1);
+    expect(rxCert['avgRestDays'], closeTo(3.0, 0.1));
+    expect(timing['avgWaitMinutes'], closeTo(15.0, 0.1));
+    expect(timing['avgDelayMinutes'], closeTo(5.0, 0.1));
+    expect(timing['avgDurationMinutes'], closeTo(45.0, 0.1));
+    expect(referrals['totalReferrals'], 1);
+    expect(attach['totalFiles'], 1);
+    expect(audit['totalChangeLogs'], 1);
+    expect(dataset.first['highIsg'], isTrue);
+    expect(dataset.first['hasPeriodontalPocket'], isTrue);
+    expect(dataset.first['hasSeverePeriodontitis'], isTrue);
+    expect(dataset.first['hasPoorHygiene'], isTrue);
+    expect(dataset.first['hasCurrentPain'], isTrue);
+  });
+
+  test('StatisticalEngine computes exact Pearson continuous correlation and Student-t p-value', () {
+    final dataset = [
+      {'age': 10, 'cpod': 1},
+      {'age': 20, 'cpod': 2},
+      {'age': 30, 'cpod': 3},
+      {'age': 40, 'cpod': 4},
+      {'age': 50, 'cpod': 6},
+    ];
+    final res = StatisticalEngine.computePearsonCorrelation(dataset, 'age', 'cpod');
+    expect(res.hasSufficientSample, isTrue);
+    expect(res.sampleSize, 5);
+    expect(res.r, greaterThan(0.95));
+    expect(res.pValue, lessThan(0.05));
+    expect(res.isSignificant, isTrue);
+  });
 }
