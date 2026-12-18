@@ -39,7 +39,13 @@ public class LocalStorageService : IStorageService
 
     public Task DeleteFileAsync(string fileUrl)
     {
+        if (string.IsNullOrWhiteSpace(fileUrl))
+            return Task.CompletedTask;
+
         var fileName = Path.GetFileName(fileUrl);
+        if (string.IsNullOrWhiteSpace(fileName))
+            return Task.CompletedTask;
+
         var filePath = Path.Combine(_storagePath, fileName);
 
         if (File.Exists(filePath))

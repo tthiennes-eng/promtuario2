@@ -93,34 +93,53 @@ class AppointmentState {
     final dayAppointments = appointments.valueOrNull ?? [];
     final placedIds = <String>{};
 
-    for (int hour = startHour; hour < endHour; hour++) {
-      if (hour == 12 || hour == 13) continue; // Almoço
+    const lunchStartMin = 12 * 60;
+    const lunchEndMin = 14 * 60;
+    final dayStartMin = startHour * 60;
+    final dayEndMin = endHour * 60;
 
-      for (int min = 0; min < 60; min += duration) {
-        final slotStart = DateTime(date.year, date.month, date.day, hour, min);
-        final slotEnd = slotStart.add(Duration(minutes: duration));
+    int currentMin = dayStartMin;
+    while (currentMin < dayEndMin) {
+      if (currentMin >= lunchStartMin && currentMin < lunchEndMin) {
+        currentMin = lunchEndMin;
+        continue;
+      }
 
-        final appsInSlot = dayAppointments.where((a) {
-          final startTime = a.startTime.isUtc ? a.startTime.toLocal() : a.startTime;
-          return startTime.isAtSameMomentAs(slotStart) || (startTime.isAfter(slotStart) && startTime.isBefore(slotEnd));
-        }).toList()
-          ..sort((a, b) {
-            final timeCmp = a.startTime.compareTo(b.startTime);
-            if (timeCmp != 0) return timeCmp;
-            final oa = a.patientRegistrationOrder ?? 999999;
-            final ob = b.patientRegistrationOrder ?? 999999;
-            return oa.compareTo(ob);
-          });
+      var nextMin = currentMin + duration;
+      if (currentMin < lunchStartMin && nextMin > lunchStartMin) {
+        nextMin = lunchStartMin;
+      }
+      if (nextMin > dayEndMin) {
+        nextMin = dayEndMin;
+      }
+      if (nextMin <= currentMin) break;
 
-        if (appsInSlot.isEmpty) {
-          allSlots.add(TimeSlot(startTime: slotStart, endTime: slotEnd, isFree: true));
-        } else {
-          for (final app in appsInSlot) {
-            placedIds.add(app.id);
-            allSlots.add(TimeSlot(startTime: slotStart, endTime: slotEnd, appointment: app));
-          }
+      final slotStart = DateTime(date.year, date.month, date.day, currentMin ~/ 60, currentMin % 60);
+      final slotEnd = DateTime(date.year, date.month, date.day, nextMin ~/ 60, nextMin % 60);
+
+      final appsInSlot = dayAppointments.where((a) {
+        if (placedIds.contains(a.id)) return false;
+        final startTime = a.startTime.isUtc ? a.startTime.toLocal() : a.startTime;
+        return startTime.isAtSameMomentAs(slotStart) || (startTime.isAfter(slotStart) && startTime.isBefore(slotEnd));
+      }).toList()
+        ..sort((a, b) {
+          final timeCmp = a.startTime.compareTo(b.startTime);
+          if (timeCmp != 0) return timeCmp;
+          final oa = a.patientRegistrationOrder ?? 999999;
+          final ob = b.patientRegistrationOrder ?? 999999;
+          return oa.compareTo(ob);
+        });
+
+      if (appsInSlot.isEmpty) {
+        allSlots.add(TimeSlot(startTime: slotStart, endTime: slotEnd, isFree: true));
+      } else {
+        for (final app in appsInSlot) {
+          placedIds.add(app.id);
+          allSlots.add(TimeSlot(startTime: slotStart, endTime: slotEnd, appointment: app));
         }
       }
+
+      currentMin = nextMin;
     }
 
     for (final app in dayAppointments) {
@@ -470,8 +489,13 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
 
     double occupancy = 0.0;
     if (state.selectedClinic != null && state.selectedClinic!.capacity > 0) {
-      final rawHours = state.selectedClinic!.endHourSafe - state.selectedClinic!.startHourSafe;
-      final hours = rawHours > 2 ? (rawHours - 2) : (rawHours > 0 ? rawHours : 1);
+      final startH = state.selectedClinic!.startHourSafe;
+      final endH = state.selectedClinic!.endHourSafe;
+      final rawHours = endH - startH;
+      final lunchStart = startH > 12 ? startH : 12;
+      final lunchEnd = endH < 14 ? endH : 14;
+      final lunchOverlap = lunchEnd > lunchStart ? (lunchEnd - lunchStart) : 0;
+      final hours = (rawHours - lunchOverlap) > 0 ? (rawHours - lunchOverlap) : 1;
       final slotMinutes = state.selectedClinic!.slotDurationMinutesSafe;
       final slotsPerDay = ((hours * 60) / slotMinutes).floor().clamp(1, 200);
       final daysInView = state.viewMode == AgendaViewMode.week ? 7 : 1;

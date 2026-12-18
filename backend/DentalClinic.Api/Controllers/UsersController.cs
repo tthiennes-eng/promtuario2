@@ -21,15 +21,18 @@ public class UsersController : ControllerBase
     private readonly IUserRepository _userRepository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly ILogger<UsersController> _logger;
+    private readonly IUserSessionRepository? _userSessionRepository;
 
     public UsersController(
         IUserRepository userRepository,
         IPasswordHasher passwordHasher,
-        ILogger<UsersController> logger)
+        ILogger<UsersController> logger,
+        IUserSessionRepository? userSessionRepository = null)
     {
         _userRepository = userRepository;
         _passwordHasher = passwordHasher;
         _logger = logger;
+        _userSessionRepository = userSessionRepository;
     }
 
     private bool IsCoordinatorOnly =>
@@ -138,12 +141,35 @@ public class UsersController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
         {
-            return BadRequest("Nome, e-mail e senha são obrigatórios.");
+            return BadRequest(new { message = "Nome, e-mail e senha são obrigatórios." });
+        }
+
+        var trimmedName = request.Name.Trim();
+        if (trimmedName.Length < 2 || trimmedName.Length > 255)
+        {
+            return BadRequest(new { message = "Nome deve ter entre 2 e 255 caracteres." });
+        }
+
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        if (normalizedEmail.Length > 255)
+        {
+            return BadRequest(new { message = "E-mail deve ter no máximo 255 caracteres." });
+        }
+
+        if (request.Password.Length < 6)
+        {
+            return BadRequest(new { message = "A senha deve ter no mínimo 6 caracteres." });
+        }
+
+        var trimmedPhone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
+        if (trimmedPhone != null && trimmedPhone.Length > 20)
+        {
+            return BadRequest(new { message = "Telefone deve ter no máximo 20 caracteres." });
         }
 
         if (!TryParseUserRole(request.Role, out var role))
         {
-            return BadRequest("Papel de usuário inválido.");
+            return BadRequest(new { message = "Papel de usuário inválido." });
         }
 
         if (IsCoordinatorOnly && role == UserRole.Admin)
@@ -151,7 +177,6 @@ public class UsersController : ControllerBase
             return Forbid();
         }
 
-        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         if (await _userRepository.GetByEmailAsync(normalizedEmail) != null)
         {
             return Conflict(new { message = "Já existe um usuário cadastrado com este e-mail." });
@@ -173,11 +198,11 @@ public class UsersController : ControllerBase
             }
 
             var user = DentalClinic.Core.Domain.Entities.User.Create(
-                request.Name.Trim(),
+                trimmedName,
                 normalizedEmail,
                 request.CPF ?? string.Empty,
                 request.DateOfBirth,
-                request.Phone,
+                trimmedPhone,
                 address,
                 role
             );
@@ -230,6 +255,10 @@ public class UsersController : ControllerBase
         else user.Deactivate();
 
         await _userRepository.UpdateAsync(user);
+        if (!request.Active && _userSessionRepository != null)
+        {
+            await _userSessionRepository.RevokeAllUserSessionsAsync(id);
+        }
         return NoContent();
     }
 
@@ -252,8 +281,13 @@ public class UsersController : ControllerBase
         if (IsCoordinatorOnly && (newRole == UserRole.Admin || user.Role == UserRole.Admin))
             return Forbid();
 
+        var roleChanged = user.Role != newRole;
         user.UpdateRole(newRole);
         await _userRepository.UpdateAsync(user);
+        if (roleChanged && _userSessionRepository != null)
+        {
+            await _userSessionRepository.RevokeAllUserSessionsAsync(id);
+        }
         return NoContent();
     }
 }

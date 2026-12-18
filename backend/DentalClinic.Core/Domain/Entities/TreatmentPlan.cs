@@ -51,6 +51,11 @@ public sealed class TreatmentPlan : Entity
 
     public void AddItem(Guid procedureId, string procedureName, decimal value, int? toothNumber, string? observation = null, Guid? itemId = null)
     {
+        if (itemId.HasValue && itemId.Value != Guid.Empty && Items.Exists(i => i.Id == itemId.Value))
+        {
+            return;
+        }
+
         Items.Add(TreatmentItem.Create(Id, procedureId, procedureName, value, toothNumber, observation, itemId));
         if (Status == TreatmentPlanStatus.Completed)
         {
@@ -83,21 +88,36 @@ public sealed class TreatmentPlan : Entity
     private void RecalculateStatusFromItems()
     {
         if (Status == TreatmentPlanStatus.Cancelled) return;
+
+        if (Items.Count == 0)
+        {
+            if (Status == TreatmentPlanStatus.InProgress || Status == TreatmentPlanStatus.Completed)
+            {
+                Status = TreatmentPlanStatus.Approved;
+            }
+            return;
+        }
+
         var activeItems = Items.FindAll(i => i.Status != TreatmentItemStatus.Cancelled);
-        if (activeItems.Count > 0 && activeItems.TrueForAll(i => i.Status == TreatmentItemStatus.Completed))
+        if (activeItems.Count == 0)
+        {
+            Status = TreatmentPlanStatus.Cancelled;
+            return;
+        }
+
+        if (activeItems.TrueForAll(i => i.Status == TreatmentItemStatus.Completed))
         {
             Status = TreatmentPlanStatus.Completed;
         }
         else if (activeItems.Exists(i => i.Status == TreatmentItemStatus.InProgress || i.Status == TreatmentItemStatus.Completed))
         {
-            if (Status == TreatmentPlanStatus.Draft ||
-                Status == TreatmentPlanStatus.Approved ||
+            if (Status == TreatmentPlanStatus.Approved ||
                 Status == TreatmentPlanStatus.Completed)
             {
                 Status = TreatmentPlanStatus.InProgress;
             }
         }
-        else if (Status == TreatmentPlanStatus.Completed && activeItems.Count > 0)
+        else if (Status == TreatmentPlanStatus.Completed)
         {
             Status = TreatmentPlanStatus.Approved;
         }
@@ -106,6 +126,7 @@ public sealed class TreatmentPlan : Entity
     public void Approve()
     {
         Status = TreatmentPlanStatus.Approved;
+        RecalculateStatusFromItems();
         UpdatedAt = DateTime.UtcNow;
     }
 

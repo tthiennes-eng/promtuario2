@@ -85,7 +85,10 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
   }
 
   Future<void> setPeriod(DateTime start, DateTime end) async {
-    state = state.copyWith(startDate: start, endDate: end);
+    final effectiveEnd = (end.hour == 0 && end.minute == 0 && end.second == 0 && end.millisecond == 0)
+        ? DateTime(end.year, end.month, end.day, 23, 59, 59)
+        : end;
+    state = state.copyWith(startDate: start, endDate: effectiveEnd);
     await refresh();
   }
 

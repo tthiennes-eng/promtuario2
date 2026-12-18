@@ -78,6 +78,18 @@ class AttachmentRepository implements IAttachmentRepository {
     return AttachmentType.other;
   }
 
+  String _buildUploadFileName(File file, String? description) {
+    final base = (description != null && description.trim().isNotEmpty)
+        ? description.trim()
+        : p.basename(file.path);
+    final sanitized = base.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_');
+    final ext = p.extension(file.path);
+    if (p.extension(sanitized).isEmpty && ext.isNotEmpty) {
+      return '$sanitized$ext';
+    }
+    return sanitized;
+  }
+
   @override
   Future<List<Attachment>> getAttachments(String patientId) async {
     final remoteAttachments = <Attachment>[];
@@ -113,12 +125,21 @@ class AttachmentRepository implements IAttachmentRepository {
     }
 
     final remoteIds = remoteAttachments.map((r) => r.id).toSet();
+    final pendingDeletionIds = <String>{};
     final localAttachments = <Attachment>[];
     try {
       final query = _localDb.select(_localDb.attachmentsLocal)
         ..where((t) => t.patientId.equals(patientId));
       final results = await query.get();
+      final existingLocalById = <String, AttachmentsLocalData>{
+        for (final row in results) row.id: row,
+      };
+
       for (final row in results) {
+        if (row.pendingDeletion) {
+          pendingDeletionIds.add(row.id);
+          continue;
+        }
         if (remoteFetched && row.isSynced && !remoteIds.contains(row.id)) {
           await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(row.id))).go();
           continue;
@@ -128,11 +149,22 @@ class AttachmentRepository implements IAttachmentRepository {
           localAttachments.add(mapped);
         }
       }
+
+      if (remoteFetched) {
+        for (final att in remoteAttachments) {
+          if (pendingDeletionIds.contains(att.id)) continue;
+          final existing = existingLocalById[att.id];
+          if (existing != null && !existing.isSynced) continue;
+          await _saveLocal(att, responsiblePair: existing?.responsiblePair);
+        }
+      }
     } catch (e) {
       _logger.warning('Erro ao ler anexos locais: $e');
     }
 
-    final merged = [...remoteAttachments, ...localAttachments];
+    final visibleRemote =
+        remoteAttachments.where((r) => !pendingDeletionIds.contains(r.id)).toList();
+    final merged = [...visibleRemote, ...localAttachments];
     merged.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return merged;
   }
@@ -144,9 +176,10 @@ class AttachmentRepository implements IAttachmentRepository {
     AttachmentType type, {
     String? description,
   }) async {
-    final fileName = (description != null && description.trim().isNotEmpty)
+    final displayTitle = (description != null && description.trim().isNotEmpty)
         ? description.trim()
         : p.basename(file.path);
+    final uploadFileName = _buildUploadFileName(file, description);
 
     if (OfflineDemoSession.isActive) {
       final demoAttachment = Attachment(
@@ -154,7 +187,7 @@ class AttachmentRepository implements IAttachmentRepository {
         patientId: patientId,
         localPath: file.path,
         type: type,
-        description: fileName,
+        description: displayTitle,
         createdAt: DateTime.now(),
         isSynced: true,
       );
@@ -164,7 +197,7 @@ class AttachmentRepository implements IAttachmentRepository {
 
     try {
       final formData = FormData.fromMap({
-        'file': await MultipartFile.fromFile(file.path, filename: p.basename(file.path)),
+        'file': await MultipartFile.fromFile(file.path, filename: uploadFileName),
       });
       final response = await _apiClient.instance.post(
         'Anexos/upload/$patientId',
@@ -182,7 +215,7 @@ class AttachmentRepository implements IAttachmentRepository {
           localPath: file.path,
           remoteUrl: remoteUrl.isEmpty ? null : remoteUrl,
           type: type,
-          description: (map['nome'] ?? map['Nome'] ?? fileName).toString(),
+          description: (map['nome'] ?? map['Nome'] ?? displayTitle).toString(),
           createdAt: DateTime.now(),
           isSynced: true,
         );
@@ -194,7 +227,8 @@ class AttachmentRepository implements IAttachmentRepository {
         return uploaded;
       }
     } on DioException catch (e) {
-      if (e.response != null) {
+      final status = e.response?.statusCode;
+      if (status != null && status >= 400 && status < 500) {
         final data = e.response?.data;
         String? message;
         if (data is String && data.trim().isNotEmpty) {
@@ -203,10 +237,10 @@ class AttachmentRepository implements IAttachmentRepository {
           message = (data['message'] ?? data['title'] ?? data['error'])?.toString();
         }
         throw Exception(
-          message ?? 'O servidor rejeitou o anexo (HTTP ${e.response?.statusCode}).',
+          message ?? 'O servidor rejeitou o anexo (HTTP $status).',
         );
       }
-      _logger.warning('Sem conexão no upload de anexo; salvando localmente para sincronizar: $e');
+      _logger.warning('Sem conexão/erro temporário no upload de anexo; salvando localmente para sincronizar: $e');
     } catch (e) {
       _logger.warning('Upload remoto de anexo falhou, salvando localmente: $e');
     }
@@ -216,7 +250,7 @@ class AttachmentRepository implements IAttachmentRepository {
       patientId: patientId,
       localPath: file.path,
       type: type,
-      description: fileName,
+      description: displayTitle,
       createdAt: DateTime.now(),
       isSynced: false,
     );
@@ -265,20 +299,62 @@ class AttachmentRepository implements IAttachmentRepository {
 
   @override
   Future<void> deleteAttachment(String id) async {
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+      return;
+    }
+
+    final existing = await (_localDb.select(_localDb.attachmentsLocal)
+          ..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+
+    if (existing != null && !existing.isSynced) {
+      // Nunca foi enviado ao servidor: basta remover localmente.
+      await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+      return;
+    }
+
+    var deletedRemotely = false;
     try {
       await _apiClient.instance.delete('Anexos/$id');
+      deletedRemotely = true;
     } on DioException catch (e) {
-      if (e.response != null && e.response?.statusCode != 404) {
+      final status = e.response?.statusCode;
+      if (status == 404) {
+        deletedRemotely = true;
+      } else if (status != null && status >= 400 && status < 500) {
         final data = e.response?.data;
         final msg = data is Map ? (data['message'] ?? data['title'])?.toString() : data?.toString();
-        throw Exception(msg ?? 'Sem permissão ou erro ao excluir anexo (HTTP ${e.response?.statusCode}).');
+        throw Exception(msg ?? 'Sem permissão ou erro ao excluir anexo (HTTP $status).');
+      } else {
+        _logger.warning('Sem conexão/erro temporário ao excluir anexo ($id); enfileirando exclusão: $e');
       }
-      _logger.warning('Erro de rede ao excluir anexo no servidor ($id): $e');
     }
+
     try {
-      await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+      if (deletedRemotely) {
+        await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+      } else if (existing != null) {
+        await (_localDb.update(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).write(
+          const AttachmentsLocalCompanion(
+            pendingDeletion: Value(true),
+            isSynced: Value(false),
+          ),
+        );
+      } else {
+        await _localDb.into(_localDb.attachmentsLocal).insertOnConflictUpdate(
+          AttachmentsLocalCompanion(
+            id: Value(id),
+            patientId: const Value(''),
+            type: Value(AttachmentType.other.name),
+            createdAt: Value(DateTime.now()),
+            isSynced: const Value(false),
+            pendingDeletion: const Value(true),
+          ),
+        );
+      }
     } catch (e) {
-      _logger.warning('Erro ao excluir anexo local ($id): $e');
+      _logger.warning('Erro ao atualizar estado local do anexo ($id): $e');
     }
   }
 
@@ -288,8 +364,35 @@ class AttachmentRepository implements IAttachmentRepository {
       final row = await (_localDb.select(_localDb.attachmentsLocal)
             ..where((t) => t.id.equals(id)))
           .getSingleOrNull();
-      final localPath = row?.localPath;
-      if (row == null || row.isSynced || localPath == null || localPath.isEmpty) return true;
+      if (row == null) return true;
+
+      if (row.pendingDeletion) {
+        try {
+          await _apiClient.instance.delete('Anexos/$id');
+          await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+          return true;
+        } on DioException catch (e) {
+          final status = e.response?.statusCode;
+          if (status == 404) {
+            await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+            return true;
+          }
+          if (status == 400 || status == 403) {
+            await (_localDb.update(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).write(
+              const AttachmentsLocalCompanion(
+                pendingDeletion: Value(false),
+                isSynced: Value(true),
+              ),
+            );
+            _logger.info('Exclusão de anexo rejeitada pelo servidor (HTTP $status); restaurada: $id');
+            return true;
+          }
+          return false;
+        }
+      }
+
+      final localPath = row.localPath;
+      if (row.isSynced || localPath == null || localPath.isEmpty) return true;
       final file = File(localPath);
       if (!file.existsSync()) {
         await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
@@ -299,13 +402,7 @@ class AttachmentRepository implements IAttachmentRepository {
         (e) => e.name == row.type,
         orElse: () => AttachmentType.other,
       );
-      var fileName = (row.description != null && row.description!.trim().isNotEmpty)
-          ? row.description!.trim()
-          : p.basename(file.path);
-      final fileExt = p.extension(file.path);
-      if (p.extension(fileName).isEmpty && fileExt.isNotEmpty) {
-        fileName = '$fileName$fileExt';
-      }
+      final fileName = _buildUploadFileName(file, row.description);
       try {
         final uploaded = await _tryUploadRemote(
           row.patientId,
@@ -337,7 +434,11 @@ class AttachmentRepository implements IAttachmentRepository {
     }
   }
 
-  Future<void> _saveLocal(Attachment attachment, {String? responsiblePair}) async {
+  Future<void> _saveLocal(
+    Attachment attachment, {
+    String? responsiblePair,
+    bool pendingDeletion = false,
+  }) async {
     try {
       await _localDb.into(_localDb.attachmentsLocal).insertOnConflictUpdate(
         AttachmentsLocalCompanion(
@@ -349,6 +450,7 @@ class AttachmentRepository implements IAttachmentRepository {
           responsiblePair: Value(responsiblePair),
           createdAt: Value(attachment.createdAt),
           isSynced: Value(attachment.isSynced),
+          pendingDeletion: Value(pendingDeletion),
         ),
       );
     } catch (e) {

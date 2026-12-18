@@ -19,6 +19,7 @@ class PeriogramaScreen extends ConsumerStatefulWidget {
 class _PeriogramaScreenState extends ConsumerState<PeriogramaScreen> {
   late PeriogramaModel _model;
   bool _initialized = false;
+  bool _isSaving = false;
 
   void _initEmptyModel() {
     final superior = [18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28];
@@ -240,24 +241,38 @@ class _PeriogramaScreenState extends ConsumerState<PeriogramaScreen> {
       height: 56,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-        onPressed: () async {
-          try {
-            await ref.read(periogramaViewModelProvider(widget.patientId).notifier).save(_model.toMap());
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text("Periograma salvo com sucesso!"), backgroundColor: Colors.green, behavior: SnackBarBehavior.floating),
-              );
-            }
-          } catch (e) {
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text("Erro ao salvar: $e"), backgroundColor: Colors.red),
-              );
-            }
-          }
-        },
-        icon: const Icon(Icons.save),
-        label: const Text("SALVAR PERIOGRAMA", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        onPressed: _isSaving
+            ? null
+            : () async {
+                setState(() => _isSaving = true);
+                try {
+                  await ref.read(periogramaViewModelProvider(widget.patientId).notifier).save(_model.toMap());
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text("Periograma salvo com sucesso!"), backgroundColor: Colors.green, behavior: SnackBarBehavior.floating),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text("Erro ao salvar: $e"), backgroundColor: Colors.red),
+                    );
+                  }
+                } finally {
+                  if (mounted) setState(() => _isSaving = false);
+                }
+              },
+        icon: _isSaving
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+              )
+            : const Icon(Icons.save),
+        label: Text(
+          _isSaving ? "SALVANDO..." : "SALVAR PERIOGRAMA",
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
       ),
     );
   }

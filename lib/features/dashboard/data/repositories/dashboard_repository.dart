@@ -2,13 +2,15 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
+import 'package:promt/core/network/api_client.dart';
 import 'package:promt/features/dashboard/domain/models/dashboard_summary.dart';
 import 'package:promt/features/dashboard/domain/repositories/i_dashboard_repository.dart';
 
 class DashboardRepository implements IDashboardRepository {
-  DashboardRepository(this._localDb);
+  DashboardRepository(this._localDb, [this._apiClient]);
 
   final AppDatabase _localDb;
+  final ApiClient? _apiClient;
   final _logger = Logger('DashboardRepository');
 
   /// Converte dinamicamente qualquer valor para DateTime de forma segura.
@@ -64,7 +66,30 @@ class DashboardRepository implements IDashboardRepository {
     return controller.stream;
   }
 
+  Future<DashboardSummary?> _fetchRemoteSummary() async {
+    final api = _apiClient;
+    if (api == null || OfflineDemoSession.isActive) return null;
+    try {
+      final response = await api.instance.get('Dashboard/stats');
+      if (response.data is Map) {
+        final map = Map<String, dynamic>.from(response.data as Map);
+        int parseInt(dynamic v) => v is num ? v.toInt() : int.tryParse((v ?? '').toString()) ?? 0;
+        return DashboardSummary(
+          totalPacientes: parseInt(map['totalPatients'] ?? map['TotalPatients']),
+          agendamentosHoje: parseInt(map['appointmentsToday'] ?? map['AppointmentsToday']),
+          atendimentos: parseInt(map['proceduresThisMonth'] ?? map['ProceduresThisMonth']),
+        );
+      }
+    } catch (e) {
+      _logger.fine('Usando resumo local do dashboard (falha ao consultar servidor): $e');
+    }
+    return null;
+  }
+
   Future<DashboardSummary> _readSummary() async {
+    final remote = await _fetchRemoteSummary();
+    if (remote != null) return remote;
+
     final now = DateTime.now();
     final startOfDay = DateTime(now.year, now.month, now.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
@@ -78,13 +103,12 @@ class DashboardRepository implements IDashboardRepository {
     final appointmentRows = isDemo
         ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
         : allAppointments;
-    
+
     int agendamentosHoje = 0;
     for (final row in appointmentRows) {
-      // Usa o safeParse para garantir que row.startTime seja interpretado corretamente
       final startTime = _safeParse(row.startTime);
       final bool isToday = !startTime.isBefore(startOfDay) && startTime.isBefore(endOfDay);
-      
+
       if (isToday) {
         final status = row.status.toLowerCase();
         final bool isCancelled = status == 'cancelled' || status == 'noshow' || status == 'missed';
@@ -100,7 +124,7 @@ class DashboardRepository implements IDashboardRepository {
         : allEvolutions;
     final startOfMonth = DateTime(now.year, now.month);
     final startOfNextMonth = (now.month < 12) ? DateTime(now.year, now.month + 1) : DateTime(now.year + 1, 1);
-    
+
     int attendanceThisMonth = 0;
     for (final row in evolutionRows) {
       final createdAt = _safeParse(row.createdAt);

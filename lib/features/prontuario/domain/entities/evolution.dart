@@ -28,6 +28,7 @@ class Evolution {
   final bool isSignedByProfessor;
   final DateTime? signedAt;
   final DateTime createdAt;
+  final String? clinicId;
   final String? clinicName;
 
   String? get linkedTreatmentItemId => extractItemId(description);
@@ -44,6 +45,7 @@ class Evolution {
     this.isSignedByProfessor = false,
     this.signedAt,
     required this.createdAt,
+    this.clinicId,
     this.clinicName,
   });
 
@@ -58,6 +60,7 @@ class Evolution {
     bool? isSignedByProfessor,
     DateTime? signedAt,
     DateTime? createdAt,
+    String? clinicId,
     String? clinicName,
   }) {
     return Evolution(
@@ -71,6 +74,7 @@ class Evolution {
       isSignedByProfessor: isSignedByProfessor ?? this.isSignedByProfessor,
       signedAt: signedAt ?? this.signedAt,
       createdAt: createdAt ?? this.createdAt,
+      clinicId: clinicId ?? this.clinicId,
       clinicName: clinicName ?? this.clinicName,
     );
   }
@@ -95,6 +99,7 @@ class Evolution {
       isSignedByProfessor: (json['isSignedByProfessor'] ?? json['IsSignedByProfessor'] ?? false) as bool,
       signedAt: SafeDateParser.parseNullable(json['signedAt'] ?? json['SignedAt']),
       createdAt: SafeDateParser.parse(json['createdAt'] ?? json['CreatedAt']),
+      clinicId: (json['clinicId'] ?? json['ClinicId'])?.toString(),
       clinicName: (json['clinicName'] ?? json['ClinicName']) as String?,
     );
   }
@@ -110,6 +115,7 @@ class Evolution {
         'isSignedByProfessor': isSignedByProfessor,
         'signedAt': signedAt?.toIso8601String(),
         'createdAt': createdAt.toIso8601String(),
+        'clinicId': clinicId,
         'clinicName': clinicName,
       };
 }

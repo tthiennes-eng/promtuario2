@@ -35,15 +35,28 @@ public class EvolutionsController : ControllerBase
         _userRepository = userRepository;
     }
 
+    private static string ResolveProfessorDisplayName(DentalClinic.Core.Domain.Entities.Evolution evolution)
+    {
+        var isUnassigned = !evolution.IsSignedByProfessor &&
+                           (evolution.ProfessorId == Guid.Empty || evolution.ProfessorId == evolution.StudentId);
+        if (isUnassigned)
+            return "Aguardando vinculação";
+
+        return evolution.Professor?.Name ?? "Professor";
+    }
+
     private async Task NotifyProntuarioUpdatedAsync(Guid patientId)
     {
         try
         {
-            await _hubContext.Clients.All.SendAsync("ProntuarioUpdated", new
+            if (_hubContext != null)
             {
-                patientId,
-                sheetType = "evolution"
-            });
+                await _hubContext.Clients.All.SendAsync("ProntuarioUpdated", new
+                {
+                    patientId,
+                    sheetType = "evolution"
+                });
+            }
         }
         catch (Exception ex)
         {
@@ -68,7 +81,7 @@ public class EvolutionsController : ControllerBase
             studentName = !string.IsNullOrWhiteSpace(e.ResponsiblePair) ? e.ResponsiblePair : (e.Student?.Name ?? "Aluno"),
             responsiblePair = e.ResponsiblePair,
             professorId = e.ProfessorId,
-            professorName = e.Professor?.Name ?? "Professor",
+            professorName = ResolveProfessorDisplayName(e),
             clinicId = e.ClinicId,
             clinicName = e.Clinic?.Name ?? "Clínica Geral",
             description = e.Description,
@@ -122,7 +135,7 @@ public class EvolutionsController : ControllerBase
                 studentName = !string.IsNullOrWhiteSpace(created.ResponsiblePair) ? created.ResponsiblePair : (created.Student?.Name ?? "Aluno"),
                 responsiblePair = created.ResponsiblePair,
                 professorId = created.ProfessorId,
-                professorName = created.Professor?.Name ?? "Professor",
+                professorName = ResolveProfessorDisplayName(created),
                 clinicId = created.ClinicId,
                 clinicName = created.Clinic?.Name ?? "Clínica Geral",
                 description = created.Description,
@@ -151,6 +164,9 @@ public class EvolutionsController : ControllerBase
 
         var evolution = await _prontuarioRepository.GetEvolutionByIdAsync(id);
         if (evolution == null) return NotFound(new { message = "Evolução não encontrada." });
+
+        if (evolution.IsSignedByProfessor)
+            return Conflict(new { message = "Esta evolução já foi assinada digitalmente e não pode ser assinada novamente." });
 
         var isAdminOrCoord = User.IsInRole("Admin") || User.IsInRole("Coordinator");
         try
@@ -198,8 +214,23 @@ public class EvolutionsController : ControllerBase
             return Forbid();
 
         var isProfessor = User.IsInRole("Professor");
-        if (!isAdminOrCoord && !isProfessor && evolution.StudentId != currentUserId)
-            return Forbid();
+        if (!isAdminOrCoord)
+        {
+            if (isProfessor)
+            {
+                var isUnassigned = !evolution.IsSignedByProfessor &&
+                                   (evolution.ProfessorId == Guid.Empty || evolution.ProfessorId == evolution.StudentId);
+                var canDeleteAsProfessor = evolution.ProfessorId == currentUserId ||
+                                           evolution.StudentId == currentUserId ||
+                                           isUnassigned;
+                if (!canDeleteAsProfessor)
+                    return Forbid();
+            }
+            else if (evolution.StudentId != currentUserId)
+            {
+                return Forbid();
+            }
+        }
 
         try
         {

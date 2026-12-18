@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
+import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
@@ -45,6 +46,8 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
   String _priority = 'Normal';
   bool _generatePdf = true;
   bool _isSaving = false;
+  bool _waitListAdded = false;
+  String? _createdEntryId;
   late final Future<Map<String, dynamic>?> _readOnlyHistoryFuture;
 
   @override
@@ -97,20 +100,26 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
       if (tooth.isNotEmpty) obsBuffer.write(' Dente/Região: $tooth.');
       obsBuffer.write(' Motivo: $reason (Solicitante: $requester)');
 
-      final entry = WaitListEntry(
-        id: const Uuid().v4(),
-        patientId: widget.patient.id,
-        patientName: widget.patient.fullName,
-        clinicId: dest.id,
-        priority: _priority,
-        specialty: _specialty,
-        observation: obsBuffer.toString(),
-        createdAt: DateTime.now(),
-      );
+      final entryId = _createdEntryId ?? const Uuid().v4();
+      _createdEntryId = entryId;
 
-      await ref.read(waitListRepositoryProvider).addToWaitList(entry);
+      if (!_waitListAdded) {
+        final entry = WaitListEntry(
+          id: entryId,
+          patientId: widget.patient.id,
+          patientName: widget.patient.fullName,
+          clinicId: dest.id,
+          priority: _priority,
+          specialty: _specialty,
+          observation: obsBuffer.toString(),
+          createdAt: DateTime.now(),
+        );
+        await ref.read(waitListRepositoryProvider).addToWaitList(entry);
+        _waitListAdded = true;
+        ref.invalidate(waitListViewModelProvider(dest.id));
+      }
 
-      // Registra também no histórico de fichas do paciente
+      // Registra também no histórico de fichas do paciente (evitando duplicar em retry)
       final prontRepo = ref.read(prontuarioRepositoryProvider);
       final sheetKey = 'encaminhamentos_${widget.patient.id}';
       final existing = await prontRepo.getEndodontia(sheetKey);
@@ -120,20 +129,21 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
             )
           : <Map<String, dynamic>>[];
 
-      history.insert(0, {
-        'id': entry.id,
-        'data': DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now()),
-        'origem': origin,
-        'destino': dest.name,
-        'destinoId': dest.id,
-        'especialidade': _specialty,
-        'prioridade': _priority,
-        'denteRegiao': tooth,
-        'motivo': reason,
-        'solicitante': requester,
-      });
-
-      await prontRepo.saveEndodontia(sheetKey, {'registros': history});
+      if (!history.any((h) => h['id']?.toString() == entryId)) {
+        history.insert(0, {
+          'id': entryId,
+          'data': DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now()),
+          'origem': origin,
+          'destino': dest.name,
+          'destinoId': dest.id,
+          'especialidade': _specialty,
+          'prioridade': _priority,
+          'denteRegiao': tooth,
+          'motivo': reason,
+          'solicitante': requester,
+        });
+        await prontRepo.saveEndodontia(sheetKey, {'registros': history});
+      }
       ref.invalidate(prontuarioSummaryProvider(widget.patient.id));
       ref.invalidate(clinicalTimelineProvider(widget.patient.id));
 

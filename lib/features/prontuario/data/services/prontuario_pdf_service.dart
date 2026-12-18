@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:promt/core/utils/date_utils.dart';
+import 'package:promt/core/utils/pdf_font_helper.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/prontuario/domain/entities/evolution.dart';
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
@@ -131,7 +132,7 @@ class ProntuarioPdfService {
     required Prescription prescription,
     String? clinicName,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
@@ -195,7 +196,7 @@ class ProntuarioPdfService {
     required MedicalCertificate certificate,
     String? clinicName,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
@@ -229,7 +230,7 @@ class ProntuarioPdfService {
     required String patientName,
     required TreatmentPlan plan,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
@@ -267,7 +268,7 @@ class ProntuarioPdfService {
     required String patientName,
     required Map<String, dynamic> pprData,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     String field(String key) => (pprData[key] ?? '').toString().trim();
 
     final maxila = pprData['maxila'] == true;
@@ -411,7 +412,7 @@ class ProntuarioPdfService {
     required String patientName,
     required Map<String, dynamic> dtmData,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     String field(String key) => (dtmData[key] ?? '').toString().trim();
     String sub(String parent, String key) {
       final m = dtmData[parent];
@@ -482,7 +483,7 @@ class ProntuarioPdfService {
     required String patientName,
     required Map<String, dynamic> data,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
 
     String formatValue(dynamic v) {
       if (v == null) return '';
@@ -596,7 +597,7 @@ class ProntuarioPdfService {
     required String patientName,
     required Map<String, dynamic> tcleData,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     final accepted = tcleData['accepted'] == true;
     final acceptedAt = (tcleData['acceptedAt'] ?? '').toString();
     final text = (tcleData['termText'] ?? '').toString();
@@ -728,7 +729,7 @@ class ProntuarioPdfService {
     Map<String, dynamic>? odontopediatria,
     Map<String, dynamic>? encaminhamentos,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     final age = SafeDateParser.calculateAge(patient.birthDate);
 
     final anamneseLines = <String>[];
@@ -969,76 +970,17 @@ class ProntuarioPdfService {
     String? toothOrRegion,
     required String requestedBy,
   }) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     final nowStr = _dateTimeFmt.format(DateTime.now());
     final age = SafeDateParser.calculateAge(patient.birthDate);
 
     doc.addPage(
-      pw.Page(
+      pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(28),
-        build: (_) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
+        footer: (_) => pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
           children: [
-            _header(
-              'Guia de Encaminhamento Interno',
-              patient.fullName,
-              subtitle: 'Prontuário ${patient.displayProntuarioCode} • Clínica Escola Odontológica • Emitido em $nowStr',
-            ),
-            pw.SizedBox(height: 16),
-            pw.Container(
-              padding: const pw.EdgeInsets.all(12),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.grey400),
-                borderRadius: pw.BorderRadius.circular(6),
-              ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text('DADOS DO PACIENTE', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                  pw.SizedBox(height: 6),
-                  pw.Text('Nome: ${patient.fullName}  |  Prontuário: ${patient.displayProntuarioCode}', style: const pw.TextStyle(fontSize: 10)),
-                  pw.Text(
-                    'CPF: ${patient.cpf.isEmpty ? "N/I" : patient.cpf}  |  Idade: $age anos  |  Telefone: ${patient.phone ?? "N/I"}',
-                    style: const pw.TextStyle(fontSize: 9.5),
-                  ),
-                ],
-              ),
-            ),
-            pw.SizedBox(height: 16),
-            pw.Container(
-              padding: const pw.EdgeInsets.all(12),
-              decoration: pw.BoxDecoration(
-                color: PdfColors.teal50,
-                border: pw.Border.all(color: PdfColors.teal300),
-                borderRadius: pw.BorderRadius.circular(6),
-              ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text('DADOS DO ENCAMINHAMENTO', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                  pw.SizedBox(height: 8),
-                  pw.Text('Clínica de Origem: $originClinic', style: const pw.TextStyle(fontSize: 10)),
-                  pw.Text('Clínica de Destino: $destinationClinic', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
-                  pw.Text('Especialidade: $specialty  |  Prioridade: $priority', style: const pw.TextStyle(fontSize: 10)),
-                  if (toothOrRegion != null && toothOrRegion.trim().isNotEmpty)
-                    pw.Text('Dente / Região: ${toothOrRegion.trim()}', style: const pw.TextStyle(fontSize: 10)),
-                ],
-              ),
-            ),
-            pw.SizedBox(height: 16),
-            pw.Text('MOTIVO CLÍNICO / CONDUTA SOLICITADA', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-            pw.SizedBox(height: 6),
-            pw.Container(
-              width: double.infinity,
-              padding: const pw.EdgeInsets.all(12),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.grey400),
-                borderRadius: pw.BorderRadius.circular(6),
-              ),
-              child: pw.Text(reason, style: const pw.TextStyle(fontSize: 10)),
-            ),
-            pw.Spacer(),
             pw.Divider(color: PdfColors.grey400),
             pw.SizedBox(height: 8),
             pw.Row(
@@ -1062,6 +1004,67 @@ class ProntuarioPdfService {
             ),
           ],
         ),
+        build: (_) => [
+          _header(
+            'Guia de Encaminhamento Interno',
+            patient.fullName,
+            subtitle: 'Prontuário ${patient.displayProntuarioCode} • Clínica Escola Odontológica • Emitido em $nowStr',
+          ),
+          pw.SizedBox(height: 16),
+          pw.Container(
+            padding: const pw.EdgeInsets.all(12),
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(color: PdfColors.grey400),
+              borderRadius: pw.BorderRadius.circular(6),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('DADOS DO PACIENTE', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                pw.SizedBox(height: 6),
+                pw.Text('Nome: ${patient.fullName}  |  Prontuário: ${patient.displayProntuarioCode}', style: const pw.TextStyle(fontSize: 10)),
+                pw.Text(
+                  'CPF: ${patient.cpf.isEmpty ? "N/I" : patient.cpf}  |  Idade: $age anos  |  Telefone: ${patient.phone ?? "N/I"}',
+                  style: const pw.TextStyle(fontSize: 9.5),
+                ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 16),
+          pw.Container(
+            padding: const pw.EdgeInsets.all(12),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.teal50,
+              border: pw.Border.all(color: PdfColors.teal300),
+              borderRadius: pw.BorderRadius.circular(6),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('DADOS DO ENCAMINHAMENTO', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                pw.SizedBox(height: 8),
+                pw.Text('Clínica de Origem: $originClinic', style: const pw.TextStyle(fontSize: 10)),
+                pw.Text('Clínica de Destino: $destinationClinic', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+                pw.Text('Especialidade: $specialty  |  Prioridade: $priority', style: const pw.TextStyle(fontSize: 10)),
+                if (toothOrRegion != null && toothOrRegion.trim().isNotEmpty)
+                  pw.Text('Dente / Região: ${toothOrRegion.trim()}', style: const pw.TextStyle(fontSize: 10)),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 16),
+          pw.Text('MOTIVO CLÍNICO / CONDUTA SOLICITADA', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 6),
+          ...reason
+              .split('\n')
+              .map((line) => line.trim())
+              .where((line) => line.isNotEmpty)
+              .map(
+                (paragraph) => pw.Padding(
+                  padding: const pw.EdgeInsets.only(bottom: 6),
+                  child: pw.Text(paragraph, style: const pw.TextStyle(fontSize: 10, lineSpacing: 2.2)),
+                ),
+              ),
+        ],
       ),
     );
 

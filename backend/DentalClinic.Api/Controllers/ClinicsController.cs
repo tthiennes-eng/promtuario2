@@ -42,6 +42,21 @@ public class ClinicsController : ControllerBase
         ParseHour(clinic.ClosingTime, 18),
         clinic.SlotDurationMinutes > 0 ? clinic.SlotDurationMinutes : 60);
 
+    private static string NormalizeClinicName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        var decomposed = name.Trim().Normalize(System.Text.NormalizationForm.FormD);
+        var sb = new System.Text.StringBuilder(decomposed.Length);
+        foreach (var ch in decomposed)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark)
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+        }
+        return System.Text.RegularExpressions.Regex.Replace(sb.ToString(), @"\s+", " ");
+    }
+
     private static string? ValidateRequest(CreateClinicRequest request, out int startHour, out int endHour, out int slotDuration)
     {
         startHour = request.StartHour;
@@ -51,6 +66,12 @@ public class ClinicsController : ControllerBase
         var trimmedName = request.Name?.Trim() ?? string.Empty;
         if (trimmedName.Length < 3 || trimmedName.Length > 100)
             return "Nome da clínica deve ter entre 3 e 100 caracteres.";
+
+        if (!string.IsNullOrWhiteSpace(request.Location) && request.Location.Trim().Length > 255)
+            return "Localização da clínica deve ter no máximo 255 caracteres.";
+
+        if (!string.IsNullOrWhiteSpace(request.Description) && request.Description.Trim().Length > 1000)
+            return "Descrição da clínica deve ter no máximo 1000 caracteres.";
 
         if (startHour < 0 || startHour > 23 || endHour < 0 || endHour > 23)
             return "Horários de abertura e fechamento devem estar entre 0 e 23.";
@@ -73,11 +94,17 @@ public class ClinicsController : ControllerBase
 
         try
         {
+            var allClinics = (await _repository.GetAllAsync(includeInactive: true)).ToList();
+            var normalizedName = NormalizeClinicName(request.Name);
+
             if (Guid.TryParse(request.Id, out var existingId) && existingId != Guid.Empty)
             {
                 var existing = await _repository.GetByIdAsync(existingId);
                 if (existing != null)
                 {
+                    if (allClinics.Any(c => c.Id != existingId && NormalizeClinicName(c.Name) == normalizedName))
+                        return Conflict(new { message = "Já existe outra clínica cadastrada com este nome." });
+
                     existing.UpdateBasic(
                         request.Name,
                         request.Description,
@@ -92,6 +119,9 @@ public class ClinicsController : ControllerBase
                 }
             }
 
+            if (allClinics.Any(c => NormalizeClinicName(c.Name) == normalizedName))
+                return Conflict(new { message = "Já existe uma clínica cadastrada com este nome." });
+
             var clinic = Clinic.CreateBasic(
                 request.Name,
                 request.Description ?? string.Empty,
@@ -100,6 +130,9 @@ public class ClinicsController : ControllerBase
                 endHour,
                 request.Location,
                 slotDuration);
+
+            if (!request.IsActive)
+                clinic.Deactivate();
 
             if (Guid.TryParse(request.Id, out var parsedId) && parsedId != Guid.Empty)
                 clinic.Id = parsedId;
@@ -125,6 +158,11 @@ public class ClinicsController : ControllerBase
 
         var clinic = await _repository.GetByIdAsync(id);
         if (clinic == null) return NotFound();
+
+        var allClinics = (await _repository.GetAllAsync(includeInactive: true)).ToList();
+        var normalizedName = NormalizeClinicName(request.Name);
+        if (allClinics.Any(c => c.Id != id && NormalizeClinicName(c.Name) == normalizedName))
+            return Conflict(new { message = "Já existe outra clínica cadastrada com este nome." });
 
         try
         {

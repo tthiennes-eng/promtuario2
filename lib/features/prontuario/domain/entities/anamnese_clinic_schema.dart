@@ -736,7 +736,18 @@ class AnamneseClinicSchema {
         final sim = _isTruthy(pressao['sim']);
         final usaMeds = _isTruthy(pressao['usaMeds']);
         final tipoAlterado = tipo.isNotEmpty && tipo.toLowerCase() != 'normal';
-        if (sim || usaMeds || qual.isNotEmpty || tipoAlterado) {
+        var leituraAlterada = false;
+        if (qual.isNotEmpty) {
+          final bpMatch = RegExp(r'(\d{2,3})\s*[/xX]\s*(\d{2,3})').firstMatch(qual);
+          if (bpMatch != null) {
+            final sys = int.tryParse(bpMatch.group(1) ?? '');
+            final dia = int.tryParse(bpMatch.group(2) ?? '');
+            if ((sys != null && sys >= 140) || (dia != null && dia >= 90)) {
+              leituraAlterada = true;
+            }
+          }
+        }
+        if (sim || usaMeds || tipoAlterado || leituraAlterada) {
           final parts = <String>[];
           if (tipoAlterado) parts.add(tipo);
           if (qual.isNotEmpty) parts.add(qual);

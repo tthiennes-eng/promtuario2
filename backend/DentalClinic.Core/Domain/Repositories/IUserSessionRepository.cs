@@ -10,5 +10,6 @@ public interface IUserSessionRepository
     Task<UserSession?> GetByTokenAsync(string token);
     Task AddAsync(UserSession session);
     Task UpdateAsync(UserSession session);
+    Task<bool> TryRevokeAsync(Guid sessionId);
     Task RevokeAllUserSessionsAsync(Guid userId);
 }

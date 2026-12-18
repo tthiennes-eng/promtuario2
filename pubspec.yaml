@@ -64,3 +64,5 @@ flutter:
   assets:
     - assets/images/login_background.png
     - assets/images/login_background_wide.jpg
+    - assets/fonts/LiberationSans-Regular.ttf
+    - assets/fonts/LiberationSans-Bold.ttf

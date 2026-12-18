@@ -13,7 +13,7 @@ public class ClinicConfiguration : IEntityTypeConfiguration<Clinic>
         builder.HasKey(c => c.Id);
         builder.Property(c => c.Id).HasColumnName("id");
 
-        builder.Property(c => c.Name).HasColumnName("nome").IsRequired().HasMaxLength(100);
+        builder.Property(c => c.Name).HasColumnName("nome").IsRequired().HasMaxLength(255);
         builder.Property(c => c.Description).HasColumnName("descricao");
 
         builder.Property(c => c.Specialty)

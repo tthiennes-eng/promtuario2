@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import '../../../../core/demo/offline_demo_seeder.dart';
+import '../../../agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
+import '../viewmodels/evolution_viewmodel.dart';
 import '../viewmodels/prontuario_viewmodel.dart';
 import '../viewmodels/treatment_plan_viewmodel.dart';
+import '../views/pending_approvals_screen.dart';
+import '../../domain/entities/evolution.dart';
 import '../../domain/entities/odontogram.dart';
 import '../../domain/entities/treatment_plan.dart';
 
@@ -249,7 +254,21 @@ class _ToothTile extends StatelessWidget {
         getSurfaceLabel: getSurfaceLabel,
         getConditionLabel: getConditionLabel,
         onSave: (updated, addToPlan) async {
-          await ref.read(prontuarioViewModelProvider(patientId).notifier).updateToothCondition(updated);
+          final messenger = ScaffoldMessenger.of(context);
+          try {
+            await ref.read(prontuarioViewModelProvider(patientId).notifier).updateToothCondition(updated);
+          } catch (e) {
+            if (context.mounted) {
+              messenger.showSnackBar(
+                SnackBar(
+                  content: Text('Erro ao salvar odontograma: $e'),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+            return;
+          }
+
           if (addToPlan && updated.condition != ConditionType.healthy) {
             final procName = switch (updated.condition) {
               ConditionType.decayed => 'Restauração de Resina',
@@ -261,18 +280,40 @@ class _ToothTile extends StatelessWidget {
               ConditionType.restored => 'Revisão de Restauração',
               ConditionType.healthy => 'Avaliação Clínica',
             };
+            final isDemo = OfflineDemoSession.isActive;
+            final obsText =
+                'Origem: Odontograma (${getConditionLabel(updated.condition)} - Face ${getSurfaceLabel(surface)})${updated.observation != null && updated.observation!.trim().isNotEmpty ? " • ${updated.observation!.trim()}" : ""}';
             final item = TreatmentItem(
-              id: const Uuid().v4(),
-              procedureId: const Uuid().v4(),
+              id: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
+              procedureId: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
               procedureName: procName,
               toothNumber: updated.toothNumber,
-              observation:
-                  'Origem: Odontograma (${getConditionLabel(updated.condition)} - Face ${getSurfaceLabel(surface)})${updated.observation != null && updated.observation!.trim().isNotEmpty ? " • ${updated.observation!.trim()}" : ""}',
+              observation: obsText,
               status: TreatmentItemStatus.pending,
             );
             try {
-              await ref.read(treatmentPlanViewModelProvider(patientId).notifier).addItem(item);
-            } catch (_) {}
+              final savedItem = await ref
+                  .read(treatmentPlanViewModelProvider(patientId).notifier)
+                  .addItem(item);
+              final evoText = Evolution.tagWithItemId(
+                'Procedimento planejado: ${savedItem.procedureName} (Dente ${savedItem.toothNumber}) — $obsText',
+                savedItem.id,
+              );
+              await ref
+                  .read(evolutionViewModelProvider(patientId).notifier)
+                  .addEvolution(evoText, '');
+              ref.invalidate(pendingApprovalsProvider);
+              ref.invalidate(agendaRegistrationQueueProvider);
+            } catch (e) {
+              if (context.mounted) {
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text('Odontograma salvo, mas houve falha ao incluir no plano/assinaturas: $e'),
+                    backgroundColor: Colors.orange.shade800,
+                  ),
+                );
+              }
+            }
           }
           if (context.mounted) Navigator.pop(context);
         },

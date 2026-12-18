@@ -11,17 +11,25 @@ class ReportsRepository implements IReportsRepository {
 
   ReportsRepository(this._apiClient, [this._localDb]);
 
+  DateTime _endOfDayIfMidnight(DateTime end) {
+    if (end.hour == 0 && end.minute == 0 && end.second == 0 && end.millisecond == 0) {
+      return DateTime(end.year, end.month, end.day, 23, 59, 59);
+    }
+    return end;
+  }
+
   @override
   Future<List<SpecialtyProduction>> getProductionBySpecialty({
     required DateTime start,
     required DateTime end,
     String? clinicId,
   }) async {
+    final effectiveEnd = _endOfDayIfMidnight(end);
     if (!OfflineDemoSession.isActive) {
       try {
         final response = await _apiClient.instance.get('/reports/production', queryParameters: {
           'startDate': start.toUtc().toIso8601String(),
-          'endDate': end.toUtc().toIso8601String(),
+          'endDate': effectiveEnd.toUtc().toIso8601String(),
           if (clinicId != null) 'clinicId': clinicId,
         });
 
@@ -32,7 +40,7 @@ class ReportsRepository implements IReportsRepository {
       }
     }
 
-    final metrics = await _buildLocalMetrics(start: start, end: end, clinicId: clinicId);
+    final metrics = await _buildLocalMetrics(start: start, end: effectiveEnd, clinicId: clinicId);
     return metrics.specialtyProduction;
   }
 
@@ -42,11 +50,12 @@ class ReportsRepository implements IReportsRepository {
     required DateTime end,
     String? clinicId,
   }) async {
+    final effectiveEnd = _endOfDayIfMidnight(end);
     if (!OfflineDemoSession.isActive) {
       try {
         final response = await _apiClient.instance.get('/reports/metrics', queryParameters: {
           'startDate': start.toUtc().toIso8601String(),
-          'endDate': end.toUtc().toIso8601String(),
+          'endDate': effectiveEnd.toUtc().toIso8601String(),
           if (clinicId != null) 'clinicId': clinicId,
         });
 
@@ -56,7 +65,7 @@ class ReportsRepository implements IReportsRepository {
       }
     }
 
-    return _buildLocalMetrics(start: start, end: end, clinicId: clinicId);
+    return _buildLocalMetrics(start: start, end: effectiveEnd, clinicId: clinicId);
   }
 
   Future<ClinicPerformanceMetrics> _buildLocalMetrics({
@@ -106,10 +115,7 @@ class ReportsRepository implements IReportsRepository {
 
     final specialtyProduction = byClinic.entries.map((entry) {
       final group = entry.value;
-      final groupDone = group.where((a) {
-        final st = a.status.toLowerCase();
-        return st == 'completed' || st == 'inprogress' || st == 'confirmed';
-      }).length;
+      final groupDone = group.where((a) => a.status.toLowerCase() == 'completed').length;
       final eff = group.isEmpty ? 0.0 : (groupDone / group.length) * 100.0;
       return SpecialtyProduction(
         specialty: entry.key,
@@ -119,13 +125,9 @@ class ReportsRepository implements IReportsRepository {
     }).toList()
       ..sort((a, b) => b.appointmentCount.compareTo(a.appointmentCount));
 
-    final occupied = filtered.where((a) {
-      final st = a.status.toLowerCase();
-      return st == 'completed' || st == 'inprogress' || st == 'arrived';
-    }).length;
-    final nonCancelled = filtered.where((a) => a.status.toLowerCase() != 'cancelled').length;
-    final absenceRate = nonCancelled == 0 ? 0.0 : (absences / nonCancelled) * 100.0;
-    final occupancyRate = nonCancelled == 0 ? 0.0 : (occupied / nonCancelled) * 100.0;
+    final total = filtered.length;
+    final absenceRate = total == 0 ? 0.0 : (absences / total) * 100.0;
+    final occupancyRate = total == 0 ? 0.0 : (completed / total) * 100.0;
 
     return ClinicPerformanceMetrics(
       totalProceduresThisMonth: completed,
@@ -141,13 +143,14 @@ class ReportsRepository implements IReportsRepository {
     required DateTime end,
     String? clinicId,
   }) async {
+    final effectiveEnd = _endOfDayIfMidnight(end);
     if (!OfflineDemoSession.isActive) {
       try {
         final response = await _apiClient.instance.get(
           '/reports/academic-production',
           queryParameters: {
             'startDate': start.toUtc().toIso8601String(),
-            'endDate': end.toUtc().toIso8601String(),
+            'endDate': effectiveEnd.toUtc().toIso8601String(),
             if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
           },
         );
@@ -161,7 +164,7 @@ class ReportsRepository implements IReportsRepository {
       }
     }
 
-    return _buildLocalAcademicProduction(start: start, end: end, clinicId: clinicId);
+    return _buildLocalAcademicProduction(start: start, end: effectiveEnd, clinicId: clinicId);
   }
 
   Future<List<AcademicProductionItem>> _buildLocalAcademicProduction({

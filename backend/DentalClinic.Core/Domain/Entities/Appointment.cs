@@ -64,10 +64,18 @@ public sealed class Appointment : Entity
     public void UpdateStatus(AppointmentStatus status)
     {
         Status = status;
-        UpdatedAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        if (status == AppointmentStatus.Arrived)
+            ArrivalTime ??= now;
+        else if (status == AppointmentStatus.InProgress)
+            ActualStartTime ??= now;
+        else if (status == AppointmentStatus.Completed)
+            ActualEndTime ??= now;
+        UpdatedAt = now;
     }
 
     public bool IsTerminalStatus =>
+        Status == AppointmentStatus.Completed ||
         Status == AppointmentStatus.Cancelled ||
         Status == AppointmentStatus.NoShow ||
         Status == AppointmentStatus.Missed;
@@ -75,7 +83,7 @@ public sealed class Appointment : Entity
     public void RegisterArrival()
     {
         if (IsTerminalStatus)
-            throw new InvalidOperationException("Não é possível registrar chegada para um agendamento cancelado ou com falta.");
+            throw new InvalidOperationException("Não é possível registrar chegada para um agendamento concluído, cancelado ou com falta.");
         ArrivalTime ??= DateTime.UtcNow;
         Status = AppointmentStatus.Arrived;
         UpdatedAt = DateTime.UtcNow;
@@ -84,7 +92,7 @@ public sealed class Appointment : Entity
     public void RegisterStart()
     {
         if (IsTerminalStatus)
-            throw new InvalidOperationException("Não é possível iniciar um agendamento cancelado ou com falta.");
+            throw new InvalidOperationException("Não é possível iniciar um agendamento concluído, cancelado ou com falta.");
         ActualStartTime ??= DateTime.UtcNow;
         Status = AppointmentStatus.InProgress;
         UpdatedAt = DateTime.UtcNow;
@@ -93,7 +101,7 @@ public sealed class Appointment : Entity
     public void RegisterFinish()
     {
         if (IsTerminalStatus)
-            throw new InvalidOperationException("Não é possível finalizar um agendamento cancelado ou com falta.");
+            throw new InvalidOperationException("Não é possível finalizar um agendamento concluído, cancelado ou com falta.");
         ActualEndTime ??= DateTime.UtcNow;
         Status = AppointmentStatus.Completed;
         UpdatedAt = DateTime.UtcNow;
@@ -101,6 +109,8 @@ public sealed class Appointment : Entity
 
     public void Reschedule(DateTime newStart, DateTime newEnd)
     {
+        if (IsTerminalStatus)
+            throw new InvalidOperationException("Não é possível reagendar um agendamento concluído, cancelado ou com falta.");
         if (newEnd <= newStart)
             throw new InvalidOperationException("End time must be after start time.");
 

@@ -509,7 +509,7 @@ class ProntuarioScreen extends ConsumerWidget {
         ],
       ),
     );
-    controller.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
     if (result == null) return;
     if (result == '__AUTO__' || result.isEmpty) {
       ref.read(activeResponsiblePairOverrideProvider(activePatient.id).notifier).state = null;
@@ -859,8 +859,14 @@ class ProntuarioScreen extends ConsumerWidget {
             : 'Tratamento médico (Pediatria): $qual');
       }
 
-      final doencasInfancia = pedStr('t5_hma_doencas_infancia');
-      if (doencasInfancia.isNotEmpty) {
+      final rawDoencas = pedFields['t5_hma_doencas_infancia'];
+      final doencasInfancia = rawDoencas is List
+          ? rawDoencas
+              .map((e) => e?.toString().trim() ?? '')
+              .where((s) => s.isNotEmpty)
+              .join(', ')
+          : pedStr('t5_hma_doencas_infancia');
+      if (doencasInfancia.isNotEmpty && doencasInfancia != '[]') {
         comorbidades.add('Doenças da infância: $doencasInfancia');
       }
 

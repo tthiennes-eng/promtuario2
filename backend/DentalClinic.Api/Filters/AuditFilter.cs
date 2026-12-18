@@ -29,7 +29,12 @@ public class AuditFilter : IAsyncActionFilter
         if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
             return;
 
+        if (context.HttpContext.Items.ContainsKey("AuditLogged"))
+            return;
+
         var path = context.HttpContext.Request.Path.ToString();
+        if (path.StartsWith("/api/logs", StringComparison.OrdinalIgnoreCase))
+            return;
         var method = context.HttpContext.Request.Method;
 
         // Registra apenas ações de escrita ou acessos a dados sensíveis (case-insensitive)

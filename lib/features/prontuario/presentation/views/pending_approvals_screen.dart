@@ -413,7 +413,19 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
               return _matchesQuery('${e.patientName} ${e.studentName} ${e.clinicName} ${e.description}');
             }).toList();
 
+            final patientIdsInSelectedClinic = _selectedClinic == 'Todas'
+                ? const <String>{}
+                : data.evolutions
+                    .where((e) => e.clinicName == _selectedClinic)
+                    .map((e) => e.patientId)
+                    .toSet();
+
             final filteredPlans = data.plans.where((p) {
+              if (_selectedClinic != 'Todas') {
+                final matchesClinic = patientIdsInSelectedClinic.contains(p.patientId) ||
+                    p.description.toLowerCase().contains(_selectedClinic.toLowerCase());
+                if (!matchesClinic) return false;
+              }
               return _matchesQuery(
                 '${p.patientName} ${p.createdByName} ${p.description} ${p.procedureSummaries.join(" ")}',
               );
@@ -615,6 +627,11 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
     final warningColor = AppTheme.warningColor(context);
+    final currentUser = ref.watch(authViewModelProvider).user;
+    final canApprovePlan = currentUser == null ||
+        currentUser.role == UserRole.admin ||
+        currentUser.role == UserRole.coordenador ||
+        currentUser.role == UserRole.professor;
 
     if (items.isEmpty) {
       return Center(
@@ -704,18 +721,20 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
                     icon: const Icon(Icons.folder_shared_outlined, size: 17),
                     label: const Text('Prontuário'),
                   ),
-                  const SizedBox(width: 10),
-                  FilledButton.icon(
-                    onPressed: isBusy ? null : () => _approvePlan(item),
-                    icon: isBusy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.check_circle_outline, size: 17),
-                    label: const Text('Aprovar Plano'),
-                  ),
+                  if (canApprovePlan) ...[
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      onPressed: isBusy ? null : () => _approvePlan(item),
+                      icon: isBusy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.check_circle_outline, size: 17),
+                      label: const Text('Aprovar Plano'),
+                    ),
+                  ],
                 ],
               ),
             ],

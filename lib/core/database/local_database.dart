@@ -42,6 +42,7 @@ class PatientsLocal extends Table {
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
   TextColumn get street => text().nullable()();
   TextColumn get number => text().nullable()();
+  TextColumn get complement => text().nullable()();
   TextColumn get neighborhood => text().nullable()();
   TextColumn get city => text().nullable()();
   TextColumn get state => text().nullable()();
@@ -71,6 +72,7 @@ class AttachmentsLocal extends Table {
   TextColumn get responsiblePair => text().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
+  BoolColumn get pendingDeletion => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -194,7 +196,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(

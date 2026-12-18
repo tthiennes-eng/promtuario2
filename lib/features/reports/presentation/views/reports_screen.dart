@@ -9,6 +9,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/theme/app_theme.dart';
+import 'package:promt/core/utils/pdf_font_helper.dart';
 import 'package:promt/core/widgets/server_ip_dialog.dart';
 import '../viewmodels/reports_viewmodel.dart';
 import '../../domain/entities/report_data.dart';
@@ -567,7 +568,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   Future<void> _exportPdf(BuildContext context, ReportsState state) async {
     try {
-      final doc = pw.Document();
+      final doc = await PdfFontHelper.createDocument();
       final metrics = state.metrics.valueOrNull;
       final academic = state.academicProduction.valueOrNull ?? const <AcademicProductionItem>[];
       final periodLabel =

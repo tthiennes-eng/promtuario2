@@ -14,38 +14,62 @@ class WaitListRepository implements IWaitListRepository {
 
   @override
   Future<List<WaitListEntry>> getWaitListByClinic(String clinicId) async {
-    try {
-      final response = await _apiClient.instance.get('WaitList/clinic/$clinicId');
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get('WaitList/clinic/$clinicId');
 
-      final List<dynamic> data = response.data is List ? response.data as List : const [];
-      final entries = data
-          .whereType<Map>()
-          .map((json) => WaitListEntry.fromJson(Map<String, dynamic>.from(json)))
-          .toList();
-      await _updateLocalCache(clinicId, entries);
-      return entries;
-    } catch (e) {
-      final results = await (_localDb.select(_localDb.waitListLocal)
-            ..where((t) {
-              var expr = t.clinicId.equals(clinicId);
-              if (OfflineDemoSession.isActive) {
-                expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
-              }
-              return expr;
-            }))
-          .get();
+        final List<dynamic> data = response.data is List ? response.data as List : const [];
+        final remoteEntries = data
+            .whereType<Map>()
+            .map((json) => WaitListEntry.fromJson(Map<String, dynamic>.from(json)))
+            .toList();
+        await _updateLocalCache(clinicId, remoteEntries);
 
-      return results.map((row) => WaitListEntry(
-        id: row.id,
-        patientId: row.patientId,
-        patientName: row.patientName,
-        clinicId: row.clinicId,
-        specialty: row.specialty,
-        priority: row.priority,
-        observation: row.observation,
-        createdAt: row.createdAt,
-      )).toList();
+        final remoteIds = remoteEntries.map((e) => e.id).toSet();
+        final unsyncedLocal = await (_localDb.select(_localDb.waitListLocal)
+              ..where((t) => t.clinicId.equals(clinicId) & t.isSynced.equals(false)))
+            .get();
+        final merged = [
+          ...remoteEntries,
+          ...unsyncedLocal
+              .where((r) => !remoteIds.contains(r.id))
+              .map((row) => WaitListEntry(
+                    id: row.id,
+                    patientId: row.patientId,
+                    patientName: row.patientName,
+                    clinicId: row.clinicId,
+                    specialty: row.specialty,
+                    priority: row.priority,
+                    observation: row.observation,
+                    createdAt: row.createdAt,
+                  )),
+        ];
+        return merged;
+      } catch (_) {}
     }
+
+    final results = await (_localDb.select(_localDb.waitListLocal)
+          ..where((t) {
+            var expr = t.clinicId.equals(clinicId);
+            if (OfflineDemoSession.isActive) {
+              expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
+            }
+            return expr;
+          }))
+        .get();
+
+    return results
+        .map((row) => WaitListEntry(
+              id: row.id,
+              patientId: row.patientId,
+              patientName: row.patientName,
+              clinicId: row.clinicId,
+              specialty: row.specialty,
+              priority: row.priority,
+              observation: row.observation,
+              createdAt: row.createdAt,
+            ))
+        .toList();
   }
 
   @override

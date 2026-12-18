@@ -29,6 +29,7 @@ public class ClinicHub : Hub
     /// <summary>
     /// Notifica todos os interessados sobre uma mudança no Odontograma.
     /// </summary>
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task NotifyOdontogramUpdate(string patientId, object updateData)
     {
         await Clients.Group($"patient_{patientId}").SendAsync("ReceiveOdontogramUpdate", updateData);

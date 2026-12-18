@@ -27,48 +27,49 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
     final current = state.valueOrNull;
     if (current == null || newCondition.surfaces.isEmpty) return;
 
-    state = const AsyncValue.loading();
-    final result = await AsyncValue.guard(() async {
-      final List<ToothCondition> updatedTeeth = List.from(current.teeth);
-      final surfacesToUpdate = newCondition.surfaces.toSet();
+    final List<ToothCondition> updatedTeeth = List.from(current.teeth);
+    final surfacesToUpdate = newCondition.surfaces.toSet();
 
-      // 1. Remove as faces atualizadas de qualquer registro existente deste dente
-      for (int i = 0; i < updatedTeeth.length; i++) {
-        if (updatedTeeth[i].toothNumber == newCondition.toothNumber) {
-          final remaining = updatedTeeth[i]
-              .surfaces
-              .where((s) => !surfacesToUpdate.contains(s))
-              .toList();
-          if (remaining.length != updatedTeeth[i].surfaces.length) {
-            if (remaining.isEmpty) {
-              updatedTeeth.removeAt(i);
-              i--;
-            } else {
-              updatedTeeth[i] = updatedTeeth[i].copyWith(surfaces: remaining);
-            }
+    // 1. Remove as faces atualizadas de qualquer registro existente deste dente
+    for (int i = 0; i < updatedTeeth.length; i++) {
+      if (updatedTeeth[i].toothNumber == newCondition.toothNumber) {
+        final remaining = updatedTeeth[i]
+            .surfaces
+            .where((s) => !surfacesToUpdate.contains(s))
+            .toList();
+        if (remaining.length != updatedTeeth[i].surfaces.length) {
+          if (remaining.isEmpty) {
+            updatedTeeth.removeAt(i);
+            i--;
+          } else {
+            updatedTeeth[i] = updatedTeeth[i].copyWith(surfaces: remaining);
           }
         }
       }
+    }
 
-      // 2. Adiciona a nova condição se não for "Hígido"
-      if (newCondition.condition != ConditionType.healthy) {
-        updatedTeeth.add(newCondition);
-      }
+    // 2. Adiciona a nova condição se não for "Hígido"
+    if (newCondition.condition != ConditionType.healthy) {
+      updatedTeeth.add(newCondition);
+    }
 
-      final updated = current.copyWith(
-        teeth: updatedTeeth,
-        updatedAt: DateTime.now(),
-      );
+    final updated = current.copyWith(
+      teeth: updatedTeeth,
+      updatedAt: DateTime.now(),
+    );
 
+    try {
       await ref.read(prontuarioRepositoryProvider).saveOdontogram(updated);
+      if (!mounted) return;
+      state = AsyncValue.data(updated);
+      ref.invalidate(prontuarioSummaryProvider(patientId));
+      ref.invalidate(clinicalTimelineProvider(patientId));
+    } catch (_) {
       if (mounted) {
-        ref.invalidate(prontuarioSummaryProvider(patientId));
-        ref.invalidate(clinicalTimelineProvider(patientId));
+        state = AsyncValue.data(current);
       }
-      return updated;
-    });
-    if (!mounted) return;
-    state = result;
+      rethrow;
+    }
   }
 }
 

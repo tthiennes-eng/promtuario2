@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -7,12 +6,21 @@ namespace DentalClinic.Infrastructure.Persistence.Repositories;
 
 public class ProntuarioRepository : IProntuarioRepository
 {
+    private const int LockStripeCount = 256;
+    private static readonly SemaphoreSlim[] WriteLocks =
+        Enumerable.Range(0, LockStripeCount).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
     private readonly ApplicationDbContext _context;
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> SheetVersionLocks = new();
 
     public ProntuarioRepository(ApplicationDbContext context)
     {
         _context = context;
+    }
+
+    private static SemaphoreSlim GetWriteLock(string key)
+    {
+        var idx = (int)((uint)StringComparer.Ordinal.GetHashCode(key) % (uint)LockStripeCount);
+        return WriteLocks[idx];
     }
 
     public async Task<Odontogram?> GetOdontogramByPatientIdAsync(Guid patientId)
@@ -23,17 +31,26 @@ public class ProntuarioRepository : IProntuarioRepository
 
     public async Task SaveOdontogramAsync(Odontogram odontogram)
     {
-        var existing = await GetOdontogramByPatientIdAsync(odontogram.PatientId);
-        if (existing == null)
+        var gate = GetWriteLock($"odontogram:{odontogram.PatientId:N}");
+        await gate.WaitAsync();
+        try
         {
-            _context.Odontograms.Add(odontogram);
-        }
-        else
-        {
-            existing.ReplaceTeeth(odontogram.Teeth, odontogram.UpdatedBy, odontogram.ResponsiblePair);
-        }
+            var existing = await GetOdontogramByPatientIdAsync(odontogram.PatientId);
+            if (existing == null)
+            {
+                _context.Odontograms.Add(odontogram);
+            }
+            else
+            {
+                existing.ReplaceTeeth(odontogram.Teeth, odontogram.UpdatedBy, odontogram.ResponsiblePair);
+            }
 
-        await _context.SaveChangesAsync();
+            await _context.SaveChangesAsync();
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public async Task<Evolution> AddEvolutionAsync(Guid patientId, string description, Guid professorId, Guid studentId, Guid? clinicId = null, string? responsiblePair = null)
@@ -171,13 +188,22 @@ public class ProntuarioRepository : IProntuarioRepository
 
     public async Task SaveAnamneseAsync(Anamnese anamnese)
     {
-        var existing = await GetAnamneseByPatientIdAsync(anamnese.PatientId);
-        if (existing == null)
-            _context.Anamneses.Add(anamnese);
-        else
-            existing.Update(anamnese.RespostasJson);
+        var gate = GetWriteLock($"anamnese:{anamnese.PatientId:N}");
+        await gate.WaitAsync();
+        try
+        {
+            var existing = await GetAnamneseByPatientIdAsync(anamnese.PatientId);
+            if (existing == null)
+                _context.Anamneses.Add(anamnese);
+            else
+                existing.Update(anamnese.RespostasJson);
 
-        await _context.SaveChangesAsync();
+            await _context.SaveChangesAsync();
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public async Task<ClinicalSheetRecord?> GetLatestClinicalSheetAsync(Guid patientId, string sheetType)
@@ -193,8 +219,7 @@ public class ProntuarioRepository : IProntuarioRepository
     public async Task<ClinicalSheetRecord> SaveClinicalSheetAsync(Guid patientId, string sheetType, string dataJson, Guid userId, string? responsiblePair = null)
     {
         var normalized = sheetType.Trim().ToLowerInvariant();
-        var lockKey = $"{patientId:N}:{normalized}";
-        var gate = SheetVersionLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
+        var gate = GetWriteLock($"sheet:{patientId:N}:{normalized}");
         await gate.WaitAsync();
         try
         {

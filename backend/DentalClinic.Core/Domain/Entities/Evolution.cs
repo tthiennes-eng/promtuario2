@@ -55,7 +55,11 @@ public sealed class Evolution : Entity
 
     public void Sign(Guid professorId, bool allowOverride = false)
     {
-        var isUnassigned = ProfessorId == Guid.Empty || (StudentId != Guid.Empty && ProfessorId == StudentId);
+        if (IsSignedByProfessor)
+            throw new InvalidOperationException("Esta evolução já foi assinada digitalmente e não pode ser assinada novamente.");
+
+        var isUnassigned = !IsSignedByProfessor &&
+                           (ProfessorId == Guid.Empty || (StudentId != Guid.Empty && ProfessorId == StudentId));
         if (!allowOverride && !isUnassigned && ProfessorId != professorId)
             throw new InvalidOperationException("Apenas o professor responsável pode assinar esta evolução.");
 

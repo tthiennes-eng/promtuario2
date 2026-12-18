@@ -3,7 +3,7 @@ import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
 
 final prontuarioSummaryProvider =
-    FutureProvider.family<Map<String, dynamic>, String>((ref, patientId) async {
+    FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, patientId) async {
   final realtime = ref.read(realtimeServiceProvider);
   void onProntuarioUpdated(List<Object?>? args) {
     if (args != null && args.isNotEmpty && args.first is Map) {
@@ -24,12 +24,12 @@ final prontuarioSummaryProvider =
 });
 
 final clinicalTimelineProvider =
-    FutureProvider.family<List<Map<String, dynamic>>, String>((ref, patientId) async {
+    FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, patientId) async {
   return ref.read(prontuarioRepositoryProvider).getClinicalTimeline(patientId);
 });
 
 final clinicalSheetHistoryProvider =
-    FutureProvider.family<List<Map<String, dynamic>>, ({String patientId, String sheetType})>(
+    FutureProvider.autoDispose.family<List<Map<String, dynamic>>, ({String patientId, String sheetType})>(
         (ref, params) async {
   return ref
       .read(prontuarioRepositoryProvider)

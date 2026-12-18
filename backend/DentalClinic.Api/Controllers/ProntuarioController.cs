@@ -122,6 +122,7 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpPost("odontogram")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> SaveOdontogram([FromBody] SaveOdontogramRequest request)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -177,6 +178,7 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpPost("{patientId}/anamnese")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> SaveAnamnese(Guid patientId, [FromBody] JsonElement responses)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -203,6 +205,7 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpPost("{patientId}/endodontia")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> SaveEndodontia(Guid patientId, [FromBody] JsonElement data)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -226,6 +229,7 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpPost("{patientId}/periograma")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> SavePeriograma(Guid patientId, [FromBody] JsonElement data)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -249,6 +253,7 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpPost("{patientId}/fichas/{sheetType}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> SaveClinicalSheet(Guid patientId, string sheetType, [FromBody] JsonElement data)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -263,8 +268,7 @@ public class ProntuarioController : ControllerBase
         var isReadOnlySheetForStudent =
             string.Equals(trimmedSheetType, "tcle", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(trimmedSheetType, "encaminhamentos", StringComparison.OrdinalIgnoreCase);
-        var isPrivileged = User.IsInRole("Admin") || User.IsInRole("Coordinator") ||
-                           User.IsInRole("Professor") || User.IsInRole("Receptionist") || User.IsInRole("Secretary");
+        var isPrivileged = User.IsInRole("Admin") || User.IsInRole("Coordinator") || User.IsInRole("Professor");
         if (isReadOnlySheetForStudent && !isPrivileged)
             return Forbid();
 
@@ -345,6 +349,15 @@ public class ProntuarioController : ControllerBase
         }));
     }
 
+    private static string ResolveProfessorDisplayName(Evolution e, string fallback = "Professor")
+    {
+        var isUnassigned = !e.IsSignedByProfessor && (e.ProfessorId == Guid.Empty || e.ProfessorId == e.StudentId);
+        if (isUnassigned)
+            return "Aguardando vinculação";
+
+        return e.Professor?.Name ?? fallback;
+    }
+
     [HttpGet("{patientId}/evolutions")]
     public async Task<IActionResult> GetEvolutions(Guid patientId)
     {
@@ -359,7 +372,7 @@ public class ProntuarioController : ControllerBase
                 : (e.Student?.Name ?? "Aluno"),
             responsiblePair = e.ResponsiblePair,
             professorId = e.ProfessorId,
-            professorName = e.Professor?.Name ?? "Professor",
+            professorName = ResolveProfessorDisplayName(e),
             clinicId = e.ClinicId,
             clinicName = e.Clinic?.Name ?? "Clínica Geral",
             description = e.Description,
@@ -444,7 +457,7 @@ public class ProntuarioController : ControllerBase
                 cleanDesc,
                 e.CreatedAt,
                 e.IsSignedByProfessor ? "Assinada" : "Pendente de assinatura",
-                $"Prof: {e.Professor?.Name ?? "Não inf."}",
+                $"Prof: {ResolveProfessorDisplayName(e, "Não inf.")}",
                 pair,
                 null));
         }

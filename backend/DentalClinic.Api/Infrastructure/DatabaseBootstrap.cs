@@ -241,16 +241,26 @@ public static class DatabaseBootstrap
                 ""PatientId"" uuid NOT NULL,
                 ""Description"" text NOT NULL DEFAULT '',
                 ""CreatedByUserId"" uuid NOT NULL,
-                ""CreatedById"" uuid NULL,
                 ""Status"" integer NOT NULL DEFAULT 1,
                 ""ResponsiblePair"" character varying(255) NULL,
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
             ALTER TABLE IF EXISTS public.""TreatmentPlans""
-                ADD COLUMN IF NOT EXISTS ""CreatedById"" uuid NULL;
-            ALTER TABLE IF EXISTS public.""TreatmentPlans""
                 ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'TreatmentPlans' AND column_name = 'CreatedById'
+                ) THEN
+                    UPDATE public.""TreatmentPlans""
+                       SET ""CreatedByUserId"" = ""CreatedById""
+                     WHERE ""CreatedById"" IS NOT NULL
+                       AND (""CreatedByUserId"" IS NULL OR ""CreatedByUserId"" = '00000000-0000-0000-0000-000000000000');
+                    ALTER TABLE public.""TreatmentPlans"" ALTER COLUMN ""CreatedById"" DROP NOT NULL;
+                END IF;
+            END $$;
         ", "TreatmentPlans");
 
         ExecRawDdl(@"
@@ -361,7 +371,7 @@ public static class DatabaseBootstrap
         ExecClinicSql(@"
             CREATE TABLE IF NOT EXISTS public.clinicas (
                 id uuid PRIMARY KEY,
-                nome character varying(100) NOT NULL,
+                nome character varying(255) NOT NULL,
                 descricao text NOT NULL DEFAULT '',
                 especialidade integer NOT NULL DEFAULT 0,
                 localizacao character varying(255) NOT NULL DEFAULT '',
@@ -374,6 +384,7 @@ public static class DatabaseBootstrap
                 atualizado_em timestamp with time zone NULL
             );", "create_table");
 
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ALTER COLUMN nome TYPE character varying(255);", "widen_nome");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS descricao text NOT NULL DEFAULT '';", "add_descricao");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 0;", "add_especialidade");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS localizacao character varying(255) NOT NULL DEFAULT '';", "add_localizacao");

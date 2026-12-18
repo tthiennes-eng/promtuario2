@@ -23,6 +23,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
   final Map<String, dynamic> _data = {};
   final Map<String, TextEditingController> _controllers = {};
   bool _initialized = false;
+  bool _isSaving = false;
   int _bpRowSeq = 0;
   AnamneseClinicFilter _selectedFilter = AnamneseClinicFilter.todas;
 
@@ -121,16 +122,25 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
   void _removePressaoAfericao(Map<String, dynamic> pressao, int index) {
     final rows = _ensurePressaoAfericoes(pressao);
     if (rows.length <= 1 || index < 0 || index >= rows.length) return;
+    final toDispose = <TextEditingController>[];
     setState(() {
       final removed = rows.removeAt(index);
       final id = removed['id']?.toString() ?? '';
       if (id.isNotEmpty) {
         for (final field in const ['qual', 'pulso', 'data', 'hora']) {
-          _controllers.remove('sistemico.pressao.afericao.$id.$field')?.dispose();
+          final ctrl = _controllers.remove('sistemico.pressao.afericao.$id.$field');
+          if (ctrl != null) toDispose.add(ctrl);
         }
       }
       _syncPressaoLegacyFields(pressao);
     });
+    if (toDispose.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final ctrl in toDispose) {
+          ctrl.dispose();
+        }
+      });
+    }
   }
 
   void _initFields(Map<String, dynamic>? savedData) {
@@ -477,7 +487,13 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   value: _asBool(_data['usaMedicamentos']) ||
                       (_data['medicamentosAtuais']?.toString().trim().isNotEmpty ?? false),
                   editable: editable,
-                  onChanged: (v) => setState(() => _data['usaMedicamentos'] = v),
+                  onChanged: (v) => setState(() {
+                    _data['usaMedicamentos'] = v;
+                    if (!v) {
+                      _data['medicamentosAtuais'] = '';
+                      _controllers['medicamentosAtuais']?.clear();
+                    }
+                  }),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -2554,39 +2570,50 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
       width: double.infinity,
       height: 52,
       child: FilledButton.icon(
-        onPressed: () async {
-          try {
-            await ref
-                .read(
-                  endodontiaViewModelProvider('anamnese_${widget.patientId}')
-                      .notifier,
-                )
-                .save(_data);
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Anamnese salva com sucesso!'),
-                  backgroundColor: Colors.green,
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            }
-          } catch (e) {
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Erro ao salvar anamnese: $e'),
-                  backgroundColor: Colors.red,
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            }
-          }
-        },
-        icon: const Icon(Icons.save),
-        label: const Text(
-          'SALVAR FICHA DE ANAMNESE',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        onPressed: _isSaving
+            ? null
+            : () async {
+                setState(() => _isSaving = true);
+                try {
+                  await ref
+                      .read(
+                        endodontiaViewModelProvider('anamnese_${widget.patientId}')
+                            .notifier,
+                      )
+                      .save(_data);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Anamnese salva com sucesso!'),
+                        backgroundColor: Colors.green,
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Erro ao salvar anamnese: $e'),
+                        backgroundColor: Colors.red,
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                } finally {
+                  if (mounted) setState(() => _isSaving = false);
+                }
+              },
+        icon: _isSaving
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+              )
+            : const Icon(Icons.save),
+        label: Text(
+          _isSaving ? 'SALVANDO...' : 'SALVAR FICHA DE ANAMNESE',
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
         ),
         style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494)),
       ),

@@ -1,11 +1,14 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 /// Utilitário para montar e abrir links oficiais do WhatsApp (`https://wa.me/...`)
 /// sem custo de API externa e sem dependências nativas extras.
 class WhatsAppLauncher {
   WhatsAppLauncher._();
+
+  static const MethodChannel _launcherChannel = MethodChannel('sigodonto/launcher');
 
   /// Normaliza um telefone brasileiro para o formato E.164 apenas dígitos (ex.: `5511999998888`).
   /// Retorna `null` se o número não possuir dígitos suficientes.
@@ -75,13 +78,20 @@ class WhatsAppLauncher {
     return Uri.https('wa.me', '/$normalized', {'text': message});
   }
 
-  /// Abre a URI no aplicativo padrão do sistema operacional (WhatsApp Desktop / navegador).
+  /// Abre a URI no aplicativo padrão do sistema operacional (WhatsApp Mobile / Desktop / navegador).
   /// Aceita estritamente `https://wa.me/...`.
   static Future<bool> openUri(Uri uri) async {
     if (uri.scheme != 'https' || uri.host != 'wa.me') return false;
     if (kIsWeb) return false;
     try {
       final url = uri.toString();
+      if (Platform.isAndroid) {
+        final opened = await _launcherChannel.invokeMethod<bool>(
+          'openUrl',
+          {'url': url},
+        );
+        return opened ?? false;
+      }
       if (Platform.isWindows) {
         final result = await Process.run(
           'rundll32',

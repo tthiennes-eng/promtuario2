@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
@@ -211,6 +212,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
     if (OfflineDemoSession.isActive || OfflineDemoSession.isDemoUserId(state.user?.id)) {
       return;
     }
+    unawaited(ref.read(realtimeServiceProvider).stop().catchError((_) {}));
     if (state.user != null) {
       state = AuthState(
         isInitialized: true,

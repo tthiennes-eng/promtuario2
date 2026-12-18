@@ -192,13 +192,20 @@ public class AnexosController : ControllerBase
 
         try
         {
-            await _storageService.DeleteFileAsync(anexo.Url);
             await _anexoRepository.DeleteAsync(id);
+            try
+            {
+                await _storageService.DeleteFileAsync(anexo.Url);
+            }
+            catch (Exception fileEx)
+            {
+                _logger.LogWarning(fileEx, "Registro de anexo {AnexoId} removido, mas falhou a remoção do arquivo físico {Url}.", id, anexo.Url);
+            }
             return NoContent();
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Erro ao excluir arquivo físico ou registro.");
+            _logger.LogError(ex, "Erro ao excluir registro do anexo {AnexoId}.", id);
             return StatusCode(500, "Erro ao remover anexo.");
         }
     }

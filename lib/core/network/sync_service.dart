@@ -34,7 +34,7 @@ class SyncService {
   final Ref _ref;
   final Logger _logger = Logger('SyncService');
   Timer? _syncTimer;
-  bool _isSynchronizing = false;
+  Future<bool>? _inFlightSync;
 
   void startAutoSync() {
     _syncTimer?.cancel();
@@ -44,7 +44,7 @@ class SyncService {
 
   /// Sincronização completa bidirecional sob demanda:
   /// 1) valida conexão ativa com o servidor;
-  /// 2) envia pendências locais (push);
+  /// 2) aguarda/executa envio de pendências locais (push) sem corrida paralela;
   /// 3) baixa pacientes, clínicas, agendamentos e usuários atualizados de outros computadores (pull);
   /// 4) garante a conexão SignalR em tempo real ativa.
   Future<SyncResult> syncNow() async {
@@ -86,22 +86,26 @@ class SyncService {
       );
     }
 
-    // 2. Push de registros pendentes locais
-    await syncAll();
+    // 2. Aguarda push em andamento ou inicia novo push antes do pull (evita corrida push/pull)
+    final pushOk = await syncAll();
 
     // 3. Pull completo dos dados mais recentes do servidor para este computador
     int patientsCount = 0;
     int appointmentsCount = 0;
+    final pullFailures = <String>[];
+
     try {
       await _ref.read(proceduresRepositoryProvider).getClinics(onlyActive: false);
     } catch (e) {
       _logger.warning('Aviso ao baixar clínicas na sincronização: $e');
+      pullFailures.add('clínicas');
     }
     try {
       final patients = await _ref.read(patientRepositoryProvider).getPatients(page: 1);
       patientsCount = patients.length;
     } catch (e) {
       _logger.warning('Aviso ao baixar pacientes na sincronização: $e');
+      pullFailures.add('pacientes');
     }
     try {
       final appointments = await _ref.read(appointmentRepositoryProvider).getAppointments(
@@ -111,15 +115,33 @@ class SyncService {
       appointmentsCount = appointments.length;
     } catch (e) {
       _logger.warning('Aviso ao baixar agendamentos na sincronização: $e');
+      pullFailures.add('agendamentos');
     }
     try {
       await _ref.read(userManagementRepositoryProvider).getUsers();
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 403) {
+        _logger.warning('Aviso ao baixar usuários na sincronização: $e');
+      }
     } catch (e) {
       _logger.warning('Aviso ao baixar usuários na sincronização: $e');
     }
 
     // 4. Garante/reconecta o canal SignalR para atualizações automáticas em tempo real
     unawaited(_ref.read(realtimeServiceProvider).init());
+
+    if (!pushOk || pullFailures.isNotEmpty) {
+      final details = <String>[];
+      if (!pushOk) details.add('envio de pendências');
+      if (pullFailures.isNotEmpty) details.add('atualização de ${pullFailures.join(', ')}');
+      return SyncResult(
+        success: false,
+        patientsCount: patientsCount,
+        appointmentsCount: appointmentsCount,
+        syncedAt: DateTime.now(),
+        errorMessage: 'Sincronização parcial — houve falha em: ${details.join(' e ')}. Tente novamente.',
+      );
+    }
 
     return SyncResult(
       success: true,
@@ -129,77 +151,105 @@ class SyncService {
     );
   }
 
-  Future<void> syncAll() async {
-    if (_isSynchronizing || OfflineDemoSession.isActive) return;
-    final token = await _ref.read(storageServiceProvider).getAccessToken();
-    if (token == null || token.isEmpty) return;
+  /// Executa (ou aguarda) o ciclo de push das pendências locais.
+  /// Retorna `true` quando todos os passos foram concluídos sem erro inesperado.
+  Future<bool> syncAll() async {
+    if (OfflineDemoSession.isActive) return true;
+    final inFlight = _inFlightSync;
+    if (inFlight != null) {
+      return await inFlight;
+    }
 
-    _isSynchronizing = true;
+    final token = await _ref.read(storageServiceProvider).getAccessToken();
+    if (token == null || token.isEmpty) return false;
+
+    final future = _runSyncAll();
+    _inFlightSync = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightSync, future)) {
+        _inFlightSync = null;
+      }
+    }
+  }
+
+  Future<bool> _runSyncAll() async {
+    var allOk = true;
     try {
       _logger.info('Iniciando sincronização completa...');
-      await _syncClinics();
-      await _syncPatients();
-      await _syncAppointments();
-      await _syncWaitList();
-      await _syncProntuario();
-      await _syncAttachments();
-      await _syncAuditLogs();
-      _logger.info('Sincronização concluída.');
+      allOk &= await _syncClinics();
+      allOk &= await _syncPatients();
+      allOk &= await _syncAppointments();
+      allOk &= await _syncWaitList();
+      allOk &= await _syncProntuario();
+      allOk &= await _syncAttachments();
+      allOk &= await _syncAuditLogs();
+      _logger.info('Sincronização concluída (allOk=$allOk).');
     } catch (e) {
+      allOk = false;
       _logger.severe('Erro crítico durante a sincronização: $e');
-    } finally {
-      _isSynchronizing = false;
     }
+    return allOk;
   }
 
-  Future<void> _syncClinics() => _run('clínicas', () => _ref.read(proceduresRepositoryProvider).syncClinics());
-  Future<void> _syncPatients() => _run('pacientes', () => _ref.read(patientRepositoryProvider).syncPatients());
-  Future<void> _syncAppointments() => _run('agendamentos', () => _ref.read(appointmentRepositoryProvider).syncAppointments());
-  Future<void> _syncWaitList() => _run('lista de espera', () => _ref.read(waitListRepositoryProvider).syncWaitList());
-  Future<void> _syncProntuario() => _run('prontuário', () => _ref.read(prontuarioRepositoryProvider).syncPendingData());
+  Future<bool> _syncClinics() => _run('clínicas', () => _ref.read(proceduresRepositoryProvider).syncClinics());
+  Future<bool> _syncPatients() => _run('pacientes', () => _ref.read(patientRepositoryProvider).syncPatients());
+  Future<bool> _syncAppointments() => _run('agendamentos', () => _ref.read(appointmentRepositoryProvider).syncAppointments());
+  Future<bool> _syncWaitList() => _run('lista de espera', () => _ref.read(waitListRepositoryProvider).syncWaitList());
+  Future<bool> _syncProntuario() => _run('prontuário', () => _ref.read(prontuarioRepositoryProvider).syncPendingData());
 
-  Future<void> _syncAttachments() async {
+  Future<bool> _syncAttachments() async {
     try {
       final query = _db.select(_db.attachmentsLocal)
-        ..where((t) => t.isSynced.equals(false));
+        ..where((t) => t.isSynced.equals(false) | t.pendingDeletion.equals(true));
       final pending = await query.get();
-      
+
       final repository = _ref.read(attachmentRepositoryProvider);
+      var allOk = true;
       for (final attachment in pending) {
         final sent = await repository.syncPendingAttachment(attachment.id);
-        if (sent) {
-          await (_db.update(_db.attachmentsLocal)..where((t) => t.id.equals(attachment.id)))
-              .write(const AttachmentsLocalCompanion(isSynced: Value(true)));
+        if (!sent) {
+          allOk = false;
         }
       }
+      return allOk;
     } catch (e) {
       _logger.warning('Erro ao sincronizar anexos: $e');
+      return false;
     }
   }
 
-  Future<void> _syncAuditLogs() async {
+  Future<bool> _syncAuditLogs() async {
     try {
       final query = _db.select(_db.auditLocal)
         ..where((t) => t.isSynced.equals(false));
       final pending = await query.get();
-      
+
       final repository = _ref.read(auditRepositoryProvider);
+      var allOk = true;
       for (final log in pending) {
         final sent = await repository.syncPendingAccess(log.resourceId, log.action);
         if (sent) {
           await (_db.delete(_db.auditLocal)..where((t) => t.id.equals(log.id))).go();
+        } else {
+          allOk = false;
         }
       }
+      return allOk;
     } catch (e) {
       _logger.warning('Erro na auditoria: $e');
+      return false;
     }
   }
 
-  Future<void> _run(String scope, Future<void> Function() action) async {
-    try { 
-      await action(); 
-    } catch (e) { 
-      _logger.warning('Falha em $scope: $e'); 
+  Future<bool> _run(String scope, Future<void> Function() action) async {
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      _logger.warning('Falha em $scope: $e');
+      return false;
     }
   }
 

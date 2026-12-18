@@ -416,52 +416,59 @@ class _AppShellState extends ConsumerState<AppShell> {
                 horizontal: _collapsed ? 10 : 12,
                 vertical: 12,
               ),
-              children: [
-                if (_collapsed)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: IconButton(
-                      tooltip: 'Expandir menu lateral',
-                      icon: Icon(
-                        Icons.chevron_right_rounded,
-                        color: cs.onSurfaceVariant,
-                      ),
-                      onPressed: () => setState(() => _collapsed = false),
-                    ),
-                  ),
-                for (final item in items) ...[
-                  if (!_collapsed && item.section != lastSection) ...[
-                    if (lastSection != null) const SizedBox(height: 12),
+              children: () {
+                final children = <Widget>[];
+                if (_collapsed) {
+                  children.add(
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
-                      child: Text(
-                        item.section,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.0,
-                          color: cs.onSurfaceVariant.withValues(alpha: 0.78),
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: IconButton(
+                        tooltip: 'Expandir menu lateral',
+                        icon: Icon(
+                          Icons.chevron_right_rounded,
+                          color: cs.onSurfaceVariant,
                         ),
+                        onPressed: () => setState(() => _collapsed = false),
                       ),
                     ),
-                  ],
-                  Builder(
-                    builder: (_) {
-                      lastSection = item.section;
-                      final active = _isSelected(item.route);
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 3),
-                        child: _SidebarTile(
-                          item: item,
-                          active: active,
-                          collapsed: _collapsed,
-                          onTap: () => context.go(item.route),
+                  );
+                }
+                for (final item in items) {
+                  if (!_collapsed && item.section != lastSection) {
+                    if (lastSection != null) {
+                      children.add(const SizedBox(height: 12));
+                    }
+                    children.add(
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+                        child: Text(
+                          item.section,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.0,
+                            color: cs.onSurfaceVariant.withValues(alpha: 0.78),
+                          ),
                         ),
-                      );
-                    },
-                  ),
-                ],
-              ],
+                      ),
+                    );
+                  }
+                  lastSection = item.section;
+                  final active = _isSelected(item.route);
+                  children.add(
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: _SidebarTile(
+                        item: item,
+                        active: active,
+                        collapsed: _collapsed,
+                        onTap: () => context.go(item.route),
+                      ),
+                    ),
+                  );
+                }
+                return children;
+              }(),
             ),
           ),
 

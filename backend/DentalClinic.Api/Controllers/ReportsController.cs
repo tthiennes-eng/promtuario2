@@ -168,6 +168,46 @@ public class ReportsController : ControllerBase
         {
             var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
             var payload = await _reportRepository.GetStatisticalStudiesAsync(start, end, resolvedClinicId);
+
+            var isPrivileged = User?.Identity?.IsAuthenticated != true ||
+                               User.IsInRole("Admin") ||
+                               User.IsInRole("Coordinator") ||
+                               User.IsInRole("Professor");
+            if (!isPrivileged && payload != null)
+            {
+                var redacted = new Dictionary<string, object>(payload)
+                {
+                    ["patientDataset"] = new List<Dictionary<string, object?>>()
+                };
+
+                if (redacted.TryGetValue("management", out var rawMgmt) &&
+                    rawMgmt is Dictionary<string, object> mgmt)
+                {
+                    redacted["management"] = new Dictionary<string, object>(mgmt)
+                    {
+                        ["productivityByStudent"] = new List<Dictionary<string, object>>(),
+                        ["productivityByProfessor"] = new List<Dictionary<string, object>>()
+                    };
+                }
+
+                if (redacted.TryGetValue("quality", out var rawQuality) &&
+                    rawQuality is Dictionary<string, object> quality)
+                {
+                    var qualityCopy = new Dictionary<string, object>(quality);
+                    if (qualityCopy.TryGetValue("audit", out var rawAudit) &&
+                        rawAudit is Dictionary<string, object> audit)
+                    {
+                        qualityCopy["audit"] = new Dictionary<string, object>(audit)
+                        {
+                            ["topEditors"] = new List<Dictionary<string, object>>()
+                        };
+                    }
+                    redacted["quality"] = qualityCopy;
+                }
+
+                return Ok(redacted);
+            }
+
             return Ok(payload);
         }
         catch (Exception ex)

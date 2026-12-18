@@ -1,15 +1,19 @@
 using System.Data;
 using System.Data.Common;
+using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 
 namespace DentalClinic.Infrastructure.Persistence.Repositories;
 
 public class PatientRepository : IPatientRepository
 {
     private readonly ApplicationDbContext _context;
+    private readonly IStorageService? _storageService;
+    private readonly ILogger<PatientRepository>? _logger;
 
     private sealed record ForeignKeyEdge(
         string ChildTable,
@@ -17,9 +21,14 @@ public class PatientRepository : IPatientRepository
         string ParentTable,
         string ParentColumn);
 
-    public PatientRepository(ApplicationDbContext context)
+    public PatientRepository(
+        ApplicationDbContext context,
+        IStorageService? storageService = null,
+        ILogger<PatientRepository>? logger = null)
     {
         _context = context;
+        _storageService = storageService;
+        _logger = logger;
     }
 
     public async Task<Patient?> GetByIdAsync(Guid id)
@@ -156,11 +165,72 @@ public class PatientRepository : IPatientRepository
         await _context.SaveChangesAsync();
     }
 
+    private async Task<List<string>> CollectPatientFileUrlsAsync(Guid patientId)
+    {
+        var urls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            var anexoUrls = await _context.Anexos
+                .AsNoTracking()
+                .Where(a => a.PacienteId == patientId && a.Url != null && a.Url != "")
+                .Select(a => a.Url)
+                .ToListAsync();
+            foreach (var u in anexoUrls)
+            {
+                if (!string.IsNullOrWhiteSpace(u)) urls.Add(u);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Aviso ao coletar URLs de anexos do paciente {PatientId} antes da exclusão.", patientId);
+        }
+
+        try
+        {
+            var attachmentUrls = await _context.Attachments
+                .AsNoTracking()
+                .Where(a => a.PatientId == patientId && a.Url != null && a.Url != "")
+                .Select(a => a.Url)
+                .ToListAsync();
+            foreach (var u in attachmentUrls)
+            {
+                if (!string.IsNullOrWhiteSpace(u)) urls.Add(u);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Aviso ao coletar URLs de attachments legados do paciente {PatientId} antes da exclusão.", patientId);
+        }
+
+        return urls.ToList();
+    }
+
+    private async Task DeletePhysicalFilesAsync(Guid patientId, IEnumerable<string> fileUrls)
+    {
+        if (_storageService == null) return;
+        foreach (var url in fileUrls)
+        {
+            if (string.IsNullOrWhiteSpace(url)) continue;
+            try
+            {
+                await _storageService.DeleteFileAsync(url);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Falha ao remover arquivo físico {Url} após exclusão do paciente {PatientId}.", url, patientId);
+            }
+        }
+    }
+
     public async Task DeleteAsync(Guid id)
     {
+        var fileUrls = await CollectPatientFileUrlsAsync(id);
+
         if (!_context.Database.IsRelational())
         {
             await DeleteViaEfCoreAsync(id);
+            await DeletePhysicalFilesAsync(id, fileUrls);
             return;
         }
 
@@ -216,6 +286,8 @@ public class PatientRepository : IPatientRepository
 
         await transaction.CommitAsync();
         _context.ChangeTracker.Clear();
+
+        await DeletePhysicalFilesAsync(id, fileUrls);
     }
 
     private async Task DeleteViaEfCoreAsync(Guid id)

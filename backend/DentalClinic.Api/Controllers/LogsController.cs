@@ -82,6 +82,7 @@ public class LogsController : ControllerBase
 
         await _repository.CreateAsync(entry);
         await _repository.SaveChangesAsync();
+        HttpContext.Items["AuditLogged"] = true;
         return StatusCode(201, entry);
     }
 }

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:promt/core/utils/pdf_font_helper.dart';
 
 class StatisticalVariableSpec {
   final String key;
@@ -569,7 +570,7 @@ class StatisticalEngine {
 
   /// Gera relatório executivo em PDF consolidando os 5 grupos de estudos estatísticos.
   static Future<File> exportStatisticalSummaryPdf(Map<String, dynamic> payload) async {
-    final doc = pw.Document();
+    final doc = await PdfFontHelper.createDocument();
     final epi = _asMap(payload['epidemiological']);
     final odo = _asMap(epi['odontogram']);
     final ped = _asMap(epi['pediatric']);

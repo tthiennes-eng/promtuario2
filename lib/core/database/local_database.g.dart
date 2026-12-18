@@ -627,6 +627,12 @@ class $PatientsLocalTable extends PatientsLocal
   late final GeneratedColumn<String> number = GeneratedColumn<String>(
       'number', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _complementMeta =
+      const VerificationMeta('complement');
+  @override
+  late final GeneratedColumn<String> complement = GeneratedColumn<String>(
+      'complement', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _neighborhoodMeta =
       const VerificationMeta('neighborhood');
   @override
@@ -667,6 +673,7 @@ class $PatientsLocalTable extends PatientsLocal
         isSynced,
         street,
         number,
+        complement,
         neighborhood,
         city,
         state,
@@ -763,6 +770,12 @@ class $PatientsLocalTable extends PatientsLocal
       context.handle(_numberMeta,
           number.isAcceptableOrUnknown(data['number']!, _numberMeta));
     }
+    if (data.containsKey('complement')) {
+      context.handle(
+          _complementMeta,
+          complement.isAcceptableOrUnknown(
+              data['complement']!, _complementMeta));
+    }
     if (data.containsKey('neighborhood')) {
       context.handle(
           _neighborhoodMeta,
@@ -822,6 +835,8 @@ class $PatientsLocalTable extends PatientsLocal
           .read(DriftSqlType.string, data['${effectivePrefix}street']),
       number: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}number']),
+      complement: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}complement']),
       neighborhood: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}neighborhood']),
       city: attachedDatabase.typeMapping
@@ -857,6 +872,7 @@ class PatientLocalData extends DataClass
   final bool isSynced;
   final String? street;
   final String? number;
+  final String? complement;
   final String? neighborhood;
   final String? city;
   final String? state;
@@ -878,6 +894,7 @@ class PatientLocalData extends DataClass
       required this.isSynced,
       this.street,
       this.number,
+      this.complement,
       this.neighborhood,
       this.city,
       this.state,
@@ -918,6 +935,9 @@ class PatientLocalData extends DataClass
     }
     if (!nullToAbsent || number != null) {
       map['number'] = Variable<String>(number);
+    }
+    if (!nullToAbsent || complement != null) {
+      map['complement'] = Variable<String>(complement);
     }
     if (!nullToAbsent || neighborhood != null) {
       map['neighborhood'] = Variable<String>(neighborhood);
@@ -965,6 +985,9 @@ class PatientLocalData extends DataClass
           street == null && nullToAbsent ? const Value.absent() : Value(street),
       number:
           number == null && nullToAbsent ? const Value.absent() : Value(number),
+      complement: complement == null && nullToAbsent
+          ? const Value.absent()
+          : Value(complement),
       neighborhood: neighborhood == null && nullToAbsent
           ? const Value.absent()
           : Value(neighborhood),
@@ -997,6 +1020,7 @@ class PatientLocalData extends DataClass
       isSynced: serializer.fromJson<bool>(json['isSynced']),
       street: serializer.fromJson<String?>(json['street']),
       number: serializer.fromJson<String?>(json['number']),
+      complement: serializer.fromJson<String?>(json['complement']),
       neighborhood: serializer.fromJson<String?>(json['neighborhood']),
       city: serializer.fromJson<String?>(json['city']),
       state: serializer.fromJson<String?>(json['state']),
@@ -1023,6 +1047,7 @@ class PatientLocalData extends DataClass
       'isSynced': serializer.toJson<bool>(isSynced),
       'street': serializer.toJson<String?>(street),
       'number': serializer.toJson<String?>(number),
+      'complement': serializer.toJson<String?>(complement),
       'neighborhood': serializer.toJson<String?>(neighborhood),
       'city': serializer.toJson<String?>(city),
       'state': serializer.toJson<String?>(state),
@@ -1047,6 +1072,7 @@ class PatientLocalData extends DataClass
           bool? isSynced,
           Value<String?> street = const Value.absent(),
           Value<String?> number = const Value.absent(),
+          Value<String?> complement = const Value.absent(),
           Value<String?> neighborhood = const Value.absent(),
           Value<String?> city = const Value.absent(),
           Value<String?> state = const Value.absent(),
@@ -1071,6 +1097,7 @@ class PatientLocalData extends DataClass
         isSynced: isSynced ?? this.isSynced,
         street: street.present ? street.value : this.street,
         number: number.present ? number.value : this.number,
+        complement: complement.present ? complement.value : this.complement,
         neighborhood:
             neighborhood.present ? neighborhood.value : this.neighborhood,
         city: city.present ? city.value : this.city,
@@ -1101,6 +1128,8 @@ class PatientLocalData extends DataClass
       isSynced: data.isSynced.present ? data.isSynced.value : this.isSynced,
       street: data.street.present ? data.street.value : this.street,
       number: data.number.present ? data.number.value : this.number,
+      complement:
+          data.complement.present ? data.complement.value : this.complement,
       neighborhood: data.neighborhood.present
           ? data.neighborhood.value
           : this.neighborhood,
@@ -1129,6 +1158,7 @@ class PatientLocalData extends DataClass
           ..write('isSynced: $isSynced, ')
           ..write('street: $street, ')
           ..write('number: $number, ')
+          ..write('complement: $complement, ')
           ..write('neighborhood: $neighborhood, ')
           ..write('city: $city, ')
           ..write('state: $state, ')
@@ -1138,27 +1168,29 @@ class PatientLocalData extends DataClass
   }
 
   @override
-  int get hashCode => Object.hash(
-      id,
-      fullName,
-      socialName,
-      cpf,
-      susNumber,
-      prontuarioCode,
-      registrationOrder,
-      birthDate,
-      email,
-      phone,
-      gender,
-      createdAt,
-      lgpdConsent,
-      isSynced,
-      street,
-      number,
-      neighborhood,
-      city,
-      state,
-      zipCode);
+  int get hashCode => Object.hashAll([
+        id,
+        fullName,
+        socialName,
+        cpf,
+        susNumber,
+        prontuarioCode,
+        registrationOrder,
+        birthDate,
+        email,
+        phone,
+        gender,
+        createdAt,
+        lgpdConsent,
+        isSynced,
+        street,
+        number,
+        complement,
+        neighborhood,
+        city,
+        state,
+        zipCode
+      ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1179,6 +1211,7 @@ class PatientLocalData extends DataClass
           other.isSynced == this.isSynced &&
           other.street == this.street &&
           other.number == this.number &&
+          other.complement == this.complement &&
           other.neighborhood == this.neighborhood &&
           other.city == this.city &&
           other.state == this.state &&
@@ -1202,6 +1235,7 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
   final Value<bool> isSynced;
   final Value<String?> street;
   final Value<String?> number;
+  final Value<String?> complement;
   final Value<String?> neighborhood;
   final Value<String?> city;
   final Value<String?> state;
@@ -1224,6 +1258,7 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
     this.isSynced = const Value.absent(),
     this.street = const Value.absent(),
     this.number = const Value.absent(),
+    this.complement = const Value.absent(),
     this.neighborhood = const Value.absent(),
     this.city = const Value.absent(),
     this.state = const Value.absent(),
@@ -1247,6 +1282,7 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
     this.isSynced = const Value.absent(),
     this.street = const Value.absent(),
     this.number = const Value.absent(),
+    this.complement = const Value.absent(),
     this.neighborhood = const Value.absent(),
     this.city = const Value.absent(),
     this.state = const Value.absent(),
@@ -1274,6 +1310,7 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
     Expression<bool>? isSynced,
     Expression<String>? street,
     Expression<String>? number,
+    Expression<String>? complement,
     Expression<String>? neighborhood,
     Expression<String>? city,
     Expression<String>? state,
@@ -1297,6 +1334,7 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
       if (isSynced != null) 'is_synced': isSynced,
       if (street != null) 'street': street,
       if (number != null) 'number': number,
+      if (complement != null) 'complement': complement,
       if (neighborhood != null) 'neighborhood': neighborhood,
       if (city != null) 'city': city,
       if (state != null) 'state': state,
@@ -1322,6 +1360,7 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
       Value<bool>? isSynced,
       Value<String?>? street,
       Value<String?>? number,
+      Value<String?>? complement,
       Value<String?>? neighborhood,
       Value<String?>? city,
       Value<String?>? state,
@@ -1344,6 +1383,7 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
       isSynced: isSynced ?? this.isSynced,
       street: street ?? this.street,
       number: number ?? this.number,
+      complement: complement ?? this.complement,
       neighborhood: neighborhood ?? this.neighborhood,
       city: city ?? this.city,
       state: state ?? this.state,
@@ -1403,6 +1443,9 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
     if (number.present) {
       map['number'] = Variable<String>(number.value);
     }
+    if (complement.present) {
+      map['complement'] = Variable<String>(complement.value);
+    }
     if (neighborhood.present) {
       map['neighborhood'] = Variable<String>(neighborhood.value);
     }
@@ -1440,6 +1483,7 @@ class PatientsLocalCompanion extends UpdateCompanion<PatientLocalData> {
           ..write('isSynced: $isSynced, ')
           ..write('street: $street, ')
           ..write('number: $number, ')
+          ..write('complement: $complement, ')
           ..write('neighborhood: $neighborhood, ')
           ..write('city: $city, ')
           ..write('state: $state, ')
@@ -1812,6 +1856,16 @@ class $AttachmentsLocalTable extends AttachmentsLocal
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('CHECK ("is_synced" IN (0, 1))'),
       defaultValue: const Constant(false));
+  static const VerificationMeta _pendingDeletionMeta =
+      const VerificationMeta('pendingDeletion');
+  @override
+  late final GeneratedColumn<bool> pendingDeletion = GeneratedColumn<bool>(
+      'pending_deletion', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("pending_deletion" IN (0, 1))'),
+      defaultValue: const Constant(false));
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -1821,7 +1875,8 @@ class $AttachmentsLocalTable extends AttachmentsLocal
         description,
         responsiblePair,
         createdAt,
-        isSynced
+        isSynced,
+        pendingDeletion
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1877,6 +1932,12 @@ class $AttachmentsLocalTable extends AttachmentsLocal
       context.handle(_isSyncedMeta,
           isSynced.isAcceptableOrUnknown(data['is_synced']!, _isSyncedMeta));
     }
+    if (data.containsKey('pending_deletion')) {
+      context.handle(
+          _pendingDeletionMeta,
+          pendingDeletion.isAcceptableOrUnknown(
+              data['pending_deletion']!, _pendingDeletionMeta));
+    }
     return context;
   }
 
@@ -1902,6 +1963,8 @@ class $AttachmentsLocalTable extends AttachmentsLocal
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
       isSynced: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}is_synced'])!,
+      pendingDeletion: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}pending_deletion'])!,
     );
   }
 
@@ -1921,6 +1984,7 @@ class AttachmentsLocalData extends DataClass
   final String? responsiblePair;
   final DateTime createdAt;
   final bool isSynced;
+  final bool pendingDeletion;
   const AttachmentsLocalData(
       {required this.id,
       required this.patientId,
@@ -1929,7 +1993,8 @@ class AttachmentsLocalData extends DataClass
       this.description,
       this.responsiblePair,
       required this.createdAt,
-      required this.isSynced});
+      required this.isSynced,
+      required this.pendingDeletion});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -1947,6 +2012,7 @@ class AttachmentsLocalData extends DataClass
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['is_synced'] = Variable<bool>(isSynced);
+    map['pending_deletion'] = Variable<bool>(pendingDeletion);
     return map;
   }
 
@@ -1966,6 +2032,7 @@ class AttachmentsLocalData extends DataClass
           : Value(responsiblePair),
       createdAt: Value(createdAt),
       isSynced: Value(isSynced),
+      pendingDeletion: Value(pendingDeletion),
     );
   }
 
@@ -1981,6 +2048,7 @@ class AttachmentsLocalData extends DataClass
       responsiblePair: serializer.fromJson<String?>(json['responsiblePair']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       isSynced: serializer.fromJson<bool>(json['isSynced']),
+      pendingDeletion: serializer.fromJson<bool>(json['pendingDeletion']),
     );
   }
   @override
@@ -1995,6 +2063,7 @@ class AttachmentsLocalData extends DataClass
       'responsiblePair': serializer.toJson<String?>(responsiblePair),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'isSynced': serializer.toJson<bool>(isSynced),
+      'pendingDeletion': serializer.toJson<bool>(pendingDeletion),
     };
   }
 
@@ -2006,7 +2075,8 @@ class AttachmentsLocalData extends DataClass
           Value<String?> description = const Value.absent(),
           Value<String?> responsiblePair = const Value.absent(),
           DateTime? createdAt,
-          bool? isSynced}) =>
+          bool? isSynced,
+          bool? pendingDeletion}) =>
       AttachmentsLocalData(
         id: id ?? this.id,
         patientId: patientId ?? this.patientId,
@@ -2018,6 +2088,7 @@ class AttachmentsLocalData extends DataClass
             : this.responsiblePair,
         createdAt: createdAt ?? this.createdAt,
         isSynced: isSynced ?? this.isSynced,
+        pendingDeletion: pendingDeletion ?? this.pendingDeletion,
       );
   AttachmentsLocalData copyWithCompanion(AttachmentsLocalCompanion data) {
     return AttachmentsLocalData(
@@ -2032,6 +2103,9 @@ class AttachmentsLocalData extends DataClass
           : this.responsiblePair,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       isSynced: data.isSynced.present ? data.isSynced.value : this.isSynced,
+      pendingDeletion: data.pendingDeletion.present
+          ? data.pendingDeletion.value
+          : this.pendingDeletion,
     );
   }
 
@@ -2045,14 +2119,15 @@ class AttachmentsLocalData extends DataClass
           ..write('description: $description, ')
           ..write('responsiblePair: $responsiblePair, ')
           ..write('createdAt: $createdAt, ')
-          ..write('isSynced: $isSynced')
+          ..write('isSynced: $isSynced, ')
+          ..write('pendingDeletion: $pendingDeletion')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode => Object.hash(id, patientId, localPath, type, description,
-      responsiblePair, createdAt, isSynced);
+      responsiblePair, createdAt, isSynced, pendingDeletion);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2064,7 +2139,8 @@ class AttachmentsLocalData extends DataClass
           other.description == this.description &&
           other.responsiblePair == this.responsiblePair &&
           other.createdAt == this.createdAt &&
-          other.isSynced == this.isSynced);
+          other.isSynced == this.isSynced &&
+          other.pendingDeletion == this.pendingDeletion);
 }
 
 class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
@@ -2076,6 +2152,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
   final Value<String?> responsiblePair;
   final Value<DateTime> createdAt;
   final Value<bool> isSynced;
+  final Value<bool> pendingDeletion;
   final Value<int> rowid;
   const AttachmentsLocalCompanion({
     this.id = const Value.absent(),
@@ -2086,6 +2163,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
     this.responsiblePair = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.isSynced = const Value.absent(),
+    this.pendingDeletion = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   AttachmentsLocalCompanion.insert({
@@ -2097,6 +2175,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
     this.responsiblePair = const Value.absent(),
     required DateTime createdAt,
     this.isSynced = const Value.absent(),
+    this.pendingDeletion = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : id = Value(id),
         patientId = Value(patientId),
@@ -2111,6 +2190,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
     Expression<String>? responsiblePair,
     Expression<DateTime>? createdAt,
     Expression<bool>? isSynced,
+    Expression<bool>? pendingDeletion,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2122,6 +2202,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
       if (responsiblePair != null) 'responsible_pair': responsiblePair,
       if (createdAt != null) 'created_at': createdAt,
       if (isSynced != null) 'is_synced': isSynced,
+      if (pendingDeletion != null) 'pending_deletion': pendingDeletion,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2135,6 +2216,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
       Value<String?>? responsiblePair,
       Value<DateTime>? createdAt,
       Value<bool>? isSynced,
+      Value<bool>? pendingDeletion,
       Value<int>? rowid}) {
     return AttachmentsLocalCompanion(
       id: id ?? this.id,
@@ -2145,6 +2227,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
       responsiblePair: responsiblePair ?? this.responsiblePair,
       createdAt: createdAt ?? this.createdAt,
       isSynced: isSynced ?? this.isSynced,
+      pendingDeletion: pendingDeletion ?? this.pendingDeletion,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2176,6 +2259,9 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
     if (isSynced.present) {
       map['is_synced'] = Variable<bool>(isSynced.value);
     }
+    if (pendingDeletion.present) {
+      map['pending_deletion'] = Variable<bool>(pendingDeletion.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2193,6 +2279,7 @@ class AttachmentsLocalCompanion extends UpdateCompanion<AttachmentsLocalData> {
           ..write('responsiblePair: $responsiblePair, ')
           ..write('createdAt: $createdAt, ')
           ..write('isSynced: $isSynced, ')
+          ..write('pendingDeletion: $pendingDeletion, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -5871,6 +5958,7 @@ typedef $$PatientsLocalTableCreateCompanionBuilder = PatientsLocalCompanion
   Value<bool> isSynced,
   Value<String?> street,
   Value<String?> number,
+  Value<String?> complement,
   Value<String?> neighborhood,
   Value<String?> city,
   Value<String?> state,
@@ -5895,6 +5983,7 @@ typedef $$PatientsLocalTableUpdateCompanionBuilder = PatientsLocalCompanion
   Value<bool> isSynced,
   Value<String?> street,
   Value<String?> number,
+  Value<String?> complement,
   Value<String?> neighborhood,
   Value<String?> city,
   Value<String?> state,
@@ -5960,6 +6049,9 @@ class $$PatientsLocalTableFilterComposer
 
   ColumnFilters<String> get number => $composableBuilder(
       column: $table.number, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get complement => $composableBuilder(
+      column: $table.complement, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get neighborhood => $composableBuilder(
       column: $table.neighborhood, builder: (column) => ColumnFilters(column));
@@ -6033,6 +6125,9 @@ class $$PatientsLocalTableOrderingComposer
   ColumnOrderings<String> get number => $composableBuilder(
       column: $table.number, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get complement => $composableBuilder(
+      column: $table.complement, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get neighborhood => $composableBuilder(
       column: $table.neighborhood,
       builder: (column) => ColumnOrderings(column));
@@ -6104,6 +6199,9 @@ class $$PatientsLocalTableAnnotationComposer
   GeneratedColumn<String> get number =>
       $composableBuilder(column: $table.number, builder: (column) => column);
 
+  GeneratedColumn<String> get complement => $composableBuilder(
+      column: $table.complement, builder: (column) => column);
+
   GeneratedColumn<String> get neighborhood => $composableBuilder(
       column: $table.neighborhood, builder: (column) => column);
 
@@ -6159,6 +6257,7 @@ class $$PatientsLocalTableTableManager extends RootTableManager<
             Value<bool> isSynced = const Value.absent(),
             Value<String?> street = const Value.absent(),
             Value<String?> number = const Value.absent(),
+            Value<String?> complement = const Value.absent(),
             Value<String?> neighborhood = const Value.absent(),
             Value<String?> city = const Value.absent(),
             Value<String?> state = const Value.absent(),
@@ -6182,6 +6281,7 @@ class $$PatientsLocalTableTableManager extends RootTableManager<
             isSynced: isSynced,
             street: street,
             number: number,
+            complement: complement,
             neighborhood: neighborhood,
             city: city,
             state: state,
@@ -6205,6 +6305,7 @@ class $$PatientsLocalTableTableManager extends RootTableManager<
             Value<bool> isSynced = const Value.absent(),
             Value<String?> street = const Value.absent(),
             Value<String?> number = const Value.absent(),
+            Value<String?> complement = const Value.absent(),
             Value<String?> neighborhood = const Value.absent(),
             Value<String?> city = const Value.absent(),
             Value<String?> state = const Value.absent(),
@@ -6228,6 +6329,7 @@ class $$PatientsLocalTableTableManager extends RootTableManager<
             isSynced: isSynced,
             street: street,
             number: number,
+            complement: complement,
             neighborhood: neighborhood,
             city: city,
             state: state,
@@ -6445,6 +6547,7 @@ typedef $$AttachmentsLocalTableCreateCompanionBuilder
   Value<String?> responsiblePair,
   required DateTime createdAt,
   Value<bool> isSynced,
+  Value<bool> pendingDeletion,
   Value<int> rowid,
 });
 typedef $$AttachmentsLocalTableUpdateCompanionBuilder
@@ -6457,6 +6560,7 @@ typedef $$AttachmentsLocalTableUpdateCompanionBuilder
   Value<String?> responsiblePair,
   Value<DateTime> createdAt,
   Value<bool> isSynced,
+  Value<bool> pendingDeletion,
   Value<int> rowid,
 });
 
@@ -6493,6 +6597,10 @@ class $$AttachmentsLocalTableFilterComposer
 
   ColumnFilters<bool> get isSynced => $composableBuilder(
       column: $table.isSynced, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get pendingDeletion => $composableBuilder(
+      column: $table.pendingDeletion,
+      builder: (column) => ColumnFilters(column));
 }
 
 class $$AttachmentsLocalTableOrderingComposer
@@ -6528,6 +6636,10 @@ class $$AttachmentsLocalTableOrderingComposer
 
   ColumnOrderings<bool> get isSynced => $composableBuilder(
       column: $table.isSynced, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get pendingDeletion => $composableBuilder(
+      column: $table.pendingDeletion,
+      builder: (column) => ColumnOrderings(column));
 }
 
 class $$AttachmentsLocalTableAnnotationComposer
@@ -6562,6 +6674,9 @@ class $$AttachmentsLocalTableAnnotationComposer
 
   GeneratedColumn<bool> get isSynced =>
       $composableBuilder(column: $table.isSynced, builder: (column) => column);
+
+  GeneratedColumn<bool> get pendingDeletion => $composableBuilder(
+      column: $table.pendingDeletion, builder: (column) => column);
 }
 
 class $$AttachmentsLocalTableTableManager extends RootTableManager<
@@ -6600,6 +6715,7 @@ class $$AttachmentsLocalTableTableManager extends RootTableManager<
             Value<String?> responsiblePair = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<bool> isSynced = const Value.absent(),
+            Value<bool> pendingDeletion = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               AttachmentsLocalCompanion(
@@ -6611,6 +6727,7 @@ class $$AttachmentsLocalTableTableManager extends RootTableManager<
             responsiblePair: responsiblePair,
             createdAt: createdAt,
             isSynced: isSynced,
+            pendingDeletion: pendingDeletion,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -6622,6 +6739,7 @@ class $$AttachmentsLocalTableTableManager extends RootTableManager<
             Value<String?> responsiblePair = const Value.absent(),
             required DateTime createdAt,
             Value<bool> isSynced = const Value.absent(),
+            Value<bool> pendingDeletion = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               AttachmentsLocalCompanion.insert(
@@ -6633,6 +6751,7 @@ class $$AttachmentsLocalTableTableManager extends RootTableManager<
             responsiblePair: responsiblePair,
             createdAt: createdAt,
             isSynced: isSynced,
+            pendingDeletion: pendingDeletion,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0

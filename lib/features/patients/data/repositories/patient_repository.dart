@@ -338,19 +338,22 @@ class PatientRepository implements IPatientRepository {
         }
       } on DioException catch (e) {
         final status = e.response?.statusCode;
-        if (status == 400 || status == 404 || status == 409) {
-          // Restaura a versão oficial do servidor (ou remove se órfão) para não travar a fila de sync
+        if (status == 400 || status == 403 || status == 404 || status == 409) {
+          // Restaura a versão oficial do servidor para não travar a fila de sync.
+          // Em 403 (ex.: aluno logado com paciente novo criado offline por admin), mantém se não existir no servidor.
           try {
             final serverRes = await _apiClient.instance.get('patients/${row.id}');
             if (serverRes.data is Map) {
               await _saveLocal(_mapJsonToEntity(Map<String, dynamic>.from(serverRes.data as Map)), true);
-            } else {
+            } else if (status != 403) {
               await _deleteLocalPatientData(row.id);
             }
           } catch (_) {
-            await _deleteLocalPatientData(row.id);
+            if (status != 403) {
+              await _deleteLocalPatientData(row.id);
+            }
           }
-          debugPrint('Pendência de paciente rejeitada pelo servidor (HTTP $status) reconciliada: ${row.id}');
+          debugPrint('Pendência de paciente (HTTP $status) tratada na sincronização: ${row.id}');
         } else {
           debugPrint('Falha ao sincronizar paciente: $e');
         }
@@ -367,6 +370,7 @@ class PatientRepository implements IPatientRepository {
       final parsed = entity.PatientAddress.fromJson(Map<String, dynamic>.from(rawAddr));
       if (parsed.street.isNotEmpty ||
           parsed.number.isNotEmpty ||
+          (parsed.complement?.isNotEmpty ?? false) ||
           parsed.neighborhood.isNotEmpty ||
           parsed.city.isNotEmpty ||
           parsed.zipCode.isNotEmpty) {
@@ -403,6 +407,7 @@ class PatientRepository implements IPatientRepository {
   entity.Patient _mapSchemaToEntity(drift_db.PatientLocalData row) {
     final hasAddress = (row.street?.isNotEmpty ?? false) ||
         (row.number?.isNotEmpty ?? false) ||
+        (row.complement?.isNotEmpty ?? false) ||
         (row.neighborhood?.isNotEmpty ?? false) ||
         (row.city?.isNotEmpty ?? false) ||
         (row.zipCode?.isNotEmpty ?? false);
@@ -427,6 +432,7 @@ class PatientRepository implements IPatientRepository {
           ? entity.PatientAddress(
               street: row.street ?? '',
               number: row.number ?? '',
+              complement: row.complement,
               neighborhood: row.neighborhood ?? '',
               city: row.city ?? '',
               state: row.state ?? '',
@@ -449,6 +455,7 @@ class PatientRepository implements IPatientRepository {
     final hasAddress = addr != null &&
         (addr.street.isNotEmpty ||
             addr.number.isNotEmpty ||
+            (addr.complement?.isNotEmpty ?? false) ||
             addr.neighborhood.isNotEmpty ||
             addr.city.isNotEmpty ||
             addr.zipCode.isNotEmpty);
@@ -497,6 +504,7 @@ class PatientRepository implements IPatientRepository {
             gender: Value(patient.gender),
             street: Value(patient.address?.street),
             number: Value(patient.address?.number),
+            complement: Value(patient.address?.complement),
             neighborhood: Value(patient.address?.neighborhood),
             city: Value(patient.address?.city),
             state: Value(patient.address?.state),

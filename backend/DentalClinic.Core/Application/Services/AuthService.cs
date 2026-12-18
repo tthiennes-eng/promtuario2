@@ -80,17 +80,24 @@ public class AuthService : IAuthService
 
     public async Task<Result<TokenDto>> RefreshTokenAsync(RefreshTokenRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.RefreshToken))
+            return Result<TokenDto>.Failure("Sessão inválida.");
+
         var session = await _sessionRepository.GetByTokenAsync(request.RefreshToken);
 
         if (session == null || !session.IsActive)
             return Result<TokenDto>.Failure("Sessão inválida.");
 
         var user = await _userRepository.GetByIdAsync(session.UserId);
-        if (user == null || !user.IsActive) // Sincronizado
+        if (user == null || !user.IsActive)
             return Result<TokenDto>.Failure("Usuário inválido.");
 
-        session.Revoke();
-        await _sessionRepository.UpdateAsync(session);
+        if (user.IsLockedOut)
+            return Result<TokenDto>.Failure("Conta temporariamente bloqueada.");
+
+        var revoked = await _sessionRepository.TryRevokeAsync(session.Id);
+        if (!revoked)
+            return Result<TokenDto>.Failure("Sessão inválida ou já utilizada.");
 
         var newAccessToken = _tokenService.GenerateAccessToken(user);
         var newRefreshToken = _tokenService.GenerateRefreshToken();

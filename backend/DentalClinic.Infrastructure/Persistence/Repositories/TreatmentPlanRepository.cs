@@ -73,6 +73,16 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
             .FirstOrDefaultAsync(p => p.Id == id);
     }
 
+    public async Task<Guid?> GetItemOwnerPlanIdAsync(Guid itemId)
+    {
+        if (itemId == Guid.Empty) return null;
+        return await _context.TreatmentItems
+            .AsNoTracking()
+            .Where(i => i.Id == itemId)
+            .Select(i => (Guid?)i.TreatmentPlanId)
+            .FirstOrDefaultAsync();
+    }
+
     public async Task AddAsync(TreatmentPlan plan)
     {
         await _context.Set<TreatmentPlan>().AddAsync(plan);
@@ -95,8 +105,21 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
             planEntry.State = EntityState.Modified;
         }
 
+        var seenIds = new HashSet<Guid>();
         foreach (var item in plan.Items)
         {
+            if (!seenIds.Add(item.Id))
+            {
+                continue;
+            }
+
+            var conflictingEntry = _context.ChangeTracker.Entries<TreatmentItem>()
+                .FirstOrDefault(e => e.Entity.Id == item.Id && !ReferenceEquals(e.Entity, item));
+            if (conflictingEntry != null)
+            {
+                conflictingEntry.State = EntityState.Detached;
+            }
+
             var itemEntry = _context.Entry(item);
             if (!existingSet.Contains(item.Id))
             {

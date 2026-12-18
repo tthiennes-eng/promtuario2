@@ -31,6 +31,27 @@ public class UserSessionRepository : IUserSessionRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task<bool> TryRevokeAsync(Guid sessionId)
+    {
+        var now = DateTime.UtcNow;
+        if (_context.Database.IsRelational())
+        {
+            var affected = await _context.UserSessions
+                .Where(s => s.Id == sessionId && !s.IsRevoked && s.ExpiryDate > now)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(s => s.IsRevoked, true)
+                    .SetProperty(s => s.UpdatedAt, now));
+            return affected == 1;
+        }
+
+        var session = await _context.UserSessions
+            .FirstOrDefaultAsync(s => s.Id == sessionId && !s.IsRevoked && s.ExpiryDate > now);
+        if (session == null) return false;
+        session.Revoke();
+        await _context.SaveChangesAsync();
+        return true;
+    }
+
     public async Task RevokeAllUserSessionsAsync(Guid userId)
     {
         var sessions = await _context.UserSessions

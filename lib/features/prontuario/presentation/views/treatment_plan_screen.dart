@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
@@ -214,6 +215,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
         ? _defaultProcedures
         : <String>{...procedures.map((p) => p.name), ..._defaultProcedures}.toList();
 
+    String? evolutionError;
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _AddProcedureDialog(
@@ -235,8 +237,8 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                   professorId ?? '',
                   clinicId: clinicId,
                 );
-          } catch (_) {
-            // Não impede o salvamento do procedimento caso o registro de evolução falhe em ambiente isolado
+          } catch (e) {
+            evolutionError = e.toString();
           }
 
           _invalidateRelated();
@@ -245,12 +247,23 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     );
 
     if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Procedimento registrado e enviado para assinatura do professor!'),
-          backgroundColor: Colors.green,
-        ),
-      );
+      if (evolutionError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Procedimento salvo no plano, mas houve falha ao gerar a pendência de assinatura: $evolutionError',
+            ),
+            backgroundColor: Colors.orange.shade800,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Procedimento registrado e enviado para assinatura do professor!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
     }
   }
 
@@ -973,9 +986,10 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
     });
 
     try {
+      final isDemo = OfflineDemoSession.isActive;
       final newItem = TreatmentItem(
-        id: const Uuid().v4(),
-        procedureId: const Uuid().v4(),
+        id: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
+        procedureId: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
         procedureName: _selectedProcedure!,
         toothNumber: int.tryParse(_toothController.text.trim()),
         observation: _obsController.text.trim(),

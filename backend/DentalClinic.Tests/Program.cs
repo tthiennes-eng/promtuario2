@@ -49,13 +49,18 @@ await RunTest("Appointment.Create rejects endTime <= startTime", () =>
     return Task.CompletedTask;
 });
 
-await RunTest("Appointment lifecycle transitions (Arrival -> Start -> Finish -> UpdateStatus -> Reschedule)", () =>
+await RunTest("Appointment lifecycle transitions (Reschedule -> Arrival -> Start -> Finish -> terminal guards)", () =>
 {
     var start = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
     var end = start.AddHours(1);
     var appt = Appointment.Create(Guid.NewGuid(), Guid.NewGuid(), start, end, Guid.NewGuid(), "Restauração");
 
     Assert(appt.Status == AppointmentStatus.Scheduled, "Initial status must be Scheduled");
+
+    var newStart = start.AddDays(2);
+    var newEnd = newStart.AddHours(1);
+    appt.Reschedule(newStart, newEnd);
+    Assert(appt.StartTime == newStart && appt.EndTime == newEnd, "Reschedule must update start/end while active");
 
     appt.RegisterArrival();
     Assert(appt.Status == AppointmentStatus.Arrived && appt.ArrivalTime.HasValue, "RegisterArrival must set Arrived and ArrivalTime");
@@ -65,14 +70,22 @@ await RunTest("Appointment lifecycle transitions (Arrival -> Start -> Finish -> 
 
     appt.RegisterFinish();
     Assert(appt.Status == AppointmentStatus.Completed && appt.ActualEndTime.HasValue, "RegisterFinish must set Completed and ActualEndTime");
+    Assert(appt.IsTerminalStatus, "Completed must be a terminal status");
+
+    bool blockedStart = false;
+    try { appt.RegisterStart(); } catch (InvalidOperationException) { blockedStart = true; }
+    Assert(blockedStart, "RegisterStart must reject already Completed appointment");
+
+    bool blockedReschedule = false;
+    try { appt.Reschedule(newStart.AddDays(1), newEnd.AddDays(1)); } catch (InvalidOperationException) { blockedReschedule = true; }
+    Assert(blockedReschedule, "Reschedule must reject Completed appointment");
 
     appt.UpdateStatus(AppointmentStatus.NoShow);
     Assert(appt.Status == AppointmentStatus.NoShow, "UpdateStatus must update to NoShow");
 
-    var newStart = start.AddDays(2);
-    var newEnd = newStart.AddHours(1);
-    appt.Reschedule(newStart, newEnd);
-    Assert(appt.StartTime == newStart && appt.EndTime == newEnd, "Reschedule must update start/end");
+    bool blockedNoShowReschedule = false;
+    try { appt.Reschedule(newStart.AddDays(2), newEnd.AddDays(2)); } catch (InvalidOperationException) { blockedNoShowReschedule = true; }
+    Assert(blockedNoShowReschedule, "Reschedule must reject NoShow appointment");
     return Task.CompletedTask;
 });
 
@@ -519,6 +532,183 @@ await RunTest("UsersController prevents self-deactivation and Admin self-demotio
     Assert(admin.Role == UserRole.Admin, "Admin role must remain Admin after blocked self-demotion");
 });
 
+await RunTest("TreatmentPlan.RecalculateStatusFromItems cancels all-cancelled plan and blocks Student RBAC bypass", async () =>
+{
+    var patientId = Guid.NewGuid();
+    var studentId = Guid.NewGuid();
+    var plan = TreatmentPlan.Create(patientId, studentId, "Plano Teste");
+    plan.AddItem(Guid.NewGuid(), "Profilaxia", 0m, 11, null);
+    var itemId = plan.Items[0].Id;
+
+    // Todos itens cancelados -> plano Cancelled (nunca Completed)
+    var planCancel = TreatmentPlan.Create(patientId, studentId, "Plano Cancelável");
+    planCancel.Approve();
+    planCancel.AddItem(Guid.NewGuid(), "Restauração", 0m, 16, null);
+    planCancel.UpdateItemStatus(planCancel.Items[0].Id, TreatmentItemStatus.Cancelled);
+    Assert(planCancel.Status == TreatmentPlanStatus.Cancelled, $"Expected Cancelled when all items cancelled, got {planCancel.Status}");
+
+    var tpRepo = new InMemoryTreatmentPlanRepo(plan);
+    var controller = new TreatmentPlansController(tpRepo, NullLogger<TreatmentPlansController>.Instance, null!)
+    {
+        ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim(ClaimTypes.NameIdentifier, studentId.ToString()),
+                    new Claim(ClaimTypes.Role, "Student")
+                }, "TestAuth"))
+            }
+        }
+    };
+
+    // Student não pode mover item em plano Draft para InProgress (burlaria aprovação docente)
+    var bypassDraft = await controller.UpdateItemStatus(plan.Id, itemId, new UpdateTreatmentItemStatusRequest("InProgress"));
+    Assert(bypassDraft is ForbidResult, $"Expected 403 when Student starts item in Draft plan, got {bypassDraft.GetType().Name}");
+
+    // Student não pode reverter item já Completed pelo professor
+    plan.Approve();
+    plan.UpdateItemStatus(itemId, TreatmentItemStatus.Completed);
+    var revertCompleted = await controller.UpdateItemStatus(plan.Id, itemId, new UpdateTreatmentItemStatusRequest("Pending"));
+    Assert(revertCompleted is ForbidResult, $"Expected 403 when Student reverts Completed item, got {revertCompleted.GetType().Name}");
+
+    // POST /api/TreatmentPlans não reutiliza plano já Completed (cria novo Draft)
+    var newPlanRes = await controller.Create(new CreateTreatmentPlanRequest(
+        patientId,
+        "Novo Plano",
+        new List<TreatmentPlanItemInput> { new(Guid.NewGuid(), "Raspagem", 0m, 26, null) }));
+    Assert(newPlanRes is CreatedAtActionResult, $"Expected 201 Created for new Draft plan after Completed, got {newPlanRes.GetType().Name}");
+    var createdPlan = ((CreatedAtActionResult)newPlanRes).Value as TreatmentPlan;
+    Assert(createdPlan != null && createdPlan.Id != plan.Id && createdPlan.Status == TreatmentPlanStatus.Draft,
+        "New treatment plan after Completed must be a separate Draft plan");
+});
+
+await RunTest("Evolution.Sign is immutable once signed (prevents re-signing)", () =>
+{
+    var studentId = Guid.NewGuid();
+    var profA = Guid.NewGuid();
+    var profB = Guid.NewGuid();
+    var evo = Evolution.Create(Guid.NewGuid(), studentId, studentId, Guid.NewGuid(), "Acesso endodôntico");
+    evo.Sign(profA, allowOverride: false);
+    Assert(evo.IsSignedByProfessor && evo.ProfessorId == profA, "First sign should succeed");
+
+    bool threw = false;
+    try
+    {
+        evo.Sign(profB, allowOverride: true);
+    }
+    catch (InvalidOperationException)
+    {
+        threw = true;
+    }
+    Assert(threw, "Re-signing an already signed evolution must throw InvalidOperationException");
+    Assert(evo.ProfessorId == profA, "Original signer ProfessorId must not be overwritten");
+    return Task.CompletedTask;
+});
+
+await RunTest("AppointmentsController blocks Reschedule on terminal status and checks conflicts on reactivating UpdateStatus", async () =>
+{
+    var clinicId = Guid.NewGuid();
+    var t1 = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
+    var a1 = Appointment.Create(Guid.NewGuid(), Guid.NewGuid(), t1, t1.AddHours(1), clinicId);
+    var a2 = Appointment.Create(Guid.NewGuid(), Guid.NewGuid(), t1, t1.AddHours(1), clinicId);
+    a2.UpdateStatus(AppointmentStatus.Cancelled);
+
+    var repo = new InMemoryAppointmentRepo(a1, a2);
+    var controller = new AppointmentsController(
+        repo, null!, null!, null!, NullLogger<AppointmentsController>.Instance, null!);
+
+    var reschedCancelled = await controller.Reschedule(a2.Id, new RescheduleRequest(t1.AddHours(2), t1.AddHours(3)));
+    Assert(reschedCancelled is BadRequestObjectResult, $"Expected 400 on Reschedule for Cancelled, got {reschedCancelled.GetType().Name}");
+
+    using var doc = JsonDocument.Parse("\"Scheduled\"");
+    var reactivateConflict = await controller.UpdateStatus(a2.Id, new UpdateStatusRequest(doc.RootElement.Clone()));
+    Assert(reactivateConflict is ConflictObjectResult, $"Expected 409 when reactivating onto occupied slot, got {reactivateConflict.GetType().Name}");
+});
+
+await RunTest("UsersController validates short passwords and revokes sessions on deactivation and role change", async () =>
+{
+    var userRepo = new InMemoryUserRepo();
+    var sessionRepo = new TrackingUserSessionRepo();
+    var controller = new UsersController(userRepo, new StubHasher(), NullLogger<UsersController>.Instance, sessionRepo);
+
+    var shortPwd = await controller.Create(new CreateUserRequest("Curto", "curto@ufma.br", "123", "Student"));
+    Assert(shortPwd is BadRequestObjectResult, $"Expected 400 for password < 6 chars, got {shortPwd.GetType().Name}");
+
+    var ok = await controller.Create(new CreateUserRequest("Valido", "valido@ufma.br", "senha123", "Student")) as CreatedAtActionResult;
+    var dto = ok?.Value as UserDto;
+    Assert(dto != null, "Expected valid user creation");
+
+    await controller.UpdateRole(dto!.Id, new UpdateRoleRequest("Professor"));
+    Assert(sessionRepo.RevokedUserIds.Count == 1 && sessionRepo.RevokedUserIds[0] == dto.Id, "Role change must revoke sessions");
+
+    await controller.ToggleStatus(dto.Id, new ToggleStatusRequest(false));
+    Assert(sessionRepo.RevokedUserIds.Count == 2 && sessionRepo.RevokedUserIds[1] == dto.Id, "Deactivation must revoke sessions");
+});
+
+await RunTest("ClinicsController honors IsActive=false, rejects duplicate names (409), and validates Location length", async () =>
+{
+    var clinicRepo = new InMemoryClinicRepo();
+    var controller = new ClinicsController(clinicRepo);
+
+    var tooLongLoc = await controller.Create(new CreateClinicRequest(null, "Clinica Longa", "Desc", new string('x', 260), 4, true, 8, 18, 60));
+    Assert(tooLongLoc is BadRequestObjectResult, $"Expected 400 for Location > 255, got {tooLongLoc.GetType().Name}");
+
+    var inactiveCreated = await controller.Create(new CreateClinicRequest(null, "Clínica Integrada", "Desc", "Bloco A", 4, false, 8, 18, 60)) as ObjectResult;
+    Assert(inactiveCreated?.StatusCode == 201, "Expected 201 Created");
+    var resp = inactiveCreated?.Value as ClinicResponse;
+    Assert(resp != null && !resp.IsActive, "Create must honor IsActive=false");
+
+    var dup = await controller.Create(new CreateClinicRequest(null, "clinica integrada", "Desc", "Bloco B", 4, true, 8, 18, 60));
+    Assert(dup is ConflictObjectResult, $"Expected 409 for duplicate accent/case-insensitive clinic name, got {dup.GetType().Name}");
+});
+
+await RunTest("ReportsController redacts sensitive statistical arrays for Student without mutating shared payload", async () =>
+{
+    var sharedPayload = new Dictionary<string, object>
+    {
+        ["patientDataset"] = new List<Dictionary<string, object?>> { new() { ["code"] = "P001" } },
+        ["management"] = new Dictionary<string, object>
+        {
+            ["totalAppointments"] = 10,
+            ["productivityByStudent"] = new List<Dictionary<string, object>> { new() { ["name"] = "Aluno 1" } },
+            ["productivityByProfessor"] = new List<Dictionary<string, object>> { new() { ["name"] = "Prof 1" } }
+        },
+        ["quality"] = new Dictionary<string, object>
+        {
+            ["audit"] = new Dictionary<string, object>
+            {
+                ["totalChangeLogs"] = 5,
+                ["topEditors"] = new List<Dictionary<string, object>> { new() { ["name"] = "Admin" } }
+            }
+        }
+    };
+    var controller = new ReportsController(new StubReportRepo(sharedPayload), new InMemoryClinicRepo(), NullLogger<ReportsController>.Instance)
+    {
+        ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+                    new Claim(ClaimTypes.Role, "Student")
+                }, "TestAuth"))
+            }
+        }
+    };
+
+    var res = await controller.GetStatisticalStudies(null, null, null) as OkObjectResult;
+    var redacted = res?.Value as Dictionary<string, object>;
+    Assert(redacted != null, "Expected Ok dictionary");
+    Assert(((List<Dictionary<string, object?>>)redacted!["patientDataset"]).Count == 0, "Student must receive empty patientDataset");
+    var mgmt = (Dictionary<string, object>)redacted["management"];
+    Assert(((List<Dictionary<string, object>>)mgmt["productivityByStudent"]).Count == 0, "Student must receive empty productivityByStudent");
+    // Verifica que o payload original em cache NÃO foi mutado
+    Assert(((List<Dictionary<string, object?>>)sharedPayload["patientDataset"]).Count == 1, "Cached payload must remain intact for privileged roles");
+});
+
 Console.WriteLine($"\nBackend test summary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
@@ -545,6 +735,56 @@ sealed class InMemoryAppointmentRepo : IAppointmentRepository
     }
 
     public Task UpdateAsync(Appointment appointment) => Task.CompletedTask;
+}
+
+sealed class InMemoryTreatmentPlanRepo : ITreatmentPlanRepository
+{
+    private readonly List<TreatmentPlan> _plans;
+    public InMemoryTreatmentPlanRepo(params TreatmentPlan[] plans) => _plans = plans.ToList();
+    public Task<TreatmentPlan?> GetByIdAsync(Guid id) => Task.FromResult(_plans.FirstOrDefault(p => p.Id == id));
+    public Task<TreatmentPlan?> GetActivePlanByPatientIdAsync(Guid patientId) =>
+        Task.FromResult(_plans.Where(p => p.PatientId == patientId && p.Status != TreatmentPlanStatus.Cancelled)
+            .OrderByDescending(p => p.CreatedAt).FirstOrDefault());
+    public Task<IEnumerable<TreatmentPlan>> GetAllByPatientIdAsync(Guid patientId) =>
+        Task.FromResult<IEnumerable<TreatmentPlan>>(_plans.Where(p => p.PatientId == patientId).ToList());
+    public Task<IEnumerable<TreatmentPlan>> GetAllPlansAsync() => Task.FromResult<IEnumerable<TreatmentPlan>>(_plans.ToList());
+    public Task<IEnumerable<TreatmentPlan>> GetPendingApprovalPlansAsync() =>
+        Task.FromResult<IEnumerable<TreatmentPlan>>(_plans.Where(p => p.Status == TreatmentPlanStatus.Draft).ToList());
+    public Task<Guid?> GetItemOwnerPlanIdAsync(Guid itemId) =>
+        Task.FromResult<Guid?>(_plans.FirstOrDefault(p => p.Items.Any(i => i.Id == itemId))?.Id);
+    public Task AddAsync(TreatmentPlan plan) { _plans.Add(plan); return Task.CompletedTask; }
+    public Task UpdateAsync(TreatmentPlan plan) => Task.CompletedTask;
+}
+
+sealed class TrackingUserSessionRepo : IUserSessionRepository
+{
+    public List<Guid> RevokedUserIds { get; } = new();
+    public Task<UserSession?> GetByTokenAsync(string token) => Task.FromResult<UserSession?>(null);
+    public Task AddAsync(UserSession session) => Task.CompletedTask;
+    public Task UpdateAsync(UserSession session) => Task.CompletedTask;
+    public Task<bool> TryRevokeAsync(Guid sessionId) => Task.FromResult(true);
+    public Task RevokeAllUserSessionsAsync(Guid userId) { RevokedUserIds.Add(userId); return Task.CompletedTask; }
+}
+
+sealed class InMemoryClinicRepo : IClinicRepository
+{
+    private readonly List<Clinic> _clinics = new();
+    public Task<IEnumerable<Clinic>> GetAllAsync(bool includeInactive = false) =>
+        Task.FromResult<IEnumerable<Clinic>>(includeInactive ? _clinics.ToList() : _clinics.Where(c => c.IsActive).ToList());
+    public Task<Clinic?> GetByIdAsync(Guid id) => Task.FromResult(_clinics.FirstOrDefault(c => c.Id == id));
+    public Task AddAsync(Clinic clinic) { _clinics.Add(clinic); return Task.CompletedTask; }
+    public Task UpdateAsync(Clinic clinic) => Task.CompletedTask;
+}
+
+sealed class StubReportRepo : IReportRepository
+{
+    private readonly Dictionary<string, object> _payload;
+    public StubReportRepo(Dictionary<string, object> payload) => _payload = payload;
+    public Task<DashboardStats> GetDashboardStatsAsync() => Task.FromResult(new DashboardStats(0, 0, 0, 0, new List<MonthlyGrowth>()));
+    public Task<IEnumerable<ProductionReport>> GetProductionByProfessionalAsync(DateTime start, DateTime end) => Task.FromResult<IEnumerable<ProductionReport>>(Array.Empty<ProductionReport>());
+    public Task<ClinicMetricsReport> GetClinicMetricsAsync(DateTime start, DateTime end, Guid? clinicId) => Task.FromResult(new ClinicMetricsReport(0, 0, 0, new List<SpecialtyProductionDto>()));
+    public Task<List<AcademicProductionItemDto>> GetAcademicProductionAsync(DateTime start, DateTime end, Guid? clinicId) => Task.FromResult(new List<AcademicProductionItemDto>());
+    public Task<Dictionary<string, object>> GetStatisticalStudiesAsync(DateTime? start, DateTime? end, Guid? clinicId) => Task.FromResult(_payload);
 }
 
 sealed class EmptyUserRepo : IUserRepository

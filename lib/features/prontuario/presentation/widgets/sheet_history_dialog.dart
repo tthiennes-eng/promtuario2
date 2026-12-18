@@ -13,6 +13,7 @@ Future<void> showSheetHistoryDialog({
   required String sheetTitle,
 }) async {
   final dio = ref.read(apiClientProvider).instance;
+  final historyFuture = _fetchHistory(dio, patientId, sheetType);
 
   await showDialog<void>(
     context: context,
@@ -33,7 +34,7 @@ Future<void> showSheetHistoryDialog({
         width: 560,
         height: 440,
         child: FutureBuilder<List<Map<String, dynamic>>>(
-          future: _fetchHistory(dio, patientId, sheetType),
+          future: historyFuture,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());

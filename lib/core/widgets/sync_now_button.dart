@@ -4,8 +4,6 @@ import 'package:intl/intl.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/providers/sync_status_provider.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
-import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
-import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
 
 /// Botão reutilizável para sincronizar dados em tempo real entre computadores conectados ao servidor.
 /// Executa envio (push) de pendências + recebimento (pull) de novos pacientes/agendamentos + reconexão SignalR.
@@ -15,7 +13,8 @@ class SyncNowButton extends ConsumerWidget {
   const SyncNowButton({super.key, this.compact = false});
 
   Future<void> _handleSync(BuildContext context, WidgetRef ref) async {
-    final outcome = await syncWithServerNow(ref);
+    final coordinator = ref.read(syncCoordinatorProvider);
+    final outcome = await coordinator.syncWithServerNow();
     if (!context.mounted) return;
 
     final res = outcome.result;
@@ -37,7 +36,8 @@ class SyncNowButton extends ConsumerWidget {
         ? 'Dados atualizados (${res.patientsCount} paciente(s)). Ainda há ${remaining.total} pendência(s): ${remaining.breakdown}.'
         : 'Sincronizado em tempo real! ${res.patientsCount} paciente(s) e ${res.appointmentsCount} agendamento(s) atualizados.';
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: hasPending ? Colors.orange.shade800 : Colors.green.shade700,
@@ -47,7 +47,10 @@ class SyncNowButton extends ConsumerWidget {
             ? SnackBarAction(
                 label: 'Limpar',
                 textColor: Colors.white,
-                onPressed: () => _confirmDiscardPending(context, ref, remaining),
+                onPressed: () {
+                  if (!context.mounted) return;
+                  _confirmDiscardPending(context, coordinator, messenger, remaining);
+                },
               )
             : null,
       ),
@@ -56,9 +59,11 @@ class SyncNowButton extends ConsumerWidget {
 
   Future<void> _confirmDiscardPending(
     BuildContext context,
-    WidgetRef ref,
+    SyncCoordinator coordinator,
+    ScaffoldMessengerState messenger,
     PendingSyncSummary remaining,
   ) async {
+    if (!context.mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
@@ -80,11 +85,9 @@ class SyncNowButton extends ConsumerWidget {
       ),
     );
     if (confirmed == true) {
-      await discardPendingLocalRecords(ref);
-      ref.invalidate(dashboardSummaryProvider);
-      ref.invalidate(statisticalStudiesProvider);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+      await coordinator.discardPendingLocalRecords();
+      if (messenger.mounted) {
+        messenger.showSnackBar(
           const SnackBar(
             content: Text('Pendência(s) local(is) removida(s) com sucesso.'),
             backgroundColor: Colors.green,

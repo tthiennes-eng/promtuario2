@@ -8,7 +8,10 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 /// de cada paciente (chave = patientId). Quando nulo/vazio, resolve automaticamente
 /// a partir do agendamento ativo/mais recente do paciente ou do usuário aluno autenticado.
 final activeResponsiblePairOverrideProvider =
-    StateProvider.family<String?, String>((ref, patientId) => null);
+    StateProvider.family<String?, String>((ref, patientId) {
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  return null;
+});
 
 /// Resolve a dupla responsável vigente para um paciente específico.
 final effectiveResponsiblePairProvider =

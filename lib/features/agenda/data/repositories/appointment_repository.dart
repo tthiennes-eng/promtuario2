@@ -110,7 +110,7 @@ class AppointmentRepository implements IAppointmentRepository {
 
     final results = await (_localDb.select(_localDb.appointmentsLocal)
           ..where((t) {
-            var expr = t.startTime.isBetweenValues(start, end);
+            var expr = t.endTime.isBiggerThanValue(start) & t.startTime.isSmallerThanValue(end);
             if (clinicId != null) expr = expr & t.clinicId.equals(clinicId);
             if (OfflineDemoSession.isActive) {
               expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
@@ -119,15 +119,17 @@ class AppointmentRepository implements IAppointmentRepository {
           }))
         .get();
 
-    return results
-        .map((row) => _mapSchemaToEntity(
-              row,
-              clinicName: clinicNamesById[row.clinicId],
-              patientRegistrationOrder: orderByPatient[row.patientId],
-              patientProntuarioCode: codeByPatient[row.patientId] ??
-                  ProntuarioCodeGenerator.fromPatientId(row.patientId),
-            ))
-        .toList();
+    final mappedById = <String, Appointment>{};
+    for (final row in results) {
+      mappedById[row.id] = _mapSchemaToEntity(
+        row,
+        clinicName: clinicNamesById[row.clinicId],
+        patientRegistrationOrder: orderByPatient[row.patientId],
+        patientProntuarioCode: codeByPatient[row.patientId] ??
+            ProntuarioCodeGenerator.fromPatientId(row.patientId),
+      );
+    }
+    return mappedById.values.toList();
   }
 
   @override
@@ -211,6 +213,30 @@ class AppointmentRepository implements IAppointmentRepository {
     );
   }
 
+  Future<Appointment> _postAppointmentToServer(Appointment appointment) async {
+    final response = await _apiClient.instance.post(
+      '/appointments',
+      data: _mapEntityToApiJson(appointment),
+    );
+    Appointment saved = appointment;
+    if (response.data is Map) {
+      final parsed = _appointmentFromJson(Map<String, dynamic>.from(response.data as Map));
+      saved = parsed.copyWith(
+        patientName: parsed.patientName.isNotEmpty ? parsed.patientName : appointment.patientName,
+        clinicName: (parsed.clinicName != null && parsed.clinicName!.isNotEmpty)
+            ? parsed.clinicName
+            : appointment.clinicName,
+      );
+    }
+    if (saved.id != appointment.id) {
+      await (_localDb.delete(_localDb.appointmentsLocal)
+            ..where((t) => t.id.equals(appointment.id)))
+          .go();
+    }
+    await _saveLocal(saved, true);
+    return saved;
+  }
+
   @override
   Future<Appointment> scheduleAppointment(Appointment appointment) async {
     if (OfflineDemoSession.isActive) {
@@ -223,46 +249,17 @@ class AppointmentRepository implements IAppointmentRepository {
 
     await _saveLocal(appointment, false);
     try {
-      final response = await _apiClient.instance.post(
-        '/appointments',
-        data: _mapEntityToApiJson(appointment),
-      );
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        Appointment saved = appointment;
-        if (response.data is Map) {
-          final parsed = _appointmentFromJson(Map<String, dynamic>.from(response.data as Map));
-          saved = parsed.copyWith(
-            patientName: parsed.patientName.isNotEmpty ? parsed.patientName : appointment.patientName,
-            clinicName: (parsed.clinicName != null && parsed.clinicName!.isNotEmpty)
-                ? parsed.clinicName
-                : appointment.clinicName,
-          );
-        }
-        if (saved.id != appointment.id) {
-          await (_localDb.delete(_localDb.appointmentsLocal)
-                ..where((t) => t.id.equals(appointment.id)))
-              .go();
-        }
-        await _saveLocal(saved, true);
-        return saved;
-      }
+      return await _postAppointmentToServer(appointment);
     } on DioException catch (e) {
-      if (e.response != null) {
+      final status = e.response?.statusCode;
+      // Somente remove o registro local em rejeição definitiva 4xx; em 5xx ou sem rede mantém isSynced=false para retry.
+      if (status != null && status >= 400 && status < 500) {
         await (_localDb.delete(_localDb.appointmentsLocal)
               ..where((t) => t.id.equals(appointment.id)))
             .go();
-        final data = e.response?.data;
-        String? message;
-        if (data is String && data.trim().isNotEmpty) {
-          message = data.trim();
-        } else if (data is Map) {
-          message = data['message']?.toString() ??
-              data['title']?.toString() ??
-              data['error']?.toString();
-        }
-        throw Exception(message ?? 'Erro ao salvar agendamento no servidor (HTTP ${e.response?.statusCode})');
+        throw Exception(_extractDioError(e, 'Erro ao salvar agendamento no servidor'));
       }
-      _logger.warning('Sem conexão ao salvar agendamento; mantido localmente: $e');
+      _logger.warning('Sem conexão/erro temporário ao salvar agendamento; mantido localmente: $e');
     } catch (e) {
       _logger.warning('Erro inesperado ao sincronizar agendamento: $e');
     }
@@ -288,13 +285,66 @@ class AppointmentRepository implements IAppointmentRepository {
     return '$fallback (HTTP ${e.response?.statusCode})';
   }
 
+  Future<void> _replayStatusToServer(String appointmentId, AppointmentStatus status) async {
+    if (status == AppointmentStatus.arrived) {
+      await _apiClient.instance.patch('/appointments/$appointmentId/arrival');
+    } else if (status == AppointmentStatus.inProgress) {
+      await _apiClient.instance.patch('/appointments/$appointmentId/start');
+    } else if (status == AppointmentStatus.completed) {
+      await _apiClient.instance.patch('/appointments/$appointmentId/finish');
+    } else if (status != AppointmentStatus.scheduled) {
+      await _apiClient.instance.patch(
+        '/appointments/$appointmentId/status',
+        data: {'status': status.apiValue},
+      );
+    }
+  }
+
+  Future<void> _reconcileFromServer(String appointmentId) async {
+    try {
+      final res = await _apiClient.instance.get('/appointments/$appointmentId');
+      if (res.data is Map) {
+        final serverEntity = _appointmentFromJson(Map<String, dynamic>.from(res.data as Map));
+        await _saveLocal(serverEntity, true);
+        return;
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) {
+        await (_localDb.delete(_localDb.appointmentsLocal)
+              ..where((t) => t.id.equals(appointmentId)))
+            .go();
+      }
+    } catch (_) {}
+  }
+
   @override
   Future<void> syncAppointments() async {
     final unsynced = await (_localDb.select(_localDb.appointmentsLocal)..where((t) => t.isSynced.equals(false))).get();
     for (final row in unsynced) {
       final entity = _mapSchemaToEntity(row);
       try {
-        // Primeiro tenta atualizar agendamento já existente no servidor (status + horário)
+        final isActiveStatus = entity.status != AppointmentStatus.cancelled &&
+            entity.status != AppointmentStatus.noShow &&
+            entity.status != AppointmentStatus.missed &&
+            entity.status != AppointmentStatus.completed;
+
+        // Reagenda primeiro enquanto a consulta ainda está ativa, se aplicável
+        if (isActiveStatus) {
+          try {
+            await _apiClient.instance.put(
+              '/appointments/${entity.id}/reschedule',
+              data: {
+                'startTime': entity.startTime.toUtc().toIso8601String(),
+                'endTime': entity.endTime.toUtc().toIso8601String(),
+              },
+            );
+          } on DioException catch (rescheduleErr) {
+            final rs = rescheduleErr.response?.statusCode;
+            if (rs == 404) rethrow; // Deixa cair no fluxo de criação offline abaixo
+            if (rs != 400 && rs != 403 && rs != 409) rethrow;
+          }
+        }
+
         if (entity.status == AppointmentStatus.inProgress) {
           await _apiClient.instance.patch('/appointments/${entity.id}/start');
         } else if (entity.status == AppointmentStatus.completed) {
@@ -306,18 +356,6 @@ class AppointmentRepository implements IAppointmentRepository {
             '/appointments/${entity.id}/status',
             data: {'status': entity.status.apiValue},
           );
-          try {
-            await _apiClient.instance.put(
-              '/appointments/${entity.id}/reschedule',
-              data: {
-                'startTime': entity.startTime.toUtc().toIso8601String(),
-                'endTime': entity.endTime.toUtc().toIso8601String(),
-              },
-            );
-          } on DioException catch (rescheduleErr) {
-            final rs = rescheduleErr.response?.statusCode;
-            if (rs != 403 && rs != 409) rethrow;
-          }
         }
         await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(entity.id))).write(
           const AppointmentsLocalCompanion(isSynced: Value(true)),
@@ -327,26 +365,58 @@ class AppointmentRepository implements IAppointmentRepository {
         if (status == 404) {
           // Agendamento foi criado offline e ainda não existe no servidor -> cria via POST
           try {
-            await scheduleAppointment(entity);
+            final created = await _postAppointmentToServer(entity);
+            // Preserva transições de status feitas offline após o cadastro local
+            if (entity.status != AppointmentStatus.scheduled) {
+              try {
+                await _replayStatusToServer(created.id, entity.status);
+                await _updateLocalStatus(
+                  created.id,
+                  entity.status,
+                  true,
+                  arrivalTime: entity.arrivalTime,
+                  actualStartTime: entity.actualStartTime,
+                  actualEndTime: entity.actualEndTime,
+                );
+              } on DioException catch (stErr) {
+                final ss = stErr.response?.statusCode;
+                if (ss == null || ss >= 500) {
+                  await _updateLocalStatus(
+                    created.id,
+                    entity.status,
+                    false,
+                    arrivalTime: entity.arrivalTime,
+                    actualStartTime: entity.actualStartTime,
+                    actualEndTime: entity.actualEndTime,
+                  );
+                } else {
+                  await _reconcileFromServer(created.id);
+                }
+              }
+            }
           } on DioException catch (postErr) {
             final postStatus = postErr.response?.statusCode;
-            if (postStatus == 400 || postStatus == 403 || postStatus == 409) {
+            if (postStatus == 400 || postStatus == 409) {
               await (_localDb.delete(_localDb.appointmentsLocal)
                     ..where((t) => t.id.equals(entity.id)))
                   .go();
-              _logger.info('Agendamento offline inválido/sem permissão descartado: ${entity.id} (HTTP $postStatus)');
+              _logger.info('Agendamento offline inválido/conflitante descartado: ${entity.id} (HTTP $postStatus)');
+            } else if (postStatus == 403) {
+              _logger.info('Usuário atual sem permissão para criar agendamento offline ${entity.id}; mantido na fila.');
             } else {
-              _logger.warning('Falha ao criar agendamento offline ${entity.id} no servidor: $postErr');
+              _logger.warning('Falha temporária ao criar agendamento offline ${entity.id} no servidor: $postErr');
             }
           } catch (postErr) {
             _logger.warning('Falha ao criar agendamento offline ${entity.id} no servidor: $postErr');
           }
-        } else if (status == 400 || status == 403 || status == 409) {
-          // Servidor rejeitou definitivamente a alteração (sem permissão ou conflito): reconcilia flag local
-          await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(entity.id))).write(
-            const AppointmentsLocalCompanion(isSynced: Value(true)),
-          );
-          _logger.info('Pendência de agendamento reconciliada após HTTP $status: ${entity.id}');
+        } else if (status == 400 || status == 409) {
+          // Servidor rejeitou definitivamente a alteração: restaura a versão oficial do servidor
+          await _reconcileFromServer(entity.id);
+          _logger.info('Pendência de agendamento reconciliada com servidor após HTTP $status: ${entity.id}');
+        } else if (status == 403) {
+          // Ex.: aluno logado com pendência de alteração administrativa: restaura do servidor se existir
+          await _reconcileFromServer(entity.id);
+          _logger.info('Pendência sem permissão reconciliada após HTTP 403: ${entity.id}');
         } else {
           _logger.warning('Falha ao sincronizar agendamento ${entity.id}: $e');
         }

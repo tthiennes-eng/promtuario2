@@ -77,7 +77,8 @@ final userManagementRepositoryProvider = Provider<IUserManagementRepository>((re
 
 final dashboardRepositoryProvider = Provider<IDashboardRepository>((ref) {
   final localDb = ref.watch(databaseProvider);
-  return DashboardRepository(localDb);
+  final apiClient = ref.watch(apiClientProvider);
+  return DashboardRepository(localDb, apiClient);
 });
 
 final attachmentRepositoryProvider = Provider<IAttachmentRepository>((ref) {

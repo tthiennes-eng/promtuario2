@@ -116,6 +116,26 @@ public class PatientsController : ControllerBase
             };
         }
 
+        if (patient.Address != null)
+        {
+            var addr = patient.Address;
+            addr.Street = (addr.Street ?? string.Empty).Trim();
+            addr.Number = (addr.Number ?? string.Empty).Trim();
+            addr.Complement = string.IsNullOrWhiteSpace(addr.Complement) ? null : addr.Complement.Trim();
+            addr.Neighborhood = (addr.Neighborhood ?? string.Empty).Trim();
+            addr.City = (addr.City ?? string.Empty).Trim();
+            addr.State = (addr.State ?? string.Empty).Trim().ToUpperInvariant();
+            addr.ZipCode = (addr.ZipCode ?? string.Empty).Trim();
+
+            if (addr.Street.Length > 255) return "Logradouro deve ter no máximo 255 caracteres.";
+            if (addr.Number.Length > 20) return "Número do endereço deve ter no máximo 20 caracteres.";
+            if (addr.Complement != null && addr.Complement.Length > 255) return "Complemento deve ter no máximo 255 caracteres.";
+            if (addr.Neighborhood.Length > 100) return "Bairro deve ter no máximo 100 caracteres.";
+            if (addr.City.Length > 100) return "Cidade deve ter no máximo 100 caracteres.";
+            if (addr.State.Length > 2) return "UF (Estado) deve ter no máximo 2 caracteres.";
+            if (addr.ZipCode.Length > 10) return "CEP deve ter no máximo 10 caracteres.";
+        }
+
         patient.FullName = trimmedName;
         patient.CPF = cpfDigits;
         patient.SocialName = trimmedSocial;
@@ -139,6 +159,21 @@ public class PatientsController : ControllerBase
         DentalClinic.Core.Domain.ValueObjects.Address? Address,
         bool LgpdConsent,
         DateTime? CreatedAt);
+
+    public sealed record UpdatePatientRequest(
+        Guid? Id,
+        string FullName,
+        string? SocialName,
+        string CPF,
+        string? SusNumber,
+        string? ProntuarioCode,
+        string? Email,
+        string? Phone,
+        DateTime BirthDate,
+        string? Gender,
+        DentalClinic.Core.Domain.ValueObjects.Address? Address,
+        bool LgpdConsent,
+        bool IsActive = true);
 
     [HttpPost]
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
@@ -218,9 +253,27 @@ public class PatientsController : ControllerBase
 
     [HttpPut("{id}")]
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
-    public async Task<IActionResult> Update(Guid id, [FromBody] Patient patient)
+    public async Task<IActionResult> Update(Guid id, [FromBody] UpdatePatientRequest request)
     {
-        if (id != patient.Id) return BadRequest();
+        if (request.Id.HasValue && request.Id.Value != Guid.Empty && id != request.Id.Value)
+            return BadRequest();
+
+        var patient = new Patient
+        {
+            Id = id,
+            FullName = request.FullName ?? string.Empty,
+            SocialName = request.SocialName,
+            CPF = request.CPF ?? string.Empty,
+            SusNumber = request.SusNumber,
+            ProntuarioCode = request.ProntuarioCode,
+            Email = request.Email,
+            Phone = request.Phone,
+            BirthDate = request.BirthDate,
+            Gender = request.Gender,
+            Address = request.Address,
+            LgpdConsent = request.LgpdConsent,
+            IsActive = request.IsActive
+        };
 
         var validationError = ValidatePatient(patient);
         if (validationError != null)
