@@ -184,6 +184,9 @@ class Appointment {
         : int.tryParse((rawOrder ?? '').toString());
     final parsedCode = getString(['patientProntuarioCode', 'PatientProntuarioCode']);
 
+    final parsedProcedureName = getString(['procedureName', 'ProcedureName']);
+    final parsedNotes = getString(['notes', 'Notes', 'observation']);
+
     return Appointment(
       id: (json['id'] ?? json['Id'])?.toString() ?? '',
       patientId: getString(['patientId', 'PatientId', 'patient_id']),
@@ -199,8 +202,8 @@ class Appointment {
       startTime: SafeDateParser.parse(json['startTime'] ?? json['StartTime'] ?? json['start']),
       endTime: SafeDateParser.parse(json['endTime'] ?? json['EndTime'] ?? json['end']),
       status: parseStatus(json['status'] ?? json['Status']),
-      procedureName: getString(['procedureName', 'ProcedureName']),
-      notes: getString(['notes', 'Notes', 'observation']),
+      procedureName: parsedProcedureName.isEmpty ? null : parsedProcedureName,
+      notes: parsedNotes.isEmpty ? null : parsedNotes,
       clinicId: getString(['clinicId', 'ClinicId', 'clinic_id']),
       clinicName: parsedClinicName.isEmpty ? null : parsedClinicName,
       arrivalTime: SafeDateParser.parseNullable(json['arrivalTime'] ?? json['ArrivalTime']),

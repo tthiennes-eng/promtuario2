@@ -78,37 +78,67 @@ class WhatsAppLauncher {
     return Uri.https('wa.me', '/$normalized', {'text': message});
   }
 
+  /// Motivo da última falha ao abrir URI externa (útil para feedback ao usuário em Web/iOS).
+  static String? lastFailureReason;
+
   /// Abre a URI no aplicativo padrão do sistema operacional (WhatsApp Mobile / Desktop / navegador).
   /// Aceita estritamente `https://wa.me/...`.
   static Future<bool> openUri(Uri uri) async {
-    if (uri.scheme != 'https' || uri.host != 'wa.me') return false;
-    if (kIsWeb) return false;
+    lastFailureReason = null;
+    if (uri.scheme != 'https' || uri.host != 'wa.me') {
+      lastFailureReason = 'Link do WhatsApp inválido.';
+      return false;
+    }
+    final url = uri.toString();
+    if (kIsWeb) {
+      lastFailureReason =
+          'Abertura automática do WhatsApp indisponível no navegador Web. Copie o link para abrir manualmente.';
+      return false;
+    }
     try {
-      final url = uri.toString();
-      if (Platform.isAndroid) {
-        final opened = await _launcherChannel.invokeMethod<bool>(
-          'openUrl',
-          {'url': url},
-        );
-        return opened ?? false;
+      if (Platform.isAndroid || Platform.isIOS) {
+        try {
+          final opened = await _launcherChannel.invokeMethod<bool>(
+            'openUrl',
+            {'url': url},
+          );
+          if (opened == true) return true;
+          lastFailureReason = Platform.isIOS
+              ? 'Não foi possível abrir o WhatsApp no iOS. Verifique se o aplicativo está instalado.'
+              : 'Não foi possível abrir o WhatsApp no dispositivo.';
+          return false;
+        } on MissingPluginException {
+          lastFailureReason = Platform.isIOS
+              ? 'Integração nativa de abertura externa não configurada para iOS. Copie o link manualmente.'
+              : 'Integração nativa de abertura externa indisponível neste dispositivo.';
+          return false;
+        }
       }
       if (Platform.isWindows) {
         final result = await Process.run(
           'rundll32',
           ['url.dll,FileProtocolHandler', url],
         );
-        return result.exitCode == 0;
+        if (result.exitCode == 0) return true;
+        lastFailureReason = 'Não foi possível acionar o navegador no Windows.';
+        return false;
       }
       if (Platform.isMacOS) {
         final result = await Process.run('open', [url]);
-        return result.exitCode == 0;
+        if (result.exitCode == 0) return true;
+        lastFailureReason = 'Não foi possível abrir o link no macOS.';
+        return false;
       }
       if (Platform.isLinux) {
         final result = await Process.run('xdg-open', [url]);
-        return result.exitCode == 0;
+        if (result.exitCode == 0) return true;
+        lastFailureReason = 'Não foi possível abrir o link via xdg-open no Linux.';
+        return false;
       }
+      lastFailureReason = 'Plataforma não suportada para abertura automática de links.';
       return false;
     } catch (_) {
+      lastFailureReason = 'Falha inesperada ao abrir o WhatsApp.';
       return false;
     }
   }

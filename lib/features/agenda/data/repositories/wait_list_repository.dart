@@ -6,14 +6,31 @@ import 'package:promt/core/database/local_database.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/agenda/domain/repositories/i_wait_list_repository.dart';
 
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
+
 class WaitListRepository implements IWaitListRepository {
   final ApiClient _apiClient;
   final AppDatabase _localDb;
 
   WaitListRepository(this._apiClient, this._localDb);
 
+  Future<Set<String>> _expandClinicIds(String clinicId) async {
+    final ids = <String>{clinicId};
+    final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
+    for (final c in localClinics) {
+      final detId = Clinic.deterministicId(c.name);
+      if (c.id == clinicId || detId == clinicId) {
+        ids.add(c.id);
+        ids.add(detId);
+      }
+    }
+    return ids;
+  }
+
   @override
   Future<List<WaitListEntry>> getWaitListByClinic(String clinicId) async {
+    final matchingClinicIds = await _expandClinicIds(clinicId);
+
     if (!OfflineDemoSession.isActive) {
       try {
         final response = await _apiClient.instance.get('WaitList/clinic/$clinicId');
@@ -23,11 +40,16 @@ class WaitListRepository implements IWaitListRepository {
             .whereType<Map>()
             .map((json) => WaitListEntry.fromJson(Map<String, dynamic>.from(json)))
             .toList();
-        await _updateLocalCache(clinicId, remoteEntries);
+        for (final entry in remoteEntries) {
+          if (entry.clinicId.isNotEmpty) {
+            matchingClinicIds.add(entry.clinicId);
+          }
+        }
+        await _updateLocalCache(matchingClinicIds, remoteEntries);
 
         final remoteIds = remoteEntries.map((e) => e.id).toSet();
         final unsyncedLocal = await (_localDb.select(_localDb.waitListLocal)
-              ..where((t) => t.clinicId.equals(clinicId) & t.isSynced.equals(false)))
+              ..where((t) => t.clinicId.isIn(matchingClinicIds) & t.isSynced.equals(false)))
             .get();
         final merged = [
           ...remoteEntries,
@@ -50,7 +72,7 @@ class WaitListRepository implements IWaitListRepository {
 
     final results = await (_localDb.select(_localDb.waitListLocal)
           ..where((t) {
-            var expr = t.clinicId.equals(clinicId);
+            var expr = t.clinicId.isIn(matchingClinicIds);
             if (OfflineDemoSession.isActive) {
               expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
             }
@@ -158,7 +180,8 @@ class WaitListRepository implements IWaitListRepository {
         );
       } on DioException catch (e) {
         final status = e.response?.statusCode;
-        if (status == 400 || status == 403 || status == 404 || status == 409) {
+        // Nunca deleta registro pendente em HTTP 403; mantém para usuário autorizado sincronizar.
+        if (status == 400 || status == 404 || status == 409) {
           await (_localDb.delete(_localDb.waitListLocal)..where((t) => t.id.equals(row.id))).go();
         }
       } catch (_) {}
@@ -181,10 +204,10 @@ class WaitListRepository implements IWaitListRepository {
     );
   }
 
-  Future<void> _updateLocalCache(String clinicId, List<WaitListEntry> entries) async {
+  Future<void> _updateLocalCache(Set<String> clinicIds, List<WaitListEntry> entries) async {
     final remoteIds = entries.map((e) => e.id).toSet();
     final existingSynced = await (_localDb.select(_localDb.waitListLocal)
-          ..where((t) => t.clinicId.equals(clinicId) & t.isSynced.equals(true)))
+          ..where((t) => t.clinicId.isIn(clinicIds) & t.isSynced.equals(true)))
         .get();
     for (final row in existingSynced) {
       if (!remoteIds.contains(row.id)) {

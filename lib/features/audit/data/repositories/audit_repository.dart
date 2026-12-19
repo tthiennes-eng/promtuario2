@@ -16,10 +16,12 @@ class AuditRepository implements IAuditRepository {
   Future<void> registerAccess(String resourceId, String action) async {
     if (OfflineDemoSession.isActive) return;
 
+    final occurredAtUtc = DateTime.now().toUtc();
     try {
       await _apiClient.instance.post('Logs/access', data: {
         'resourceId': resourceId,
         'action': action,
+        'occurredAt': occurredAtUtc.toIso8601String(),
       });
       return;
     } on DioException catch (e) {
@@ -42,7 +44,7 @@ class AuditRepository implements IAuditRepository {
         AuditLocalCompanion(
           resourceId: Value(resourceId),
           action: Value(action),
-          timestamp: Value(DateTime.now()),
+          timestamp: Value(occurredAtUtc),
           isSynced: const Value(false),
         ),
       );
@@ -65,29 +67,106 @@ class AuditRepository implements IAuditRepository {
         .toList();
   }
 
+  int _parseTotal(dynamic raw, int fallback) {
+    if (raw is Map) {
+      final t = raw['total'] ?? raw['Total'];
+      if (t is int) return t;
+      if (t is num) return t.toInt();
+      if (t != null) {
+        final parsed = int.tryParse(t.toString());
+        if (parsed != null) return parsed;
+      }
+    }
+    return fallback;
+  }
+
   @override
   Future<List<AuditLog>> getLogs({String? userId, String? action}) async {
+    final page = await getLogsPage(userId: userId, action: action);
+    return page.items;
+  }
+
+  @override
+  Future<AuditLogsPage> getLogsPage({
+    String? userId,
+    String? action,
+    String? resourceId,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final safePage = page < 1 ? 1 : page;
+    final safePageSize = pageSize < 1 ? 50 : pageSize;
+
+    // Modo Demo Offline não dispara requisições HTTP que gerariam DioException bruta (MED-11).
+    if (OfflineDemoSession.isActive) {
+      final demoItems = <AuditLog>[
+        AuditLog(
+          id: 'demo-audit-1',
+          usuarioId: kDemoOfflineUserId,
+          acao: 'LOGIN',
+          detalhes: 'Sessão de demonstração offline iniciada',
+          ipAddress: '127.0.0.1',
+          dataHora: DateTime.now(),
+        ),
+      ].where((item) {
+        if (action != null &&
+            action.trim().isNotEmpty &&
+            !item.acao.toLowerCase().contains(action.trim().toLowerCase())) {
+          return false;
+        }
+        if (resourceId != null &&
+            resourceId.trim().isNotEmpty &&
+            !item.detalhes
+                .toLowerCase()
+                .contains(resourceId.trim().toLowerCase())) {
+          return false;
+        }
+        return true;
+      }).toList();
+
+      return AuditLogsPage(
+        items: demoItems,
+        total: demoItems.length,
+        page: 1,
+        pageSize: safePageSize,
+      );
+    }
+
     final response = await _apiClient.instance.get('Logs', queryParameters: {
-      if (userId != null) 'userId': userId,
-      if (action != null) 'action': action,
+      'page': safePage,
+      'pageSize': safePageSize,
+      if (userId != null && userId.trim().isNotEmpty) 'userId': userId.trim(),
+      if (action != null && action.trim().isNotEmpty) 'action': action.trim(),
+      if (resourceId != null && resourceId.trim().isNotEmpty)
+        'resourceId': resourceId.trim(),
     });
-    return _parseLogsPayload(response.data);
+    final items = _parseLogsPayload(response.data);
+    final total = _parseTotal(response.data, items.length);
+    return AuditLogsPage(
+      items: items,
+      total: total,
+      page: safePage,
+      pageSize: safePageSize,
+    );
   }
 
   Future<List<AuditLog>> getAuditLogs({String? resourceId, String? userId}) async {
-    final response = await _apiClient.instance.get('Logs', queryParameters: {
-      if (resourceId != null) 'resourceId': resourceId,
-      if (userId != null) 'userId': userId,
-    });
-    return _parseLogsPayload(response.data);
+    final page = await getLogsPage(resourceId: resourceId, userId: userId);
+    return page.items;
   }
 
   @override
-  Future<bool> syncPendingAccess(String resourceId, String action) async {
+  Future<bool> syncPendingAccess(
+    String resourceId,
+    String action, {
+    DateTime? occurredAt,
+  }) async {
+    if (OfflineDemoSession.isActive) return false;
     try {
       final response = await _apiClient.instance.post('Logs/access', data: {
         'resourceId': resourceId,
         'action': action,
+        if (occurredAt != null) 'occurredAt': occurredAt.toUtc().toIso8601String(),
       });
       return response.statusCode == 200 ||
           response.statusCode == 201 ||

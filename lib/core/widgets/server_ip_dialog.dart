@@ -22,6 +22,7 @@ class _ServerIpDialog extends ConsumerStatefulWidget {
 
 class _ServerIpDialogState extends ConsumerState<_ServerIpDialog> {
   late final TextEditingController _controller;
+  String? _errorText;
 
   @override
   void initState() {
@@ -33,6 +34,28 @@ class _ServerIpDialogState extends ConsumerState<_ServerIpDialog> {
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final newIp = _controller.text.trim();
+    final validationError = ApiClient.validateServerHost(newIp);
+    if (validationError != null) {
+      setState(() => _errorText = validationError);
+      return;
+    }
+    final saved = await ref.read(serverIpProvider.notifier).updateIp(newIp);
+    if (!mounted) return;
+    if (!saved) {
+      setState(() => _errorText = 'Endereço de servidor inválido.');
+      return;
+    }
+    Navigator.pop(context);
+    widget.messenger?.showSnackBar(
+      SnackBar(
+        content: Text('Servidor configurado para: ${ApiClient.resolveOrigin(newIp)}'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   @override
@@ -50,17 +73,24 @@ class _ServerIpDialogState extends ConsumerState<_ServerIpDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Informe o endereço IP do computador que está rodando o servidor na sua rede.',
+            'Informe o endereço IP ou domínio do servidor (domínios públicos utilizam HTTPS por padrão).',
             style: TextStyle(fontSize: 13, color: Colors.grey),
           ),
           const SizedBox(height: 20),
           TextField(
             controller: _controller,
-            decoration: const InputDecoration(
+            onChanged: (_) {
+              if (_errorText != null) {
+                setState(() => _errorText = null);
+              }
+            },
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
               labelText: 'IP ou Host do Servidor',
-              hintText: 'ex: localhost ou 192.168.0.3',
-              border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.computer),
+              hintText: 'ex: localhost, 192.168.0.3 ou https://sigodonto.ufma.br',
+              errorText: _errorText,
+              border: const OutlineInputBorder(),
+              prefixIcon: const Icon(Icons.computer),
             ),
             keyboardType: TextInputType.url,
             autofocus: true,
@@ -74,6 +104,9 @@ class _ServerIpDialogState extends ConsumerState<_ServerIpDialog> {
                 label: const Text('Usar localhost (este PC)'),
                 onPressed: () {
                   _controller.text = ServerIpNotifier.defaultIp;
+                  if (_errorText != null) {
+                    setState(() => _errorText = null);
+                  }
                 },
               ),
             ],
@@ -86,19 +119,7 @@ class _ServerIpDialogState extends ConsumerState<_ServerIpDialog> {
           child: const Text('Cancelar'),
         ),
         ElevatedButton(
-          onPressed: () {
-            final newIp = _controller.text.trim();
-            if (newIp.isNotEmpty) {
-              ref.read(serverIpProvider.notifier).updateIp(newIp);
-              Navigator.pop(context);
-              widget.messenger?.showSnackBar(
-                SnackBar(
-                  content: Text('Servidor configurado para: $newIp'),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            }
-          },
+          onPressed: _submit,
           style: ElevatedButton.styleFrom(
             backgroundColor: const Color(0xFF006494),
             foregroundColor: Colors.white,

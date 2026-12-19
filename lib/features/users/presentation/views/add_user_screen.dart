@@ -69,6 +69,14 @@ class _AddUserScreenState extends ConsumerState<AddUserScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isCurrentAdmin = ref.watch(authViewModelProvider).user?.role == UserRole.admin;
+    final availableRoles = UserRole.values
+        .where((role) => isCurrentAdmin || role != UserRole.admin)
+        .toList();
+    final safeRole = availableRoles.contains(_selectedRole)
+        ? _selectedRole
+        : availableRoles.first;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Novo Usuário'),
@@ -100,22 +108,19 @@ class _AddUserScreenState extends ConsumerState<AddUserScreen> {
                 ),
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Obrigatório';
-                  if (!v.contains('@')) return 'E-mail inválido';
+                  final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+                  if (!emailRegex.hasMatch(v.trim())) return 'E-mail inválido';
                   return null;
                 },
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<UserRole>(
-                initialValue: _selectedRole,
+                initialValue: safeRole,
                 decoration: const InputDecoration(
                   labelText: 'Perfil de Acesso',
                   prefixIcon: Icon(Icons.admin_panel_settings_outlined),
                 ),
-                items: UserRole.values
-                    .where((role) =>
-                        ref.watch(authViewModelProvider).user?.role == UserRole.admin ||
-                        role != UserRole.admin)
-                    .map((role) {
+                items: availableRoles.map((role) {
                   return DropdownMenuItem(
                     value: role,
                     child: Text(role.displayName),
@@ -131,8 +136,9 @@ class _AddUserScreenState extends ConsumerState<AddUserScreen> {
                 decoration: const InputDecoration(
                   labelText: 'Senha Inicial',
                   prefixIcon: Icon(Icons.lock_outline),
+                  helperText: 'Mínimo de 8 caracteres',
                 ),
-                validator: (v) => (v == null || v.length < 6) ? 'Mínimo 6 caracteres' : null,
+                validator: (v) => (v == null || v.length < 8) ? 'Mínimo 8 caracteres' : null,
               ),
               const SizedBox(height: 32),
               FilledButton(

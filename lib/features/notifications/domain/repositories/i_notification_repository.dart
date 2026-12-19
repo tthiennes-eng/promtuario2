@@ -13,4 +13,7 @@ abstract class INotificationRepository {
 
   /// Remove uma notificação.
   Future<void> deleteNotification(String notificationId);
+
+  /// Remove todas as notificações do usuário logado.
+  Future<void> deleteAllNotifications();
 }

@@ -21,17 +21,39 @@ class DashboardSummary {
     );
   }
 
+  static int _parseInt(dynamic v) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    if (v != null) return int.tryParse(v.toString().trim()) ?? 0;
+    return 0;
+  }
+
   factory DashboardSummary.fromJson(Map<String, dynamic> json) {
     return DashboardSummary(
-      totalPacientes: (json['totalPacientes'] ?? json['TotalPacientes'] ?? 0) as int,
-      agendamentosHoje: (json['agendamentosHoje'] ?? json['AgendamentosHoje'] ?? 0) as int,
-      atendimentos: (json['atendimentos'] ?? json['Atendimentos'] ?? 0) as int,
+      totalPacientes: _parseInt(
+        json['totalPacientes'] ??
+            json['TotalPacientes'] ??
+            json['totalPatients'] ??
+            json['TotalPatients'],
+      ),
+      agendamentosHoje: _parseInt(
+        json['agendamentosHoje'] ??
+            json['AgendamentosHoje'] ??
+            json['appointmentsToday'] ??
+            json['AppointmentsToday'],
+      ),
+      atendimentos: _parseInt(
+        json['atendimentos'] ??
+            json['Atendimentos'] ??
+            json['proceduresThisMonth'] ??
+            json['ProceduresThisMonth'],
+      ),
     );
   }
 
   Map<String, dynamic> toJson() => {
-    'totalPacientes': totalPacientes,
-    'agendamentosHoje': agendamentosHoje,
-    'atendimentos': atendimentos,
-  };
+        'totalPacientes': totalPacientes,
+        'agendamentosHoje': agendamentosHoje,
+        'atendimentos': atendimentos,
+      };
 }

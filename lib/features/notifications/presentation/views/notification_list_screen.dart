@@ -28,6 +28,20 @@ class NotificationListScreen extends ConsumerWidget {
                 }
               }
             },
+            child: const Text('Marcar lidas'),
+          ),
+          TextButton(
+            onPressed: () async {
+              try {
+                await ref.read(notificationViewModelProvider.notifier).clearAll();
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Erro ao limpar notificações: $e'), backgroundColor: Colors.red),
+                  );
+                }
+              }
+            },
             child: const Text('Limpar tudo'),
           ),
           const SizedBox(width: 8),
@@ -93,10 +107,25 @@ class _NotificationCard extends ConsumerWidget {
             Text(item.message),
             const SizedBox(height: 4),
             Text(
-              DateFormat('dd/MM HH:mm').format(item.timestamp),
+              DateFormat('dd/MM HH:mm').format(item.timestamp.toLocal()),
               style: const TextStyle(fontSize: 10, color: Colors.grey),
             ),
           ],
+        ),
+        trailing: IconButton(
+          icon: const Icon(Icons.close, size: 18),
+          tooltip: 'Remover',
+          onPressed: () async {
+            try {
+              await ref.read(notificationViewModelProvider.notifier).deleteNotification(item.id);
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Erro ao remover notificação: $e'), backgroundColor: Colors.red),
+                );
+              }
+            }
+          },
         ),
         onTap: () async {
           if (!item.isRead) {

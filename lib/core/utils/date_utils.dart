@@ -16,18 +16,15 @@ class SafeDateParser {
       
       // 2. Se for um número (Timestamp vindo do Drift ou API)
       if (v is int) {
-        // Drift armazena segundos por padrão se |v| < 10^11
-        if (v.abs() < 100000000000) return DateTime.fromMillisecondsSinceEpoch(v * 1000).toLocal();
-        return DateTime.fromMillisecondsSinceEpoch(v).toLocal();
+        return _fromEpoch(v);
       }
-      
+
       final s = v.toString().trim();
-      
+
       // 3. Tentar parse de String numérica
       final n = int.tryParse(s);
       if (n != null) {
-        if (n.abs() < 100000000000) return DateTime.fromMillisecondsSinceEpoch(n * 1000).toLocal();
-        return DateTime.fromMillisecondsSinceEpoch(n).toLocal();
+        return _fromEpoch(n);
       }
 
       // 4. Tentar parse ISO padrão
@@ -37,6 +34,13 @@ class SafeDateParser {
     } catch (_) {
       return null;
     }
+  }
+
+  static DateTime _fromEpoch(int value) {
+    // Segundos Unix entre ~1653 e ~2286 satisfazem |value| < 10^10.
+    // Valores com |value| >= 10^10 já estão em milissegundos (inclui datas pré-1970 e 1966–1973).
+    final ms = value.abs() < 10000000000 ? value * 1000 : value;
+    return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
   }
 
   /// Calcula a idade exata em anos completos considerando mês e dia de nascimento.

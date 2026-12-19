@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/domain/services/statistical_engine.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
@@ -238,26 +240,33 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                         ],
                       ),
                     ),
-                  OutlinedButton.icon(
-                    onPressed: (_isExporting || payload == null) ? null : () => _exportCsv(payload),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  if (ref.watch(authViewModelProvider.select((s) {
+                        final r = s.user?.role;
+                        return r == UserRole.admin ||
+                            r == UserRole.coordenador ||
+                            r == UserRole.professor;
+                      }))) ...[
+                    OutlinedButton.icon(
+                      onPressed: (_isExporting || payload == null) ? null : () => _exportCsv(payload),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
+                      icon: const Icon(Icons.table_view_outlined, size: 16),
+                      label: const Text('Exportar CSV', style: TextStyle(fontSize: 12)),
                     ),
-                    icon: const Icon(Icons.table_view_outlined, size: 16),
-                    label: const Text('Exportar CSV', style: TextStyle(fontSize: 12)),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: (_isExporting || payload == null) ? null : () => _exportPdf(payload),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    OutlinedButton.icon(
+                      onPressed: (_isExporting || payload == null) ? null : () => _exportPdf(payload),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                      label: const Text('Exportar PDF', style: TextStyle(fontSize: 12)),
                     ),
-                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                    label: const Text('Exportar PDF', style: TextStyle(fontSize: 12)),
-                  ),
+                  ],
                   IconButton(
                     tooltip: 'Atualizar estatísticas e clínicas',
                     onPressed: () {
@@ -572,16 +581,46 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _miniGroup('Métricas Periodontais (${perio['evaluatedPatients'] ?? 0} pac.)', {
-                  if (_asNum(perio['avgProbingDepthMm']) > 0)
-                    'PS média: ${perio['avgProbingDepthMm']} mm': 1,
-                  if (_asNum(perio['avgMaxProbingDepthMm']) > 0)
-                    'PS máx. média: ${perio['avgMaxProbingDepthMm']} mm': 1,
-                  if (_asNum(perio['avgRecessionMm']) > 0)
-                    'Recessão média: ${perio['avgRecessionMm']} mm': 1,
-                  if (_asNum(perio['avgClinicalAttachmentLossMm']) > 0)
-                    'NIC médio: ${perio['avgClinicalAttachmentLossMm']} mm': 1,
-                }, Colors.teal),
+                () {
+                  final metricPills = <String>[
+                    if (_asNum(perio['avgProbingDepthMm']) > 0)
+                      'PS média: ${perio['avgProbingDepthMm']} mm',
+                    if (_asNum(perio['avgMaxProbingDepthMm']) > 0)
+                      'PS máx. média: ${perio['avgMaxProbingDepthMm']} mm',
+                    if (_asNum(perio['avgRecessionMm']) > 0)
+                      'Recessão média: ${perio['avgRecessionMm']} mm',
+                    if (_asNum(perio['avgClinicalAttachmentLossMm']) > 0)
+                      'NIC médio: ${perio['avgClinicalAttachmentLossMm']} mm',
+                  ];
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Métricas Periodontais (${perio['evaluatedPatients'] ?? 0} pac.)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (metricPills.isEmpty)
+                        Text(
+                          'Sem registros.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      else
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: metricPills.map((text) => _pill(text, Colors.teal)).toList(),
+                        ),
+                    ],
+                  );
+                }(),
                 const SizedBox(height: 10),
                 _miniGroup('Severidade e Sinais Clínicos (nº pacientes)', {
                   'Bolsas ≥ 4 mm': perio['patientsWithPockets4mm'] ?? 0,

@@ -213,6 +213,13 @@ class Clinic {
     return const Uuid().v5(Namespace.url.value, 'promtuario-clinic:$name');
   }
 
+  /// Verifica se o ID pertence à lista de IDs sintéticos gerados offline como fallback.
+  static bool isDeterministicDefaultId(String id) {
+    final trimmed = id.trim();
+    if (trimmed.isEmpty) return false;
+    return defaultNames.any((name) => deterministicId(name) == trimmed);
+  }
+
   /// Lista padrão das 11 clínicas oficiais usada como fallback quando a API/cache local estiverem vazios.
   static List<Clinic> defaultClinics() {
     return sortBySequence(

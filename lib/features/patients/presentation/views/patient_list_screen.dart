@@ -28,10 +28,12 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
   static const int _pageSize = 25;
   int _visibleCount = _pageSize;
   Timer? _searchDebounce;
+  final TextEditingController _searchController = TextEditingController();
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -47,6 +49,12 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(patientListWithHistoryProvider);
+    final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
+    final authUser = ref.watch(authViewModelProvider).user;
+    final canManagePatients = authUser?.role.canManagePatients ?? false;
+    final canDeletePatients =
+        authUser?.role == UserRole.admin || authUser?.role == UserRole.coordenador;
+    final absenceMap = ref.watch(patientAbsenceMapProvider);
     final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -58,6 +66,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
             icon: const Icon(Icons.refresh),
             tooltip: 'Recarregar lista local',
             onPressed: () {
+              _searchController.clear();
               setState(() => _visibleCount = _pageSize);
               ref.read(patientViewModelProvider.notifier).refresh();
               ref.invalidate(allAppointmentsProvider);
@@ -72,10 +81,19 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
           Expanded(
             child: state.patients.when(
               data: (patients) {
-                if (patients.isEmpty) return _buildEmptyState(context, ref);
-                final registrationOrderMap = computePatientRegistrationOrderMap(patients);
+                if (patients.isEmpty) {
+                  return _buildEmptyState(context, canManagePatients);
+                }
+                final fullOrderMap =
+                    ref.read(patientViewModelProvider.notifier).fullRegistrationOrderMap;
+                final fallbackOrderMap = computePatientRegistrationOrderMap(patients);
+                final registrationOrderMap = <String, int>{
+                  ...fallbackOrderMap,
+                  ...fullOrderMap,
+                };
                 final showingCount = patients.length < _visibleCount ? patients.length : _visibleCount;
                 final hasMore = patients.length > showingCount;
+                final now = DateTime.now();
 
                 return ListView.builder(
                   itemCount: showingCount + (hasMore ? 1 : 0),
@@ -99,21 +117,27 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                         .toList();
 
                     final past = history
-                        .where((a) => a.startTime.isBefore(DateTime.now()))
-                        .toList()
-                      ..sort((a, b) => b.startTime.compareTo(a.startTime));
-                    final lastApp = past.isNotEmpty ? past.first : null;
-
-                    final future = history
                         .where(
                           (a) =>
-                              a.startTime.isAfter(DateTime.now()) &&
+                              a.startTime.toLocal().isBefore(now) &&
                               a.status != AppointmentStatus.cancelled &&
                               a.status != AppointmentStatus.noShow &&
                               a.status != AppointmentStatus.missed,
                         )
                         .toList()
-                      ..sort((a, b) => a.startTime.compareTo(b.startTime));
+                      ..sort((a, b) => b.startTime.toLocal().compareTo(a.startTime.toLocal()));
+                    final lastApp = past.isNotEmpty ? past.first : null;
+
+                    final future = history
+                        .where(
+                          (a) =>
+                              a.startTime.toLocal().isAfter(now) &&
+                              a.status != AppointmentStatus.cancelled &&
+                              a.status != AppointmentStatus.noShow &&
+                              a.status != AppointmentStatus.missed,
+                        )
+                        .toList()
+                      ..sort((a, b) => a.startTime.toLocal().compareTo(b.startTime.toLocal()));
                     final nextApp = future.isNotEmpty ? future.first : null;
 
                     return _buildDetailedPatientCard(
@@ -123,7 +147,11 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                       lastApp,
                       nextApp,
                       history.length,
-                      registrationOrder: registrationOrderMap[patient.id],
+                      clinics: clinics,
+                      canDelete: canDeletePatients,
+                      absence: absenceMap[patient.id],
+                      registrationOrder:
+                          patient.registrationOrder ?? registrationOrderMap[patient.id],
                     );
                   },
                 );
@@ -134,7 +162,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
           ),
         ],
       ),
-      floatingActionButton: (ref.watch(authViewModelProvider).user?.role.canManagePatients ?? true)
+      floatingActionButton: canManagePatients
           ? FloatingActionButton.extended(
               backgroundColor: cs.primary,
               foregroundColor: cs.onPrimary,
@@ -155,9 +183,10 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     final count = state.patients.valueOrNull?.length ?? 0;
     final now = DateTime.now();
     final todayCount = (state.allHistory.valueOrNull ?? []).where((a) {
-      return a.startTime.year == now.year &&
-          a.startTime.month == now.month &&
-          a.startTime.day == now.day &&
+      final localStart = a.startTime.toLocal();
+      return localStart.year == now.year &&
+          localStart.month == now.month &&
+          localStart.day == now.day &&
           a.status != AppointmentStatus.cancelled &&
           a.status != AppointmentStatus.noShow &&
           a.status != AppointmentStatus.missed;
@@ -187,6 +216,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     return Padding(
       padding: const EdgeInsets.all(16.0),
       child: SearchBar(
+        controller: _searchController,
         elevation: WidgetStateProperty.all(0),
         backgroundColor: WidgetStateProperty.all(cs.surface),
         side: WidgetStateProperty.all(BorderSide(color: cs.outlineVariant)),
@@ -196,7 +226,22 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
         hintText: 'Pesquisar por nome, CPF ou código do prontuário...',
         hintStyle: WidgetStateProperty.all(TextStyle(color: cs.onSurfaceVariant)),
         leading: Icon(Icons.search, color: cs.primary),
-        onChanged: _onSearchChanged,
+        trailing: [
+          if (_searchController.text.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.close, size: 18),
+              tooltip: 'Limpar busca',
+              onPressed: () {
+                _searchController.clear();
+                setState(() => _visibleCount = _pageSize);
+                ref.read(patientViewModelProvider.notifier).refresh();
+              },
+            ),
+        ],
+        onChanged: (val) {
+          setState(() {});
+          _onSearchChanged(val);
+        },
       ),
     );
   }
@@ -208,6 +253,9 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     Appointment? last,
     Appointment? next,
     int total, {
+    required List<Clinic> clinics,
+    required bool canDelete,
+    PatientAbsenceSummary? absence,
     int? registrationOrder,
   }) {
     final cs = Theme.of(context).colorScheme;
@@ -218,7 +266,6 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
         : '?';
 
     String getClinic(Appointment app) {
-      final clinics = ref.read(clinicsViewModelProvider).valueOrNull ?? [];
       return Clinic.resolveDisplayName(
         clinicId: app.clinicId,
         clinicName: app.clinicName,
@@ -307,15 +354,8 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                                     ),
                                   ),
                                 ),
-                              Builder(
-                                builder: (context) {
-                                  final absence = ref.watch(patientAbsenceMapProvider)[patient.id];
-                                  if (absence == null || !absence.hasAbsences) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return AbsenceBadge(summary: absence);
-                                },
-                              ),
+                              if (absence != null && absence.hasAbsences)
+                                AbsenceBadge(summary: absence),
                             ],
                           ),
                           const SizedBox(height: 2),
@@ -329,8 +369,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                         ],
                       ),
                     ),
-                    if (ref.watch(authViewModelProvider).user?.role == UserRole.admin ||
-                        ref.watch(authViewModelProvider).user?.role == UserRole.coordenador)
+                    if (canDelete)
                       IconButton(
                         icon: Icon(Icons.delete_outline, color: cs.error),
                         tooltip: 'Excluir paciente',
@@ -430,6 +469,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     String Function(Appointment) getClinic,
   ) {
     final cs = Theme.of(context).colorScheme;
+    final localStart = app?.startTime.toLocal();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -456,19 +496,19 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        if (app != null)
+        if (app != null && localStart != null)
           Row(
             children: [
               _infoItem(
                 context,
                 Icons.calendar_today,
-                DateFormat('dd/MM/yyyy').format(app.startTime),
+                DateFormat('dd/MM/yyyy').format(localStart),
                 themeColor,
               ),
               _infoItem(
                 context,
                 Icons.access_time,
-                DateFormat('HH:mm').format(app.startTime),
+                DateFormat('HH:mm').format(localStart),
                 themeColor,
               ),
               _infoItem(
@@ -524,10 +564,8 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context, WidgetRef ref) {
+  Widget _buildEmptyState(BuildContext context, bool canManagePatients) {
     final cs = Theme.of(context).colorScheme;
-    final canManagePatients =
-        ref.watch(authViewModelProvider).user?.role.canManagePatients ?? true;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,

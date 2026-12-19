@@ -98,8 +98,9 @@ List<RegistrationQueueItem> buildLocalRegistrationQueue({
     final List<Appointment> pAppts;
     if (hasClinicFilter) {
       pAppts = allPatientAppts.where((a) => a.clinicId == clinicId).toList();
-      final hasAnyAppointmentElsewhere =
-          allPatientAppts.any((a) => a.clinicId != clinicId);
+      final hasAnyAppointmentElsewhere = allPatientAppts.any(
+        (a) => a.clinicId != clinicId && a.status != AppointmentStatus.cancelled,
+      );
       if (pAppts.isEmpty && hasAnyAppointmentElsewhere) {
         continue;
       }

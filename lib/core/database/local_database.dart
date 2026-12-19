@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -248,25 +249,224 @@ class AppDatabase extends _$AppDatabase {
             .where((c) => !existingColumns.contains(c.$name))
             .toList();
         if (missingColumns.isNotEmpty) {
-          try {
-            for (final column in missingColumns) {
+          var needsRebuild = false;
+          for (final column in missingColumns) {
+            try {
               await migrator.addColumn(table, column);
+              existingColumns.add(column.$name);
+            } catch (e) {
+              _dbLogger.warning(
+                'Falha ao executar ALTER TABLE ADD COLUMN "${column.$name}" em "${table.actualTableName}": $e',
+              );
+              needsRebuild = true;
             }
-          } catch (_) {
-            await migrator.deleteTable(table.actualTableName);
-            await migrator.createTable(table);
+          }
+
+          if (needsRebuild) {
+            await _rebuildTablePreservingData(
+              migrator: migrator,
+              table: table,
+              existingColumns: existingColumns,
+            );
           }
         }
       }
     },
   );
+
+  static final Logger _dbLogger = Logger('AppDatabase');
+
+  Future<void> _rebuildTablePreservingData({
+    required Migrator migrator,
+    required TableInfo<Table, dynamic> table,
+    required Set<String> existingColumns,
+  }) async {
+    final tableName = table.actualTableName;
+    final countRow = await customSelect(
+      'SELECT COUNT(*) AS cnt FROM "$tableName"',
+    ).getSingleOrNull();
+    final rowCount = countRow?.read<int>('cnt') ?? 0;
+
+    if (rowCount == 0) {
+      await migrator.deleteTable(tableName);
+      await migrator.createTable(table);
+      return;
+    }
+
+    final backupName = '${tableName}__migrate_backup';
+    final commonColumns = table.$columns
+        .map((c) => c.$name)
+        .where(existingColumns.contains)
+        .toList();
+
+    if (commonColumns.isEmpty) {
+      _dbLogger.severe(
+        'Tabela "$tableName" possui $rowCount registro(s) e nenhuma coluna compatível; migração destrutiva abortada para preservar dados offline.',
+      );
+      return;
+    }
+
+    try {
+      await transaction(() async {
+        await customStatement('DROP TABLE IF EXISTS "$backupName"');
+        await customStatement('ALTER TABLE "$tableName" RENAME TO "$backupName"');
+        await migrator.createTable(table);
+        final colsCsv = commonColumns.map((c) => '"$c"').join(', ');
+        await customStatement(
+          'INSERT INTO "$tableName" ($colsCsv) SELECT $colsCsv FROM "$backupName"',
+        );
+        await customStatement('DROP TABLE "$backupName"');
+      });
+      _dbLogger.info(
+        'Tabela "$tableName" reconstruída preservando $rowCount registro(s) existentes.',
+      );
+    } catch (e, stack) {
+      _dbLogger.severe(
+        'Erro ao reconstruir tabela "$tableName" com $rowCount registro(s); mantendo tabela original para não perder dados offline: $e',
+        e,
+        stack,
+      );
+      // Transaction rollback already restores the original table name on SQLite.
+    }
+  }
+
+  /// Limpa sempre `usersLocal` (evitando vazamento de e-mails da equipe entre sessões)
+  /// e limpa registros PHI sincronizados (`isSynced == true`, ou todos quando `clearAll: true`).
+  Future<void> clearSyncedUserCache({bool clearAll = false}) async {
+    await transaction(() async {
+      await delete(usersLocal).go();
+
+      if (clearAll) {
+        await delete(patientsLocal).go();
+        await delete(appointmentsLocal).go();
+        await delete(waitListLocal).go();
+        await delete(odontogramLocal).go();
+        await delete(anamneseLocal).go();
+        await delete(evolutionsLocal).go();
+        await delete(attachmentsLocal).go();
+        await delete(treatmentItemsLocal).go();
+        await delete(auditLocal).go();
+      } else {
+        await (delete(patientsLocal)..where((t) => t.isSynced.equals(true))).go();
+        await (delete(appointmentsLocal)..where((t) => t.isSynced.equals(true))).go();
+        await (delete(waitListLocal)..where((t) => t.isSynced.equals(true))).go();
+        await (delete(odontogramLocal)..where((t) => t.isSynced.equals(true))).go();
+        await (delete(anamneseLocal)..where((t) => t.isSynced.equals(true))).go();
+        await (delete(evolutionsLocal)..where((t) => t.isSynced.equals(true))).go();
+        await (delete(attachmentsLocal)
+              ..where((t) =>
+                  t.isSynced.equals(true) & t.pendingDeletion.equals(false)))
+            .go();
+        await (delete(treatmentItemsLocal)..where((t) => t.isSynced.equals(true))).go();
+        await (delete(auditLocal)..where((t) => t.isSynced.equals(true))).go();
+      }
+    });
+  }
+
+  /// Indica se existem registros reais não sincronizados no banco SQLite local.
+  Future<bool> hasUnsyncedLocalData() async {
+    const demoLike = 'd0000000-0000-4000-8000-%';
+    const demoContains = '%d0000000-0000-4000-8000-%';
+    if ((await (select(patientsLocal)
+              ..where((t) => t.isSynced.equals(false) & t.id.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    if ((await (select(appointmentsLocal)
+              ..where((t) => t.isSynced.equals(false) & t.id.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    if ((await (select(waitListLocal)
+              ..where((t) => t.isSynced.equals(false) & t.id.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    if ((await (select(odontogramLocal)
+              ..where((t) =>
+                  t.isSynced.equals(false) & t.patientId.like(demoContains).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    if ((await (select(anamneseLocal)
+              ..where((t) => t.isSynced.equals(false) & t.patientId.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    if ((await (select(evolutionsLocal)
+              ..where((t) => t.isSynced.equals(false) & t.id.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    if ((await (select(attachmentsLocal)
+              ..where((t) =>
+                  (t.isSynced.equals(false) | t.pendingDeletion.equals(true)) &
+                  t.id.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    if ((await (select(treatmentItemsLocal)
+              ..where((t) => t.isSynced.equals(false) & t.id.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    if ((await (select(auditLocal)
+              ..where((t) => t.isSynced.equals(false) & t.resourceId.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
+    return false;
+  }
+}
+
+Future<void> _restrictPosixFilePermissions(File file) async {
+  if (!(Platform.isLinux || Platform.isMacOS)) return;
+  try {
+    if (!await file.exists()) {
+      await file.create(recursive: true);
+    }
+    await Process.run('chmod', ['600', file.path]);
+    for (final suffix in const ['-wal', '-shm', '-journal']) {
+      final aux = File('${file.path}$suffix');
+      if (await aux.exists()) {
+        await Process.run('chmod', ['600', aux.path]);
+      }
+    }
+  } catch (_) {
+    // Best-effort on POSIX filesystems that support chmod.
+  }
 }
 
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
     final dbFolder = await getApplicationDocumentsDirectory();
     final file = File(p.join(dbFolder.path, 'db.sqlite'));
-    return NativeDatabase(file);
+    await _restrictPosixFilePermissions(file);
+    return NativeDatabase(
+      file,
+      setup: (rawDb) {
+        // Best-effort re-harden permissions once SQLite initializes journal/WAL files.
+        _restrictPosixFilePermissions(file);
+      },
+    );
   });
 }
 

@@ -16,25 +16,37 @@ class NotificationHandler {
   void init() {
     if (_initialized) return;
     _initialized = true;
+    _realtime.on('ReceiveNotification', _onNotification);
+  }
 
-    _realtime.on('ReceiveNotification', (args) async {
-      if (args == null || args.isEmpty) return;
-      final pushEnabled = await _ref.read(storageServiceProvider).getPushNotificationsEnabled();
-      if (!pushEnabled) return;
+  void _onNotification(List<Object?>? args) {
+    _handleNotification(args);
+  }
 
-      final first = args[0];
-      String message;
-      if (first is String) {
-        message = first;
-      } else if (first is Map) {
-        message = (first['message'] ?? first['Message'] ?? first['title'] ?? first['Title'] ?? first.toString()).toString();
-      } else {
-        message = first?.toString() ?? '';
-      }
-      if (message.trim().isNotEmpty) {
-        _showTopSnackBar(message.trim());
-      }
-    });
+  Future<void> _handleNotification(List<Object?>? args) async {
+    if (args == null || args.isEmpty) return;
+    final pushEnabled = await _ref.read(storageServiceProvider).getPushNotificationsEnabled();
+    if (!pushEnabled) return;
+
+    final first = args[0];
+    String message;
+    if (first is String) {
+      message = first;
+    } else if (first is Map) {
+      message = (first['message'] ?? first['Message'] ?? first['title'] ?? first['Title'] ?? first.toString()).toString();
+    } else {
+      message = first?.toString() ?? '';
+    }
+    if (message.trim().isNotEmpty) {
+      _showTopSnackBar(message.trim());
+    }
+  }
+
+  void dispose() {
+    if (_initialized) {
+      _realtime.off('ReceiveNotification', _onNotification);
+      _initialized = false;
+    }
   }
 
   void _showTopSnackBar(String message) {
@@ -61,5 +73,7 @@ class NotificationHandler {
 
 final notificationHandlerProvider = Provider((ref) {
   final realtime = ref.watch(realtimeServiceProvider);
-  return NotificationHandler(ref, realtime);
+  final handler = NotificationHandler(ref, realtime);
+  ref.onDispose(handler.dispose);
+  return handler;
 });

@@ -201,43 +201,65 @@ List<ScheduleConflict> detectScheduleConflicts({
     }
   }
 
-  if (normStudent.isNotEmpty &&
+  final hasStudentId = studentId != null && studentId.trim().isNotEmpty;
+  final hasValidStudentName = normStudent.isNotEmpty &&
       normStudent != 'nao informado' &&
-      normStudent != 'nao atribuido') {
+      normStudent != 'nao atribuido';
+
+  if (hasStudentId || hasValidStudentName) {
     final studentMatch = overlapping.where((a) {
-      if (studentId != null && studentId.isNotEmpty && a.studentId == studentId) {
+      if (hasStudentId && a.studentId != null && a.studentId == studentId) {
         return true;
       }
-      return _normalizePerson(a.studentName) == normStudent;
+      if (hasValidStudentName && _normalizePerson(a.studentName) == normStudent) {
+        return true;
+      }
+      return false;
     }).firstOrNull;
     if (studentMatch != null) {
+      final displayStudent = (studentName != null && studentName.trim().isNotEmpty)
+          ? studentName.trim()
+          : (studentMatch.studentName?.trim().isNotEmpty == true
+              ? studentMatch.studentName!.trim()
+              : 'Aluno selecionado');
       conflicts.add(
         ScheduleConflict(
           type: ScheduleConflictType.student,
           message:
-              'A dupla/aluno "${studentName!.trim()}" já está agendada neste horário com ${studentMatch.patientName}.',
+              'A dupla/aluno "$displayStudent" já está agendada neste horário com ${studentMatch.patientName}.',
           conflictingAppointment: studentMatch,
         ),
       );
     }
   }
 
-  if (normProfessor.isNotEmpty &&
+  final hasProfessorId = professorId != null && professorId.trim().isNotEmpty;
+  final hasValidProfessorName = normProfessor.isNotEmpty &&
       normProfessor != 'nao informado' &&
-      normProfessor != 'nao atribuido') {
+      normProfessor != 'nao atribuido';
+
+  if (hasProfessorId || hasValidProfessorName) {
     final professorMatch = overlapping.where((a) {
       if (sameClinic(a)) return false; // Professor pode supervisionar múltiplas cadeiras na mesma clínica
-      if (professorId != null && professorId.isNotEmpty && a.professorId == professorId) {
+      if (hasProfessorId && a.professorId != null && a.professorId == professorId) {
         return true;
       }
-      return _normalizePerson(a.professorName) == normProfessor;
+      if (hasValidProfessorName && _normalizePerson(a.professorName) == normProfessor) {
+        return true;
+      }
+      return false;
     }).firstOrNull;
     if (professorMatch != null) {
+      final displayProf = (professorName != null && professorName.trim().isNotEmpty)
+          ? professorName.trim()
+          : (professorMatch.professorName?.trim().isNotEmpty == true
+              ? professorMatch.professorName!.trim()
+              : 'Professor selecionado');
       conflicts.add(
         ScheduleConflict(
           type: ScheduleConflictType.professor,
           message:
-              'O professor "${professorName!.trim()}" já está alocado em ${professorMatch.clinicName ?? "outra clínica"} neste horário.',
+              'O professor "$displayProf" já está alocado em ${professorMatch.clinicName ?? "outra clínica"} neste horário.',
           conflictingAppointment: professorMatch,
         ),
       );

@@ -6,6 +6,7 @@ import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:drift/drift.dart';
 
 /// Resultado de uma sincronização bidirecional (envio + recebimento) com o servidor.
@@ -35,6 +36,12 @@ class SyncService {
   final Logger _logger = Logger('SyncService');
   Timer? _syncTimer;
   Future<bool>? _inFlightSync;
+  Future<SyncResult>? _inFlightSyncNow;
+  final StreamController<DateTime> _syncCompletedController =
+      StreamController<DateTime>.broadcast();
+
+  /// Emite um evento sempre que um ciclo de sincronização (manual ou em segundo plano) conclui.
+  Stream<DateTime> get onSyncCompleted => _syncCompletedController.stream;
 
   void startAutoSync() {
     _syncTimer?.cancel();
@@ -42,12 +49,58 @@ class SyncService {
     _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) => unawaited(syncAll()));
   }
 
+  /// Verifica se o usuário autenticado atual é o proprietário da fila offline pendente
+  /// (ou se não há proprietário estrangeiro), impedindo que o Usuário B envie registros
+  /// criados offline pelo Usuário A sob o JWT do Usuário B.
+  Future<bool> _canCurrentUserPushPendingQueue() async {
+    final storage = _ref.read(storageServiceProvider);
+    final queueOwnerId = await storage.getPendingQueueOwnerId();
+    if (queueOwnerId == null || queueOwnerId.isEmpty) {
+      return true;
+    }
+
+    final currentUserId = _ref.read(authViewModelProvider).user?.id;
+    if (currentUserId == null || currentUserId.isEmpty) {
+      final lastUserId = await storage.getLastUserId();
+      return lastUserId == null || lastUserId == queueOwnerId;
+    }
+
+    if (currentUserId == queueOwnerId) {
+      return true;
+    }
+
+    final hasPending = await _db.hasUnsyncedLocalData();
+    if (!hasPending) {
+      await storage.savePendingQueueOwnerId(currentUserId);
+      return true;
+    }
+
+    _logger.warning(
+      'Push offline bloqueado: fila pendente pertence a outro usuário ($queueOwnerId != $currentUserId).',
+    );
+    return false;
+  }
+
   /// Sincronização completa bidirecional sob demanda:
   /// 1) valida conexão ativa com o servidor;
   /// 2) aguarda/executa envio de pendências locais (push) sem corrida paralela;
   /// 3) baixa pacientes, clínicas, agendamentos e usuários atualizados de outros computadores (pull);
   /// 4) garante a conexão SignalR em tempo real ativa.
-  Future<SyncResult> syncNow() async {
+  Future<SyncResult> syncNow() {
+    final existing = _inFlightSyncNow;
+    if (existing != null) {
+      return existing;
+    }
+    final future = _runSyncNow();
+    _inFlightSyncNow = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightSyncNow, future)) {
+        _inFlightSyncNow = null;
+      }
+    });
+  }
+
+  Future<SyncResult> _runSyncNow() async {
     final now = DateTime.now();
     if (OfflineDemoSession.isActive) {
       return SyncResult(
@@ -86,8 +139,9 @@ class SyncService {
       );
     }
 
-    // 2. Aguarda push em andamento ou inicia novo push antes do pull (evita corrida push/pull)
-    final pushOk = await syncAll();
+    // 2. Verifica isolamento de fila offline antes de executar o push
+    final canPushQueue = await _canCurrentUserPushPendingQueue();
+    final pushOk = canPushQueue ? await syncAll() : false;
 
     // 3. Pull completo dos dados mais recentes do servidor para este computador
     int patientsCount = 0;
@@ -130,6 +184,22 @@ class SyncService {
     // 4. Garante/reconecta o canal SignalR para atualizações automáticas em tempo real
     unawaited(_ref.read(realtimeServiceProvider).init());
 
+    final completedAt = DateTime.now();
+    if (!_syncCompletedController.isClosed) {
+      _syncCompletedController.add(completedAt);
+    }
+
+    if (!canPushQueue) {
+      return SyncResult(
+        success: false,
+        patientsCount: patientsCount,
+        appointmentsCount: appointmentsCount,
+        syncedAt: completedAt,
+        errorMessage:
+            'Há registros offline pendentes de outro usuário neste computador. Faça login com a conta original para sincronizá-los.',
+      );
+    }
+
     if (!pushOk || pullFailures.isNotEmpty) {
       final details = <String>[];
       if (!pushOk) details.add('envio de pendências');
@@ -138,7 +208,7 @@ class SyncService {
         success: false,
         patientsCount: patientsCount,
         appointmentsCount: appointmentsCount,
-        syncedAt: DateTime.now(),
+        syncedAt: completedAt,
         errorMessage: 'Sincronização parcial — houve falha em: ${details.join(' e ')}. Tente novamente.',
       );
     }
@@ -147,7 +217,7 @@ class SyncService {
       success: true,
       patientsCount: patientsCount,
       appointmentsCount: appointmentsCount,
-      syncedAt: DateTime.now(),
+      syncedAt: completedAt,
     );
   }
 
@@ -162,6 +232,10 @@ class SyncService {
 
     final token = await _ref.read(storageServiceProvider).getAccessToken();
     if (token == null || token.isEmpty) return false;
+
+    if (!await _canCurrentUserPushPendingQueue()) {
+      return false;
+    }
 
     final future = _runSyncAll();
     _inFlightSync = future;
@@ -186,9 +260,18 @@ class SyncService {
       allOk &= await _syncAttachments();
       allOk &= await _syncAuditLogs();
       _logger.info('Sincronização concluída (allOk=$allOk).');
+
+      if (allOk && !await _db.hasUnsyncedLocalData()) {
+        final currentUserId = _ref.read(authViewModelProvider).user?.id;
+        await _ref.read(storageServiceProvider).savePendingQueueOwnerId(currentUserId);
+      }
     } catch (e) {
       allOk = false;
       _logger.severe('Erro crítico durante a sincronização: $e');
+    } finally {
+      if (!_syncCompletedController.isClosed) {
+        _syncCompletedController.add(DateTime.now());
+      }
     }
     return allOk;
   }
@@ -229,9 +312,14 @@ class SyncService {
       final repository = _ref.read(auditRepositoryProvider);
       var allOk = true;
       for (final log in pending) {
-        final sent = await repository.syncPendingAccess(log.resourceId, log.action);
+        final sent = await repository.syncPendingAccess(
+          log.resourceId,
+          log.action,
+          occurredAt: log.timestamp,
+        );
         if (sent) {
-          await (_db.delete(_db.auditLocal)..where((t) => t.id.equals(log.id))).go();
+          await (_db.update(_db.auditLocal)..where((t) => t.id.equals(log.id)))
+              .write(const AuditLocalCompanion(isSynced: Value(true)));
         } else {
           allOk = false;
         }
@@ -254,10 +342,17 @@ class SyncService {
   }
 
   void stop() => _syncTimer?.cancel();
+
+  void dispose() {
+    _syncTimer?.cancel();
+    if (!_syncCompletedController.isClosed) {
+      _syncCompletedController.close();
+    }
+  }
 }
 
 final syncServiceProvider = Provider((ref) {
   final service = SyncService(ref.watch(databaseProvider), ref);
-  ref.onDispose(service.stop);
+  ref.onDispose(service.dispose);
   return service;
 });

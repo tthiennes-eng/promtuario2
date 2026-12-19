@@ -7,29 +7,42 @@ class PdfFontHelper {
   PdfFontHelper._();
 
   static pw.ThemeData? _cachedTheme;
-  static bool _attemptedLoad = false;
+  static Future<pw.ThemeData?>? _inFlightLoad;
 
   /// Retorna um [pw.ThemeData] com fontes Unicode embutidas (Regular + Bold).
   /// Caso os assets não estejam disponíveis (ex.: testes unitários sem binding),
-  /// retorna `null` para permitir fallback seguro para a fonte padrão do `pdf`.
-  static Future<pw.ThemeData?> loadUnicodeTheme() async {
-    if (_attemptedLoad) return _cachedTheme;
-    _attemptedLoad = true;
+  /// retorna `null` sem cachear a falha permanentemente para permitir nova tentativa.
+  static Future<pw.ThemeData?> loadUnicodeTheme() {
+    if (_cachedTheme != null) return Future.value(_cachedTheme);
+    final existing = _inFlightLoad;
+    if (existing != null) return existing;
+
+    final future = _loadFontsInternal();
+    _inFlightLoad = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightLoad, future)) {
+        _inFlightLoad = null;
+      }
+    });
+  }
+
+  static Future<pw.ThemeData?> _loadFontsInternal() async {
     try {
       final regularData = await rootBundle.load('assets/fonts/LiberationSans-Regular.ttf');
       final boldData = await rootBundle.load('assets/fonts/LiberationSans-Bold.ttf');
       final regular = pw.Font.ttf(regularData);
       final bold = pw.Font.ttf(boldData);
-      _cachedTheme = pw.ThemeData.withFont(
+      final theme = pw.ThemeData.withFont(
         base: regular,
         bold: bold,
         italic: regular,
         boldItalic: bold,
       );
+      _cachedTheme = theme;
+      return theme;
     } catch (_) {
-      _cachedTheme = null;
+      return null;
     }
-    return _cachedTheme;
   }
 
   /// Cria um [pw.Document] já configurado com fonte Unicode quando disponível.

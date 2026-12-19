@@ -24,7 +24,7 @@ class WaitListScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final waitListAsync = ref.watch(waitListViewModelProvider(clinicId));
     final canManageAgenda =
-        ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? true;
+        ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -296,7 +296,7 @@ class _WaitListCard extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Especialidade: ${entry.specialty}${regOrder != null ? " • Cadastro #$regOrder" : ""}'),
-            Text('Aguardando desde: ${DateFormat('dd/MM/yyyy HH:mm').format(entry.createdAt)}',
+            Text('Aguardando desde: ${DateFormat('dd/MM/yyyy HH:mm').format(entry.createdAt.toLocal())}',
                 style: const TextStyle(fontSize: 11, color: Colors.grey)),
           ],
         ),
@@ -335,9 +335,10 @@ class _WaitListCard extends ConsumerWidget {
   }
 
   Color _getPriorityColor(String priority) {
-    return switch (priority.toLowerCase()) {
+    final norm = priority.trim().toLowerCase();
+    return switch (norm) {
       'urgente' => Colors.red,
-      'prioritário' => Colors.orange,
+      'prioritário' || 'prioritario' || 'alta' => Colors.orange,
       _ => Colors.blue,
     };
   }

@@ -1,35 +1,59 @@
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/dashboard/domain/services/statistical_engine.dart';
 
 class StatisticalStudiesRepository {
   final ApiClient _apiClient;
   final AppDatabase _localDb;
+  final UserRole? Function()? getCurrentRole;
 
-  StatisticalStudiesRepository(this._apiClient, this._localDb);
+  StatisticalStudiesRepository(
+    this._apiClient,
+    this._localDb, {
+    this.getCurrentRole,
+  });
+
+  bool _canAccessSensitiveStudies() {
+    // Em testes unitários diretos (sem getCurrentRole injetado), mantém comportamento completo.
+    final resolver = getCurrentRole;
+    if (resolver == null) return true;
+    final role = resolver();
+    return role == UserRole.admin ||
+        role == UserRole.coordenador ||
+        role == UserRole.professor;
+  }
 
   Future<Map<String, dynamic>> getStatisticalStudies({
     DateTime? start,
     DateTime? end,
     String? clinicId,
   }) async {
-    try {
-      final response = await _apiClient.instance.get(
-        '/Reports/statistical-studies',
-        queryParameters: {
-          if (start != null) 'start': start.toUtc().toIso8601String(),
-          if (end != null) 'end': end.toUtc().toIso8601String(),
-          if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
-        },
-      );
-      if (response.data is Map) {
-        return Map<String, dynamic>.from(response.data as Map);
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get(
+          '/Reports/statistical-studies',
+          queryParameters: {
+            if (start != null) 'start': start.toUtc().toIso8601String(),
+            if (end != null) 'end': end.toUtc().toIso8601String(),
+            if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+          },
+        );
+        if (response.data is Map) {
+          return Map<String, dynamic>.from(response.data as Map);
+        }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) {
+          rethrow;
+        }
+      } catch (_) {
+        // Fallback para agregação local via SQLite quando offline ou servidor desatualizado
       }
-    } catch (_) {
-      // Fallback silencioso para agregação local via SQLite quando offline ou servidor desatualizado
     }
 
     return _buildFromLocalDb(start: start, end: end, clinicId: clinicId);
@@ -60,34 +84,38 @@ class StatisticalStudiesRepository {
     String? clinicId,
   }) async {
     final isDemo = OfflineDemoSession.isActive;
+    final canSeeSensitive = _canAccessSensitiveStudies();
     final allPatients = await _localDb.select(_localDb.patientsLocal).get();
     final patients = isDemo
         ? allPatients.where((p) => OfflineDemoSession.isDemoId(p.id)).toList()
-        : allPatients;
+        : allPatients.where((p) => !OfflineDemoSession.isDemoId(p.id)).toList();
     final clinics = await _localDb.select(_localDb.clinicsLocal).get();
     final allAppointments = await _localDb.select(_localDb.appointmentsLocal).get();
     final appointments = isDemo
         ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
-        : allAppointments;
+        : allAppointments.where((a) => !OfflineDemoSession.isDemoId(a.id)).toList();
     final allEvolutions = await _localDb.select(_localDb.evolutionsLocal).get();
     final evolutions = isDemo
         ? allEvolutions.where((e) => OfflineDemoSession.isDemoId(e.id)).toList()
-        : allEvolutions;
+        : allEvolutions.where((e) => !OfflineDemoSession.isDemoId(e.id)).toList();
     final allOdontograms = await _localDb.select(_localDb.odontogramLocal).get();
     final allAnamneses = await _localDb.select(_localDb.anamneseLocal).get();
     final allWaitList = await _localDb.select(_localDb.waitListLocal).get();
     final waitList = isDemo
         ? allWaitList.where((w) => OfflineDemoSession.isDemoId(w.id)).toList()
-        : allWaitList;
+        : allWaitList.where((w) => !OfflineDemoSession.isDemoId(w.id)).toList();
     final allTreatmentItems = await _localDb.select(_localDb.treatmentItemsLocal).get();
     final treatmentItems = isDemo
         ? allTreatmentItems.where((ti) => OfflineDemoSession.isDemoId(ti.id)).toList()
-        : allTreatmentItems;
+        : allTreatmentItems.where((ti) => !OfflineDemoSession.isDemoId(ti.id)).toList();
     final allAttachments = await _localDb.select(_localDb.attachmentsLocal).get();
     final attachments = isDemo
         ? allAttachments.where((a) => OfflineDemoSession.isDemoId(a.patientId)).toList()
-        : allAttachments;
-    final allAuditLogs = await _localDb.select(_localDb.auditLocal).get();
+        : allAttachments.where((a) => !OfflineDemoSession.isDemoId(a.patientId)).toList();
+    // Modo Demo nunca lê logs reais de auditoria do dispositivo (HIGH-24).
+    final allAuditLogs = isDemo
+        ? const <AuditLocalData>[]
+        : await _localDb.select(_localDb.auditLocal).get();
 
     final clinicNames = <String, String>{for (final c in clinics) c.id: c.name};
 
@@ -100,8 +128,10 @@ class StatisticalStudiesRepository {
     final filteredEvos = evolutions.where((e) {
       if (!_inPeriod(e.createdAt, start, end)) return false;
       if (clinicId != null && clinicId.isNotEmpty) {
-        final targetName = clinicNames[clinicId]?.toLowerCase();
-        if (targetName != null && (e.clinicName ?? '').toLowerCase() != targetName) return false;
+        final targetName = clinicNames[clinicId]?.trim().toLowerCase();
+        if (targetName != null && (e.clinicName ?? '').trim().toLowerCase() != targetName) {
+          return false;
+        }
       }
       return true;
     }).toList();
@@ -995,24 +1025,33 @@ class StatisticalStudiesRepository {
     }).toList()
       ..sort((a, b) => (b['total'] as int).compareTo(a['total'] as int));
 
-    const weekdays = [(1, 'Seg'), (2, 'Ter'), (3, 'Qua'), (4, 'Qui'), (5, 'Sex'), (6, 'Sáb')];
+    const weekdays = [
+      (1, 'Seg'),
+      (2, 'Ter'),
+      (3, 'Qua'),
+      (4, 'Qui'),
+      (5, 'Sex'),
+      (6, 'Sáb'),
+      (7, 'Dom'),
+    ];
     final absenteeismByWeekday = weekdays.map((w) {
-      final list = filteredAppts.where((a) => a.startTime.weekday == w.$1).toList();
+      final list = filteredAppts.where((a) => a.startTime.toLocal().weekday == w.$1).toList();
       final missed = list.where((a) => a.status.toLowerCase() == 'noshow' || a.status.toLowerCase() == 'missed').length;
       return {'day': w.$2, 'total': list.length, 'missed': missed, 'rate': _pct(missed, list.length)};
     }).toList();
 
     const periods = [('Manhã (07h–12h)', 0, 12), ('Tarde (12h–18h)', 12, 18), ('Noite (18h+)', 18, 24)];
     final absenteeismByPeriod = periods.map((per) {
-      final list = filteredAppts.where((a) => a.startTime.hour >= per.$2 && a.startTime.hour < per.$3).toList();
+      final list = filteredAppts.where((a) => a.startTime.toLocal().hour >= per.$2 && a.startTime.toLocal().hour < per.$3).toList();
       final missed = list.where((a) => a.status.toLowerCase() == 'noshow' || a.status.toLowerCase() == 'missed').length;
       return {'period': per.$1, 'total': list.length, 'missed': missed, 'rate': _pct(missed, list.length)};
     }).toList();
 
-    // Série mensal (6 meses)
+    // Série mensal (6 meses) ancorada no fim do período filtrado (MED-09)
+    final trendAnchor = (end ?? now).toLocal();
     final monthlyTrend = <Map<String, dynamic>>[];
     for (int i = 5; i >= 0; i--) {
-      final mStart = DateTime(now.year, now.month - i, 1);
+      final mStart = DateTime(trendAnchor.year, trendAnchor.month - i, 1);
       final mEnd = DateTime(mStart.year, mStart.month + 1, 1);
       final mAppts = filteredAppts.where((a) => !a.startTime.isBefore(mStart) && a.startTime.isBefore(mEnd)).toList();
       final mEvos = filteredEvos.where((e) => !e.createdAt.isBefore(mStart) && e.createdAt.isBefore(mEnd)).length;
@@ -1243,22 +1282,26 @@ class StatisticalStudiesRepository {
           'avgDurationMinutes': _round1(StatisticalEngine.mean(durationMinutes)),
           'samples': durationMinutes.length,
         },
-        'productivityByStudent': byStudent.entries
-            .map((e) => {
-                  'name': e.key,
-                  'evolutions': e.value.length,
-                  'signed': e.value.where((x) => x.isSignedByProfessor).length,
-                })
-            .toList()
-          ..sort((a, b) => (b['evolutions'] as int).compareTo(a['evolutions'] as int)),
-        'productivityByProfessor': byProf.entries
-            .map((e) => {
-                  'name': e.key,
-                  'evolutions': e.value.length,
-                  'signed': e.value.where((x) => x.isSignedByProfessor).length,
-                })
-            .toList()
-          ..sort((a, b) => (b['evolutions'] as int).compareTo(a['evolutions'] as int)),
+        'productivityByStudent': !canSeeSensitive
+            ? <Map<String, dynamic>>[]
+            : (byStudent.entries
+                .map((e) => {
+                      'name': e.key,
+                      'evolutions': e.value.length,
+                      'signed': e.value.where((x) => x.isSignedByProfessor).length,
+                    })
+                .toList()
+              ..sort((a, b) => (b['evolutions'] as int).compareTo(a['evolutions'] as int))),
+        'productivityByProfessor': !canSeeSensitive
+            ? <Map<String, dynamic>>[]
+            : (byProf.entries
+                .map((e) => {
+                      'name': e.key,
+                      'evolutions': e.value.length,
+                      'signed': e.value.where((x) => x.isSignedByProfessor).length,
+                    })
+                .toList()
+              ..sort((a, b) => (b['evolutions'] as int).compareTo(a['evolutions'] as int))),
         'waitList': {
           'total': filteredWaitList.length,
           'pending': filteredWaitList.length,
@@ -1326,13 +1369,19 @@ class StatisticalStudiesRepository {
           'byType': topMap(attachmentsByType, 10),
         },
         'audit': {
-          'totalChangeLogs': periodAuditLogs.length,
-          'patientsWithChanges': periodAuditLogs.map((l) => l.resourceId).toSet().length,
-          'recentChanges30d': periodAuditLogs.where((l) => !l.timestamp.isBefore(auditCutoff30d)).length,
-          'topEditors': topEditorsLocal.take(10).map((e) => {'name': e.key, 'changes': e.value}).toList(),
+          'totalChangeLogs': canSeeSensitive ? periodAuditLogs.length : 0,
+          'patientsWithChanges': canSeeSensitive
+              ? periodAuditLogs.map((l) => l.resourceId).toSet().length
+              : 0,
+          'recentChanges30d': canSeeSensitive
+              ? periodAuditLogs.where((l) => !l.timestamp.isBefore(auditCutoff30d)).length
+              : 0,
+          'topEditors': canSeeSensitive
+              ? topEditorsLocal.take(10).map((e) => {'name': e.key, 'changes': e.value}).toList()
+              : <Map<String, dynamic>>[],
         },
       },
-      'patientDataset': patientDataset,
+      'patientDataset': canSeeSensitive ? patientDataset : <Map<String, dynamic>>[],
     };
   }
 
@@ -1951,10 +2000,15 @@ class StatisticalStudiesRepository {
       for (final site in rawPontos) {
         if (site is! Map) continue;
         toothSites++;
-        final prof = int.tryParse((site['profundidade'] ?? '0').toString()) ?? 0;
-        final rec = int.tryParse((site['recessao'] ?? '0').toString()) ?? 0;
+        double parseMetric(dynamic raw) {
+          if (raw == null) return 0.0;
+          if (raw is num) return raw.toDouble();
+          return double.tryParse(raw.toString().trim().replaceAll(',', '.')) ?? 0.0;
+        }
+        final prof = parseMetric(site['profundidade']);
+        final rec = parseMetric(site['recessao']);
         final nic = site['nivelInsercao'] != null
-            ? (int.tryParse(site['nivelInsercao'].toString()) ?? (prof + rec))
+            ? (double.tryParse(site['nivelInsercao'].toString().trim().replaceAll(',', '.')) ?? (prof + rec))
             : (prof + rec);
         final pl = _isTruthy(site['placa']);
         final ss = _isTruthy(site['sangramento']);
@@ -1965,13 +2019,13 @@ class StatisticalStudiesRepository {
         if (ss) toothBleeding++;
         if (sup) hasSuppuration = true;
         if (prof > 0) {
-          allProbingDepths.add(prof.toDouble());
-          if (prof > maxPd) maxPd = prof;
+          allProbingDepths.add(prof);
+          if (prof.round() > maxPd) maxPd = prof.round();
           if (prof >= 4) hasPocket4mm = true;
           if (prof >= 6) hasPocket6mm = true;
         }
-        if (rec != 0) allRecessions.add(rec.toDouble());
-        if (prof > 0 || rec != 0) allNicValues.add(nic.toDouble());
+        if (rec != 0) allRecessions.add(rec);
+        if (prof > 0 || rec != 0) allNicValues.add(nic);
       }
 
       if (evaluated && toothSites > 0) {
@@ -2570,5 +2624,6 @@ class StatisticalStudiesRepository {
 
   static double _pct(int n, int d) => d == 0 ? 0.0 : double.parse(((n / d) * 100.0).toStringAsFixed(1));
 
-  static double _round1(double v) => double.parse(v.toStringAsFixed(1));
+  static double _round1(double v) =>
+      v.isFinite ? double.parse(v.toStringAsFixed(1)) : 0.0;
 }

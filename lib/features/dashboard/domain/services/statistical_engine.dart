@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -545,14 +546,30 @@ class StatisticalEngine {
       'hasLgpdConsent',
     ];
 
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'Exportação local de arquivo CSV está disponível nos aplicativos Desktop/Mobile.',
+      );
+    }
+
     String escapeCsv(dynamic val) {
       if (val == null) return '';
       if (val is bool) return val ? '1' : '0';
-      final s = val.toString().replaceAll('"', '""');
-      if (s.contains(';') || s.contains(',') || s.contains('"') || s.contains('\n')) {
-        return '"$s"';
+      var s = val.toString().replaceAll('\r', ' ').replaceAll('\n', ' ');
+      if (s.isNotEmpty) {
+        final first = s[0];
+        if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t') {
+          s = "'$s";
+        }
       }
-      return s;
+      final escaped = s.replaceAll('"', '""');
+      if (escaped.contains(';') ||
+          escaped.contains(',') ||
+          escaped.contains('"') ||
+          escaped.contains('\n')) {
+        return '"$escaped"';
+      }
+      return escaped;
     }
 
     final buffer = StringBuffer('\uFEFF'); // UTF-8 BOM para Excel pt-BR
@@ -562,7 +579,7 @@ class StatisticalEngine {
     }
 
     final dir = await getApplicationDocumentsDirectory();
-    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final stamp = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
     final file = File('${dir.path}/estudo_estatistico_anonimizado_$stamp.csv');
     await file.writeAsString(buffer.toString());
     return file;
@@ -570,6 +587,11 @@ class StatisticalEngine {
 
   /// Gera relatório executivo em PDF consolidando os 5 grupos de estudos estatísticos.
   static Future<File> exportStatisticalSummaryPdf(Map<String, dynamic> payload) async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'Exportação local de arquivo PDF está disponível nos aplicativos Desktop/Mobile.',
+      );
+    }
     final doc = await PdfFontHelper.createDocument();
     final epi = _asMap(payload['epidemiological']);
     final odo = _asMap(epi['odontogram']);
@@ -731,7 +753,7 @@ class StatisticalEngine {
     );
 
     final dir = await getApplicationDocumentsDirectory();
-    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final stamp = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
     final file = File('${dir.path}/relatorio_estatistico_$stamp.pdf');
     await file.writeAsBytes(await doc.save());
     return file;

@@ -17,10 +17,12 @@ class UserListScreen extends ConsumerStatefulWidget {
 
 class _UserListScreenState extends ConsumerState<UserListScreen> {
   Timer? _searchDebounce;
+  final _searchController = TextEditingController();
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -36,13 +38,20 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
   @override
   Widget build(BuildContext context) {
     final usersAsync = ref.watch(userManagementViewModelProvider);
+    final currentUser = ref.watch(authViewModelProvider).user;
+    final isCurrentAdmin = currentUser?.role == UserRole.admin;
+    final activeRole = ref.read(userManagementViewModelProvider.notifier).activeRole;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Gestão de Usuários'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.filter_list),
+            icon: Icon(
+              activeRole != null ? Icons.filter_alt : Icons.filter_list,
+              color: activeRole != null ? Theme.of(context).colorScheme.primary : null,
+            ),
+            tooltip: activeRole != null ? 'Filtro: ${activeRole.displayName}' : 'Filtrar por perfil',
             onPressed: () => _showFilterDialog(context),
           ),
         ],
@@ -52,11 +61,23 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: SearchBar(
+              controller: _searchController,
               hintText: 'Buscar por nome ou e-mail...',
               leading: const Icon(Icons.search),
               onChanged: _onSearchChanged,
             ),
           ),
+          if (activeRole != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: InputChip(
+                  label: Text('Perfil: ${activeRole.displayName}'),
+                  onDeleted: () => ref.read(userManagementViewModelProvider.notifier).filterByRole(null),
+                ),
+              ),
+            ),
           Expanded(
             child: usersAsync.when(
               data: (users) => users.isEmpty
@@ -67,10 +88,11 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                       separatorBuilder: (_, __) => const Divider(),
                       itemBuilder: (context, index) {
                         final user = users[index];
-                        final currentUser = ref.watch(authViewModelProvider).user;
-                        final isCurrentAdmin = currentUser?.role == UserRole.admin;
                         final isSelf = currentUser?.id == user.id;
                         final canModifyUser = isCurrentAdmin || user.role != UserRole.admin;
+                        final subtitleText = user.email.trim().isNotEmpty
+                            ? '${user.email} • ${user.role.displayName}'
+                            : user.role.displayName;
                         return ListTile(
                           leading: CircleAvatar(
                             child: Text(
@@ -80,7 +102,7 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                             ),
                           ),
                           title: Text(user.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text('${user.email} • ${user.role.displayName}'),
+                          subtitle: Text(subtitleText),
                           trailing: Switch(
                             value: user.isActive,
                             onChanged: (canModifyUser && !isSelf)
@@ -102,7 +124,9 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                                   }
                                 : null,
                           ),
-                          onTap: (canModifyUser && !isSelf) ? () => _showEditRoleDialog(context, user, isCurrentAdmin) : null,
+                          onTap: (canModifyUser && !isSelf)
+                              ? () => _showEditRoleDialog(context, user, isCurrentAdmin)
+                              : null,
                         );
                       },
                     ),
@@ -167,30 +191,33 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
   }
 
   void _showFilterDialog(BuildContext context) {
+    final currentRole = ref.read(userManagementViewModelProvider.notifier).activeRole;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogCtx) => AlertDialog(
         title: const Text('Filtrar por Perfil'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          children: UserRole.values.map((role) {
-            return ListTile(
-              title: Text(role.displayName),
+          children: [
+            ListTile(
+              title: const Text('Todos'),
+              trailing: currentRole == null ? const Icon(Icons.check, color: Colors.green) : null,
               onTap: () {
-                ref.read(userManagementViewModelProvider.notifier).filterByRole(role);
-                Navigator.pop(context);
+                ref.read(userManagementViewModelProvider.notifier).filterByRole(null);
+                Navigator.pop(dialogCtx);
               },
-            );
-          }).toList()
-            ..insert(
-                0,
-                ListTile(
-                  title: const Text('Todos'),
-                  onTap: () {
-                    ref.read(userManagementViewModelProvider.notifier).filterByRole(null);
-                    Navigator.pop(context);
-                  },
-                )),
+            ),
+            ...UserRole.values.map((role) {
+              return ListTile(
+                title: Text(role.displayName),
+                trailing: currentRole == role ? const Icon(Icons.check, color: Colors.green) : null,
+                onTap: () {
+                  ref.read(userManagementViewModelProvider.notifier).filterByRole(role);
+                  Navigator.pop(dialogCtx);
+                },
+              );
+            }),
+          ],
         ),
       ),
     );

@@ -44,6 +44,18 @@ class AppointmentRepository implements IAppointmentRepository {
     return (orderByPatient: orderMap, codeByPatient: codeMap);
   }
 
+  Set<String> _expandClinicIds(String clinicId, List<ClinicLocalData> localClinics) {
+    final ids = <String>{clinicId};
+    for (final c in localClinics) {
+      final detId = Clinic.deterministicId(c.name);
+      if (c.id == clinicId || detId == clinicId) {
+        ids.add(c.id);
+        ids.add(detId);
+      }
+    }
+    return ids;
+  }
+
   @override
   Future<List<Appointment>> getAppointments({
     required DateTime start,
@@ -53,6 +65,7 @@ class AppointmentRepository implements IAppointmentRepository {
     final remoteClinicNames = <String, String>{};
     final remoteOrderByPatient = <String, int>{};
     final remoteCodeByPatient = <String, String>{};
+    List<Appointment>? remoteAppointments;
     try {
       final response = await _apiClient.instance.get(
         '/appointments',
@@ -68,10 +81,14 @@ class AppointmentRepository implements IAppointmentRepository {
       if (rawData is List) {
         data = rawData;
       } else if (rawData is Map) {
-        data = rawData['items'] ?? rawData['data'] ?? [];
+        final nested = rawData['items'] ?? rawData['data'];
+        if (nested is List) data = nested;
       }
 
-      final remoteAppointments = data.map((item) => _appointmentFromJson(Map<String, dynamic>.from(item))).toList();
+      remoteAppointments = data
+          .whereType<Map>()
+          .map((item) => _appointmentFromJson(Map<String, dynamic>.from(item)))
+          .toList();
       for (final app in remoteAppointments) {
         if (app.clinicName != null && app.clinicName!.isNotEmpty) {
           remoteClinicNames[app.clinicId] = app.clinicName!;
@@ -108,10 +125,58 @@ class AppointmentRepository implements IAppointmentRepository {
       ...remoteCodeByPatient,
     };
 
+    final expandedClinicIds = clinicId != null
+        ? _expandClinicIds(clinicId, localClinics)
+        : null;
+
+    if (remoteAppointments != null) {
+      final mappedById = <String, Appointment>{};
+      for (final app in remoteAppointments) {
+        mappedById[app.id] = app.copyWith(
+          clinicName: (app.clinicName != null && app.clinicName!.isNotEmpty)
+              ? app.clinicName
+              : clinicNamesById[app.clinicId],
+          patientRegistrationOrder:
+              app.patientRegistrationOrder ?? orderByPatient[app.patientId],
+          patientProntuarioCode:
+              (app.patientProntuarioCode != null && app.patientProntuarioCode!.isNotEmpty)
+                  ? app.patientProntuarioCode
+                  : (codeByPatient[app.patientId] ??
+                      ProntuarioCodeGenerator.fromPatientId(app.patientId)),
+        );
+      }
+      final unsyncedLocal = await (_localDb.select(_localDb.appointmentsLocal)
+            ..where((t) {
+              var expr = t.isSynced.equals(false) &
+                  t.endTime.isBiggerThanValue(start) &
+                  t.startTime.isSmallerThanValue(end);
+              if (expandedClinicIds != null) {
+                expr = expr & t.clinicId.isIn(expandedClinicIds);
+              }
+              if (OfflineDemoSession.isActive) {
+                expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
+              }
+              return expr;
+            }))
+          .get();
+      for (final row in unsyncedLocal) {
+        mappedById[row.id] = _mapSchemaToEntity(
+          row,
+          clinicName: clinicNamesById[row.clinicId],
+          patientRegistrationOrder: orderByPatient[row.patientId],
+          patientProntuarioCode: codeByPatient[row.patientId] ??
+              ProntuarioCodeGenerator.fromPatientId(row.patientId),
+        );
+      }
+      return mappedById.values.toList();
+    }
+
     final results = await (_localDb.select(_localDb.appointmentsLocal)
           ..where((t) {
             var expr = t.endTime.isBiggerThanValue(start) & t.startTime.isSmallerThanValue(end);
-            if (clinicId != null) expr = expr & t.clinicId.equals(clinicId);
+            if (expandedClinicIds != null) {
+              expr = expr & t.clinicId.isIn(expandedClinicIds);
+            }
             if (OfflineDemoSession.isActive) {
               expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
             }
@@ -300,16 +365,20 @@ class AppointmentRepository implements IAppointmentRepository {
     }
   }
 
-  Future<void> _reconcileFromServer(String appointmentId) async {
+  Future<void> _reconcileFromServer(
+    String appointmentId, {
+    bool allowDeleteOnNotFound = false,
+  }) async {
     try {
       final res = await _apiClient.instance.get('/appointments/$appointmentId');
-      if (res.data is Map) {
+      if (res.statusCode == 200 && res.data is Map) {
         final serverEntity = _appointmentFromJson(Map<String, dynamic>.from(res.data as Map));
         await _saveLocal(serverEntity, true);
         return;
       }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
+      // Nunca deleta registro local em 403, 500 ou erro de rede; apenas em 404 explícito quando permitido.
+      if (e.response?.statusCode == 404 && allowDeleteOnNotFound) {
         await (_localDb.delete(_localDb.appointmentsLocal)
               ..where((t) => t.id.equals(appointmentId)))
             .go();
@@ -341,7 +410,18 @@ class AppointmentRepository implements IAppointmentRepository {
           } on DioException catch (rescheduleErr) {
             final rs = rescheduleErr.response?.statusCode;
             if (rs == 404) rethrow; // Deixa cair no fluxo de criação offline abaixo
-            if (rs != 400 && rs != 403 && rs != 409) rethrow;
+            if (rs == 403) {
+              // Mantém pendente (isSynced=false) para usuário autorizado sincronizar.
+              _logger.info('Reagendamento offline ${entity.id} mantido pendente após HTTP 403.');
+              continue;
+            }
+            if (rs == 400 || rs == 409) {
+              // Horário rejeitado pelo servidor: reconcilia do servidor em vez de marcar horário rejeitado como sincronizado.
+              await _reconcileFromServer(entity.id, allowDeleteOnNotFound: false);
+              _logger.info('Reagendamento ${entity.id} rejeitado (HTTP $rs) e reconciliado com o servidor.');
+              continue;
+            }
+            rethrow;
           }
         }
 
@@ -351,7 +431,7 @@ class AppointmentRepository implements IAppointmentRepository {
           await _apiClient.instance.patch('/appointments/${entity.id}/finish');
         } else if (entity.status == AppointmentStatus.arrived) {
           await _apiClient.instance.patch('/appointments/${entity.id}/arrival');
-        } else {
+        } else if (entity.status != AppointmentStatus.scheduled) {
           await _apiClient.instance.patch(
             '/appointments/${entity.id}/status',
             data: {'status': entity.status.apiValue},
@@ -380,7 +460,7 @@ class AppointmentRepository implements IAppointmentRepository {
                 );
               } on DioException catch (stErr) {
                 final ss = stErr.response?.statusCode;
-                if (ss == null || ss >= 500) {
+                if (ss == null || ss >= 500 || ss == 403) {
                   await _updateLocalStatus(
                     created.id,
                     entity.status,
@@ -390,7 +470,7 @@ class AppointmentRepository implements IAppointmentRepository {
                     actualEndTime: entity.actualEndTime,
                   );
                 } else {
-                  await _reconcileFromServer(created.id);
+                  await _reconcileFromServer(created.id, allowDeleteOnNotFound: false);
                 }
               }
             }
@@ -410,13 +490,12 @@ class AppointmentRepository implements IAppointmentRepository {
             _logger.warning('Falha ao criar agendamento offline ${entity.id} no servidor: $postErr');
           }
         } else if (status == 400 || status == 409) {
-          // Servidor rejeitou definitivamente a alteração: restaura a versão oficial do servidor
-          await _reconcileFromServer(entity.id);
+          // Servidor rejeitou definitivamente a alteração: restaura a versão oficial do servidor sem apagar em erro transitório.
+          await _reconcileFromServer(entity.id, allowDeleteOnNotFound: false);
           _logger.info('Pendência de agendamento reconciliada com servidor após HTTP $status: ${entity.id}');
         } else if (status == 403) {
-          // Ex.: aluno logado com pendência de alteração administrativa: restaura do servidor se existir
-          await _reconcileFromServer(entity.id);
-          _logger.info('Pendência sem permissão reconciliada após HTTP 403: ${entity.id}');
+          // Nunca apaga nem sobrescreve registro local em 403: mantém pendente para um usuário autorizado.
+          _logger.info('Pendência de agendamento ${entity.id} mantida na fila após HTTP 403.');
         } else {
           _logger.warning('Falha ao sincronizar agendamento ${entity.id}: $e');
         }
@@ -620,11 +699,15 @@ class AppointmentRepository implements IAppointmentRepository {
     String? clinicId,
   }) async {
     final remoteIds = appointments.map((a) => a.id).toSet();
+    final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
+    final expandedClinicIds = clinicId != null
+        ? _expandClinicIds(clinicId, localClinics)
+        : null;
     final existingRows = await (_localDb.select(_localDb.appointmentsLocal)
           ..where((t) {
-            var expr = t.startTime.isBetweenValues(start, end);
-            if (clinicId != null) {
-              expr = expr & t.clinicId.equals(clinicId);
+            var expr = t.endTime.isBiggerThanValue(start) & t.startTime.isSmallerThanValue(end);
+            if (expandedClinicIds != null) {
+              expr = expr & t.clinicId.isIn(expandedClinicIds);
             }
             return expr;
           }))

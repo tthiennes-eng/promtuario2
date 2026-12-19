@@ -5,6 +5,7 @@ import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/theme/theme_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/settings/presentation/views/settings_screen.dart';
 
 class _NavItem {
   final String label;
@@ -60,13 +61,17 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   void _onPatientArrived(List<Object?>? args) {
     if (!mounted) return;
+    if (!ref.read(pushNotificationsPrefProvider)) return;
     final payload = (args != null && args.isNotEmpty && args.first is Map)
         ? Map<String, dynamic>.from(args.first as Map)
         : const <String, dynamic>{};
-    final patientName = (payload['patientName'] ?? 'Paciente').toString();
-    final clinicName = (payload['clinicName'] ?? 'Clínica').toString();
+    final rawPatient = (payload['patientName'] ?? '').toString().trim();
+    final clinicName = (payload['clinicName'] ?? 'Clínica').toString().trim();
     final studentName = (payload['studentName'] ?? '').toString().trim();
     final suffix = studentName.isNotEmpty ? ' • Dupla/Aluno: $studentName' : '';
+    final arrivalMsg = rawPatient.isNotEmpty
+        ? 'Recepção: $rawPatient chegou para $clinicName$suffix'
+        : 'Recepção: Paciente chegou para $clinicName$suffix';
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
@@ -78,7 +83,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Recepção: $patientName chegou para $clinicName$suffix',
+                arrivalMsg,
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
               ),
             ),
@@ -547,8 +552,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                           radius: 17,
                           backgroundColor: cs.primaryContainer,
                           child: Text(
-                            user?.name.isNotEmpty == true
-                                ? user!.name[0].toUpperCase()
+                            (user?.name.trim().isNotEmpty ?? false)
+                                ? user!.name.trim()[0].toUpperCase()
                                 : 'U',
                             style: TextStyle(
                               color: cs.onPrimaryContainer,
@@ -589,8 +594,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                           radius: 16,
                           backgroundColor: cs.primaryContainer,
                           child: Text(
-                            user?.name.isNotEmpty == true
-                                ? user!.name[0].toUpperCase()
+                            (user?.name.trim().isNotEmpty ?? false)
+                                ? user!.name.trim()[0].toUpperCase()
                                 : 'U',
                             style: TextStyle(
                               color: cs.onPrimaryContainer,
@@ -735,7 +740,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ),
                 leading: Icon(Icons.logout_rounded, color: cs.error),
                 title: Text(
-                  'Sair (${user?.name.split(' ').first ?? 'Usuário'})',
+                  () {
+                    final trimmed = user?.name.trim() ?? '';
+                    final first = trimmed.isNotEmpty
+                        ? trimmed.split(RegExp(r'\s+')).first
+                        : 'Usuário';
+                    return 'Sair ($first)';
+                  }(),
                   style: TextStyle(color: cs.error, fontWeight: FontWeight.w600),
                 ),
                 onTap: () {

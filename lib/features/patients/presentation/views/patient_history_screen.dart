@@ -62,7 +62,7 @@ class PatientHistoryScreen extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  DateFormat('dd/MM/yyyy HH:mm').format(log.timestamp),
+                  DateFormat('dd/MM/yyyy HH:mm').format(log.timestamp.toLocal()),
                   style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.blueGrey),
                 ),
                 Container(
@@ -122,6 +122,7 @@ class PatientHistoryScreen extends ConsumerWidget {
 }
 
 final patientHistoryProvider = FutureProvider.autoDispose.family<List<PatientChangeLog>, String>((ref, id) async {
+  ref.watch(sessionEpochProvider);
   final repository = ref.watch(patientRepositoryProvider);
   return await repository.getPatientHistory(id);
 });

@@ -18,12 +18,16 @@ class TimeSlot {
   final DateTime endTime;
   final Appointment? appointment;
   final bool isFree;
+  final int availableChairs;
+  final int totalChairs;
 
   TimeSlot({
     required this.startTime,
     required this.endTime,
     this.appointment,
     this.isFree = false,
+    this.availableChairs = 1,
+    this.totalChairs = 1,
   });
 }
 
@@ -60,7 +64,7 @@ class AppointmentState {
       data: (list) {
         return list.where((app) {
           if (period != AgendaDayPeriod.all) {
-            final hour = app.startTime.hour;
+            final hour = app.startTime.toLocal().hour;
             if (period == AgendaDayPeriod.morning && (hour < 7 || hour >= 12)) return false;
             if (period == AgendaDayPeriod.afternoon && (hour < 12 || hour >= 18)) return false;
             if (period == AgendaDayPeriod.night && hour < 18) return false;
@@ -86,29 +90,20 @@ class AppointmentState {
 
     final allSlots = <TimeSlot>[];
     final date = selectedDate;
-    final startHour = selectedClinic!.startHour;
-    final endHour = selectedClinic!.endHour;
-    final duration = selectedClinic!.slotDurationMinutes > 0 ? selectedClinic!.slotDurationMinutes : 60;
+    final startHour = selectedClinic!.startHourSafe;
+    final endHour = selectedClinic!.endHourSafe;
+    final duration = selectedClinic!.slotDurationMinutesSafe;
+    final capacity = selectedClinic!.capacity > 0 ? selectedClinic!.capacity : 1;
 
     final dayAppointments = appointments.valueOrNull ?? [];
     final placedIds = <String>{};
 
-    const lunchStartMin = 12 * 60;
-    const lunchEndMin = 14 * 60;
     final dayStartMin = startHour * 60;
     final dayEndMin = endHour * 60;
 
     int currentMin = dayStartMin;
     while (currentMin < dayEndMin) {
-      if (currentMin >= lunchStartMin && currentMin < lunchEndMin) {
-        currentMin = lunchEndMin;
-        continue;
-      }
-
       var nextMin = currentMin + duration;
-      if (currentMin < lunchStartMin && nextMin > lunchStartMin) {
-        nextMin = lunchStartMin;
-      }
       if (nextMin > dayEndMin) {
         nextMin = dayEndMin;
       }
@@ -130,13 +125,38 @@ class AppointmentState {
           return oa.compareTo(ob);
         });
 
-      if (appsInSlot.isEmpty) {
-        allSlots.add(TimeSlot(startTime: slotStart, endTime: slotEnd, isFree: true));
-      } else {
-        for (final app in appsInSlot) {
-          placedIds.add(app.id);
-          allSlots.add(TimeSlot(startTime: slotStart, endTime: slotEnd, appointment: app));
-        }
+      final activeCount = appsInSlot
+          .where(
+            (a) =>
+                a.status != AppointmentStatus.cancelled &&
+                a.status != AppointmentStatus.noShow &&
+                a.status != AppointmentStatus.missed,
+          )
+          .length;
+
+      for (final app in appsInSlot) {
+        placedIds.add(app.id);
+        allSlots.add(
+          TimeSlot(
+            startTime: slotStart,
+            endTime: slotEnd,
+            appointment: app,
+            availableChairs: (capacity - activeCount).clamp(0, capacity),
+            totalChairs: capacity,
+          ),
+        );
+      }
+
+      if (activeCount < capacity) {
+        allSlots.add(
+          TimeSlot(
+            startTime: slotStart,
+            endTime: slotEnd,
+            isFree: true,
+            availableChairs: capacity - activeCount,
+            totalChairs: capacity,
+          ),
+        );
       }
 
       currentMin = nextMin;
@@ -146,12 +166,21 @@ class AppointmentState {
       if (!placedIds.contains(app.id)) {
         final localStart = app.startTime.isUtc ? app.startTime.toLocal() : app.startTime;
         final localEnd = app.endTime.isUtc ? app.endTime.toLocal() : app.endTime;
-        allSlots.add(TimeSlot(startTime: localStart, endTime: localEnd, appointment: app));
+        allSlots.add(
+          TimeSlot(
+            startTime: localStart,
+            endTime: localEnd,
+            appointment: app,
+            availableChairs: 0,
+            totalChairs: capacity,
+          ),
+        );
       }
     }
     allSlots.sort((a, b) {
       final timeCmp = a.startTime.compareTo(b.startTime);
       if (timeCmp != 0) return timeCmp;
+      if (a.isFree != b.isFree) return a.isFree ? 1 : -1;
       final oa = a.appointment?.patientRegistrationOrder ?? 999999;
       final ob = b.appointment?.patientRegistrationOrder ?? 999999;
       return oa.compareTo(ob);
@@ -169,9 +198,13 @@ class AppointmentState {
     AgendaViewMode? viewMode,
     AgendaDayPeriod? period,
     String? filterStudent,
+    bool clearFilterStudent = false,
     String? filterProfessor,
+    bool clearFilterProfessor = false,
     String? filterProcedure,
+    bool clearFilterProcedure = false,
     AppointmentStatus? filterStatus,
+    bool clearFilterStatus = false,
   }) {
     return AppointmentState(
       appointments: appointments ?? this.appointments,
@@ -181,10 +214,10 @@ class AppointmentState {
       clinics: clinics ?? this.clinics,
       viewMode: viewMode ?? this.viewMode,
       period: period ?? this.period,
-      filterStudent: filterStudent ?? this.filterStudent,
-      filterProfessor: filterProfessor ?? this.filterProfessor,
-      filterProcedure: filterProcedure ?? this.filterProcedure,
-      filterStatus: filterStatus ?? this.filterStatus,
+      filterStudent: clearFilterStudent ? null : (filterStudent ?? this.filterStudent),
+      filterProfessor: clearFilterProfessor ? null : (filterProfessor ?? this.filterProfessor),
+      filterProcedure: clearFilterProcedure ? null : (filterProcedure ?? this.filterProcedure),
+      filterStatus: clearFilterStatus ? null : (filterStatus ?? this.filterStatus),
     );
   }
 }
@@ -202,8 +235,11 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   }
 
   final Ref ref;
+  int _refreshSeq = 0;
+  int _institutionalSeq = 0;
 
   void _invalidateConsumers() {
+    if (!mounted) return;
     ref.invalidate(allAppointmentsProvider);
     ref.invalidate(dashboardSummaryProvider);
     ref.invalidate(agendaRegistrationQueueProvider);
@@ -329,11 +365,12 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
 
   Future<void> refresh() async {
     if (!mounted) return;
+    final seq = ++_refreshSeq;
     state = state.copyWith(appointments: const AsyncValue.loading());
     if (state.clinics.isEmpty) {
       try {
         final clinics = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
-        if (!mounted) return;
+        if (!mounted || seq != _refreshSeq) return;
         if (clinics.isNotEmpty) {
           final keepSelected = state.selectedClinic != null && clinics.contains(state.selectedClinic);
           state = state.copyWith(
@@ -343,52 +380,58 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
         }
       } catch (_) {}
     }
+    if (!mounted || seq != _refreshSeq) return;
+    final date = state.selectedDate;
+    final viewMode = state.viewMode;
+    final selectedClinicId = state.selectedClinic?.id;
     final result = await AsyncValue.guard(() async {
       final repository = ref.read(appointmentRepositoryProvider);
-      final date = state.selectedDate;
-      if (state.viewMode == AgendaViewMode.week) {
+      if (viewMode == AgendaViewMode.week) {
         final monday = startOfWeek(date);
         final sunday = monday.add(const Duration(days: 6));
         return await repository.getAppointments(
           start: DateTime(monday.year, monday.month, monday.day, 0, 0),
           end: DateTime(sunday.year, sunday.month, sunday.day, 23, 59, 59),
-          clinicId: state.selectedClinic?.id,
+          clinicId: selectedClinicId,
         );
       }
       return await repository.getAppointments(
         start: DateTime(date.year, date.month, date.day, 0, 0),
         end: DateTime(date.year, date.month, date.day, 23, 59, 59),
-        clinicId: state.selectedClinic?.id,
+        clinicId: selectedClinicId,
       );
     });
-    if (!mounted) return;
+    if (!mounted || seq != _refreshSeq) return;
     state = state.copyWith(appointments: result);
   }
 
   Future<void> fetchInstitutionalData() async {
     if (!mounted) return;
+    final seq = ++_institutionalSeq;
     state = state.copyWith(institutionalAppointments: const AsyncValue.loading());
+    final date = state.selectedDate;
     final result = await AsyncValue.guard(() async {
       final repository = ref.read(appointmentRepositoryProvider);
-      final date = state.selectedDate;
       return await repository.getAppointments(
         start: DateTime(date.year, date.month, date.day, 0, 0),
         end: DateTime(date.year, date.month, date.day, 23, 59, 59),
         clinicId: null,
       );
     });
-    if (!mounted) return;
+    if (!mounted || seq != _institutionalSeq) return;
     state = state.copyWith(institutionalAppointments: result);
   }
 
   Future<void> schedule(Appointment appointment) async {
     final saved = await ref.read(appointmentRepositoryProvider).scheduleAppointment(appointment);
+    if (!mounted) return;
 
     var clinics = state.clinics;
     if (clinics.isEmpty || !clinics.any((c) => c.id == saved.clinicId)) {
       try {
         clinics = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
       } catch (_) {}
+      if (!mounted) return;
     }
 
     Clinic? matchedClinic;
@@ -423,13 +466,14 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
 
     _invalidateConsumers();
     await refresh();
+    if (!mounted) return;
     await fetchInstitutionalData();
   }
 
   Future<void> updateStatus(String id, AppointmentStatus status) async {
     final previous = state.appointments;
     final currentList = previous.valueOrNull;
-    if (currentList != null) {
+    if (currentList != null && mounted) {
       state = state.copyWith(
         appointments: AsyncValue.data(
           currentList.map((a) => a.id == id ? a.copyWith(status: status) : a).toList(),
@@ -438,40 +482,52 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     }
     try {
       await ref.read(appointmentRepositoryProvider).updateAppointmentStatus(id, status);
+      if (!mounted) return;
       _invalidateConsumers();
       await refresh();
+      if (!mounted) return;
       await fetchInstitutionalData();
     } catch (e) {
-      state = state.copyWith(appointments: previous);
+      if (mounted) {
+        state = state.copyWith(appointments: previous);
+      }
       rethrow;
     }
   }
 
   Future<void> registerArrival(String id) async {
     await ref.read(appointmentRepositoryProvider).registerArrival(id);
+    if (!mounted) return;
     _invalidateConsumers();
     await refresh();
+    if (!mounted) return;
     await fetchInstitutionalData();
   }
 
   Future<void> registerStart(String id) async {
     await ref.read(appointmentRepositoryProvider).registerStart(id);
+    if (!mounted) return;
     _invalidateConsumers();
     await refresh();
+    if (!mounted) return;
     await fetchInstitutionalData();
   }
 
   Future<void> registerFinish(String id) async {
     await ref.read(appointmentRepositoryProvider).registerFinish(id);
+    if (!mounted) return;
     _invalidateConsumers();
     await refresh();
+    if (!mounted) return;
     await fetchInstitutionalData();
   }
 
   Future<void> reschedule(String id, DateTime newStart, DateTime newEnd) async {
     await ref.read(appointmentRepositoryProvider).rescheduleAppointment(id, newStart, newEnd);
+    if (!mounted) return;
     _invalidateConsumers();
     await refresh();
+    if (!mounted) return;
     await fetchInstitutionalData();
   }
 
@@ -492,10 +548,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
       final startH = state.selectedClinic!.startHourSafe;
       final endH = state.selectedClinic!.endHourSafe;
       final rawHours = endH - startH;
-      final lunchStart = startH > 12 ? startH : 12;
-      final lunchEnd = endH < 14 ? endH : 14;
-      final lunchOverlap = lunchEnd > lunchStart ? (lunchEnd - lunchStart) : 0;
-      final hours = (rawHours - lunchOverlap) > 0 ? (rawHours - lunchOverlap) : 1;
+      final hours = rawHours > 0 ? rawHours : 1;
       final slotMinutes = state.selectedClinic!.slotDurationMinutesSafe;
       final slotsPerDay = ((hours * 60) / slotMinutes).floor().clamp(1, 200);
       final daysInView = state.viewMode == AgendaViewMode.week ? 7 : 1;
@@ -517,15 +570,17 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
 final appointmentViewModelProvider = StateNotifierProvider<AppointmentViewModel, AppointmentState>((ref) {
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
   return AppointmentViewModel(ref);
 });
 
 /// Fila de pacientes ordenados por Ordem de Cadastro na Agenda (por clínica ou geral).
 /// Reage automaticamente a novos pacientes, atendimentos finalizados e procedimentos concluídos.
 final agendaRegistrationQueueProvider =
-    FutureProvider.family<List<RegistrationQueueItem>, String?>((ref, clinicId) async {
+    FutureProvider.autoDispose.family<List<RegistrationQueueItem>, String?>((ref, clinicId) async {
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
   ref.watch(patientViewModelProvider);
   ref.watch(allAppointmentsProvider);
   final repository = ref.watch(appointmentRepositoryProvider);

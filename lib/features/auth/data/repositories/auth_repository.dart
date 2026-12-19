@@ -25,10 +25,19 @@ class AuthRepository implements IAuthRepository {
         'password': password,
       });
 
-      final accessToken = response.data['accessToken'] as String;
-      final refreshToken = response.data['refreshToken'] as String;
+      final rawBody = response.data;
+      if (rawBody is! Map) {
+        throw const FormatException('Resposta inesperada do servidor ao autenticar.');
+      }
+      final body = Map<String, dynamic>.from(rawBody);
+      final accessToken = body['accessToken']?.toString() ?? '';
+      final refreshToken = body['refreshToken']?.toString() ?? '';
+      final rawUser = body['user'];
+      if (accessToken.isEmpty || refreshToken.isEmpty || rawUser is! Map) {
+        throw const FormatException('Dados de autenticação incompletos na resposta do servidor.');
+      }
       final userModel = UserModel.fromJson(
-        Map<String, dynamic>.from(response.data['user'] as Map),
+        Map<String, dynamic>.from(rawUser),
       );
       final user = userModel.toEntity();
 
@@ -57,7 +66,16 @@ class AuthRepository implements IAuthRepository {
   @override
   Future<void> logout() async {
     try {
-      await _apiClient.instance.post('auth/logout');
+      await _apiClient.instance
+          .post(
+            'auth/logout',
+            options: Options(
+              sendTimeout: const Duration(seconds: 3),
+              receiveTimeout: const Duration(seconds: 3),
+              extra: const {'_skipAuthRefresh': true},
+            ),
+          )
+          .timeout(const Duration(seconds: 3));
     } catch (_) {
       // Mesmo offline ou com token expirado, garante limpeza da sessão local.
     } finally {
@@ -82,15 +100,19 @@ class AuthRepository implements IAuthRepository {
           receiveTimeout: const Duration(seconds: 4),
         ),
       );
+      if (response.data is! Map) {
+        return await _readSavedUser();
+      }
       final user = UserModel.fromJson(
         Map<String, dynamic>.from(response.data as Map),
       ).toEntity();
       await _storage.saveUserJson(jsonEncode(user.toJson()), persist: false);
       return user;
     } on DioException catch (e) {
-      // Se o servidor retornou 401 mesmo após tentativa de refresh pelo interceptor,
+      final status = e.response?.statusCode;
+      // Se o servidor retornou 401 ou 403 mesmo após tentativa de refresh pelo interceptor,
       // a sessão foi invalidada e não deve ser restaurada.
-      if (e.response?.statusCode == 401) {
+      if (status == 401 || status == 403) {
         await _storage.clearSession();
         return null;
       }
@@ -113,41 +135,9 @@ class AuthRepository implements IAuthRepository {
   }
 
   Future<User?> _tryRefreshAndReadUser() async {
-    final refresh = await _storage.getRefreshToken();
-    if (refresh == null || refresh.isEmpty) return null;
-
-    try {
-      final response = await _apiClient.instance.post('auth/refresh', data: {
-        'refreshToken': refresh,
-      });
-
-      final newAccess = response.data['accessToken'] as String?;
-      final newRefresh = response.data['refreshToken'] as String?;
-      if (newAccess != null && newRefresh != null) {
-        await _storage.saveTokens(
-          access: newAccess,
-          refresh: newRefresh,
-          persist: false,
-        );
-      }
-
-      if (response.data['user'] is Map) {
-        final user = UserModel.fromJson(
-          Map<String, dynamic>.from(response.data['user'] as Map),
-        ).toEntity();
-        await _storage.saveUserJson(jsonEncode(user.toJson()), persist: false);
-        return user;
-      }
-      return await _readSavedUser();
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 400 || e.response?.statusCode == 401) {
-        await _storage.clearSession();
-        return null;
-      }
-      return null;
-    } catch (_) {
-      return null;
-    }
+    final newAccess = await _apiClient.refreshAccessToken(notifyOnExpired: false);
+    if (newAccess == null || newAccess.isEmpty) return null;
+    return _readSavedUser();
   }
 
   Future<User?> _readSavedUser() async {
@@ -158,8 +148,8 @@ class AuthRepository implements IAuthRepository {
     if (rawUser == null || rawUser.isEmpty) return null;
     try {
       final decoded = jsonDecode(rawUser);
-      if (decoded is Map<String, dynamic>) {
-        return User.fromJson(decoded);
+      if (decoded is Map) {
+        return User.fromJson(Map<String, dynamic>.from(decoded));
       }
     } catch (_) {}
     return null;
@@ -167,37 +157,6 @@ class AuthRepository implements IAuthRepository {
 
   @override
   Future<String?> refreshToken() async {
-    final refresh = await _storage.getRefreshToken();
-    if (refresh == null) return null;
-
-    try {
-      final response = await _apiClient.instance.post('auth/refresh', data: {
-        'refreshToken': refresh,
-      });
-
-      final newAccess = response.data['accessToken'];
-      final newRefresh = response.data['refreshToken'];
-
-      await _storage.saveTokens(
-        access: newAccess,
-        refresh: newRefresh,
-        persist: false,
-      );
-      if (response.data['user'] is Map) {
-        final user = UserModel.fromJson(
-          Map<String, dynamic>.from(response.data['user'] as Map),
-        ).toEntity();
-        await _storage.saveUserJson(jsonEncode(user.toJson()), persist: false);
-      }
-      return newAccess;
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      if (status == 400 || status == 401 || status == 403) {
-        await _storage.clearSession();
-      }
-      return null;
-    } catch (_) {
-      return null;
-    }
+    return _apiClient.refreshAccessToken(notifyOnExpired: false);
   }
 }

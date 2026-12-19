@@ -35,6 +35,10 @@ import '../../features/prontuario/presentation/viewmodels/responsible_pair_provi
 
 /// Centralização de Provedores de Repositório (Injeção de Dependência).
 
+/// Contador monotonicamente crescente incrementado em login, logout e sync manual
+/// para forçar recarregamento limpo dos providers `.autoDispose` clínicos.
+final sessionEpochProvider = StateProvider<int>((ref) => 0);
+
 final authRepositoryProvider = Provider<IAuthRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final storage = ref.watch(storageServiceProvider);

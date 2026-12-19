@@ -70,6 +70,41 @@ class PatientRepository implements IPatientRepository {
     }
   }
 
+  static String _normalizeSearch(String input) {
+    return input
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[áàâãä]'), 'a')
+        .replaceAll(RegExp(r'[éèêë]'), 'e')
+        .replaceAll(RegExp(r'[íìîï]'), 'i')
+        .replaceAll(RegExp(r'[óòôõö]'), 'o')
+        .replaceAll(RegExp(r'[úùûü]'), 'u')
+        .replaceAll('ç', 'c');
+  }
+
+  static bool _matchesPatientQuery(entity.Patient p, String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return true;
+    final norm = _normalizeSearch(trimmed);
+    final digits = trimmed.replaceAll(RegExp(r'[^\d]'), '');
+
+    if (_normalizeSearch(p.fullName).contains(norm)) return true;
+    if (p.socialName != null && _normalizeSearch(p.socialName!).contains(norm)) return true;
+    if (_normalizeSearch(p.cpf).contains(norm)) return true;
+    if (p.prontuarioCode != null && _normalizeSearch(p.prontuarioCode!).contains(norm)) return true;
+    if (_normalizeSearch(p.displayProntuarioCode).contains(norm)) return true;
+    if (p.email != null && _normalizeSearch(p.email!).contains(norm)) return true;
+    if (p.phone != null && _normalizeSearch(p.phone!).contains(norm)) return true;
+    if (p.address != null && _normalizeSearch(p.address!.city).contains(norm)) return true;
+    if (digits.isNotEmpty) {
+      final cpfDigits = p.cpf.replaceAll(RegExp(r'[^\d]'), '');
+      if (cpfDigits.contains(digits)) return true;
+      final phoneDigits = (p.phone ?? '').replaceAll(RegExp(r'[^\d]'), '');
+      if (phoneDigits.contains(digits)) return true;
+    }
+    return false;
+  }
+
   @override
   Future<List<entity.Patient>> getPatients({
     int page = 1,
@@ -95,9 +130,10 @@ class PatientRepository implements IPatientRepository {
 
         if (response.data == null) break;
         final data = response.data;
-        final List<dynamic> items = data is Map
+        final dynamic rawItems = data is Map
             ? (data['items'] ?? data['Items'] ?? data['data'] ?? const [])
             : (data is List ? data : const []);
+        final List<dynamic> items = rawItems is List ? rawItems : const [];
         if (data is Map) {
           final rawTotal = data['total'] ?? data['Total'];
           if (rawTotal is num) totalFromServer = rawTotal.toInt();
@@ -132,24 +168,40 @@ class PatientRepository implements IPatientRepository {
       debugPrint('Erro ao buscar pacientes na API: $e');
     }
 
-    try {
-      final local = await getLocalPatients(query: query);
-      if (local.isEmpty && apiPatients != null && apiPatients.isNotEmpty) {
+    if (apiPatients != null) {
+      if (page > 1) {
         return apiPatients;
       }
-      return local;
-    } catch (e) {
-      debugPrint('Erro ao ler cache local de pacientes, recriando cache: $e');
+      // Preserva exatamente os resultados da API (inclusive busca sem acento do servidor)
+      // e mescla rascunhos locais não sincronizados que satisfaçam o filtro.
       try {
-        await _localDb.delete(_localDb.patientsLocal).go();
-        if (apiPatients != null) {
-          await _updateLocalCache(apiPatients);
-          return await getLocalPatients(query: query);
+        final unsyncedRows = await (_localDb.select(_localDb.patientsLocal)
+              ..where((t) => t.isSynced.equals(false)))
+            .get();
+        final mergedById = <String, entity.Patient>{
+          for (final p in apiPatients) p.id: p,
+        };
+        for (final row in unsyncedRows) {
+          final localEntity = _mapSchemaToEntity(row);
+          if (query == null ||
+              query.trim().isEmpty ||
+              _matchesPatientQuery(localEntity, query)) {
+            mergedById[localEntity.id] = localEntity;
+          }
         }
-      } catch (resetError) {
-        debugPrint('Erro ao limpar cache local de pacientes: $resetError');
+        final merged = mergedById.values.toList()
+          ..sort((a, b) => _normalizeSearch(a.fullName).compareTo(_normalizeSearch(b.fullName)));
+        return merged;
+      } catch (_) {
+        return apiPatients;
       }
-      return apiPatients ?? const <entity.Patient>[];
+    }
+
+    try {
+      return await getLocalPatients(query: query);
+    } catch (e) {
+      debugPrint('Erro ao ler cache local de pacientes: $e');
+      return const <entity.Patient>[];
     }
   }
 
@@ -159,27 +211,13 @@ class PatientRepository implements IPatientRepository {
     if (OfflineDemoSession.isActive) {
       selectQuery.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
     }
-    if (query != null && query.trim().isNotEmpty) {
-      final trimmed = query.trim();
-      final upper = trimmed.toUpperCase();
-      final digits = trimmed.replaceAll(RegExp(r'[^\d]'), '');
-      selectQuery.where(
-        (t) {
-          Expression<bool> cond = t.fullName.contains(trimmed) |
-              t.socialName.contains(trimmed) |
-              t.cpf.contains(trimmed) |
-              t.prontuarioCode.contains(trimmed) |
-              t.prontuarioCode.contains(upper);
-          if (digits.isNotEmpty && digits != trimmed) {
-            cond = cond | t.cpf.contains(digits);
-          }
-          return cond;
-        },
-      );
-    }
     selectQuery.orderBy([(t) => OrderingTerm(expression: t.fullName)]);
     final results = await selectQuery.get();
-    return results.map(_mapSchemaToEntity).toList();
+    final entities = results.map(_mapSchemaToEntity);
+    if (query != null && query.trim().isNotEmpty) {
+      return entities.where((p) => _matchesPatientQuery(p, query)).toList();
+    }
+    return entities.toList();
   }
 
   @override
@@ -338,22 +376,23 @@ class PatientRepository implements IPatientRepository {
         }
       } on DioException catch (e) {
         final status = e.response?.statusCode;
-        if (status == 400 || status == 403 || status == 404 || status == 409) {
-          // Restaura a versão oficial do servidor para não travar a fila de sync.
-          // Em 403 (ex.: aluno logado com paciente novo criado offline por admin), mantém se não existir no servidor.
+        if (status == 403) {
+          // Nunca apaga registro offline em HTTP 403; mantém pendente para um usuário autorizado sincronizar.
+          debugPrint('Paciente ${row.id} mantido pendente após HTTP 403 na sincronização.');
+        } else if (status == 400 || status == 404 || status == 409) {
+          // Tenta reconciliar com o estado oficial do servidor sem apagar dados locais em caso de erro de rede/5xx.
           try {
             final serverRes = await _apiClient.instance.get('patients/${row.id}');
-            if (serverRes.data is Map) {
+            if (serverRes.statusCode == 200 && serverRes.data is Map) {
               await _saveLocal(_mapJsonToEntity(Map<String, dynamic>.from(serverRes.data as Map)), true);
-            } else if (status != 403) {
-              await _deleteLocalPatientData(row.id);
             }
-          } catch (_) {
-            if (status != 403) {
-              await _deleteLocalPatientData(row.id);
-            }
+          } on DioException catch (recoverErr) {
+            debugPrint(
+              'Falha ao reconciliar paciente ${row.id} (HTTP ${recoverErr.response?.statusCode}); mantendo pendente: $recoverErr',
+            );
+          } catch (recoverErr) {
+            debugPrint('Falha ao reconciliar paciente ${row.id}; mantendo pendente: $recoverErr');
           }
-          debugPrint('Pendência de paciente (HTTP $status) tratada na sincronização: ${row.id}');
         } else {
           debugPrint('Falha ao sincronizar paciente: $e');
         }
@@ -361,6 +400,17 @@ class PatientRepository implements IPatientRepository {
         debugPrint('Falha ao sincronizar paciente: $e');
       }
     }
+  }
+
+  static bool _parseBool(dynamic value, bool fallback) {
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final s = value.trim().toLowerCase();
+      if (s == 'true' || s == '1') return true;
+      if (s == 'false' || s == '0') return false;
+    }
+    return fallback;
   }
 
   entity.Patient _mapJsonToEntity(Map<String, dynamic> json) {
@@ -373,6 +423,7 @@ class PatientRepository implements IPatientRepository {
           (parsed.complement?.isNotEmpty ?? false) ||
           parsed.neighborhood.isNotEmpty ||
           parsed.city.isNotEmpty ||
+          parsed.state.isNotEmpty ||
           parsed.zipCode.isNotEmpty) {
         address = parsed;
       }
@@ -385,21 +436,22 @@ class PatientRepository implements IPatientRepository {
         : int.tryParse((rawOrder ?? '').toString());
 
     return entity.Patient(
-      id: json['id']?.toString() ?? json['Id']?.toString() ?? '',
-      fullName: json['fullName'] ?? json['FullName'] ?? 'Sem Nome',
-      socialName: json['socialName'] ?? json['SocialName'],
-      cpf: json['cpf'] ?? json['CPF'] ?? '',
-      susNumber: json['susNumber'] ?? json['SusNumber'],
+      id: (json['id'] ?? json['Id'] ?? '').toString(),
+      fullName: (json['fullName'] ?? json['FullName'] ?? 'Sem Nome').toString(),
+      socialName: (json['socialName'] ?? json['SocialName'])?.toString(),
+      cpf: (json['cpf'] ?? json['CPF'] ?? '').toString(),
+      susNumber: (json['susNumber'] ?? json['SusNumber'])?.toString(),
       prontuarioCode: ProntuarioCodeGenerator.isValid(rawCode)
           ? ProntuarioCodeGenerator.normalize(rawCode!)
           : null,
       registrationOrder: (parsedOrder != null && parsedOrder > 0) ? parsedOrder : null,
       birthDate: _safeParseDate(json['birthDate'] ?? json['BirthDate']),
-      email: json['email'] ?? json['Email'],
-      phone: json['phone'] ?? json['Phone'],
-      gender: json['gender'] ?? json['Gender'],
+      email: (json['email'] ?? json['Email'])?.toString(),
+      phone: (json['phone'] ?? json['Phone'])?.toString(),
+      gender: (json['gender'] ?? json['Gender'])?.toString(),
       address: address,
-      lgpdConsent: json['lgpdConsent'] ?? json['LgpdConsent'] ?? false,
+      lgpdConsent: _parseBool(json['lgpdConsent'] ?? json['LgpdConsent'], false),
+      isActive: _parseBool(json['isActive'] ?? json['IsActive'], true),
       createdAt: _safeParseDate(json['createdAt'] ?? json['CreatedAt']),
     );
   }
@@ -410,6 +462,7 @@ class PatientRepository implements IPatientRepository {
         (row.complement?.isNotEmpty ?? false) ||
         (row.neighborhood?.isNotEmpty ?? false) ||
         (row.city?.isNotEmpty ?? false) ||
+        (row.state?.isNotEmpty ?? false) ||
         (row.zipCode?.isNotEmpty ?? false);
 
     return entity.Patient(
@@ -458,6 +511,7 @@ class PatientRepository implements IPatientRepository {
             (addr.complement?.isNotEmpty ?? false) ||
             addr.neighborhood.isNotEmpty ||
             addr.city.isNotEmpty ||
+            addr.state.isNotEmpty ||
             addr.zipCode.isNotEmpty);
     return {
       'Id': patient.id,
@@ -471,18 +525,28 @@ class PatientRepository implements IPatientRepository {
       'Phone': patient.phone,
       'BirthDate': birthDateUtc.toIso8601String(),
       'Gender': patient.gender,
-      if (hasAddress)
-        'Address': {
-          'Street': addr.street,
-          'Number': addr.number,
-          'Complement': addr.complement,
-          'Neighborhood': addr.neighborhood,
-          'City': addr.city,
-          'State': addr.state,
-          'ZipCode': addr.zipCode,
-        },
+      'Address': hasAddress
+          ? {
+              'Street': addr.street,
+              'Number': addr.number,
+              'Complement': addr.complement,
+              'Neighborhood': addr.neighborhood,
+              'City': addr.city,
+              'State': addr.state,
+              'ZipCode': addr.zipCode,
+            }
+          : {
+              'Street': '',
+              'Number': '',
+              'Complement': null,
+              'Neighborhood': '',
+              'City': '',
+              'State': '',
+              'ZipCode': '',
+            },
+      if (!hasAddress) 'ClearAddress': true,
       'LgpdConsent': patient.lgpdConsent,
-      'IsActive': true,
+      'IsActive': patient.isActive,
       'CreatedAt': patient.createdAt.toUtc().toIso8601String(),
     };
   }
@@ -615,15 +679,52 @@ class PatientRepository implements IPatientRepository {
   }
 
   @override
-  Future<entity.Patient> getPatientById(String id) async => (await getLocalPatients()).firstWhere((p) => p.id == id);
+  Future<entity.Patient> getPatientById(String id) async {
+    final trimmedId = id.trim();
+    if (trimmedId.isEmpty) {
+      throw StateError('Identificador de paciente inválido.');
+    }
+
+    final localRow = await (_localDb.select(_localDb.patientsLocal)
+          ..where((t) => t.id.equals(trimmedId)))
+        .getSingleOrNull();
+
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get('patients/$trimmedId');
+        if (response.statusCode == 200 && response.data is Map) {
+          final remote = _mapJsonToEntity(Map<String, dynamic>.from(response.data as Map));
+          if (localRow == null || localRow.isSynced) {
+            await _saveLocal(remote, true);
+          }
+          return remote;
+        }
+      } catch (e) {
+        debugPrint('Aviso ao buscar paciente $trimmedId na API (usando cache local): $e');
+      }
+    }
+
+    if (localRow != null) {
+      return _mapSchemaToEntity(localRow);
+    }
+    throw StateError('Paciente não encontrado: $trimmedId');
+  }
 
   @override
   Future<List<PatientChangeLog>> getPatientHistory(String patientId) async {
     try {
       final response = await _apiClient.instance.get('patients/$patientId/history');
-      if (response.data != null) {
-        final List<dynamic> list = response.data;
-        return list.map((json) => PatientChangeLog.fromJson(json)).toList();
+      final raw = response.data;
+      final List<dynamic>? list = raw is List
+          ? raw
+          : (raw is Map && raw['items'] is List
+              ? raw['items'] as List<dynamic>
+              : (raw is Map && raw['data'] is List ? raw['data'] as List<dynamic> : null));
+      if (list != null) {
+        return list
+            .whereType<Map>()
+            .map((json) => PatientChangeLog.fromJson(Map<String, dynamic>.from(json)))
+            .toList();
       }
     } catch (_) {}
     return [];

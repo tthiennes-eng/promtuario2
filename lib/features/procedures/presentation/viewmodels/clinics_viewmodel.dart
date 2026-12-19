@@ -26,7 +26,9 @@ class ClinicsViewModel extends StateNotifier<AsyncValue<List<Clinic>>> {
   Future<void> saveClinic(Clinic clinic) async {
     final repository = ref.read(proceduresRepositoryProvider);
     await repository.saveClinic(clinic);
+    if (!mounted) return;
     await refresh();
+    if (!mounted) return;
     ref.read(appointmentViewModelProvider.notifier).reloadClinics();
   }
 
@@ -63,5 +65,6 @@ class ClinicsViewModel extends StateNotifier<AsyncValue<List<Clinic>>> {
 final clinicsViewModelProvider = StateNotifierProvider<ClinicsViewModel, AsyncValue<List<Clinic>>>((ref) {
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
   return ClinicsViewModel(ref);
 });

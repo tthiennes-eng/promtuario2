@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/core/utils/whatsapp_launcher.dart';
 import 'package:promt/core/widgets/sync_now_button.dart';
@@ -48,8 +49,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   bool _canUseWhatsApp(UserRole? role) {
-    return role == null ||
-        role == UserRole.admin ||
+    return role == UserRole.admin ||
         role == UserRole.coordenador ||
         role == UserRole.recepcionista ||
         role == UserRole.professor;
@@ -79,8 +79,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         ? loadedAppointments
         : state.timeSlots;
     final userRole = ref.watch(authViewModelProvider).user?.role;
-    final canManageAgenda = userRole?.canManageAgenda ?? true;
-    final canStartFinish = userRole?.canStartFinishAppointment ?? true;
+    final canManageAgenda = userRole?.canManageAgenda ?? false;
+    final canStartFinish = userRole?.canStartFinishAppointment ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -420,16 +420,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                         final isDone = item.isProcedureCompleted;
                         final queuePosition = !isDone ? (pendingItems.indexOf(item) + 1) : null;
                         final badgeColor = isDone ? successColor : cs.primary;
-                        final matchedPatient = patientById[item.patientId] ??
-                            Patient(
-                              id: item.patientId,
-                              fullName: item.patientName,
-                              cpf: '',
-                              prontuarioCode: item.prontuarioCode,
-                              registrationOrder: item.registrationOrder,
-                              birthDate: DateTime(2000, 1, 1),
-                              createdAt: item.registeredAt,
-                            );
+                        final matchedPatient = patientById[item.patientId];
 
                         final clinicName = item.nextAppointmentClinicName ??
                             (item.nextAppointmentClinicId != null
@@ -604,9 +595,9 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                                 runSpacing: 6,
                                 children: [
                                   OutlinedButton.icon(
-                                    onPressed: () => context.push(
-                                      '/dashboard/patients/prontuario',
-                                      extra: matchedPatient,
+                                    onPressed: () => _openPatientProntuarioById(
+                                      item.patientId,
+                                      cachedPatient: matchedPatient,
                                     ),
                                     icon: const Icon(Icons.folder_shared_outlined, size: 16),
                                     label: const Text('Abrir Prontuário'),
@@ -1201,7 +1192,9 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             ),
           ),
           title: Text(
-            'Horário Disponível',
+            slot.totalChairs > 1
+                ? 'Horário Disponível (${slot.availableChairs}/${slot.totalChairs} cadeiras)'
+                : 'Horário Disponível',
             style: TextStyle(color: successColor, fontWeight: FontWeight.bold, fontSize: 13),
           ),
           trailing: canManageAgenda
@@ -1421,7 +1414,13 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     String clinicLabel,
   ) async {
     final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
-    final patient = patients.where((p) => p.id == appt.patientId).firstOrNull;
+    Patient? patient = patients.where((p) => p.id == appt.patientId).firstOrNull;
+    if (patient == null) {
+      try {
+        patient = await ref.read(patientRepositoryProvider).getPatientById(appt.patientId);
+      } catch (_) {}
+    }
+    if (!mounted) return;
     final message = WhatsAppLauncher.buildAppointmentReminderMessage(
       patientName: appt.patientName,
       startTime: appt.startTime,
@@ -1483,8 +1482,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final notifier = ref.read(appointmentViewModelProvider.notifier);
     final clinics = ref.read(appointmentViewModelProvider).clinics;
     final role = ref.read(authViewModelProvider).user?.role;
-    final canManageAgenda = role?.canManageAgenda ?? true;
-    final canStartFinish = role?.canStartFinishAppointment ?? true;
+    final canManageAgenda = role?.canManageAgenda ?? false;
+    final canStartFinish = role?.canStartFinishAppointment ?? false;
     final absenceSummary = ref.read(patientAbsenceMapProvider)[appt.patientId];
     final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
     final orderMap = computePatientRegistrationOrderMap(patients);
@@ -1671,19 +1670,32 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     );
   }
 
-  void _openPatientProntuario(Appointment appt) {
-    final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
-    final matched = patients.where((p) => p.id == appt.patientId).firstOrNull;
-    final patient = matched ??
-        Patient(
-          id: appt.patientId,
-          fullName: appt.patientName,
-          cpf: '',
-          birthDate: DateTime(2000, 1, 1),
-          createdAt: DateTime.now(),
-        );
+  Future<void> _openPatientProntuarioById(String patientId, {Patient? cachedPatient}) async {
+    Patient? patient = cachedPatient;
+    if (patient == null) {
+      final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+      patient = patients.where((p) => p.id == patientId).firstOrNull;
+    }
+    if (patient == null) {
+      try {
+        patient = await ref.read(patientRepositoryProvider).getPatientById(patientId);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (patient == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Não foi possível carregar os dados cadastrais completos do paciente.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
     context.push('/dashboard/patients/prontuario', extra: patient);
   }
+
+  Future<void> _openPatientProntuario(Appointment appt) =>
+      _openPatientProntuarioById(appt.patientId);
 
   Future<void> _showRescheduleDialog(Appointment appt, AppointmentViewModel notifier) async {
     final localStart = appt.startTime.isUtc ? appt.startTime.toLocal() : appt.startTime;
@@ -1713,6 +1725,52 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
       pickedTime.minute,
     );
     final newEnd = newStart.add(safeDuration);
+
+    final allAppts = ref.read(allAppointmentsProvider).valueOrNull ?? const <Appointment>[];
+    final clinics = ref.read(appointmentViewModelProvider).clinics;
+    final matchedClinic = clinics.where((c) => c.id == appt.clinicId).firstOrNull;
+    final conflicts = detectScheduleConflicts(
+      start: newStart,
+      end: newEnd,
+      clinicId: appt.clinicId,
+      clinicName: appt.clinicName ?? matchedClinic?.name,
+      clinicCapacity: matchedClinic?.capacity ?? 1,
+      existingAppointments: allAppts,
+      patientId: appt.patientId,
+      studentId: appt.studentId,
+      studentName: appt.studentName,
+      professorId: appt.professorId,
+      professorName: appt.professorName,
+      ignoreAppointmentId: appt.id,
+    );
+    if (conflicts.isNotEmpty) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('Conflito de Horário no Reagendamento'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Foram detectados os seguintes conflitos:'),
+              const SizedBox(height: 8),
+              ...conflicts.map((c) => Text('• ${c.message}', style: const TextStyle(fontSize: 13))),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              child: const Text('Tentar mesmo assim'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
+    }
 
     try {
       await notifier.reschedule(appt.id, newStart, newEnd);

@@ -37,5 +37,6 @@ class ProceduresViewModel extends StateNotifier<AsyncValue<List<Procedure>>> {
 final proceduresViewModelProvider = StateNotifierProvider<ProceduresViewModel, AsyncValue<List<Procedure>>>((ref) {
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
   return ProceduresViewModel(ref);
 });

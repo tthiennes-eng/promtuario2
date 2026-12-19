@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/auth/presentation/views/login_screen.dart';
-import '../../features/auth/presentation/views/splash_screen.dart';
 import '../../features/dashboard/presentation/views/dashboard_screen.dart';
 import '../../features/auth/domain/entities/user.dart';
 import '../../features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -41,6 +40,7 @@ import '../../features/settings/presentation/views/settings_screen.dart';
 import '../../features/notifications/presentation/views/notification_list_screen.dart';
 import '../../features/audit/presentation/views/audit_log_screen.dart';
 import '../../features/patients/presentation/views/patient_history_screen.dart';
+import '../providers/providers.dart';
 import '../widgets/app_shell.dart';
 
 /// Adaptador para converter o stream do Riverpod em um Listenable para o GoRouter.
@@ -59,6 +59,27 @@ class RouterRefreshStream extends ChangeNotifier {
   }
 }
 
+/// Sub-rotas clínicas do prontuário restritas a perfis com `canEditClinicalSheets`.
+const Set<String> _clinicalSheetSubroutes = {
+  'anamnese',
+  'odontogram',
+  'periograma',
+  'treatment-plan',
+  'evolution',
+  'endodontia',
+  'ppr',
+  'dtm',
+  'oclusal',
+  'exame-oclusal',
+  'odontopediatria',
+  'extraoral',
+  'exame-extraoral',
+  'intraoral',
+  'exame-intraoral',
+  'timeline',
+  'blood-pressure',
+};
+
 final routerProvider = Provider<GoRouter>((ref) {
   final authNotifier = ref.watch(authViewModelProvider.notifier);
   final refreshStream = RouterRefreshStream(authNotifier.stream);
@@ -69,11 +90,9 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final authState = ref.read(authViewModelProvider);
       final location = state.matchedLocation;
-      final isSplash = location == '/splash';
       final isLoggingIn = location == '/login';
       final isLoggedIn = authState.user != null;
 
-      if (isSplash) return isLoggedIn ? '/dashboard' : '/login';
       if (!isLoggedIn && !isLoggingIn) return '/login';
       if (isLoggedIn && isLoggingIn) return '/dashboard';
 
@@ -94,12 +113,27 @@ final routerProvider = Provider<GoRouter>((ref) {
             !isAdminOrCoordinator) {
           return '/dashboard';
         }
-        if (role.isStudent) {
-          if (location.startsWith('/dashboard/patients/add')) {
+        if (location.startsWith('/dashboard/patients/add') && !role.canManagePatients) {
+          return '/dashboard/patients';
+        }
+        if ((location.startsWith('/dashboard/agenda/add') ||
+                location.startsWith('/dashboard/agenda/wait-list')) &&
+            !role.canManageAgenda) {
+          return '/dashboard/agenda';
+        }
+
+        // RBAC do Prontuário: Receitas e Atestados apenas para Admin, Coordenador e Professor
+        const prontuarioPrefix = '/dashboard/patients/prontuario/';
+        if (location.startsWith(prontuarioPrefix)) {
+          final subroute = location.substring(prontuarioPrefix.length).split('/').first;
+          if ((subroute == 'prescription' || subroute == 'certificate') &&
+              !role.canIssueClinicalDocuments) {
             return '/dashboard/patients';
           }
-          if (location.startsWith('/dashboard/agenda/add')) {
-            return '/dashboard/agenda';
+          // Fichas clínicas restritas a perfis clínicos (Admin, Coordenador, Professor, Aluno);
+          // Recepcionista/Secretária mantêm acesso apenas a `/tcle`, `/exams` e `/history`.
+          if (_clinicalSheetSubroutes.contains(subroute) && !role.canEditClinicalSheets) {
+            return '/dashboard/patients';
           }
         }
       }
@@ -107,7 +141,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(path: '/splash', builder: (context, state) => const SplashScreen()),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       ShellRoute(
         builder: (context, state, child) => AppShell(
@@ -133,8 +166,14 @@ final routerProvider = Provider<GoRouter>((ref) {
                     path: 'prontuario',
                     builder: (context, state) {
                       final patient = state.extra is Patient ? state.extra as Patient : null;
-                      if (patient == null) return const PatientListScreen();
-                      return ProntuarioScreen(patient: patient);
+                      if (patient != null) {
+                        return ProntuarioScreen(patient: patient);
+                      }
+                      final patientId = state.uri.queryParameters['patientId']?.trim();
+                      if (patientId != null && patientId.isNotEmpty) {
+                        return _ProntuarioRouteResolver(patientId: patientId);
+                      }
+                      return const PatientListScreen();
                     },
                     routes: [
                       GoRoute(path: 'odontogram', builder: (context, state) => OdontogramScreen(patientId: state.uri.queryParameters['patientId'] ?? '', patientName: state.uri.queryParameters['patientName'] ?? 'Paciente')),
@@ -213,3 +252,75 @@ final routerProvider = Provider<GoRouter>((ref) {
 
   return router;
 });
+
+/// Resolve o prontuário quando a rota `/dashboard/patients/prontuario` é aberta
+/// diretamente por URL/recarregamento sem `state.extra`, buscando o paciente real pelo `patientId`.
+class _ProntuarioRouteResolver extends ConsumerStatefulWidget {
+  final String patientId;
+
+  const _ProntuarioRouteResolver({required this.patientId});
+
+  @override
+  ConsumerState<_ProntuarioRouteResolver> createState() =>
+      _ProntuarioRouteResolverState();
+}
+
+class _ProntuarioRouteResolverState extends ConsumerState<_ProntuarioRouteResolver> {
+  late final Future<Patient?> _patientFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _patientFuture = _loadPatient();
+  }
+
+  Future<Patient?> _loadPatient() async {
+    try {
+      return await ref
+          .read(patientRepositoryProvider)
+          .getPatientById(widget.patientId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Patient?>(
+      future: _patientFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final patient = snapshot.data;
+        if (patient != null) {
+          return ProntuarioScreen(patient: patient);
+        }
+        return Scaffold(
+          appBar: AppBar(title: const Text('Prontuário')),
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.person_search_outlined, size: 56, color: Colors.grey),
+                const SizedBox(height: 12),
+                const Text(
+                  'Paciente não encontrado para o prontuário solicitado.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () => context.go('/dashboard/patients'),
+                  icon: const Icon(Icons.people_outline),
+                  label: const Text('Voltar para Lista de Pacientes'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

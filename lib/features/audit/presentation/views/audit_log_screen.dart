@@ -11,6 +11,7 @@ class AuditLogScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final logsAsync = ref.watch(auditViewModelProvider);
+    final notifier = ref.read(auditViewModelProvider.notifier);
 
     return Scaffold(
       appBar: AppBar(
@@ -18,46 +19,71 @@ class AuditLogScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => ref.read(auditViewModelProvider.notifier).refresh(),
+            onPressed: () => notifier.refresh(),
           ),
           const SizedBox(width: 8),
         ],
       ),
       body: logsAsync.when(
-        data: (logs) => Column(
-          children: [
-            _buildAuditStats(logs),
-            const Divider(height: 1),
-            Expanded(
-              child: logs.isEmpty
-                  ? const Center(child: Text('Nenhum registro encontrado.'))
-                  : ListView.builder(
-                      itemCount: logs.length,
-                      padding: const EdgeInsets.all(16),
-                      itemBuilder: (context, index) {
-                        final log = logs[index];
-                        return _AuditLogTile(log: log);
-                      },
-                    ),
-            ),
-          ],
-        ),
+        data: (logs) {
+          final totalCount = notifier.totalCount > logs.length ? notifier.totalCount : logs.length;
+          final hasMore = notifier.hasMore;
+          return Column(
+            children: [
+              _buildAuditStats(logs, totalCount),
+              const Divider(height: 1),
+              Expanded(
+                child: logs.isEmpty
+                    ? const Center(child: Text('Nenhum registro encontrado.'))
+                    : ListView.builder(
+                        itemCount: logs.length + (hasMore ? 1 : 0),
+                        padding: const EdgeInsets.all(16),
+                        itemBuilder: (context, index) {
+                          if (index >= logs.length) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Center(
+                                child: OutlinedButton.icon(
+                                  onPressed: () => notifier.loadMore(),
+                                  icon: const Icon(Icons.expand_more),
+                                  label: Text(
+                                    'Carregar mais (${logs.length} de $totalCount)',
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          final log = logs[index];
+                          return _AuditLogTile(log: log);
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Erro ao carregar logs: $err')),
       ),
     );
   }
 
-  Widget _buildAuditStats(List<AuditLog> logs) {
+  Widget _buildAuditStats(List<AuditLog> logs, int totalCount) {
     final agora = DateTime.now();
+    final todayCount = logs.where((l) {
+      final local = l.dataHora.toLocal();
+      return local.day == agora.day &&
+          local.month == agora.month &&
+          local.year == agora.year;
+    }).length;
     return Container(
       padding: const EdgeInsets.all(16),
       color: Colors.blue.withValues(alpha: 0.05),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          _buildStatItem('Total de Registros', logs.length.toString()),
-          _buildStatItem('Acessos Hoje', logs.where((l) => l.dataHora.day == agora.day && l.dataHora.month == agora.month && l.dataHora.year == agora.year).length.toString()),
+          _buildStatItem('Total de Registros', totalCount.toString()),
+          _buildStatItem('Carregados', logs.length.toString()),
+          _buildStatItem('Acessos Hoje (carregados)', todayCount.toString()),
         ],
       ),
     );
@@ -79,6 +105,9 @@ class _AuditLogTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ipLabel = (log.ipAddress != null && log.ipAddress!.trim().isNotEmpty)
+        ? log.ipAddress!.trim()
+        : 'N/A';
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: ExpansionTile(
@@ -91,7 +120,7 @@ class _AuditLogTile extends StatelessWidget {
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
         ),
         subtitle: Text(
-          '${DateFormat('dd/MM/yyyy HH:mm:ss').format(log.dataHora)} • IP: ${log.ipAddress}',
+          '${DateFormat('dd/MM/yyyy HH:mm:ss').format(log.dataHora.toLocal())} • IP: $ipLabel',
           style: const TextStyle(fontSize: 12, color: Colors.grey),
         ),
         children: [

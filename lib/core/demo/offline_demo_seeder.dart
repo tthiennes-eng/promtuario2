@@ -66,24 +66,26 @@ class OfflineDemoSeeder {
     // Limpa eventuais registros demo antigos para iniciar completamente zerado
     await cleanup(db);
 
-    // Garante que as 11 clínicas oficiais existam no cache local
-    final existingClinics = await db.select(db.clinicsLocal).get();
-    if (existingClinics.isEmpty) {
-      for (final c in Clinic.defaultClinics()) {
-        await db.into(db.clinicsLocal).insertOnConflictUpdate(
-              ClinicsLocalCompanion.insert(
-                id: c.id,
-                name: c.name,
-                description: Value(c.description),
-                location: Value(c.location),
-                capacity: Value(c.capacity),
-                isActive: Value(c.isActive),
-                startHour: Value(c.startHour),
-                endHour: Value(c.endHour),
-                slotDurationMinutes: Value(c.slotDurationMinutes),
-              ),
-            );
-      }
+    // Garante as 11 clínicas oficiais isoladas sob UUIDs de demonstração para nunca
+    // sobrescrever ou contaminar clínicas reais já em cache no dispositivo.
+    final defaults = Clinic.defaultClinics();
+    for (int i = 0; i < defaults.length; i++) {
+      final c = defaults[i];
+      final demoClinicId =
+          '${kDemoOfflineIdPrefix}000000000${(201 + i).toString().padLeft(3, '0')}';
+      await db.into(db.clinicsLocal).insertOnConflictUpdate(
+            ClinicsLocalCompanion.insert(
+              id: demoClinicId,
+              name: c.name,
+              description: Value(c.description),
+              location: Value(c.location),
+              capacity: Value(c.capacity),
+              isActive: Value(c.isActive),
+              startHour: Value(c.startHour),
+              endHour: Value(c.endHour),
+              slotDurationMinutes: Value(c.slotDurationMinutes),
+            ),
+          );
     }
 
     if (forRole == UserRole.aluno) {
@@ -134,5 +136,11 @@ class OfflineDemoSeeder {
         .go();
     await (db.delete(db.patientsLocal)..where((t) => t.id.like(likePrefix))).go();
     await (db.delete(db.usersLocal)..where((t) => t.id.like(likePrefix))).go();
+    await (db.delete(db.clinicsLocal)..where((t) => t.id.like(likePrefix))).go();
+    await (db.delete(db.auditLocal)
+          ..where((t) =>
+              t.resourceId.like(likePrefix) |
+              t.resourceId.like('%$kDemoOfflineIdPrefix%')))
+        .go();
   }
 }

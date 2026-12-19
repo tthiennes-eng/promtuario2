@@ -6,6 +6,8 @@ import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/network/realtime_service.dart';
 
+import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
+
 /// Estado que combina a lista de pacientes com o histórico global de agendamentos.
 class PatientListState {
   final AsyncValue<List<Patient>> patients;
@@ -20,6 +22,7 @@ class PatientListState {
 /// Provider que busca todos os agendamentos do sistema para alimentar os prontuários na lista.
 final allAppointmentsProvider = FutureProvider<List<Appointment>>((ref) async {
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
   final repository = ref.watch(appointmentRepositoryProvider);
   // Busca histórico amplo para garantir que todos os atendimentos apareçam
   return await repository.getAppointments(
@@ -38,6 +41,11 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
   final Ref ref;
 
   RealtimeService? _attachedRealtime;
+  int _requestSeq = 0;
+  String _activeQuery = '';
+  Map<String, int> _fullRegistrationOrderMap = const {};
+
+  Map<String, int> get fullRegistrationOrderMap => _fullRegistrationOrderMap;
 
   /// Assina os eventos do SignalR para atualizar a lista automaticamente
   void _initRealtime() {
@@ -49,7 +57,11 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
 
   void _onPatientEvent(List<Object?>? args) {
     if (!mounted) return;
-    refresh();
+    if (_activeQuery.isEmpty) {
+      refresh();
+    } else {
+      searchPatients(_activeQuery);
+    }
   }
 
   void _detachRealtime() {
@@ -77,36 +89,53 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
 
   Future<void> refresh() async {
     if (!mounted) return;
+    _activeQuery = '';
+    final seq = ++_requestSeq;
     state = const AsyncValue.loading();
     final repository = ref.read(patientRepositoryProvider);
     final result = await AsyncValue.guard(() => repository.getPatients());
-    if (!mounted) return;
+    if (!mounted || seq != _requestSeq) return;
+    final loaded = result.valueOrNull;
+    if (loaded != null) {
+      _fullRegistrationOrderMap = computePatientRegistrationOrderMap(loaded);
+    }
     state = result;
   }
 
   Future<void> searchPatients(String query) async {
     if (!mounted) return;
+    final trimmed = query.trim();
+    _activeQuery = trimmed;
+    final seq = ++_requestSeq;
     final repository = ref.read(patientRepositoryProvider);
-    final result = await AsyncValue.guard(() => repository.getPatients(query: query));
-    if (!mounted) return;
+    final result = await AsyncValue.guard(
+      () => repository.getPatients(query: trimmed.isEmpty ? null : trimmed),
+    );
+    if (!mounted || seq != _requestSeq) return;
+    if (trimmed.isEmpty && result.valueOrNull != null) {
+      _fullRegistrationOrderMap = computePatientRegistrationOrderMap(result.valueOrNull!);
+    }
     state = result;
   }
 
   Future<void> addPatient(Patient patient) async {
     final repository = ref.read(patientRepositoryProvider);
     await repository.createPatient(patient);
+    if (!mounted) return;
     await refresh();
   }
 
   Future<void> editPatient(Patient patient) async {
     final repository = ref.read(patientRepositoryProvider);
     await repository.updatePatient(patient);
+    if (!mounted) return;
     await refresh();
   }
 
   Future<void> deletePatient(String id) async {
     final repository = ref.read(patientRepositoryProvider);
     await repository.deletePatient(id);
+    if (!mounted) return;
     ref.invalidate(allAppointmentsProvider);
     await refresh();
   }
@@ -115,6 +144,7 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
 final patientViewModelProvider = StateNotifierProvider<PatientViewModel, AsyncValue<List<Patient>>>((ref) {
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
   return PatientViewModel(ref);
 });
 

@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/core/providers/providers.dart';
 
 /// Gerencia a lista de espera de atendimentos filtrada por clínica.
@@ -63,6 +65,7 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
     final previous = state;
     try {
       await ref.read(waitListRepositoryProvider).addToWaitList(entry);
+      if (!mounted) return;
       final updated = await ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId);
       if (mounted) state = AsyncValue.data(updated);
     } catch (_) {
@@ -75,6 +78,7 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
     final previous = state;
     try {
       await ref.read(waitListRepositoryProvider).resolveEntry(id);
+      if (!mounted) return;
       final updated = await ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId);
       if (mounted) state = AsyncValue.data(updated);
     } catch (_) {
@@ -84,6 +88,11 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
   }
 }
 
-final waitListViewModelProvider = StateNotifierProvider.family<WaitListViewModel, AsyncValue<List<WaitListEntry>>, String>((ref, clinicId) {
+final waitListViewModelProvider = StateNotifierProvider.autoDispose
+    .family<WaitListViewModel, AsyncValue<List<WaitListEntry>>, String>((ref, clinicId) {
+  ref.watch(serverIpProvider);
+  ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
+  ref.watch(waitListRepositoryProvider);
   return WaitListViewModel(ref, clinicId);
 });

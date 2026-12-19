@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:signalr_netcore/signalr_client.dart';
@@ -10,53 +12,121 @@ import 'api_client.dart';
 class RealtimeService {
   final StorageService _storage;
   final String _serverIp;
+  final Future<String?> Function()? _onRefreshToken;
   HubConnection? _hubConnection;
+  Completer<void>? _initCompleter;
   final Map<String, List<void Function(List<Object?>?)>> _listeners = {};
   final _logger = Logger('RealtimeService');
 
-  RealtimeService(this._storage, this._serverIp);
+  RealtimeService(
+    this._storage,
+    this._serverIp, {
+    Future<String?> Function()? onRefreshToken,
+  }) : _onRefreshToken = onRefreshToken;
+
+  static bool _isJwtExpiredOrExpiringSoon(String token, {Duration skew = const Duration(seconds: 60)}) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return false;
+      final normalized = base64Url.normalize(parts[1]);
+      final decoded = utf8.decode(base64Url.decode(normalized));
+      final payload = jsonDecode(decoded);
+      if (payload is! Map) return false;
+      final exp = payload['exp'];
+      final expSeconds = exp is num ? exp.toInt() : int.tryParse(exp?.toString() ?? '');
+      if (expSeconds == null) return false;
+      final expiry = DateTime.fromMillisecondsSinceEpoch(expSeconds * 1000, isUtc: true);
+      return DateTime.now().toUtc().add(skew).isAfter(expiry);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String> _resolveValidAccessToken() async {
+    var token = await _storage.getAccessToken();
+    if (token == null || token.isEmpty || _isJwtExpiredOrExpiringSoon(token)) {
+      if (_onRefreshToken != null) {
+        try {
+          final refreshed = await _onRefreshToken();
+          if (refreshed != null && refreshed.isNotEmpty) {
+            token = refreshed;
+          }
+        } catch (e) {
+          _logger.warning('Falha ao renovar JWT para reconexão SignalR: $e');
+        }
+      }
+    }
+    return token ?? '';
+  }
 
   /// Inicializa a conexão autenticada com o Hub do SignalR.
   Future<void> init() async {
-    if (_hubConnection?.state == HubConnectionState.Connected ||
-        _hubConnection?.state == HubConnectionState.Connecting) {
+    final currentState = _hubConnection?.state;
+    if (currentState == HubConnectionState.Connected ||
+        currentState == HubConnectionState.Connecting ||
+        currentState == HubConnectionState.Reconnecting) {
       return;
     }
 
-    final initialToken = await _storage.getAccessToken();
-    if (initialToken == null || initialToken.isEmpty) {
-      _logger.warning('Tentativa de conexão SignalR sem token de acesso.');
-      return;
+    if (_initCompleter != null) {
+      return _initCompleter!.future;
     }
 
-    final httpOptions = HttpConnectionOptions(
-      // Busca sempre o token mais recente (evita reconexão com JWT expirado após refresh)
-      accessTokenFactory: () async => (await _storage.getAccessToken()) ?? '',
-      logMessageContent: kDebugMode,
-    );
-
-    final url = '${ApiClient.resolveOrigin(_serverIp)}/hubs/clinic';
-    _logger.info('Iniciando conexão SignalR em: $url');
-
-    final connection = HubConnectionBuilder()
-        .withUrl(url, options: httpOptions)
-        .withAutomaticReconnect()
-        .build();
-
-    // Aplica todos os listeners que já foram registrados antes da inicialização do Hub
-    _listeners.forEach((methodName, callbacks) {
-      for (final cb in callbacks) {
-        connection.on(methodName, cb);
-      }
-    });
-
-    _hubConnection = connection;
+    final completer = Completer<void>();
+    _initCompleter = completer;
 
     try {
-      await _hubConnection?.start();
-      _logger.info('Conexão SignalR estabelecida com sucesso.');
-    } catch (e) {
-      _logger.severe('Falha ao conectar no SignalR: $e');
+      final initialToken = await _resolveValidAccessToken();
+      if (initialToken.isEmpty) {
+        _logger.warning('Tentativa de conexão SignalR sem token de acesso.');
+        return;
+      }
+
+      // Encerra qualquer instância anterior antes de criar nova conexão
+      final previous = _hubConnection;
+      _hubConnection = null;
+      if (previous != null) {
+        try {
+          await previous.stop();
+        } catch (_) {}
+      }
+
+      final httpOptions = HttpConnectionOptions(
+        // Busca sempre o token válido mais recente, renovando se estiver expirado
+        accessTokenFactory: _resolveValidAccessToken,
+        logMessageContent: kDebugMode,
+      );
+
+      final url = '${ApiClient.resolveOrigin(_serverIp)}/hubs/clinic';
+      _logger.info('Iniciando conexão SignalR em: $url');
+
+      final connection = HubConnectionBuilder()
+          .withUrl(url, options: httpOptions)
+          .withAutomaticReconnect()
+          .build();
+
+      // Aplica todos os listeners que já foram registrados antes da inicialização do Hub
+      _listeners.forEach((methodName, callbacks) {
+        for (final cb in callbacks) {
+          connection.on(methodName, cb);
+        }
+      });
+
+      _hubConnection = connection;
+
+      try {
+        await connection.start();
+        _logger.info('Conexão SignalR estabelecida com sucesso.');
+      } catch (e) {
+        _logger.severe('Falha ao conectar no SignalR: $e');
+      }
+    } finally {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+      if (identical(_initCompleter, completer)) {
+        _initCompleter = null;
+      }
     }
   }
 
@@ -65,8 +135,8 @@ class RealtimeService {
     final list = _listeners.putIfAbsent(methodName, () => []);
     if (!list.contains(callback)) {
       list.add(callback);
+      _hubConnection?.on(methodName, callback);
     }
-    _hubConnection?.on(methodName, callback);
   }
 
   /// Remove um ouvinte específico previamente registrado.
@@ -81,8 +151,13 @@ class RealtimeService {
 
   /// Encerra a conexão atual.
   Future<void> stop() async {
-    await _hubConnection?.stop();
+    final conn = _hubConnection;
     _hubConnection = null;
+    if (conn != null) {
+      try {
+        await conn.stop();
+      } catch (_) {}
+    }
     _logger.info('Conexão SignalR encerrada.');
   }
 }
@@ -90,7 +165,16 @@ class RealtimeService {
 final realtimeServiceProvider = Provider((ref) {
   final storage = ref.watch(storageServiceProvider);
   final serverIp = ref.watch(serverIpProvider);
-  final service = RealtimeService(storage, serverIp);
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+  final service = RealtimeService(
+    storage,
+    serverIp,
+    onRefreshToken: () async {
+      if (disposed) return null;
+      return ref.read(apiClientProvider).refreshAccessToken(notifyOnExpired: true);
+    },
+  );
   ref.onDispose(() {
     service.stop();
   });

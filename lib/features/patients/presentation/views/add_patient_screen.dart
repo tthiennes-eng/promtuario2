@@ -27,12 +27,41 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
   final _birthDateController = TextEditingController();
   final _streetController = TextEditingController();
   final _numberController = TextEditingController();
+  final _complementController = TextEditingController();
   final _neighborhoodController = TextEditingController();
   final _cityController = TextEditingController();
+  final _stateController = TextEditingController();
   final _zipCodeController = TextEditingController();
 
   DateTime? _selectedBirthDate;
   String _selectedGender = 'M'; // Padrão Masculino
+  bool _lgpdConsent = false;
+
+  static final RegExp _emailRegex = RegExp(
+    r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$',
+  );
+
+  static bool _isValidCpf(String raw) {
+    final digits = raw.replaceAll(RegExp(r'[^\d]'), '');
+    if (digits.length != 11) return false;
+    if (RegExp(r'^(\d)\1{10}$').hasMatch(digits)) return false;
+
+    int sum = 0;
+    for (int i = 0; i < 9; i++) {
+      sum += int.parse(digits[i]) * (10 - i);
+    }
+    int firstDigit = (sum * 10) % 11;
+    if (firstDigit == 10) firstDigit = 0;
+    if (firstDigit != int.parse(digits[9])) return false;
+
+    sum = 0;
+    for (int i = 0; i < 10; i++) {
+      sum += int.parse(digits[i]) * (11 - i);
+    }
+    int secondDigit = (sum * 10) % 11;
+    if (secondDigit == 10) secondDigit = 0;
+    return secondDigit == int.parse(digits[10]);
+  }
 
   @override
   void initState() {
@@ -47,6 +76,7 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
       _phoneController.text = p.phone ?? '';
       _selectedBirthDate = p.birthDate;
       _birthDateController.text = DateFormat('dd/MM/yyyy').format(p.birthDate);
+      _lgpdConsent = p.lgpdConsent;
       final normalizedGender = (p.gender ?? '').trim().toLowerCase();
       if (normalizedGender == 'f' ||
           normalizedGender == 'feminino' ||
@@ -64,8 +94,10 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
       if (p.address != null) {
         _streetController.text = p.address!.street;
         _numberController.text = p.address!.number;
+        _complementController.text = p.address!.complement ?? '';
         _neighborhoodController.text = p.address!.neighborhood;
         _cityController.text = p.address!.city;
+        _stateController.text = p.address!.state;
         _zipCodeController.text = p.address!.zipCode;
       }
     }
@@ -83,8 +115,10 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
       _birthDateController,
       _streetController,
       _numberController,
+      _complementController,
       _neighborhoodController,
       _cityController,
+      _stateController,
       _zipCodeController,
     ]) {
       controller.dispose();
@@ -95,8 +129,25 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
   Future<void> _submitForm() async {
     if (_formKey.currentState!.validate()) {
       setState(() => _isLoading = true);
+      final messenger = ScaffoldMessenger.maybeOf(context);
 
       try {
+        final street = _streetController.text.trim();
+        final number = _numberController.text.trim();
+        final complement = _complementController.text.trim();
+        final neighborhood = _neighborhoodController.text.trim();
+        final city = _cityController.text.trim();
+        final stateCode = _stateController.text.trim().toUpperCase();
+        final zipCode = _zipCodeController.text.trim();
+
+        final hasAnyAddress = street.isNotEmpty ||
+            number.isNotEmpty ||
+            complement.isNotEmpty ||
+            neighborhood.isNotEmpty ||
+            city.isNotEmpty ||
+            stateCode.isNotEmpty ||
+            zipCode.isNotEmpty;
+
         final patient = Patient(
           id: widget.patient?.id ?? const Uuid().v4(),
           fullName: _nameController.text.trim(),
@@ -118,19 +169,20 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
               ? null
               : _phoneController.text.trim(),
           gender: _selectedGender,
-          address: PatientAddress(
-            street: _streetController.text.trim(),
-            number: _numberController.text.trim(),
-            complement: widget.patient?.address?.complement,
-            neighborhood: _neighborhoodController.text.trim(),
-            city: _cityController.text.trim(),
-            state: (widget.patient?.address?.state.trim().isNotEmpty ?? false)
-                ? widget.patient!.address!.state.trim()
-                : 'MA',
-            zipCode: _zipCodeController.text.trim(),
-          ),
+          address: hasAnyAddress
+              ? PatientAddress(
+                  street: street,
+                  number: number,
+                  complement: complement.isEmpty ? null : complement,
+                  neighborhood: neighborhood,
+                  city: city,
+                  state: stateCode,
+                  zipCode: zipCode,
+                )
+              : null,
           createdAt: widget.patient?.createdAt ?? DateTime.now(),
-          lgpdConsent: widget.patient?.lgpdConsent ?? true,
+          lgpdConsent: _lgpdConsent,
+          isActive: widget.patient?.isActive ?? true,
         );
 
         if (widget.patient == null) {
@@ -141,26 +193,24 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
               .editPatient(patient);
         }
 
-        if (mounted) {
-          context.pop();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                widget.patient == null
-                    ? 'Paciente cadastrado!'
-                    : 'Alterações salvas!',
-              ),
-              backgroundColor: Colors.green,
+        if (!mounted) return;
+        context.pop();
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.patient == null
+                  ? 'Paciente cadastrado!'
+                  : 'Alterações salvas!',
             ),
-          );
-        }
+            backgroundColor: Colors.green,
+          ),
+        );
       } catch (e) {
-        if (mounted) {
-          final msg = e.toString().replaceFirst('Exception: ', '');
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Erro: $msg'), backgroundColor: Colors.red),
-          );
-        }
+        if (!mounted) return;
+        final msg = e.toString().replaceFirst('Exception: ', '');
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Erro: $msg'), backgroundColor: Colors.red),
+        );
       } finally {
         if (mounted) setState(() => _isLoading = false);
       }
@@ -197,10 +247,12 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                   Expanded(
                     child: TextFormField(
                       controller: _nameController,
+                      maxLength: 200,
                       decoration: const InputDecoration(
                         labelText: 'Nome Completo',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.person),
+                        counterText: '',
                       ),
                       validator: (v) {
                         final trimmed = (v ?? '').trim();
@@ -214,10 +266,12 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                   Expanded(
                     child: TextFormField(
                       controller: _socialNameController,
+                      maxLength: 200,
                       decoration: const InputDecoration(
                         labelText: 'Nome Social',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.person_outline),
+                        counterText: '',
                       ),
                     ),
                   ),
@@ -231,17 +285,23 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                     flex: 2,
                     child: TextFormField(
                       controller: _cpfController,
+                      maxLength: 14,
                       decoration: const InputDecoration(
                         labelText: 'CPF',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.badge),
+                        counterText: '',
                       ),
                       validator: (v) {
-                        final digits =
-                            v?.replaceAll(RegExp(r'[^\d]'), '') ?? '';
-                        return digits.length == 11
-                            ? null
-                            : 'CPF inválido (11 dígitos)';
+                        final text = (v ?? '').trim();
+                        final digits = text.replaceAll(RegExp(r'[^\d]'), '');
+                        if (digits.length != 11) {
+                          return 'CPF inválido (11 dígitos)';
+                        }
+                        if (!_isValidCpf(digits)) {
+                          return 'CPF com dígitos verificadores inválidos';
+                        }
+                        return null;
                       },
                     ),
                   ),
@@ -251,10 +311,12 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                     child: TextFormField(
                       controller: _susNumberController,
                       keyboardType: TextInputType.number,
+                      maxLength: 20,
                       decoration: const InputDecoration(
                         labelText: 'Número do SUS',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.credit_card),
+                        counterText: '',
                       ),
                       validator: (v) {
                         final digits =
@@ -319,17 +381,19 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.cake),
                       ),
-                      validator: (v) => v!.isEmpty ? 'Obrigatório' : null,
+                      validator: (v) => (v == null || v.isEmpty) ? 'Obrigatório' : null,
                     ),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
                     child: TextFormField(
                       controller: _phoneController,
+                      maxLength: 30,
                       decoration: const InputDecoration(
                         labelText: 'Celular/WhatsApp',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.phone),
+                        counterText: '',
                       ),
                     ),
                   ),
@@ -340,11 +404,21 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
               TextFormField(
                 controller: _emailController,
                 keyboardType: TextInputType.emailAddress,
+                maxLength: 200,
                 decoration: const InputDecoration(
                   labelText: 'E-mail para contato',
                   border: OutlineInputBorder(),
                   prefixIcon: Icon(Icons.email),
+                  counterText: '',
                 ),
+                validator: (v) {
+                  final trimmed = (v ?? '').trim();
+                  if (trimmed.isEmpty) return null;
+                  if (!_emailRegex.hasMatch(trimmed)) {
+                    return 'E-mail inválido';
+                  }
+                  return null;
+                },
               ),
 
               const SizedBox(height: 16),
@@ -358,10 +432,12 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                     flex: 3,
                     child: TextFormField(
                       controller: _streetController,
+                      maxLength: 200,
                       decoration: const InputDecoration(
                         labelText: 'Logradouro (Rua/Av)',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.map),
+                        counterText: '',
                       ),
                     ),
                   ),
@@ -370,9 +446,51 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                     flex: 1,
                     child: TextFormField(
                       controller: _numberController,
+                      maxLength: 20,
                       decoration: const InputDecoration(
                         labelText: 'Nº',
                         border: OutlineInputBorder(),
+                        counterText: '',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              TextFormField(
+                controller: _complementController,
+                maxLength: 100,
+                decoration: const InputDecoration(
+                  labelText: 'Complemento (Apto, Bloco, Referência)',
+                  border: OutlineInputBorder(),
+                  counterText: '',
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _neighborhoodController,
+                      maxLength: 100,
+                      decoration: const InputDecoration(
+                        labelText: 'Bairro',
+                        border: OutlineInputBorder(),
+                        counterText: '',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _zipCodeController,
+                      maxLength: 12,
+                      decoration: const InputDecoration(
+                        labelText: 'CEP',
+                        border: OutlineInputBorder(),
+                        counterText: '',
                       ),
                     ),
                   ),
@@ -383,38 +501,67 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
               Row(
                 children: [
                   Expanded(
+                    flex: 3,
                     child: TextFormField(
-                      controller: _neighborhoodController,
+                      controller: _cityController,
+                      maxLength: 100,
                       decoration: const InputDecoration(
-                        labelText: 'Bairro',
+                        labelText: 'Cidade',
                         border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.location_city),
+                        counterText: '',
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
+                    flex: 1,
                     child: TextFormField(
-                      controller: _zipCodeController,
+                      controller: _stateController,
+                      maxLength: 2,
+                      textCapitalization: TextCapitalization.characters,
                       decoration: const InputDecoration(
-                        labelText: 'CEP',
+                        labelText: 'UF',
+                        hintText: 'MA',
                         border: OutlineInputBorder(),
+                        counterText: '',
                       ),
+                      validator: (v) {
+                        final trimmed = (v ?? '').trim();
+                        if (trimmed.isEmpty) return null;
+                        if (!RegExp(r'^[A-Za-z]{2}$').hasMatch(trimmed)) {
+                          return 'UF (2 letras)';
+                        }
+                        return null;
+                      },
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
 
-              TextFormField(
-                controller: _cityController,
-                decoration: const InputDecoration(
-                  labelText: 'Cidade',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.location_city),
+              const SizedBox(height: 20),
+              Card(
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+                ),
+                child: CheckboxListTile(
+                  value: _lgpdConsent,
+                  onChanged: (v) => setState(() => _lgpdConsent = v ?? false),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text(
+                    'Consentimento LGPD coletado',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'Marque apenas se o paciente/responsável autorizou expressamente o tratamento de seus dados clínicos (ou registre depois no TCLE).',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 ),
               ),
 
-              const SizedBox(height: 48),
+              const SizedBox(height: 32),
               SizedBox(
                 width: double.infinity,
                 height: 56,

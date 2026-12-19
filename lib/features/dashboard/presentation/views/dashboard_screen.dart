@@ -140,12 +140,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
     final warningColor = AppTheme.warningColor(context);
-    final canManagePatients = user?.role.canManagePatients ?? true;
+    final canManagePatients = user?.role.canManagePatients ?? false;
+    final canViewStatisticalPanel = user?.role == UserRole.admin ||
+        user?.role == UserRole.coordenador ||
+        user?.role == UserRole.professor;
+    final trimmedName = user?.name.trim() ?? '';
+    final firstName = trimmedName.isNotEmpty
+        ? trimmedName.split(RegExp(r'\s+')).first
+        : '';
 
     return RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(dashboardSummaryProvider);
-        ref.invalidate(statisticalStudiesProvider);
+        if (canViewStatisticalPanel) {
+          ref.invalidate(statisticalStudiesProvider);
+        }
         await Future<void>.delayed(const Duration(milliseconds: 100));
       },
       child: SingleChildScrollView(
@@ -164,9 +173,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      user?.name.isNotEmpty == true
-                          ? 'Olá, ${user!.name.split(' ').first}!'
-                          : 'Olá!',
+                      firstName.isNotEmpty ? 'Olá, $firstName!' : 'Olá!',
                       style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w800,
@@ -236,7 +243,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     _buildStatCard(
                       'Atendimentos',
                       stats.atendimentos.toString(),
-                      'Evoluções registradas',
+                      'Procedimentos / atendimentos no mês',
                       Icons.medical_information_outlined,
                       warningColor,
                     ),
@@ -286,8 +293,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   ),
               ],
             ),
-            const SizedBox(height: 28),
-            const StatisticalPanelWidget(),
+            if (canViewStatisticalPanel) ...[
+              const SizedBox(height: 28),
+              const StatisticalPanelWidget(),
+            ],
           ],
         ),
       ),

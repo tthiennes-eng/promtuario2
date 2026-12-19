@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
@@ -15,56 +16,105 @@ class UserManagementRepository implements IUserManagementRepository {
 
   @override
   Future<List<User>> getUsers({UserRole? role, String? query}) async {
+    if (OfflineDemoSession.isActive) {
+      return _readLocalUsers(role: role, query: query, demoOnly: true);
+    }
+
     try {
+      final trimmedQuery = query?.trim();
       final response = await _apiClient.instance.get('/users', queryParameters: {
         if (role != null) 'role': role.name,
-        if (query != null) 'search': query,
+        if (trimmedQuery != null && trimmedQuery.isNotEmpty) 'search': trimmedQuery,
       });
 
-      final data = response.data as List;
-      final users = data.map((json) => UserModel.fromJson(json as Map<String, dynamic>).toEntity()).toList();
+      final raw = response.data;
+      final List<dynamic> data;
+      if (raw is List) {
+        data = raw;
+      } else if (raw is Map) {
+        final items = raw['items'] ?? raw['Items'];
+        data = items is List ? items : const [];
+      } else {
+        throw const FormatException('Resposta inválida ao listar usuários.');
+      }
 
-      await _updateLocalCache(users, replaceAll: role == null && (query == null || query.trim().isEmpty));
-      return users;
-    } catch (e) {
-      final allResults = await _localDb.select(_localDb.usersLocal).get();
-      final results = OfflineDemoSession.isActive
-          ? allResults.where((row) => OfflineDemoSession.isDemoId(row.id)).toList()
-          : allResults;
-      final trimmedQuery = query?.trim().toLowerCase() ?? '';
-
-      return results
-          .map((row) => User(
-                id: row.id,
-                name: row.name,
-                email: row.email,
-                role: UserRole.values.firstWhere((e) => e.name == row.role, orElse: () => UserRole.aluno),
-                isActive: row.isActive,
-              ))
-          .where((u) {
-            if (role != null && u.role != role) return false;
-            if (trimmedQuery.isNotEmpty &&
-                !u.name.toLowerCase().contains(trimmedQuery) &&
-                !u.email.toLowerCase().contains(trimmedQuery)) {
-              return false;
-            }
-            return true;
-          })
+      final users = data
+          .whereType<Map>()
+          .map((json) => UserModel.fromJson(Map<String, dynamic>.from(json)).toEntity())
           .toList();
+
+      await _updateLocalCache(
+        users,
+        replaceAll: role == null && (trimmedQuery == null || trimmedQuery.isEmpty),
+      );
+      return users;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) {
+        rethrow;
+      }
+      return _readLocalUsers(role: role, query: query, demoOnly: false);
+    } catch (_) {
+      return _readLocalUsers(role: role, query: query, demoOnly: false);
     }
+  }
+
+  Future<List<User>> _readLocalUsers({
+    UserRole? role,
+    String? query,
+    required bool demoOnly,
+  }) async {
+    final allResults = await _localDb.select(_localDb.usersLocal).get();
+    final results = demoOnly
+        ? allResults.where((row) => OfflineDemoSession.isDemoId(row.id)).toList()
+        : allResults.where((row) => !OfflineDemoSession.isDemoId(row.id)).toList();
+    final trimmedQuery = query?.trim().toLowerCase() ?? '';
+
+    return results
+        .map((row) => User(
+              id: row.id,
+              name: row.name,
+              email: row.email,
+              role: UserRole.values.firstWhere(
+                (e) => e.name == row.role,
+                orElse: () => UserRole.aluno,
+              ),
+              isActive: row.isActive,
+            ))
+        .where((u) {
+          if (role != null && u.role != role) return false;
+          if (trimmedQuery.isNotEmpty &&
+              !u.name.toLowerCase().contains(trimmedQuery) &&
+              !(u.email.isNotEmpty && u.email.toLowerCase().contains(trimmedQuery))) {
+            return false;
+          }
+          return true;
+        })
+        .toList();
   }
 
   @override
   Future<void> createUser(User user, String password) async {
+    final normalizedEmail = user.email.trim().toLowerCase();
     if (OfflineDemoSession.isActive) {
+      final existing = await _localDb.select(_localDb.usersLocal).get();
+      final duplicate = existing.any(
+        (row) =>
+            OfflineDemoSession.isDemoId(row.id) &&
+            row.email.trim().toLowerCase() == normalizedEmail,
+      );
+      if (duplicate) {
+        throw Exception('Já existe um usuário cadastrado com este e-mail.');
+      }
+
       final demoId = OfflineDemoSession.isDemoId(user.id)
           ? user.id
           : OfflineDemoSession.newDemoUuid();
       await _localDb.into(_localDb.usersLocal).insertOnConflictUpdate(
         UsersLocalCompanion.insert(
           id: demoId,
-          name: user.name,
-          email: user.email,
+          name: user.name.trim(),
+          email: normalizedEmail,
           role: user.role.name,
           isActive: Value(user.isActive),
         ),
@@ -72,8 +122,8 @@ class UserManagementRepository implements IUserManagementRepository {
       return;
     }
     await _apiClient.instance.post('/users', data: {
-      'name': user.name,
-      'email': user.email,
+      'name': user.name.trim(),
+      'email': normalizedEmail,
       'password': password,
       'role': user.role.name,
     });
@@ -102,25 +152,27 @@ class UserManagementRepository implements IUserManagementRepository {
   }
 
   Future<void> _updateLocalCache(List<User> users, {bool replaceAll = false}) async {
-    if (replaceAll) {
-      final remoteIds = users.map((u) => u.id).toSet();
-      final existing = await _localDb.select(_localDb.usersLocal).get();
-      for (final row in existing) {
-        if (!remoteIds.contains(row.id)) {
-          await (_localDb.delete(_localDb.usersLocal)..where((t) => t.id.equals(row.id))).go();
+    await _localDb.transaction(() async {
+      if (replaceAll) {
+        final remoteIds = users.map((u) => u.id).toSet();
+        final existing = await _localDb.select(_localDb.usersLocal).get();
+        for (final row in existing) {
+          if (!OfflineDemoSession.isDemoId(row.id) && !remoteIds.contains(row.id)) {
+            await (_localDb.delete(_localDb.usersLocal)..where((t) => t.id.equals(row.id))).go();
+          }
         }
       }
-    }
-    for (var user in users) {
-      await _localDb.into(_localDb.usersLocal).insertOnConflictUpdate(
-        UsersLocalCompanion.insert(
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          role: user.role.name,
-          isActive: Value(user.isActive),
-        ),
-      );
-    }
+      for (final user in users) {
+        await _localDb.into(_localDb.usersLocal).insertOnConflictUpdate(
+          UsersLocalCompanion.insert(
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: user.role.name,
+            isActive: Value(user.isActive),
+          ),
+        );
+      }
+    });
   }
 }

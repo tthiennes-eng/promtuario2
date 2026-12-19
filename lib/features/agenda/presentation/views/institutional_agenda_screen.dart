@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -24,8 +25,9 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
       if (c.endHourSafe > maxHour) maxHour = c.endHourSafe;
     }
     for (final a in appointments) {
-      if (a.startTime.hour < minHour) minHour = a.startTime.hour;
-      if (a.startTime.hour > maxHour) maxHour = a.startTime.hour;
+      final localHour = a.startTime.toLocal().hour;
+      if (localHour < minHour) minHour = localHour;
+      if (localHour > maxHour) maxHour = localHour;
     }
     minHour = minHour.clamp(0, 23);
     maxHour = maxHour.clamp(minHour, 23);
@@ -176,7 +178,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                       .toList();
                   return DataCell(
                     InkWell(
-                      onTap: (appts.isEmpty && !(ref.read(authViewModelProvider).user?.role.canManageAgenda ?? true))
+                      onTap: (appts.isEmpty && !(ref.read(authViewModelProvider).user?.role.canManageAgenda ?? false))
                           ? null
                           : () {
                               if (appts.isEmpty) {
@@ -240,7 +242,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
 
   Widget _buildCellContent(List<Appointment> appts) {
     final canManageAgenda =
-        ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? true;
+        ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? false;
     if (appts.isEmpty) {
       return Container(
         width: 160,
@@ -283,17 +285,24 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
     );
   }
 
-  void _openProntuarioFor(Appointment appt) {
+  Future<void> _openProntuarioFor(Appointment appt) async {
     final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
-    final matched = patients.where((p) => p.id == appt.patientId).firstOrNull;
-    final patient = matched ??
-        Patient(
-          id: appt.patientId,
-          fullName: appt.patientName,
-          cpf: '',
-          birthDate: DateTime(2000, 1, 1),
-          createdAt: DateTime.now(),
-        );
+    Patient? patient = patients.where((p) => p.id == appt.patientId).firstOrNull;
+    if (patient == null) {
+      try {
+        patient = await ref.read(patientRepositoryProvider).getPatientById(appt.patientId);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (patient == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Não foi possível carregar os dados cadastrais completos do paciente.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
     context.push('/dashboard/patients/prontuario', extra: patient);
   }
 
@@ -316,8 +325,8 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
   void _showAppointmentDetails(Appointment appt) {
     final notifier = ref.read(appointmentViewModelProvider.notifier);
     final role = ref.read(authViewModelProvider).user?.role;
-    final canManageAgenda = role?.canManageAgenda ?? true;
-    final canStartFinish = role?.canStartFinishAppointment ?? true;
+    final canManageAgenda = role?.canManageAgenda ?? false;
+    final canStartFinish = role?.canStartFinishAppointment ?? false;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -346,7 +355,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                   if (appt.patientRegistrationOrder != null) 'Cadastro #${appt.patientRegistrationOrder}',
                 ].join(' • '),
               ),
-            _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime)} às ${DateFormat('HH:mm').format(appt.endTime)}'),
+            _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime.toLocal())} às ${DateFormat('HH:mm').format(appt.endTime.toLocal())}'),
             _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
             _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Não atribuído'),
             _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),

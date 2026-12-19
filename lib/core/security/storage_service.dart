@@ -19,10 +19,14 @@ class StorageService {
   static const _savedPasswordKey = 'saved_password';
   static const _savedUserKey = 'saved_user';
   static const _pushNotificationsKey = 'push_notifications_enabled';
+  static const _lastUserIdKey = 'last_user_id';
+  static const _pendingQueueOwnerIdKey = 'pending_queue_owner_id';
 
   String? _memoryAccessToken;
   String? _memoryRefreshToken;
   String? _memoryUserJson;
+  String? _memoryLastUserId;
+  String? _memoryPendingQueueOwnerId;
 
   Future<String?> _safeRead(String key) async {
     try {
@@ -137,6 +141,48 @@ class StorageService {
 
   /// Recupera o IP do servidor.
   Future<String?> getServerIp() async => await _safeRead(_serverIpKey);
+
+  /// Recupera o ID do último usuário real que utilizou este dispositivo.
+  Future<String?> getLastUserId() async {
+    final stored = await _safeRead(_lastUserIdKey);
+    if (stored != null && stored.trim().isNotEmpty) {
+      _memoryLastUserId = stored.trim();
+      return _memoryLastUserId;
+    }
+    return _memoryLastUserId;
+  }
+
+  /// Salva ou limpa o ID do último usuário real autenticado neste dispositivo.
+  Future<void> saveLastUserId(String? userId) async {
+    final normalized = (userId == null || userId.trim().isEmpty) ? null : userId.trim();
+    _memoryLastUserId = normalized;
+    if (normalized == null) {
+      await _safeDelete(_lastUserIdKey);
+    } else {
+      await _safeWrite(_lastUserIdKey, normalized);
+    }
+  }
+
+  /// Recupera o ID do usuário proprietário da fila offline pendente no SQLite local.
+  Future<String?> getPendingQueueOwnerId() async {
+    final stored = await _safeRead(_pendingQueueOwnerIdKey);
+    if (stored != null && stored.trim().isNotEmpty) {
+      _memoryPendingQueueOwnerId = stored.trim();
+      return _memoryPendingQueueOwnerId;
+    }
+    return _memoryPendingQueueOwnerId;
+  }
+
+  /// Salva ou limpa o ID do usuário proprietário da fila offline pendente.
+  Future<void> savePendingQueueOwnerId(String? userId) async {
+    final normalized = (userId == null || userId.trim().isEmpty) ? null : userId.trim();
+    _memoryPendingQueueOwnerId = normalized;
+    if (normalized == null) {
+      await _safeDelete(_pendingQueueOwnerIdKey);
+    } else {
+      await _safeWrite(_pendingQueueOwnerIdKey, normalized);
+    }
+  }
 
   /// Remove todos os dados de sessão ativa.
   Future<void> clearSession() async {

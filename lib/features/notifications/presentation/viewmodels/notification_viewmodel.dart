@@ -12,13 +12,12 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
   }
 
   final Ref ref;
+  RealtimeService? _attachedRealtime;
 
   Future<void> _init() async {
     _setupRealtime();
     await refresh();
   }
-
-  RealtimeService? _attachedRealtime;
 
   void _setupRealtime() {
     _attachRealtime(ref.read(realtimeServiceProvider));
@@ -29,6 +28,7 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
 
   void _onNotificationEvent(List<Object?>? _) {
     if (!mounted) return;
+    if (ref.read(authViewModelProvider).user == null) return;
     refresh();
   }
 
@@ -53,6 +53,11 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
 
   Future<void> refresh() async {
     if (!mounted) return;
+    // Evita disparo de requisição HTTP não autenticada após logout (MED-12).
+    if (ref.read(authViewModelProvider).user == null) {
+      state = const AsyncValue.data(<NotificationItem>[]);
+      return;
+    }
     final result = await AsyncValue.guard(() async {
       final repo = ref.read(notificationRepositoryProvider);
       return await repo.getNotifications();
@@ -63,11 +68,25 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
 
   Future<void> markAsRead(String id) async {
     await ref.read(notificationRepositoryProvider).markAsRead(id);
+    if (!mounted) return;
     await refresh();
   }
 
   Future<void> markAllAsRead() async {
     await ref.read(notificationRepositoryProvider).markAllAsRead();
+    if (!mounted) return;
+    await refresh();
+  }
+
+  Future<void> deleteNotification(String id) async {
+    await ref.read(notificationRepositoryProvider).deleteNotification(id);
+    if (!mounted) return;
+    await refresh();
+  }
+
+  Future<void> clearAll() async {
+    await ref.read(notificationRepositoryProvider).deleteAllNotifications();
+    if (!mounted) return;
     await refresh();
   }
 }
@@ -75,5 +94,6 @@ class NotificationViewModel extends StateNotifier<AsyncValue<List<NotificationIt
 final notificationViewModelProvider = StateNotifierProvider<NotificationViewModel, AsyncValue<List<NotificationItem>>>((ref) {
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
   return NotificationViewModel(ref);
 });

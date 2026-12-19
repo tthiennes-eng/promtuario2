@@ -19,12 +19,18 @@ class User {
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
+    final rawActive = json['isActive'];
+    final isActive = rawActive is bool
+        ? rawActive
+        : rawActive == null
+            ? true
+            : rawActive.toString().trim().toLowerCase() != 'false';
     return User(
-      id: json['id'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      email: json['email'] as String? ?? '',
-      role: UserRole.parse(json['role'] as String?),
-      isActive: json['isActive'] as bool? ?? true,
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      email: json['email']?.toString() ?? '',
+      role: UserRole.parse(json['role']?.toString()),
+      isActive: isActive,
     );
   }
 
@@ -83,4 +89,17 @@ enum UserRole {
 
   /// Edição de TCLE, upload de exames/fotos e encaminhamentos internos.
   bool get canManageProntuarioDocuments => this != UserRole.aluno;
+
+  /// Preenchimento e edição de fichas clínicas do prontuário (anamnese, odontograma, periograma, etc.).
+  bool get canEditClinicalSheets =>
+      this == UserRole.admin ||
+      this == UserRole.coordenador ||
+      this == UserRole.professor ||
+      this == UserRole.aluno;
+
+  /// Emissão de documentos clínicos privativos (receituários e atestados odontológicos).
+  bool get canIssueClinicalDocuments =>
+      this == UserRole.admin ||
+      this == UserRole.coordenador ||
+      this == UserRole.professor;
 }

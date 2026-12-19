@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -85,6 +87,34 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         ),
       ),
     );
+  }
+
+  List<AcademicProductionItem> _applyRoleFilter(List<AcademicProductionItem> items) {
+    if (_roleFilter == 'Todos') return items;
+    return items.where((i) => i.role.toLowerCase() == _roleFilter.toLowerCase()).toList();
+  }
+
+  /// Sanitiza células CSV contra injeção de fórmulas (DDE) em Excel/LibreOffice (MED-09).
+  String _csvCell(Object? raw) {
+    var text = (raw ?? '').toString().replaceAll('\r', ' ').replaceAll('\n', ' ');
+    if (text.isNotEmpty) {
+      final first = text[0];
+      if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t') {
+        text = "'$text";
+      }
+    }
+    return '"${text.replaceAll('"', '""')}"';
+  }
+
+  double? _computeAttendancePercent(ClinicPerformanceMetrics metrics) {
+    final totalAppointments = metrics.specialtyProduction.fold<int>(
+      0,
+      (sum, item) => sum + item.appointmentCount,
+    );
+    if (totalAppointments == 0 && metrics.totalProceduresThisMonth == 0) {
+      return null;
+    }
+    return (100.0 - _asPercent(metrics.absenceRate)).clamp(0.0, 100.0);
   }
 
   Widget _buildClinicMetricsTab(
@@ -175,9 +205,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
     return state.academicProduction.when(
       data: (items) {
-        final filtered = _roleFilter == 'Todos'
-            ? items
-            : items.where((i) => i.role.toLowerCase() == _roleFilter.toLowerCase()).toList();
+        final filtered = _applyRoleFilter(items);
         final studentsCount = items.where((i) => i.role == 'Aluno').length;
         final professorsCount = items.where((i) => i.role == 'Professor').length;
         final totalSigned = filtered.fold<int>(0, (s, i) => s + i.signedEvolutions);
@@ -383,6 +411,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               Expanded(
                 flex: 2,
                 child: DropdownButtonFormField<Clinic>(
+                  key: ValueKey('clinic_${state.selectedClinic?.id ?? "all"}_${state.clinics.length}'),
                   initialValue: state.selectedClinic != null &&
                           state.clinics.contains(state.selectedClinic)
                       ? state.selectedClinic
@@ -404,6 +433,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               Expanded(
                 flex: 1,
                 child: DropdownButtonFormField<int>(
+                  key: ValueKey('period_${state.selectedAcademicPeriod}'),
+                  initialValue: state.selectedAcademicPeriod,
                   decoration: const InputDecoration(
                     labelText: 'Período Acadêmico',
                     border: OutlineInputBorder(),
@@ -416,9 +447,19 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   ],
                   onChanged: (val) {
                     if (val == 1) {
-                      notifier.setPeriod(DateTime(DateTime.now().year, 1, 1), DateTime(DateTime.now().year, 6, 30));
+                      notifier.setPeriod(
+                        DateTime(DateTime.now().year, 1, 1),
+                        DateTime(DateTime.now().year, 6, 30),
+                        academicPeriod: 1,
+                      );
                     } else if (val == 2) {
-                      notifier.setPeriod(DateTime(DateTime.now().year, 7, 1), DateTime(DateTime.now().year, 12, 31));
+                      notifier.setPeriod(
+                        DateTime(DateTime.now().year, 7, 1),
+                        DateTime(DateTime.now().year, 12, 31),
+                        academicPeriod: 2,
+                      );
+                    } else if (val == 0) {
+                      _selectDateRange(context, state, notifier);
                     }
                   },
                 ),
@@ -440,13 +481,17 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     );
   }
 
-  double _asPercent(double value) => value.clamp(0.0, 100.0);
+  double _asPercent(double value) {
+    if (!value.isFinite) return 0.0;
+    return value.clamp(0.0, 100.0);
+  }
 
   Widget _buildSummaryGrid(BuildContext context, ClinicPerformanceMetrics metrics) {
     final cs = Theme.of(context).colorScheme;
     final occupancyPct = _asPercent(metrics.occupancyRate);
-    final absencePct = _asPercent(metrics.absenceRate);
-    final attendancePct = (100.0 - absencePct).clamp(0.0, 100.0);
+    final attendancePct = _computeAttendancePercent(metrics);
+    final attendanceLabel =
+        attendancePct == null ? '—' : '${attendancePct.toStringAsFixed(1)}%';
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -461,7 +506,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           children: [
             _reportStat(context, 'Total Atendimentos', '${metrics.totalProceduresThisMonth}', Icons.check_circle, cs.primary),
             _reportStat(context, 'Taxa de Ocupação', '${occupancyPct.toStringAsFixed(1)}%', Icons.pie_chart, AppTheme.warningColor(context)),
-            _reportStat(context, 'Índice de Assiduidade', '${attendancePct.toStringAsFixed(1)}%', Icons.person, AppTheme.successColor(context)),
+            _reportStat(context, 'Índice de Assiduidade', attendanceLabel, Icons.person, AppTheme.successColor(context)),
           ],
         );
       },
@@ -539,19 +584,34 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Future<void> _exportCsv(BuildContext context, ReportsState state) async {
+    if (kIsWeb) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Exportação local em arquivo CSV está disponível nos aplicativos Desktop/Mobile.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
     try {
       final dir = await getApplicationDocumentsDirectory();
-      final ts = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+      final ts = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
       final file = File(p.join(dir.path, 'relatorio_producao_academica_$ts.csv'));
-      final buf = StringBuffer();
+      final items = _applyRoleFilter(
+        state.academicProduction.valueOrNull ?? const <AcademicProductionItem>[],
+      );
+      final buf = StringBuffer('\uFEFF'); // UTF-8 BOM para Excel PT-BR
       buf.writeln('Nome;Perfil;Agendados;Concluidos;EvolucoesAssinadas;EvolucoesPendentes;MetaSemestre');
-      for (final item in (state.academicProduction.valueOrNull ?? const <AcademicProductionItem>[])) {
+      for (final item in items) {
         buf.writeln(
-          '"${item.personName.replaceAll('"', '""')}";${item.role};${item.totalAppointments};'
+          '${_csvCell(item.personName)};${_csvCell(item.role)};${item.totalAppointments};'
           '${item.completedAppointments};${item.signedEvolutions};${item.pendingEvolutions};$_semesterGoal',
         );
       }
-      await file.writeAsString(buf.toString());
+      await file.writeAsString(buf.toString(), encoding: utf8);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('CSV exportado em: ${file.path}'), backgroundColor: Colors.green),
@@ -567,12 +627,29 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Future<void> _exportPdf(BuildContext context, ReportsState state) async {
+    if (kIsWeb) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Exportação local em arquivo PDF está disponível nos aplicativos Desktop/Mobile.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
     try {
       final doc = await PdfFontHelper.createDocument();
       final metrics = state.metrics.valueOrNull;
-      final academic = state.academicProduction.valueOrNull ?? const <AcademicProductionItem>[];
+      final academic = _applyRoleFilter(
+        state.academicProduction.valueOrNull ?? const <AcademicProductionItem>[],
+      );
       final periodLabel =
           '${DateFormat('dd/MM/yyyy').format(state.startDate)} a ${DateFormat('dd/MM/yyyy').format(state.endDate)}';
+      final attendancePct = metrics != null ? _computeAttendancePercent(metrics) : null;
+      final attendanceStr =
+          attendancePct == null ? '—' : '${attendancePct.toStringAsFixed(1)}%';
 
       doc.addPage(
         pw.MultiPage(
@@ -582,7 +659,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             pw.Text('Relatório de Indicadores e Produção Acadêmica',
                 style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 4),
-            pw.Text('Clínica: ${state.selectedClinic?.name ?? "Todas as Clínicas"}  •  Período: $periodLabel',
+            pw.Text(
+                'Clínica: ${state.selectedClinic?.name ?? "Todas as Clínicas"}  •  Período: $periodLabel  •  Perfil: $_roleFilter',
                 style: const pw.TextStyle(fontSize: 10)),
             pw.SizedBox(height: 16),
             if (metrics != null) ...[
@@ -591,7 +669,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               pw.Text(
                 'Total de Atendimentos: ${metrics.totalProceduresThisMonth}  |  '
                 'Ocupação: ${_asPercent(metrics.occupancyRate).toStringAsFixed(1)}%  |  '
-                'Assiduidade: ${(100 - _asPercent(metrics.absenceRate)).clamp(0, 100).toStringAsFixed(1)}%',
+                'Assiduidade: $attendanceStr',
                 style: const pw.TextStyle(fontSize: 10),
               ),
               pw.SizedBox(height: 14),
@@ -622,7 +700,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       );
 
       final dir = await getApplicationDocumentsDirectory();
-      final ts = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+      final ts = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
       final file = File(p.join(dir.path, 'relatorio_academico_$ts.pdf'));
       await file.writeAsBytes(await doc.save());
       if (context.mounted) {
@@ -653,8 +731,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       firstDate: DateTime(2020),
       lastDate: maxDate,
     );
+    if (!mounted) return;
     if (picked != null) {
-      notifier.setPeriod(picked.start, picked.end);
+      notifier.setPeriod(picked.start, picked.end, academicPeriod: 0);
     }
   }
 }

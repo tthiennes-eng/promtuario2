@@ -1,8 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:promt/core/database/local_database.dart';
-import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
+
+DateTime _subtractMonthsClamped(DateTime base, int monthsToSubtract) {
+  final totalMonths = base.year * 12 + (base.month - 1) - monthsToSubtract;
+  final targetYear = totalMonths ~/ 12;
+  final targetMonth = (totalMonths % 12) + 1;
+  final lastDayOfTargetMonth = DateTime(targetYear, targetMonth + 1, 0).day;
+  final clampedDay = base.day > lastDayOfTargetMonth ? lastDayOfTargetMonth : base.day;
+  return DateTime(targetYear, targetMonth, clampedDay);
+}
 
 enum StatisticalPeriodFilter {
   all('Todo o período'),
@@ -24,9 +32,9 @@ enum StatisticalPeriodFilter {
       case StatisticalPeriodFilter.days90:
         return now.subtract(const Duration(days: 90));
       case StatisticalPeriodFilter.months6:
-        return DateTime(now.year, now.month - 6, now.day);
+        return _subtractMonthsClamped(now, 6);
       case StatisticalPeriodFilter.year1:
-        return DateTime(now.year - 1, now.month, now.day);
+        return _subtractMonthsClamped(now, 12);
     }
   }
 }
@@ -65,7 +73,11 @@ class StatisticalFilter {
 final statisticalStudiesRepositoryProvider = Provider<StatisticalStudiesRepository>((ref) {
   final api = ref.watch(apiClientProvider);
   final db = ref.watch(databaseProvider);
-  return StatisticalStudiesRepository(api, db);
+  return StatisticalStudiesRepository(
+    api,
+    db,
+    getCurrentRole: () => ref.read(authViewModelProvider).user?.role,
+  );
 });
 
 final statisticalFilterProvider = StateProvider<StatisticalFilter>((ref) {
@@ -73,7 +85,11 @@ final statisticalFilterProvider = StateProvider<StatisticalFilter>((ref) {
 });
 
 final statisticalStudiesProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
-  ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
+  final userId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  if (userId == null || userId.isEmpty) {
+    return const <String, dynamic>{};
+  }
   final repo = ref.watch(statisticalStudiesRepositoryProvider);
   final filter = ref.watch(statisticalFilterProvider);
   return repo.getStatisticalStudies(

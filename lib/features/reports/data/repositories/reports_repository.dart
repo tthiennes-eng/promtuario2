@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import '../../../../core/database/local_database.dart';
 import '../../../../core/demo/offline_demo_seeder.dart';
 import '../../../../core/network/api_client.dart';
@@ -30,11 +31,20 @@ class ReportsRepository implements IReportsRepository {
         final response = await _apiClient.instance.get('/reports/production', queryParameters: {
           'startDate': start.toUtc().toIso8601String(),
           'endDate': effectiveEnd.toUtc().toIso8601String(),
-          if (clinicId != null) 'clinicId': clinicId,
+          if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
         });
 
-        final List<dynamic> data = response.data;
-        return data.map((json) => SpecialtyProduction.fromJson(json)).toList();
+        final raw = response.data;
+        if (raw is! List) {
+          throw const FormatException('Resposta inválida de produção por especialidade.');
+        }
+        return raw
+            .whereType<Map>()
+            .map((json) => SpecialtyProduction.fromJson(Map<String, dynamic>.from(json)))
+            .toList();
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403 || _localDb == null) rethrow;
       } catch (_) {
         if (_localDb == null) rethrow;
       }
@@ -56,10 +66,17 @@ class ReportsRepository implements IReportsRepository {
         final response = await _apiClient.instance.get('/reports/metrics', queryParameters: {
           'startDate': start.toUtc().toIso8601String(),
           'endDate': effectiveEnd.toUtc().toIso8601String(),
-          if (clinicId != null) 'clinicId': clinicId,
+          if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
         });
 
-        return ClinicPerformanceMetrics.fromJson(response.data);
+        final raw = response.data;
+        if (raw is! Map) {
+          throw const FormatException('Resposta inválida de métricas da clínica.');
+        }
+        return ClinicPerformanceMetrics.fromJson(Map<String, dynamic>.from(raw));
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403 || _localDb == null) rethrow;
       } catch (_) {
         if (_localDb == null) rethrow;
       }
@@ -89,10 +106,11 @@ class ReportsRepository implements IReportsRepository {
     final allAppointments = await db.select(db.appointmentsLocal).get();
     final appointments = OfflineDemoSession.isActive
         ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
-        : allAppointments;
+        : allAppointments.where((a) => !OfflineDemoSession.isDemoId(a.id)).toList();
 
     final filtered = appointments.where((a) {
-      if (a.startTime.isBefore(start) || a.startTime.isAfter(endInclusive)) {
+      final localStart = a.startTime.toLocal();
+      if (localStart.isBefore(start) || localStart.isAfter(endInclusive)) {
         return false;
       }
       if (clinicId != null && clinicId.isNotEmpty && a.clinicId != clinicId) {
@@ -101,14 +119,15 @@ class ReportsRepository implements IReportsRepository {
       return true;
     }).toList();
 
-    final absences = filtered.where((a) {
+    final nonCancelled = filtered.where((a) => a.status.toLowerCase() != 'cancelled').toList();
+    final absences = nonCancelled.where((a) {
       final st = a.status.toLowerCase();
       return st == 'noshow' || st == 'missed';
     }).length;
-    final completed = filtered.where((a) => a.status.toLowerCase() == 'completed').length;
+    final completed = nonCancelled.where((a) => a.status.toLowerCase() == 'completed').length;
 
     final byClinic = <String, List<AppointmentsLocalData>>{};
-    for (final a in filtered) {
+    for (final a in nonCancelled) {
       final label = clinicNames[a.clinicId] ?? 'Clínica Geral';
       byClinic.putIfAbsent(label, () => []).add(a);
     }
@@ -125,9 +144,9 @@ class ReportsRepository implements IReportsRepository {
     }).toList()
       ..sort((a, b) => b.appointmentCount.compareTo(a.appointmentCount));
 
-    final total = filtered.length;
-    final absenceRate = total == 0 ? 0.0 : (absences / total) * 100.0;
-    final occupancyRate = total == 0 ? 0.0 : (completed / total) * 100.0;
+    final denominator = nonCancelled.length;
+    final absenceRate = denominator == 0 ? 0.0 : (absences / denominator) * 100.0;
+    final occupancyRate = denominator == 0 ? 0.0 : (completed / denominator) * 100.0;
 
     return ClinicPerformanceMetrics(
       totalProceduresThisMonth: completed,
@@ -159,6 +178,9 @@ class ReportsRepository implements IReportsRepository {
             .whereType<Map>()
             .map((e) => AcademicProductionItem.fromJson(Map<String, dynamic>.from(e)))
             .toList();
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403 || _localDb == null) rethrow;
       } catch (_) {
         if (_localDb == null) rethrow;
       }
@@ -178,15 +200,16 @@ class ReportsRepository implements IReportsRepository {
     final endInclusive = DateTime(end.year, end.month, end.day, 23, 59, 59);
     final clinics = await db.select(db.clinicsLocal).get();
     final clinicNameFilter = (clinicId != null && clinicId.isNotEmpty)
-        ? clinics.where((c) => c.id == clinicId).firstOrNull?.name.toLowerCase()
+        ? clinics.where((c) => c.id == clinicId).firstOrNull?.name.trim().toLowerCase()
         : null;
 
     final allAppts = await db.select(db.appointmentsLocal).get();
     final appts = (OfflineDemoSession.isActive
             ? allAppts.where((a) => OfflineDemoSession.isDemoId(a.id))
-            : allAppts)
+            : allAppts.where((a) => !OfflineDemoSession.isDemoId(a.id)))
         .where((a) {
-      if (a.startTime.isBefore(start) || a.startTime.isAfter(endInclusive)) return false;
+      final localStart = a.startTime.toLocal();
+      if (localStart.isBefore(start) || localStart.isAfter(endInclusive)) return false;
       if (clinicId != null && clinicId.isNotEmpty && a.clinicId != clinicId) return false;
       return true;
     }).toList();
@@ -194,12 +217,13 @@ class ReportsRepository implements IReportsRepository {
     final allEvos = await db.select(db.evolutionsLocal).get();
     final evos = (OfflineDemoSession.isActive
             ? allEvos.where((e) => OfflineDemoSession.isDemoId(e.patientId))
-            : allEvos)
+            : allEvos.where((e) => !OfflineDemoSession.isDemoId(e.patientId)))
         .where((e) {
-      if (e.createdAt.isBefore(start) || e.createdAt.isAfter(endInclusive)) return false;
+      final localCreated = e.createdAt.toLocal();
+      if (localCreated.isBefore(start) || localCreated.isAfter(endInclusive)) return false;
       if (clinicNameFilter != null &&
           clinicNameFilter.isNotEmpty &&
-          (e.clinicName ?? '').toLowerCase() != clinicNameFilter) {
+          (e.clinicName ?? '').trim().toLowerCase() != clinicNameFilter) {
         return false;
       }
       return true;

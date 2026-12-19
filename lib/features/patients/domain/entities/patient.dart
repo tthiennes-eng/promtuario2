@@ -17,6 +17,7 @@ class Patient {
   final DateTime createdAt;
   final DateTime? updatedAt;
   final bool lgpdConsent;
+  final bool isActive;
   final bool isSynced;
 
   const Patient({
@@ -35,6 +36,7 @@ class Patient {
     required this.createdAt,
     this.updatedAt,
     this.lgpdConsent = false,
+    this.isActive = true,
     this.isSynced = true,
   });
 
@@ -59,9 +61,11 @@ class Patient {
     String? phone,
     String? gender,
     PatientAddress? address,
+    bool clearAddress = false,
     DateTime? createdAt,
     DateTime? updatedAt,
     bool? lgpdConsent,
+    bool? isActive,
     bool? isSynced,
   }) {
     return Patient(
@@ -76,12 +80,24 @@ class Patient {
       email: email ?? this.email,
       phone: phone ?? this.phone,
       gender: gender ?? this.gender,
-      address: address ?? this.address,
+      address: clearAddress ? null : (address ?? this.address),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       lgpdConsent: lgpdConsent ?? this.lgpdConsent,
+      isActive: isActive ?? this.isActive,
       isSynced: isSynced ?? this.isSynced,
     );
+  }
+
+  static bool _parseBool(dynamic value, bool fallback) {
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final s = value.trim().toLowerCase();
+      if (s == 'true' || s == '1') return true;
+      if (s == 'false' || s == '0') return false;
+    }
+    return fallback;
   }
 
   factory Patient.fromJson(Map<String, dynamic> json) {
@@ -90,6 +106,7 @@ class Patient {
         ? rawOrder.toInt()
         : int.tryParse((rawOrder ?? '').toString());
     final rawCode = (json['prontuarioCode'] ?? json['ProntuarioCode'])?.toString();
+    final rawAddr = json['address'] ?? json['Address'];
 
     return Patient(
       id: (json['id'] ?? json['Id'] ?? '').toString(),
@@ -105,11 +122,16 @@ class Patient {
       email: (json['email'] ?? json['Email'])?.toString(),
       phone: (json['phone'] ?? json['Phone'])?.toString(),
       gender: (json['gender'] ?? json['Gender'])?.toString(),
-      address: json['address'] != null ? PatientAddress.fromJson(Map<String, dynamic>.from(json['address'])) : null,
+      address: rawAddr is Map
+          ? PatientAddress.fromJson(Map<String, dynamic>.from(rawAddr))
+          : null,
       createdAt: SafeDateParser.parse(json['createdAt'] ?? json['CreatedAt']),
-      updatedAt: (json['updatedAt'] ?? json['UpdatedAt']) != null ? SafeDateParser.parse(json['updatedAt'] ?? json['UpdatedAt']) : null,
-      lgpdConsent: (json['lgpdConsent'] ?? json['LgpdConsent'] ?? false) as bool,
-      isSynced: (json['isSynced'] ?? true) as bool,
+      updatedAt: (json['updatedAt'] ?? json['UpdatedAt']) != null
+          ? SafeDateParser.parse(json['updatedAt'] ?? json['UpdatedAt'])
+          : null,
+      lgpdConsent: _parseBool(json['lgpdConsent'] ?? json['LgpdConsent'], false),
+      isActive: _parseBool(json['isActive'] ?? json['IsActive'], true),
+      isSynced: _parseBool(json['isSynced'], true),
     );
   }
 
@@ -129,6 +151,7 @@ class Patient {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt?.toIso8601String(),
     'lgpdConsent': lgpdConsent,
+    'isActive': isActive,
     'isSynced': isSynced,
   };
 }
