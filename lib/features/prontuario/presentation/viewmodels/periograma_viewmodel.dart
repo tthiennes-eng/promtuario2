@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 
@@ -29,6 +30,26 @@ class PeriogramaViewModel extends StateNotifier<AsyncValue<Map<String, dynamic>?
   }
 }
 
-final periogramaViewModelProvider = StateNotifierProvider.family<PeriogramaViewModel, AsyncValue<Map<String, dynamic>?>, String>((ref, patientId) {
-  return PeriogramaViewModel(ref, patientId);
+final periogramaViewModelProvider = StateNotifierProvider.autoDispose
+    .family<PeriogramaViewModel, AsyncValue<Map<String, dynamic>?>, String>((ref, patientId) {
+  ref.watch(sessionEpochProvider);
+  ref.watch(prontuarioRepositoryProvider);
+  final realtime = ref.watch(realtimeServiceProvider);
+  final notifier = PeriogramaViewModel(ref, patientId);
+
+  void onProntuarioUpdated(List<Object?>? args) {
+    if (args != null && args.isNotEmpty && args.first is Map) {
+      final payload = Map<String, dynamic>.from(args.first as Map);
+      final updatedId = (payload['patientId'] ?? payload['PatientId'] ?? '').toString();
+      if (updatedId.isNotEmpty && updatedId.toLowerCase() != patientId.toLowerCase()) {
+        return;
+      }
+    }
+    notifier.load();
+  }
+
+  realtime.on('ProntuarioUpdated', onProntuarioUpdated);
+  ref.onDispose(() => realtime.off('ProntuarioUpdated', onProntuarioUpdated));
+
+  return notifier;
 });

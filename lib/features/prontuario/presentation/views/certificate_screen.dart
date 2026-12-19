@@ -100,17 +100,16 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
         await ref
             .read(documentsViewModelProvider(widget.patientId).notifier)
             .emitCertificate(certificate);
+        if (!mounted) return;
         ref.invalidate(prontuarioSummaryProvider(widget.patientId));
         ref.invalidate(clinicalTimelineProvider(widget.patientId));
 
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Atestado emitido e salvo com sucesso!'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Atestado emitido e salvo com sucesso!'),
+            backgroundColor: Colors.green,
+          ),
+        );
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -277,7 +276,7 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '${DateFormat('dd/MM/yyyy HH:mm').format(c.createdAt)} • ${c.daysOfRest} dia(s)',
+                                      '${DateFormat('dd/MM/yyyy HH:mm').format(c.createdAt.toLocal())} • ${c.daysOfRest} dia(s)',
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                       overflow: TextOverflow.ellipsis,
                                     ),

@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../domain/entities/periograma.dart';
 import '../widgets/dente_sondagem_widget.dart';
 import '../viewmodels/periograma_viewmodel.dart';
+import '../viewmodels/prontuario_summary_provider.dart';
 import '../widgets/sheet_history_dialog.dart';
 
 class PeriogramaScreen extends ConsumerStatefulWidget {
@@ -241,17 +242,18 @@ class _PeriogramaScreenState extends ConsumerState<PeriogramaScreen> {
       height: 56,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-        onPressed: _isSaving
+        onPressed: (_isSaving || !_initialized)
             ? null
             : () async {
                 setState(() => _isSaving = true);
                 try {
                   await ref.read(periogramaViewModelProvider(widget.patientId).notifier).save(_model.toMap());
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text("Periograma salvo com sucesso!"), backgroundColor: Colors.green, behavior: SnackBarBehavior.floating),
-                    );
-                  }
+                  if (!mounted) return;
+                  ref.invalidate(prontuarioSummaryProvider(widget.patientId));
+                  ref.invalidate(clinicalTimelineProvider(widget.patientId));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text("Periograma salvo com sucesso!"), backgroundColor: Colors.green, behavior: SnackBarBehavior.floating),
+                  );
                 } catch (e) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(

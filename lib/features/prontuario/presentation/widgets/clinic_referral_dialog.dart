@@ -72,7 +72,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
     'Urgência / Emergência',
   ];
 
-  static const _priorities = ['Normal', 'Alta', 'Urgência'];
+  static const _priorities = ['Normal', 'Prioritário', 'Urgente'];
 
   @override
   void dispose() {
@@ -88,7 +88,18 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
     setState(() => _isSaving = true);
     try {
       final user = ref.read(authViewModelProvider).user;
-      final requester = user?.name ?? 'Profissional Responsável';
+      if (user == null || !user.role.canIssueClinicalDocuments) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Sem permissão para registrar encaminhamento clínico.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+      final requester = user.name;
       final dest = _destinationClinic!;
       final origin = _originClinicName?.trim().isNotEmpty == true
           ? _originClinicName!.trim()
@@ -103,23 +114,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
       final entryId = _createdEntryId ?? const Uuid().v4();
       _createdEntryId = entryId;
 
-      if (!_waitListAdded) {
-        final entry = WaitListEntry(
-          id: entryId,
-          patientId: widget.patient.id,
-          patientName: widget.patient.fullName,
-          clinicId: dest.id,
-          priority: _priority,
-          specialty: _specialty,
-          observation: obsBuffer.toString(),
-          createdAt: DateTime.now(),
-        );
-        await ref.read(waitListRepositoryProvider).addToWaitList(entry);
-        _waitListAdded = true;
-        ref.invalidate(waitListViewModelProvider(dest.id));
-      }
-
-      // Registra também no histórico de fichas do paciente (evitando duplicar em retry)
+      // Salva primeiro no prontuário para evitar fila órfã em caso de recusa de permissão
       final prontRepo = ref.read(prontuarioRepositoryProvider);
       final sheetKey = 'encaminhamentos_${widget.patient.id}';
       final existing = await prontRepo.getEndodontia(sheetKey);
@@ -144,8 +139,29 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
         });
         await prontRepo.saveEndodontia(sheetKey, {'registros': history});
       }
-      ref.invalidate(prontuarioSummaryProvider(widget.patient.id));
-      ref.invalidate(clinicalTimelineProvider(widget.patient.id));
+
+      if (!_waitListAdded) {
+        final entry = WaitListEntry(
+          id: entryId,
+          patientId: widget.patient.id,
+          patientName: widget.patient.fullName,
+          clinicId: dest.id,
+          priority: _priority,
+          specialty: _specialty,
+          observation: obsBuffer.toString(),
+          createdAt: DateTime.now(),
+        );
+        await ref.read(waitListRepositoryProvider).addToWaitList(entry);
+        _waitListAdded = true;
+        if (mounted) {
+          ref.invalidate(waitListViewModelProvider(dest.id));
+        }
+      }
+
+      if (mounted) {
+        ref.invalidate(prontuarioSummaryProvider(widget.patient.id));
+        ref.invalidate(clinicalTimelineProvider(widget.patient.id));
+      }
 
       String? pdfPath;
       if (_generatePdf) {
@@ -191,7 +207,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final canManageDocs =
-        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? true;
+        ref.watch(authViewModelProvider).user?.role.canIssueClinicalDocuments ?? false;
     if (!canManageDocs) {
       return _buildReadOnlyHistoryDialog(context, cs);
     }

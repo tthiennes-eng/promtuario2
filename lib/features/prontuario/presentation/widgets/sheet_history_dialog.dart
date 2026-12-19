@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/providers/providers.dart';
 
 /// Exibe um modal com o histórico de versões salvas de uma ficha clínica,
 /// destacando automaticamente os campos alterados entre versões consecutivas.
@@ -12,8 +12,8 @@ Future<void> showSheetHistoryDialog({
   required String sheetType,
   required String sheetTitle,
 }) async {
-  final dio = ref.read(apiClientProvider).instance;
-  final historyFuture = _fetchHistory(dio, patientId, sheetType);
+  final repo = ref.read(prontuarioRepositoryProvider);
+  final historyFuture = repo.getClinicalSheetHistory(patientId, sheetType);
 
   await showDialog<void>(
     context: context,
@@ -52,7 +52,7 @@ Future<void> showSheetHistoryDialog({
             if (versions.isEmpty) {
               return const Center(
                 child: Text(
-                  'Nenhuma versão registrada no servidor para esta ficha ainda.',
+                  'Nenhuma versão registrada para esta ficha ainda.',
                   style: TextStyle(color: Colors.blueGrey),
                 ),
               );
@@ -78,6 +78,7 @@ Future<void> showSheetHistoryDialog({
                 final changes = _computeChangedFields(previousData, currentData);
                 final rawPair = (item['responsiblePair'] ?? item['ResponsiblePair'])?.toString().trim();
                 final pairText = (rawPair != null && rawPair.isNotEmpty) ? rawPair : 'Não informada';
+                final isOfflineLocal = item['isOfflineLocal'] == true;
 
                 return ExpansionTile(
                   tilePadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -94,7 +95,10 @@ Future<void> showSheetHistoryDialog({
                       ),
                     ),
                   ),
-                  title: Text('Versão $ver', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  title: Text(
+                    isOfflineLocal ? 'Versão $ver (Cache local)' : 'Versão $ver',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
                   subtitle: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -153,21 +157,6 @@ Future<void> showSheetHistoryDialog({
       ],
     ),
   );
-}
-
-Future<List<Map<String, dynamic>>> _fetchHistory(
-  dynamic dio,
-  String patientId,
-  String sheetType,
-) async {
-  final response = await dio.get('Prontuario/$patientId/fichas/$sheetType/history');
-  if (response.data is List) {
-    return (response.data as List)
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
-  }
-  return const [];
 }
 
 List<String> _computeChangedFields(

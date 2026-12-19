@@ -239,13 +239,45 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
     }
   }
 
+  static const Map<String, List<({String expectedValue, String childKey})>> _conditionalChildren = {
+    'curvaSpee': [(expectedValue: 'alterada', childKey: 'curvaSpeeAlterada')],
+    'mordidaCruzada': [(expectedValue: 'posterior', childKey: 'mordidaCruzadaPosteriorLado')],
+    'contatoPrematuro': [(expectedValue: 'sim', childKey: 'contatoPrematuroDentes')],
+    'protrusao': [
+      (expectedValue: 'anteriores_sem_interferencia', childKey: 'protrusaoSemInterfDentes'),
+      (expectedValue: 'anteriores_com_interferencia', childKey: 'protrusaoComInterfDentes'),
+    ],
+    'latDireita': [(expectedValue: 'grupo_parcial', childKey: 'latDireitaGrupoParcialDentes')],
+    'latDireitaInterfTrabalho': [(expectedValue: 'sim', childKey: 'latDireitaInterfTrabalhoDentes')],
+    'latDireitaInterfBalanceio': [(expectedValue: 'sim', childKey: 'latDireitaInterfBalanceioDentes')],
+    'latEsquerda': [(expectedValue: 'grupo_parcial', childKey: 'latEsquerdaGrupoParcialDentes')],
+    'latEsquerdaInterfTrabalho': [(expectedValue: 'sim', childKey: 'latEsquerdaInterfTrabalhoDentes')],
+    'latEsquerdaInterfBalanceio': [(expectedValue: 'sim', childKey: 'latEsquerdaInterfBalanceioDentes')],
+  };
+
+  void _clearInactiveConditionalChildren([String? onlyParentKey]) {
+    final keys = onlyParentKey != null ? [onlyParentKey] : _conditionalChildren.keys;
+    for (final parentKey in keys) {
+      final rules = _conditionalChildren[parentKey];
+      if (rules == null) continue;
+      final currentVal = (_data[parentKey] ?? '').toString();
+      for (final rule in rules) {
+        if (currentVal != rule.expectedValue) {
+          _data[rule.childKey] = '';
+          _controllers[rule.childKey]?.clear();
+        }
+      }
+    }
+  }
+
   Future<void> _save() async {
-    if (_isSaving) return;
+    if (_isSaving || !_initialized) return;
     setState(() => _isSaving = true);
     try {
       for (final entry in _controllers.entries) {
         _data[entry.key] = entry.value.text.trim();
       }
+      _clearInactiveConditionalChildren();
       final payload = Map<String, dynamic>.from(_data)
         ..['paciente'] = widget.patientName;
       await ref
@@ -276,6 +308,10 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
   @override
   Widget build(BuildContext context) {
     final sheetAsync = ref.watch(endodontiaViewModelProvider(_storageKey));
+    if (!_initialized && sheetAsync.hasValue) {
+      _initFields(sheetAsync.value);
+      _initialized = true;
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -305,7 +341,7 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
               key: const Key('oclusal_save_appbar_button'),
-              onPressed: _isSaving ? null : _save,
+              onPressed: (_isSaving || !_initialized) ? null : _save,
               icon: _isSaving
                   ? const SizedBox(
                       width: 14,
@@ -323,13 +359,7 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
         ],
       ),
       body: sheetAsync.when(
-        data: (saved) {
-          if (!_initialized) {
-            _initFields(saved);
-            _initialized = true;
-          }
-          return _buildForm();
-        },
+        data: (_) => _buildForm(),
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Erro ao carregar Exame Oclusal: $err')),
       ),
@@ -703,6 +733,7 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
                 onSelected: (sel) {
                   setState(() {
                     _data[fieldKey] = sel ? opt.$1 : '';
+                    _clearInactiveConditionalChildren(fieldKey);
                   });
                 },
               );

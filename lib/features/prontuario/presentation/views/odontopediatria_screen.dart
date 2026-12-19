@@ -77,10 +77,77 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
     }
   }
 
+  void _clearKey(String key) {
+    _model.data.remove(key);
+    final ctrl = _controllers[key];
+    if (ctrl != null && ctrl.text.isNotEmpty) {
+      ctrl.clear();
+    }
+  }
+
+  void _clearHiddenConditionalFields() {
+    void clearIfNot(String parentKey, String expected, List<String> children) {
+      if (_model.getString(parentKey) != expected) {
+        for (final child in children) {
+          _clearKey(child);
+        }
+      }
+    }
+
+    clearIfNot('t1_necessidade_especial', '(1) Sim', ['t1_necessidade_qual']);
+    clearIfNot('t2_vinculo', '(2) Responsável pela criança', ['t2_parentesco']);
+    clearIfNot('t2_q3_mae_trabalha_fora', '(1) Sim', ['t2_q3_turnos']);
+    clearIfNot('t2_q7_problema_saude', '(1) Sim', ['t2_q7_qual']);
+    clearIfNot('t2_q8_info_saude', '(1) Sim', ['t2_q8_quem']);
+    clearIfNot('t2_q9_foi_dentista', '(1) Sim', ['t2_q9_motivo']);
+    clearIfNot('t2_q10_como_higiene', '(4) Outros', ['t2_q10_outros']);
+    clearIfNot('t3_q2_refrigerantes', '(1) Sim', ['t3_q2_tipos', 't3_q2_frequencia']);
+    clearIfNot('t3_q5_doces', '(1) Sim', ['t3_q5_frequencia']);
+    clearIfNot('t3_q6_salgadinhos', '(1) Sim', ['t3_q6_frequencia']);
+    clearIfNot('t4_pn_q1_gestacao', '(2) Problemática / Complicações', ['t4_pn_q1_detalhe']);
+    clearIfNot('t4_hb_q5_como', '(4) Outros', ['t4_hb_q5_outros']);
+    clearIfNot('t5_hma_cirurgia', '(1) Sim', ['t5_hma_cirurgia_qual']);
+    clearIfNot('t5_hma_hospitalizado', '(1) Sim', ['t5_hma_hospitalizado_motivo']);
+    clearIfNot('t5_hma_alergia', '(1) Sim', ['t5_hma_alergia_qual']);
+    clearIfNot('t5_hma_tratamento_medico', '(1) Sim', ['t5_hma_tratamento_detalhe']);
+    clearIfNot('t5_hma_medicamento_atual', '(1) Sim', ['t5_hma_medicamento_qual']);
+    clearIfNot('t5_hmat_alteracao', '(1) Sim', ['t5_hmat_alteracao_detalhe']);
+    clearIfNot('t5_psico_escolar', '(6) Outro problema comportamental', ['t5_psico_escolar_outro']);
+    clearIfNot('t5_psico_dificuldade', '(1) Sim', ['t5_psico_dificuldade_detalhe']);
+    clearIfNot('t5_hd_chupeta', '(1) Sim', [
+      't5_hd_chupeta_inicio',
+      't5_hd_chupeta_fim',
+      't5_hd_chupeta_periodo',
+    ]);
+    clearIfNot('t5_hd_dedo', '(1) Sim', [
+      't5_hd_dedo_inicio',
+      't5_hd_dedo_fim',
+      't5_hd_dedo_periodo',
+    ]);
+    clearIfNot('t5_hd_outros', '(1) Sim', ['t5_hd_outros_cessou', 't5_hd_outros_lista']);
+    clearIfNot('t5_hd_bruxismo', '(1) Sim', ['t5_hd_bruxismo_outros', 't5_hd_bruxismo_detalhes']);
+    clearIfNot('t6_6a23_fruta', 'Sim', ['t6_6a23_fruta_vezes']);
+    clearIfNot('t6_6a23_sal', 'Sim', ['t6_6a23_sal_vezes', 't6_6a23_sal_consistencia']);
+    clearIfNot('t9_outras_anomalias', '(1) Sim', ['t9_outras_anomalias_detalhe']);
+    clearIfNot('t9_anquilosados', '(1) Sim', ['t9_anquilosados_detalhe']);
+    clearIfNot('t9_seq_erupcao', '(1) Sim', ['t9_seq_erupcao_detalhe']);
+    clearIfNot('t9_recorrencia_familiar', '(1) Sim', ['t9_recorrencia_detalhe']);
+    clearIfNot('t9_mp_oclusao', 'Classe II', ['t9_mp_oclusao_c2']);
+    clearIfNot('t9_mp_oclusao', 'Classe III', ['t9_mp_oclusao_c3']);
+
+    if (!_model.getStringList('t4_hb_q4_quem').contains('(8) Outros')) {
+      _clearKey('t4_hb_q4_outros');
+    }
+    if (!_model.getStringList('t4_hb_q11_motivo').contains('(9) Outro')) {
+      _clearKey('t4_hb_q11_outro');
+    }
+  }
+
   void _flushControllersToModel() {
     for (final entry in _controllers.entries) {
       _model.setString(entry.key, entry.value.text);
     }
+    _clearHiddenConditionalFields();
   }
 
   void _selectTopic(int index) {
@@ -96,19 +163,20 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
   }
 
   Future<void> _save() async {
+    if (_isSaving || !_initialized) return;
     setState(() => _isSaving = true);
     try {
       _flushControllersToModel();
       await ref.read(endodontiaViewModelProvider(_storageKey).notifier).save(_model.toMap());
+      if (!mounted) return;
       ref.invalidate(prontuarioSummaryProvider(widget.patientId));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Ficha de Odontopediatria salva com sucesso!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
+      ref.invalidate(clinicalTimelineProvider(widget.patientId));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ficha de Odontopediatria salva com sucesso!'),
+          backgroundColor: Colors.green,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -187,12 +255,12 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined),
             tooltip: 'Exportar Ficha de Odontopediatria (PDF)',
-            onPressed: _exportPdf,
+            onPressed: _initialized ? _exportPdf : null,
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
-              onPressed: _isSaving ? null : _save,
+              onPressed: (_isSaving || !_initialized) ? null : _save,
               icon: _isSaving
                   ? SizedBox(
                       width: 14,
@@ -394,7 +462,7 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
           label: const Text('Tópico Anterior'),
         ),
         FilledButton.icon(
-          onPressed: _isSaving ? null : _save,
+          onPressed: (_isSaving || !_initialized) ? null : _save,
           style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
           icon: const Icon(Icons.save_outlined, size: 18),
           label: const Text('Salvar Ficha'),
@@ -435,5 +503,10 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
   }
 
 
-  void _updateState(VoidCallback fn) => setState(fn);
+  void _updateState(VoidCallback fn) {
+    setState(() {
+      fn();
+      _clearHiddenConditionalFields();
+    });
+  }
 }

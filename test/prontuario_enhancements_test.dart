@@ -1,12 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import 'package:promt/features/prontuario/presentation/views/clinical_timeline_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/tcle_screen.dart';
+
+class _FakeAuthViewModel extends AuthViewModel {
+  _FakeAuthViewModel(super.ref, User user) {
+    state = AuthState(user: user, isInitialized: true);
+  }
+}
 
 class _FakeEndoNotifier extends EndodontiaViewModel {
   _FakeEndoNotifier(super.ref, super.patientId, Map<String, dynamic>? initial) {
@@ -59,6 +67,17 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          authViewModelProvider.overrideWith(
+            (ref) => _FakeAuthViewModel(
+              ref,
+              const User(
+                id: 'prof-1',
+                name: 'Prof. Teste',
+                email: 'prof@ufma.br',
+                role: UserRole.professor,
+              ),
+            ),
+          ),
           endodontiaViewModelProvider('tcle_pat-1').overrideWith(
             (ref) => _FakeEndoNotifier(ref, 'tcle_pat-1', null),
           ),

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
@@ -7,6 +8,8 @@ import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_sum
 class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
   final Ref ref;
   final String patientId;
+  int _saveEpoch = 0;
+  Future<void> _saveQueue = Future.value();
 
   ProntuarioViewModel(this.ref, this.patientId) : super(const AsyncValue.loading()) {
     _fetchOdontogram();
@@ -23,6 +26,7 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
   Future<void> refresh() async => _fetchOdontogram();
 
   /// Atualiza a condição das faces especificadas preservando as demais condições do dente.
+  /// Aplica atualização otimista imediata e serializa gravações para evitar sobrescrita em cliques rápidos.
   Future<void> updateToothCondition(ToothCondition newCondition) async {
     final current = state.valueOrNull;
     if (current == null || newCondition.surfaces.isEmpty) return;
@@ -58,21 +62,53 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
       updatedAt: DateTime.now(),
     );
 
-    try {
-      await ref.read(prontuarioRepositoryProvider).saveOdontogram(updated);
-      if (!mounted) return;
+    final myEpoch = ++_saveEpoch;
+    if (mounted) {
       state = AsyncValue.data(updated);
-      ref.invalidate(prontuarioSummaryProvider(patientId));
-      ref.invalidate(clinicalTimelineProvider(patientId));
-    } catch (_) {
-      if (mounted) {
-        state = AsyncValue.data(current);
-      }
-      rethrow;
     }
+
+    final prevQueue = _saveQueue;
+    Future<void> runSave() async {
+      await prevQueue.catchError((_) {});
+      try {
+        await ref.read(prontuarioRepositoryProvider).saveOdontogram(updated);
+        if (!mounted) return;
+        ref.invalidate(prontuarioSummaryProvider(patientId));
+        ref.invalidate(clinicalTimelineProvider(patientId));
+      } catch (_) {
+        if (mounted && _saveEpoch == myEpoch) {
+          state = AsyncValue.data(current);
+        }
+        rethrow;
+      }
+    }
+
+    final saveFuture = runSave();
+    _saveQueue = saveFuture.catchError((_) {});
+    await saveFuture;
   }
 }
 
-final prontuarioViewModelProvider = StateNotifierProvider.family<ProntuarioViewModel, AsyncValue<Odontogram?>, String>((ref, patientId) {
-  return ProntuarioViewModel(ref, patientId);
+final prontuarioViewModelProvider = StateNotifierProvider.autoDispose
+    .family<ProntuarioViewModel, AsyncValue<Odontogram?>, String>((ref, patientId) {
+  ref.watch(sessionEpochProvider);
+  ref.watch(prontuarioRepositoryProvider);
+  final realtime = ref.watch(realtimeServiceProvider);
+  final notifier = ProntuarioViewModel(ref, patientId);
+
+  void onProntuarioUpdated(List<Object?>? args) {
+    if (args != null && args.isNotEmpty && args.first is Map) {
+      final payload = Map<String, dynamic>.from(args.first as Map);
+      final updatedId = (payload['patientId'] ?? payload['PatientId'] ?? '').toString();
+      if (updatedId.isNotEmpty && updatedId.toLowerCase() != patientId.toLowerCase()) {
+        return;
+      }
+    }
+    notifier.refresh();
+  }
+
+  realtime.on('ProntuarioUpdated', onProntuarioUpdated);
+  ref.onDispose(() => realtime.off('ProntuarioUpdated', onProntuarioUpdated));
+
+  return notifier;
 });

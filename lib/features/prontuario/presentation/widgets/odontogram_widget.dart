@@ -209,34 +209,44 @@ class _ToothTile extends StatelessWidget {
 
   void _handleTap(BuildContext context, Offset localPosition) {
     const size = 42.0;
+    const half = size / 2.0;
     const padding = size * 0.25;
-    ToothSurface? selectedSurface;
+    final quadrant = number ~/ 10;
+    final isUpper = quadrant == 1 || quadrant == 2;
+    final isRightSide = quadrant == 1 || quadrant == 4;
 
-    if (localPosition.dx > padding && localPosition.dx < size - padding &&
-        localPosition.dy > padding && localPosition.dy < size - padding) {
+    final ToothSurface selectedSurface;
+    if (localPosition.dx >= padding &&
+        localPosition.dx <= size - padding &&
+        localPosition.dy >= padding &&
+        localPosition.dy <= size - padding) {
       selectedSurface = ToothSurface.occlusal;
-    } else if (localPosition.dy < padding) {
-      selectedSurface = ToothSurface.buccal;
-    } else if (localPosition.dy > size - padding) {
-      selectedSurface = ToothSurface.lingual;
     } else {
-      int quadrant = number ~/ 10;
-      bool isRightSide = (quadrant == 1 || quadrant == 4);
-      if (localPosition.dx < padding) {
-        selectedSurface = isRightSide ? ToothSurface.distal : ToothSurface.mesial;
-      } else if (localPosition.dx > size - padding) {
-        selectedSurface = isRightSide ? ToothSurface.mesial : ToothSurface.distal;
+      // Hit-test exato dos 4 trapézios (diagonais y = x e y = size - x)
+      final cx = localPosition.dx - half;
+      final cy = localPosition.dy - half;
+      if (cy.abs() >= cx.abs()) {
+        if (cy < 0) {
+          selectedSurface = ToothSurface.buccal;
+        } else {
+          selectedSurface = isUpper ? ToothSurface.palatal : ToothSurface.lingual;
+        }
+      } else {
+        if (cx < 0) {
+          selectedSurface = isRightSide ? ToothSurface.distal : ToothSurface.mesial;
+        } else {
+          selectedSurface = isRightSide ? ToothSurface.mesial : ToothSurface.distal;
+        }
       }
     }
 
-    if (selectedSurface != null) {
-      _showFaceEditor(context, selectedSurface);
-    }
+    _showFaceEditor(context, selectedSurface);
   }
 
   void _showFaceEditor(BuildContext context, ToothSurface surface) {
     final existing = toothConditions.firstWhere(
-      (c) => c.surfaces.contains(surface),
+      (c) => c.surfaces.contains(surface) ||
+          (surface == ToothSurface.palatal && c.surfaces.contains(ToothSurface.lingual)),
       orElse: () => ToothCondition(
         toothNumber: number,
         surfaces: [surface],
@@ -247,18 +257,19 @@ class _ToothTile extends StatelessWidget {
     showModalBottomSheet(
       context: context,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      builder: (context) => _FaceActionSheet(
+      builder: (sheetCtx) => _FaceActionSheet(
         toothNumber: number,
         surface: surface,
+        allToothConditions: toothConditions,
         condition: existing,
         getSurfaceLabel: getSurfaceLabel,
         getConditionLabel: getConditionLabel,
         onSave: (updated, addToPlan) async {
-          final messenger = ScaffoldMessenger.of(context);
+          final messenger = ScaffoldMessenger.of(sheetCtx);
           try {
             await ref.read(prontuarioViewModelProvider(patientId).notifier).updateToothCondition(updated);
           } catch (e) {
-            if (context.mounted) {
+            if (sheetCtx.mounted) {
               messenger.showSnackBar(
                 SnackBar(
                   content: Text('Erro ao salvar odontograma: $e'),
@@ -281,8 +292,9 @@ class _ToothTile extends StatelessWidget {
               ConditionType.healthy => 'Avaliação Clínica',
             };
             final isDemo = OfflineDemoSession.isActive;
+            final chosenSurface = updated.surfaces.isNotEmpty ? updated.surfaces.first : surface;
             final obsText =
-                'Origem: Odontograma (${getConditionLabel(updated.condition)} - Face ${getSurfaceLabel(surface)})${updated.observation != null && updated.observation!.trim().isNotEmpty ? " • ${updated.observation!.trim()}" : ""}';
+                'Origem: Odontograma (${getConditionLabel(updated.condition)} - Face ${getSurfaceLabel(chosenSurface)})${updated.observation != null && updated.observation!.trim().isNotEmpty ? " • ${updated.observation!.trim()}" : ""}';
             final item = TreatmentItem(
               id: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
               procedureId: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
@@ -305,7 +317,7 @@ class _ToothTile extends StatelessWidget {
               ref.invalidate(pendingApprovalsProvider);
               ref.invalidate(agendaRegistrationQueueProvider);
             } catch (e) {
-              if (context.mounted) {
+              if (sheetCtx.mounted) {
                 messenger.showSnackBar(
                   SnackBar(
                     content: Text('Odontograma salvo, mas houve falha ao incluir no plano/assinaturas: $e'),
@@ -315,7 +327,7 @@ class _ToothTile extends StatelessWidget {
               }
             }
           }
-          if (context.mounted) Navigator.pop(context);
+          if (sheetCtx.mounted) Navigator.pop(sheetCtx);
         },
       ),
     );
@@ -325,7 +337,7 @@ class _ToothTile extends StatelessWidget {
 class ToothPainter extends CustomPainter {
   final List<ToothCondition> conditions;
   final int toothNumber;
-  
+
   ToothPainter({required this.conditions, required this.toothNumber});
 
   @override
@@ -334,10 +346,16 @@ class ToothPainter extends CustomPainter {
     final padding = size.width * 0.25;
     final quadrant = toothNumber ~/ 10;
     final isRightSide = (quadrant == 1 || quadrant == 4);
+    final isUpper = (quadrant == 1 || quadrant == 2);
 
     _drawFace(canvas, [Offset(padding, padding), Offset(size.width - padding, padding), Offset(size.width - padding, size.height - padding), Offset(padding, size.height - padding)], ToothSurface.occlusal, borderPaint);
     _drawFace(canvas, [const Offset(0, 0), Offset(size.width, 0), Offset(size.width - padding, padding), Offset(padding, padding)], ToothSurface.buccal, borderPaint);
-    _drawFace(canvas, [Offset(padding, size.height - padding), Offset(size.width - padding, size.height - padding), Offset(size.width, size.height), Offset(0, size.height)], ToothSurface.lingual, borderPaint);
+    _drawFace(
+      canvas,
+      [Offset(padding, size.height - padding), Offset(size.width - padding, size.height - padding), Offset(size.width, size.height), Offset(0, size.height)],
+      isUpper ? ToothSurface.palatal : ToothSurface.lingual,
+      borderPaint,
+    );
 
     if (isRightSide) {
       _drawFace(canvas, [const Offset(0, 0), Offset(padding, padding), Offset(padding, size.height - padding), Offset(0, size.height)], ToothSurface.distal, borderPaint);
@@ -345,6 +363,34 @@ class ToothPainter extends CustomPainter {
     } else {
       _drawFace(canvas, [const Offset(0, 0), Offset(padding, padding), Offset(padding, size.height - padding), Offset(0, size.height)], ToothSurface.mesial, borderPaint);
       _drawFace(canvas, [Offset(size.width - padding, padding), Offset(size.width, 0), Offset(size.width, size.height), Offset(size.width - padding, size.height - padding)], ToothSurface.distal, borderPaint);
+    }
+
+    // HIGH-29: Renderiza visualmente condição radicular (ToothSurface.root) como marcador no ápice/borda
+    final rootCondition = _findCondition(ToothSurface.root);
+    if (rootCondition != null && rootCondition.condition != ConditionType.healthy) {
+      final rootColor = OdontogramWidget._getConditionColor(rootCondition.condition);
+      final rootRingPaint = Paint()
+        ..color = rootColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6;
+      canvas.drawRect(Rect.fromLTWH(1.3, 1.3, size.width - 2.6, size.height - 2.6), rootRingPaint);
+
+      final tri = Path();
+      if (isUpper) {
+        tri
+          ..moveTo(size.width / 2, 1.5)
+          ..lineTo(size.width / 2 - 4.5, 8.0)
+          ..lineTo(size.width / 2 + 4.5, 8.0)
+          ..close();
+      } else {
+        tri
+          ..moveTo(size.width / 2, size.height - 1.5)
+          ..lineTo(size.width / 2 - 4.5, size.height - 8.0)
+          ..lineTo(size.width / 2 + 4.5, size.height - 8.0)
+          ..close();
+      }
+      canvas.drawPath(tri, Paint()..color = rootColor..style = PaintingStyle.fill);
+      canvas.drawPath(tri, Paint()..color = Colors.black87..style = PaintingStyle.stroke..strokeWidth = 0.8);
     }
   }
 
@@ -355,11 +401,26 @@ class ToothPainter extends CustomPainter {
     canvas.drawPath(path, borderPaint);
   }
 
+  ToothCondition? _findCondition(ToothSurface surface) {
+    for (final c in conditions) {
+      if (c.surfaces.contains(surface)) return c;
+    }
+    if (surface == ToothSurface.palatal) {
+      for (final c in conditions) {
+        if (c.surfaces.contains(ToothSurface.lingual)) return c;
+      }
+    } else if (surface == ToothSurface.lingual) {
+      for (final c in conditions) {
+        if (c.surfaces.contains(ToothSurface.palatal)) return c;
+      }
+    }
+    return null;
+  }
+
   Color _getSurfaceColor(ToothSurface surface) {
-    try {
-      final c = conditions.firstWhere((c) => c.surfaces.contains(surface));
-      return OdontogramWidget._getConditionColor(c.condition);
-    } catch (_) { return Colors.white; }
+    final c = _findCondition(surface);
+    if (c == null) return Colors.white;
+    return OdontogramWidget._getConditionColor(c.condition);
   }
 
   @override bool shouldRepaint(CustomPainter old) => true;
@@ -368,6 +429,7 @@ class ToothPainter extends CustomPainter {
 class _FaceActionSheet extends StatefulWidget {
   final int toothNumber;
   final ToothSurface surface;
+  final List<ToothCondition> allToothConditions;
   final ToothCondition condition;
   final String Function(ToothSurface) getSurfaceLabel;
   final String Function(ConditionType) getConditionLabel;
@@ -376,6 +438,7 @@ class _FaceActionSheet extends StatefulWidget {
   const _FaceActionSheet({
     required this.toothNumber,
     required this.surface,
+    required this.allToothConditions,
     required this.condition,
     required this.onSave,
     required this.getSurfaceLabel,
@@ -387,13 +450,16 @@ class _FaceActionSheet extends StatefulWidget {
 }
 
 class _FaceActionSheetState extends State<_FaceActionSheet> {
+  late ToothSurface _selectedSurface;
   late ConditionType _type;
   final _obs = TextEditingController();
   bool _addToTreatmentPlan = false;
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
+    _selectedSurface = widget.surface;
     _type = widget.condition.condition;
     _obs.text = widget.condition.observation ?? '';
   }
@@ -404,55 +470,119 @@ class _FaceActionSheetState extends State<_FaceActionSheet> {
     super.dispose();
   }
 
+  void _onSurfaceChanged(ToothSurface next) {
+    final existing = widget.allToothConditions.firstWhere(
+      (c) => c.surfaces.contains(next),
+      orElse: () => ToothCondition(
+        toothNumber: widget.toothNumber,
+        surfaces: [next],
+        condition: ConditionType.healthy,
+      ),
+    );
+    setState(() {
+      _selectedSurface = next;
+      _type = existing.condition;
+      _obs.text = existing.observation ?? '';
+    });
+  }
+
+  Future<void> _handleSubmit() async {
+    if (_isSaving) return;
+    setState(() => _isSaving = true);
+    try {
+      await widget.onSave(
+        widget.condition.copyWith(
+          surfaces: [_selectedSurface],
+          condition: _type,
+          observation: _obs.text,
+        ),
+        _addToTreatmentPlan,
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isUpper = (widget.toothNumber ~/ 10) == 1 || (widget.toothNumber ~/ 10) == 2;
+    final availableSurfaces = <ToothSurface>[
+      ToothSurface.occlusal,
+      ToothSurface.buccal,
+      isUpper ? ToothSurface.palatal : ToothSurface.lingual,
+      ToothSurface.mesial,
+      ToothSurface.distal,
+      ToothSurface.root,
+    ];
+    if (!availableSurfaces.contains(_selectedSurface)) {
+      availableSurfaces.add(_selectedSurface);
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            decoration: BoxDecoration(color: Colors.blueGrey.shade50, borderRadius: BorderRadius.circular(10)),
-            child: Text('Dente ${widget.toothNumber} - Face ${widget.getSurfaceLabel(widget.surface)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.blueGrey)),
-          ),
-          const SizedBox(height: 20),
-          DropdownButtonFormField<ConditionType>(
-            initialValue: _type,
-            items: ConditionType.values.map((t) => DropdownMenuItem(value: t, child: Text(widget.getConditionLabel(t)))).toList(),
-            onChanged: (v) => setState(() => _type = v!),
-            decoration: const InputDecoration(labelText: 'Condição Clínica', border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 12),
-          TextField(controller: _obs, maxLines: 2, decoration: const InputDecoration(labelText: 'Observação da Face', border: OutlineInputBorder(), hintText: 'Opcional')),
-          if (_type != ConditionType.healthy) ...[
-            const SizedBox(height: 8),
-            CheckboxListTile(
-              value: _addToTreatmentPlan,
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Incluir automaticamente no Plano de Tratamento', style: TextStyle(fontSize: 13)),
-              onChanged: (v) => setState(() => _addToTreatmentPlan = v ?? false),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(color: Colors.blueGrey.shade50, borderRadius: BorderRadius.circular(10)),
+              child: Text(
+                'Dente ${widget.toothNumber} - Face ${widget.getSurfaceLabel(_selectedSurface)}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.blueGrey),
+              ),
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<ToothSurface>(
+              initialValue: _selectedSurface,
+              items: availableSurfaces
+                  .map((s) => DropdownMenuItem(value: s, child: Text(widget.getSurfaceLabel(s))))
+                  .toList(),
+              onChanged: _isSaving ? null : (v) { if (v != null) _onSurfaceChanged(v); },
+              decoration: const InputDecoration(labelText: 'Face / Região', border: OutlineInputBorder(), isDense: true),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<ConditionType>(
+              initialValue: _type,
+              items: ConditionType.values.map((t) => DropdownMenuItem(value: t, child: Text(widget.getConditionLabel(t)))).toList(),
+              onChanged: _isSaving ? null : (v) => setState(() => _type = v!),
+              decoration: const InputDecoration(labelText: 'Condição Clínica', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _obs,
+              enabled: !_isSaving,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Observação da Face', border: OutlineInputBorder(), hintText: 'Opcional'),
+            ),
+            if (_type != ConditionType.healthy) ...[
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                value: _addToTreatmentPlan,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Incluir automaticamente no Plano de Tratamento', style: TextStyle(fontSize: 13)),
+                onChanged: _isSaving ? null : (v) => setState(() => _addToTreatmentPlan = v ?? false),
+              ),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494)),
+                onPressed: _isSaving ? null : _handleSubmit,
+                child: _isSaving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('SALVAR ALTERAÇÃO', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
             ),
           ],
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494)),
-              onPressed: () => widget.onSave(
-                widget.condition.copyWith(
-                  surfaces: [widget.surface],
-                  condition: _type,
-                  observation: _obs.text,
-                ),
-                _addToTreatmentPlan,
-              ),
-              child: const Text('SALVAR ALTERAÇÃO', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -477,14 +607,6 @@ class _OdontogramTeethQuestionsCardState
   String get _storageKey => 'odontograma_dentes_${widget.patientId}';
 
   @override
-  void initState() {
-    super.initState();
-    for (final field in kOdontogramTeethFields) {
-      _controllers[field.key] = TextEditingController();
-    }
-  }
-
-  @override
   void dispose() {
     for (final ctrl in _controllers.values) {
       ctrl.dispose();
@@ -492,14 +614,18 @@ class _OdontogramTeethQuestionsCardState
     super.dispose();
   }
 
-  void _hydrate(Map<String, dynamic>? saved) {
+  void _ensureControllersInitialized(Map<String, dynamic>? saved) {
+    if (_initialized) return;
+    _initialized = true;
     for (final field in kOdontogramTeethFields) {
-      _controllers[field.key]!.text = (saved?[field.key] ?? '').toString();
+      _controllers[field.key] = TextEditingController(
+        text: (saved?[field.key] ?? '').toString(),
+      );
     }
   }
 
   Future<void> _save() async {
-    if (_isSaving) return;
+    if (_isSaving || !_initialized) return;
     setState(() => _isSaving = true);
     try {
       final payload = <String, dynamic>{
@@ -548,10 +674,7 @@ class _OdontogramTeethQuestionsCardState
         ),
         child: notesAsync.when(
           data: (saved) {
-            if (!_initialized) {
-              _hydrate(saved);
-              _initialized = true;
-            }
+            _ensureControllersInitialized(saved);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

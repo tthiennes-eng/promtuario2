@@ -92,10 +92,17 @@ class _BloodPressureHistoryScreenState
       return;
     }
 
+    _EntryControllers? toDispose;
     setState(() {
       final removed = _entries.removeAt(index);
-      _controllers.remove(removed.id)?.dispose();
+      toDispose = _controllers.remove(removed.id);
     });
+    if (toDispose != null) {
+      final ctrls = toDispose!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ctrls.dispose();
+      });
+    }
   }
 
   void _stampNow(int index) {
@@ -231,6 +238,10 @@ class _BloodPressureHistoryScreenState
   @override
   Widget build(BuildContext context) {
     final sheetAsync = ref.watch(endodontiaViewModelProvider(_storageKey));
+    if (!_initialized && sheetAsync.hasValue) {
+      _initEntries(sheetAsync.value);
+      _initialized = true;
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -263,7 +274,7 @@ class _BloodPressureHistoryScreenState
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
               key: const Key('save_bp_appbar_button'),
-              onPressed: _isSaving ? null : _save,
+              onPressed: (_isSaving || !_initialized) ? null : _save,
               icon: _isSaving
                   ? SizedBox(
                       width: 14,
@@ -280,13 +291,7 @@ class _BloodPressureHistoryScreenState
         ],
       ),
       body: sheetAsync.when(
-        data: (savedData) {
-          if (!_initialized) {
-            _initEntries(savedData);
-            _initialized = true;
-          }
-          return _buildBody();
-        },
+        data: (_) => _buildBody(),
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Erro ao carregar aferições: $err')),
       ),

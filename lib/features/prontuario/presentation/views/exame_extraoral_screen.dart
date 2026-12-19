@@ -30,12 +30,14 @@ class _ExameExtraoralScreenState extends ConsumerState<ExameExtraoralScreen> {
       appBar: AppBar(title: const Text("Exame Extraoral")),
       body: endoAsync.when(
         data: (saved) {
-          if (!_initialized && saved != null) {
-            saved.forEach((k, v) {
-              if (_data.containsKey(k)) {
-                _data[k] = v == true || v?.toString().toLowerCase() == 'true';
-              }
-            });
+          if (!_initialized) {
+            if (saved != null) {
+              saved.forEach((k, v) {
+                if (_data.containsKey(k)) {
+                  _data[k] = v == true || v?.toString().toLowerCase() == 'true';
+                }
+              });
+            }
             _initialized = true;
           }
           return _buildForm();

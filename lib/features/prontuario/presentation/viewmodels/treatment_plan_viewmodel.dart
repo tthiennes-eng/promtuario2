@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
+import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import 'package:uuid/uuid.dart';
 
 class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan>>> {
@@ -21,6 +23,12 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
 
   Future<void> refresh() async => _init();
 
+  void _invalidateSummary() {
+    if (!mounted) return;
+    _ref.invalidate(prontuarioSummaryProvider(_patientId));
+    _ref.invalidate(clinicalTimelineProvider(_patientId));
+  }
+
   Future<TreatmentItem> addItem(TreatmentItem item) async {
     final currentState = state.valueOrNull ?? [];
     if (mounted) state = const AsyncValue.loading();
@@ -28,19 +36,32 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
     final result = await AsyncValue.guard(() async {
       final repo = _ref.read(prontuarioRepositoryProvider);
 
-      if (currentState.isEmpty) {
+      // CRIT-12: Nunca anexa nem reenvia UUIDs de itens de um plano já concluído ou cancelado.
+      // Somente planos abertos (Draft, Approved, InProgress) podem receber novos itens;
+      // caso contrário, cria-se um novo plano contendo exclusivamente o novo item.
+      TreatmentPlan? openPlan;
+      for (final candidate in currentState) {
+        if (candidate.status != TreatmentPlanStatus.completed &&
+            candidate.status != TreatmentPlanStatus.canceled) {
+          openPlan = candidate;
+          break;
+        }
+      }
+
+      if (openPlan == null) {
         final plan = TreatmentPlan(
           id: const Uuid().v4(),
           patientId: _patientId,
-          description: 'Plano de tratamento',
+          description: currentState.isEmpty
+              ? 'Plano de tratamento'
+              : 'Plano de tratamento #${currentState.length + 1}',
           items: [item],
           status: TreatmentPlanStatus.draft,
           createdAt: DateTime.now(),
         );
         await repo.saveTreatmentPlan(plan);
       } else {
-        final plan = currentState.first;
-        final updatedPlan = plan.copyWith(items: [...plan.items, item]);
+        final updatedPlan = openPlan.copyWith(items: [...openPlan.items, item]);
         await repo.saveTreatmentPlan(updatedPlan);
       }
       return repo.getTreatmentPlans(_patientId);
@@ -50,21 +71,27 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
       if (mounted) state = AsyncValue.data(currentState);
       throw result.error!;
     }
-    if (mounted) state = result;
+    if (mounted) {
+      state = result;
+      _invalidateSummary();
+    }
     final plans = result.valueOrNull ?? const <TreatmentPlan>[];
     if (plans.isNotEmpty) {
-      final savedItems = plans.first.items;
-      for (final saved in savedItems) {
-        if (saved.id == item.id) return saved;
+      for (final plan in plans) {
+        for (final saved in plan.items) {
+          if (saved.id == item.id) return saved;
+        }
       }
-      final prevIds = currentState.isNotEmpty
-          ? currentState.first.items.map((i) => i.id).toSet()
-          : const <String>{};
-      for (final saved in savedItems.reversed) {
-        if (!prevIds.contains(saved.id) &&
-            saved.procedureName.trim().toLowerCase() == item.procedureName.trim().toLowerCase() &&
-            saved.toothNumber == item.toothNumber) {
-          return saved;
+      final prevIds = currentState
+          .expand((p) => p.items.map((i) => i.id))
+          .toSet();
+      for (final plan in plans) {
+        for (final saved in plan.items.reversed) {
+          if (!prevIds.contains(saved.id) &&
+              saved.procedureName.trim().toLowerCase() == item.procedureName.trim().toLowerCase() &&
+              saved.toothNumber == item.toothNumber) {
+            return saved;
+          }
         }
       }
     }
@@ -88,7 +115,10 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
       if (mounted) state = AsyncValue.data(currentState);
       throw result.error!;
     }
-    if (mounted) state = result;
+    if (mounted) {
+      state = result;
+      _invalidateSummary();
+    }
   }
 
   Future<void> approvePlan(String planId) async {
@@ -102,7 +132,10 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
       if (mounted) state = AsyncValue.data(currentState);
       throw result.error!;
     }
-    if (mounted) state = result;
+    if (mounted) {
+      state = result;
+      _invalidateSummary();
+    }
   }
 
   Future<void> removeItem(String planId, String itemId) async {
@@ -116,10 +149,33 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
       if (mounted) state = AsyncValue.data(currentState);
       throw result.error!;
     }
-    if (mounted) state = result;
+    if (mounted) {
+      state = result;
+      _invalidateSummary();
+    }
   }
 }
 
-final treatmentPlanViewModelProvider = StateNotifierProvider.family<TreatmentPlanViewModel, AsyncValue<List<TreatmentPlan>>, String>((ref, patientId) {
-  return TreatmentPlanViewModel(ref, patientId);
+final treatmentPlanViewModelProvider = StateNotifierProvider.autoDispose
+    .family<TreatmentPlanViewModel, AsyncValue<List<TreatmentPlan>>, String>((ref, patientId) {
+  ref.watch(sessionEpochProvider);
+  ref.watch(prontuarioRepositoryProvider);
+  final realtime = ref.watch(realtimeServiceProvider);
+  final notifier = TreatmentPlanViewModel(ref, patientId);
+
+  void onProntuarioUpdated(List<Object?>? args) {
+    if (args != null && args.isNotEmpty && args.first is Map) {
+      final payload = Map<String, dynamic>.from(args.first as Map);
+      final updatedId = (payload['patientId'] ?? payload['PatientId'] ?? '').toString();
+      if (updatedId.isNotEmpty && updatedId.toLowerCase() != patientId.toLowerCase()) {
+        return;
+      }
+    }
+    notifier.refresh();
+  }
+
+  realtime.on('ProntuarioUpdated', onProntuarioUpdated);
+  ref.onDispose(() => realtime.off('ProntuarioUpdated', onProntuarioUpdated));
+
+  return notifier;
 });

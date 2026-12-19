@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/services/prontuario_pdf_service.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
+import '../viewmodels/prontuario_summary_provider.dart';
 import '../widgets/sheet_history_dialog.dart';
 
 // ==========================================
@@ -275,6 +276,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
   FichaPprModel _model = FichaPprModel();
   bool _initialized = false;
   bool _saving = false;
+  bool _isDrawingArch = false;
   Color _activePenColor = const Color(0xFFD32F2F);
   final Map<String, TextEditingController> _controllers = {};
 
@@ -303,12 +305,15 @@ class _PprScreenState extends ConsumerState<PprScreen> {
   }
 
   Future<void> _saveForm() async {
+    if (_saving || !_initialized) return;
     setState(() => _saving = true);
     try {
       await ref
           .read(endodontiaViewModelProvider(_storageKey).notifier)
           .save(_model.toMap());
       if (!mounted) return;
+      ref.invalidate(prontuarioSummaryProvider(widget.patientId));
+      ref.invalidate(clinicalTimelineProvider(widget.patientId));
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Ficha de Planejamento e Delineamento – PPR salva!'),
@@ -333,6 +338,14 @@ class _PprScreenState extends ConsumerState<PprScreen> {
   @override
   Widget build(BuildContext context) {
     final pprAsync = ref.watch(endodontiaViewModelProvider(_storageKey));
+    if (!_initialized && pprAsync.hasValue) {
+      final saved = pprAsync.value;
+      if (saved != null) {
+        _model = FichaPprModel.fromMap(saved);
+        _syncControllersFromModel();
+      }
+      _initialized = true;
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -389,7 +402,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
-              onPressed: _saving ? null : _saveForm,
+              onPressed: (_saving || !_initialized) ? null : _saveForm,
               style: FilledButton.styleFrom(backgroundColor: _headerGreen),
               icon: _saving
                   ? const SizedBox(
@@ -407,16 +420,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
         ],
       ),
       body: pprAsync.when(
-        data: (saved) {
-          if (!_initialized) {
-            if (saved != null) {
-              _model = FichaPprModel.fromMap(saved);
-              _syncControllersFromModel();
-            }
-            _initialized = true;
-          }
-          return _buildSheet();
-        },
+        data: (_) => _buildSheet(),
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Erro ao carregar ficha PPR: $err')),
       ),
@@ -430,6 +434,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
         final bool isWide = constraints.maxWidth >= 900;
 
         return SingleChildScrollView(
+          physics: _isDrawingArch ? const NeverScrollableScrollPhysics() : null,
           padding: const EdgeInsets.all(20),
           child: Center(
             child: ConstrainedBox(
@@ -559,7 +564,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
                     SizedBox(
                       height: 52,
                       child: FilledButton.icon(
-                        onPressed: _saving ? null : _saveForm,
+                        onPressed: (_saving || !_initialized) ? null : _saveForm,
                         style: FilledButton.styleFrom(
                           backgroundColor: _headerGreen,
                           foregroundColor: Colors.white,
@@ -721,6 +726,11 @@ class _PprScreenState extends ConsumerState<PprScreen> {
             }
           },
           onClear: () => setState(() => _model.desenhoArcada.clear()),
+          onDrawingChanged: (drawing) {
+            if (_isDrawingArch != drawing) {
+              setState(() => _isDrawingArch = drawing);
+            }
+          },
         ),
         const SizedBox(height: 6),
         Text.rich(
@@ -1153,6 +1163,7 @@ class _PprArchDrawingWidget extends StatefulWidget {
   final ValueChanged<PprStroke> onStrokeAdded;
   final VoidCallback onUndo;
   final VoidCallback onClear;
+  final ValueChanged<bool>? onDrawingChanged;
 
   const _PprArchDrawingWidget({
     required this.strokes,
@@ -1161,6 +1172,7 @@ class _PprArchDrawingWidget extends StatefulWidget {
     required this.onStrokeAdded,
     required this.onUndo,
     required this.onClear,
+    this.onDrawingChanged,
   });
 
   @override
@@ -1184,6 +1196,19 @@ class _PprArchDrawingWidgetState extends State<_PprArchDrawingWidget> {
     );
   }
 
+  void _finishCurrentStroke() {
+    if (_currentPoints.isNotEmpty) {
+      widget.onStrokeAdded(
+        PprStroke(
+          colorValue: widget.activeColor.toARGB32(),
+          points: List<Offset>.from(_currentPoints),
+        ),
+      );
+      setState(() => _currentPoints = []);
+    }
+    widget.onDrawingChanged?.call(false);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -1193,34 +1218,32 @@ class _PprArchDrawingWidgetState extends State<_PprArchDrawingWidget> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final size = Size(constraints.maxWidth, constraints.maxHeight);
-              return GestureDetector(
-                onPanStart: (details) {
-                  setState(() {
-                    _currentPoints = [_normalize(details.localPosition, size)];
-                  });
-                },
-                onPanUpdate: (details) {
-                  setState(() {
-                    _currentPoints.add(_normalize(details.localPosition, size));
-                  });
-                },
-                onPanEnd: (_) {
-                  if (_currentPoints.isNotEmpty) {
-                    widget.onStrokeAdded(
-                      PprStroke(
-                        colorValue: widget.activeColor.toARGB32(),
-                        points: List<Offset>.from(_currentPoints),
-                      ),
-                    );
-                    setState(() => _currentPoints = []);
-                  }
-                },
-                child: CustomPaint(
-                  size: size,
-                  painter: _DentalArchPainter(
-                    strokes: widget.strokes,
-                    currentPoints: _currentPoints,
-                    currentColor: widget.activeColor,
+              return Listener(
+                onPointerDown: (_) => widget.onDrawingChanged?.call(true),
+                onPointerUp: (_) => widget.onDrawingChanged?.call(false),
+                onPointerCancel: (_) => widget.onDrawingChanged?.call(false),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (details) {
+                    widget.onDrawingChanged?.call(true);
+                    setState(() {
+                      _currentPoints = [_normalize(details.localPosition, size)];
+                    });
+                  },
+                  onPanUpdate: (details) {
+                    setState(() {
+                      _currentPoints.add(_normalize(details.localPosition, size));
+                    });
+                  },
+                  onPanEnd: (_) => _finishCurrentStroke(),
+                  onPanCancel: _finishCurrentStroke,
+                  child: CustomPaint(
+                    size: size,
+                    painter: _DentalArchPainter(
+                      strokes: widget.strokes,
+                      currentPoints: _currentPoints,
+                      currentColor: widget.activeColor,
+                    ),
                   ),
                 ),
               );

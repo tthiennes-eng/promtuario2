@@ -15,6 +15,8 @@ import 'package:promt/features/agenda/domain/entities/registration_queue_item.da
 import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
 import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/data/repositories/patient_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
@@ -26,6 +28,12 @@ import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import 'package:promt/features/prontuario/presentation/views/clinical_timeline_screen.dart';
+
+class _FakeAuthViewModel extends AuthViewModel {
+  _FakeAuthViewModel(super.ref, User user) {
+    state = AuthState(user: user, isInitialized: true);
+  }
+}
 
 class _FakeProceduresRepository implements IProceduresRepository {
   final List<Clinic> clinics;
@@ -358,6 +366,17 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            authViewModelProvider.overrideWith(
+              (ref) => _FakeAuthViewModel(
+                ref,
+                const User(
+                  id: 'prof-queue-1',
+                  name: 'Prof. Marcos',
+                  email: 'marcos@ufma.br',
+                  role: UserRole.professor,
+                ),
+              ),
+            ),
             proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
             appointmentRepositoryProvider.overrideWithValue(fakeApptRepo),
             allAppointmentsProvider.overrideWith((ref) async => List<Appointment>.from(appointments)),

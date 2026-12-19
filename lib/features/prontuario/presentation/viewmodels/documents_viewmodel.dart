@@ -1,36 +1,48 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:promt/features/prontuario/domain/entities/prescription.dart';
+import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/prontuario/domain/entities/prescription.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 
 /// Gerencia documentos (atestados/receitas) com sincronização imediata após salvamento.
 class DocumentsViewModel extends StateNotifier<AsyncValue<List<dynamic>>> {
   DocumentsViewModel(this.ref, this.patientId) : super(const AsyncValue.loading()) {
     _fetchDocuments();
   }
-  
+
   final Ref ref;
   final String patientId;
-  
+
   Future<void> _fetchDocuments() async {
+    if (!mounted) return;
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() async {
-      final repo = ref.read(prontuarioRepositoryProvider);
-      final prescriptions = await repo.getPrescriptionHistory(patientId);
-      final certificates = await repo.getCertificateHistory(patientId);
-      return [...prescriptions, ...certificates];
-    });
+    final result = await AsyncValue.guard(_fetchDocumentsInternal);
+    if (!mounted) return;
+    state = result;
   }
 
   Future<void> refresh() async => _fetchDocuments();
 
+  void _invalidateSummary() {
+    if (!mounted) return;
+    ref.invalidate(prontuarioSummaryProvider(patientId));
+    ref.invalidate(clinicalTimelineProvider(patientId));
+  }
+
   Future<void> emitPrescription(Prescription prescription) async {
     await ref.read(prontuarioRepositoryProvider).createPrescription(prescription);
-    state = await AsyncValue.guard(_fetchDocumentsInternal);
+    final result = await AsyncValue.guard(_fetchDocumentsInternal);
+    if (!mounted) return;
+    state = result;
+    _invalidateSummary();
   }
 
   Future<void> emitCertificate(MedicalCertificate certificate) async {
     await ref.read(prontuarioRepositoryProvider).createCertificate(certificate);
-    state = await AsyncValue.guard(_fetchDocumentsInternal);
+    final result = await AsyncValue.guard(_fetchDocumentsInternal);
+    if (!mounted) return;
+    state = result;
+    _invalidateSummary();
   }
 
   Future<List<dynamic>> _fetchDocumentsInternal() async {
@@ -41,6 +53,26 @@ class DocumentsViewModel extends StateNotifier<AsyncValue<List<dynamic>>> {
   }
 }
 
-final documentsViewModelProvider = StateNotifierProvider.family<DocumentsViewModel, AsyncValue<List<dynamic>>, String>((ref, patientId) {
-  return DocumentsViewModel(ref, patientId);
+final documentsViewModelProvider = StateNotifierProvider.autoDispose
+    .family<DocumentsViewModel, AsyncValue<List<dynamic>>, String>((ref, patientId) {
+  ref.watch(sessionEpochProvider);
+  ref.watch(prontuarioRepositoryProvider);
+  final realtime = ref.watch(realtimeServiceProvider);
+  final notifier = DocumentsViewModel(ref, patientId);
+
+  void onProntuarioUpdated(List<Object?>? args) {
+    if (args != null && args.isNotEmpty && args.first is Map) {
+      final payload = Map<String, dynamic>.from(args.first as Map);
+      final updatedId = (payload['patientId'] ?? payload['PatientId'] ?? '').toString();
+      if (updatedId.isNotEmpty && updatedId.toLowerCase() != patientId.toLowerCase()) {
+        return;
+      }
+    }
+    notifier.refresh();
+  }
+
+  realtime.on('ProntuarioUpdated', onProntuarioUpdated);
+  ref.onDispose(() => realtime.off('ProntuarioUpdated', onProntuarioUpdated));
+
+  return notifier;
 });

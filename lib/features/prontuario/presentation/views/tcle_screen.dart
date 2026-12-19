@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
@@ -34,6 +37,7 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
   bool _accepted = false;
   String? _acceptedAt;
   bool _isSaving = false;
+  bool _isDrawingSignature = false;
   bool _loadedInitial = false;
   final _termController = TextEditingController(text: _defaultTerm);
 
@@ -46,8 +50,9 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
   }
 
   void _hydrateFromData(Map<String, dynamic>? data) {
-    if (_loadedInitial || data == null) return;
+    if (_loadedInitial) return;
     _loadedInitial = true;
+    if (data == null) return;
     _accepted = data['accepted'] == true;
     _acceptedAt = data['acceptedAt']?.toString();
     final savedText = data['termText']?.toString();
@@ -71,12 +76,13 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
     }
   }
 
-  Map<String, dynamic> _buildPayload() {
+  Map<String, dynamic> _buildPayload({String? acceptedAtOverride}) {
     final user = ref.read(authViewModelProvider).user;
-    final nowFormatted = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
+    final resolvedAcceptedAt =
+        acceptedAtOverride ?? (_accepted ? _acceptedAt : null);
     return {
       'accepted': _accepted,
-      'acceptedAt': _accepted ? (_acceptedAt ?? nowFormatted) : null,
+      'acceptedAt': resolvedAcceptedAt,
       'termText': _termController.text.trim(),
       'professionalName': user?.name ?? 'Profissional Responsável',
       'strokes': _strokes
@@ -95,23 +101,38 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
       );
       return;
     }
-    setState(() {
-      _isSaving = true;
-      _acceptedAt = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
-    });
+    final candidateTimestamp = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
+    setState(() => _isSaving = true);
     try {
-      final payload = _buildPayload();
+      final payload = _buildPayload(acceptedAtOverride: candidateTimestamp);
       await ref.read(endodontiaViewModelProvider(_storageKey).notifier).save(payload);
+      if (!mounted) return;
+      // HIGH-18: Só exibe/persiste o selo verde de aceite após o salvamento concluir sem erro.
+      setState(() => _acceptedAt = candidateTimestamp);
+
+      // HIGH-27: Sincroniza Patient.lgpdConsent = true no cadastro do paciente.
+      try {
+        final patientRepo = ref.read(patientRepositoryProvider);
+        final patient = await patientRepo.getPatientById(widget.patientId);
+        if (!patient.lgpdConsent) {
+          await patientRepo.updatePatient(patient.copyWith(lgpdConsent: true));
+          if (mounted) {
+            ref.read(patientViewModelProvider.notifier).refresh();
+          }
+        }
+      } catch (_) {
+        // Não falha o TCLE se o cadastro completo não estiver disponível no contexto atual.
+      }
+
+      if (!mounted) return;
       ref.invalidate(prontuarioSummaryProvider(widget.patientId));
       ref.invalidate(clinicalTimelineProvider(widget.patientId));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Termo de Consentimento (TCLE) registrado com sucesso!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Termo de Consentimento (TCLE) registrado com sucesso!'),
+          backgroundColor: Colors.green,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -149,8 +170,11 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
   Widget build(BuildContext context) {
     final asyncData = ref.watch(endodontiaViewModelProvider(_storageKey));
     asyncData.whenData(_hydrateFromData);
-    final canEdit =
-        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? true;
+    final currentRole = ref.watch(authViewModelProvider).user?.role;
+    final canEdit = currentRole?.canIssueClinicalDocuments ?? false;
+    final readOnlyBannerText = currentRole == UserRole.aluno
+        ? 'Modo somente leitura (Aluno): você pode consultar o Termo de Consentimento e exportar o PDF.'
+        : 'Modo somente leitura: apenas professores, coordenadores ou administradores podem registrar o TCLE.';
 
     return Scaffold(
       appBar: AppBar(
@@ -172,6 +196,7 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
       body: asyncData.isLoading && !_loadedInitial
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
+              physics: _isDrawingSignature ? const NeverScrollableScrollPhysics() : null,
               padding: const EdgeInsets.all(24),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -191,7 +216,7 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              'Modo somente leitura (Aluno): você pode consultar o Termo de Consentimento e exportar o PDF.',
+                              readOnlyBannerText,
                               style: TextStyle(
                                 color: Theme.of(context).colorScheme.onSurface,
                                 fontSize: 13,
@@ -287,35 +312,58 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
                             ],
                           ),
                           const SizedBox(height: 8),
-                          Container(
-                            height: 180,
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade50,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: Colors.grey.shade400),
-                            ),
-                            child: GestureDetector(
-                              onPanStart: canEdit
-                                  ? (details) {
-                                      setState(() {
-                                        _currentStroke = [details.localPosition];
-                                        _strokes.add(_currentStroke);
-                                      });
-                                    }
-                                  : null,
-                              onPanUpdate: canEdit
-                                  ? (details) {
-                                      setState(() {
-                                        _currentStroke.add(details.localPosition);
-                                      });
-                                    }
-                                  : null,
-                              onPanEnd: canEdit ? (_) => _currentStroke = [] : null,
-                              child: ClipRRect(
+                          Listener(
+                            onPointerDown: canEdit
+                                ? (_) => setState(() => _isDrawingSignature = true)
+                                : null,
+                            onPointerUp: canEdit
+                                ? (_) => setState(() => _isDrawingSignature = false)
+                                : null,
+                            onPointerCancel: canEdit
+                                ? (_) => setState(() => _isDrawingSignature = false)
+                                : null,
+                            child: Container(
+                              height: 180,
+                              decoration: BoxDecoration(
+                                color: Colors.grey.shade50,
                                 borderRadius: BorderRadius.circular(10),
-                                child: CustomPaint(
-                                  size: Size.infinite,
-                                  painter: _SignaturePainter(_strokes),
+                                border: Border.all(color: Colors.grey.shade400),
+                              ),
+                              child: GestureDetector(
+                                onPanStart: canEdit
+                                    ? (details) {
+                                        setState(() {
+                                          _isDrawingSignature = true;
+                                          _currentStroke = [details.localPosition];
+                                          _strokes.add(_currentStroke);
+                                        });
+                                      }
+                                    : null,
+                                onPanUpdate: canEdit
+                                    ? (details) {
+                                        setState(() {
+                                          _currentStroke.add(details.localPosition);
+                                        });
+                                      }
+                                    : null,
+                                onPanEnd: canEdit
+                                    ? (_) => setState(() {
+                                          _currentStroke = [];
+                                          _isDrawingSignature = false;
+                                        })
+                                    : null,
+                                onPanCancel: canEdit
+                                    ? () => setState(() {
+                                          _currentStroke = [];
+                                          _isDrawingSignature = false;
+                                        })
+                                    : null,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: CustomPaint(
+                                    size: Size.infinite,
+                                    painter: _SignaturePainter(_strokes),
+                                  ),
                                 ),
                               ),
                             ),

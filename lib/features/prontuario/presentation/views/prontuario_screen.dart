@@ -162,8 +162,9 @@ class ProntuarioScreen extends ConsumerWidget {
     final anamneseData = anamneseAsync.valueOrNull;
     final pedData = pedAsync.valueOrNull;
     final currentRole = ref.watch(authViewModelProvider).user?.role;
-    final isStudent = currentRole?.isStudent ?? false;
-    final canManagePatients = currentRole?.canManagePatients ?? true;
+    final canManageDocs = currentRole?.canIssueClinicalDocuments ?? false;
+    final isDocsReadOnly = !canManageDocs;
+    final canManagePatients = currentRole?.canManagePatients ?? false;
     final registrationOrder = activePatient.registrationOrder ??
         computePatientRegistrationOrderMap(patientsList)[activePatient.id];
 
@@ -194,7 +195,7 @@ class ProntuarioScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.swap_horiz_rounded),
-            tooltip: isStudent
+            tooltip: isDocsReadOnly
                 ? 'Encaminhamentos (Somente leitura)'
                 : 'Encaminhar para outra Clínica',
             onPressed: () => showClinicReferralDialog(
@@ -377,7 +378,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 const SizedBox(height: 28),
                 _buildSectionTitle(
                   context,
-                  isStudent
+                  isDocsReadOnly
                       ? 'DOCUMENTOS, EXAMES E CONSENTIMENTO (SOMENTE LEITURA)'
                       : 'DOCUMENTOS, EXAMES E CONSENTIMENTO',
                 ),
@@ -395,7 +396,7 @@ class ProntuarioScreen extends ConsumerWidget {
                       'Exames & Fotos',
                       Icons.photo_library_outlined,
                       '/dashboard/patients/prontuario/exams',
-                      badge: isStudent
+                      badge: isDocsReadOnly
                           ? '$examsCount anexo(s) • Leitura'
                           : '$examsCount anexo(s)',
                       isFilled: examsCount > 0,
@@ -403,10 +404,10 @@ class ProntuarioScreen extends ConsumerWidget {
                     _buildMenuCard(
                       context,
                       activePatient,
-                      isStudent ? 'Receitas' : 'Emitir Receita',
+                      isDocsReadOnly ? 'Receitas' : 'Emitir Receita',
                       Icons.description_outlined,
                       '/dashboard/patients/prontuario/prescription',
-                      badge: isStudent
+                      badge: isDocsReadOnly
                           ? '$rxCount emitida(s) • Leitura'
                           : '$rxCount emitida(s)',
                       isFilled: rxCount > 0,
@@ -414,10 +415,10 @@ class ProntuarioScreen extends ConsumerWidget {
                     _buildMenuCard(
                       context,
                       activePatient,
-                      isStudent ? 'Atestados' : 'Emitir Atestado',
+                      isDocsReadOnly ? 'Atestados' : 'Emitir Atestado',
                       Icons.article_outlined,
                       '/dashboard/patients/prontuario/certificate',
-                      badge: isStudent
+                      badge: isDocsReadOnly
                           ? '$certCount emitido(s) • Leitura'
                           : '$certCount emitido(s)',
                       isFilled: certCount > 0,
@@ -428,16 +429,16 @@ class ProntuarioScreen extends ConsumerWidget {
                       'TCLE / LGPD',
                       Icons.verified_user_outlined,
                       '/dashboard/patients/prontuario/tcle',
-                      badge: isStudent
+                      badge: isDocsReadOnly
                           ? '${sheetFilled('tcle') ? 'Assinado' : 'Pendente'} • Leitura'
                           : (sheetFilled('tcle') ? 'Assinado' : 'Pendente'),
                       isFilled: sheetFilled('tcle'),
                     ),
                     _buildActionCard(
                       context,
-                      title: isStudent ? 'Encaminhamentos' : 'Encaminhar Clínica',
+                      title: isDocsReadOnly ? 'Encaminhamentos' : 'Encaminhar Clínica',
                       icon: Icons.swap_horiz_rounded,
-                      badge: isStudent ? 'Somente leitura' : 'Fila + Guia PDF',
+                      badge: isDocsReadOnly ? 'Somente leitura' : 'Fila + Guia PDF',
                       onTap: () => showClinicReferralDialog(
                         context: context,
                         ref: ref,
@@ -548,10 +549,17 @@ class ProntuarioScreen extends ConsumerWidget {
     final effectivePair = ref.watch(effectiveResponsiblePairProvider(activePatient.id));
     final prontuarioCode = activePatient.displayProntuarioCode;
 
-    final past = patientApps.where((a) => a.startTime.isBefore(now)).toList()
+    final past = patientApps
+        .where((a) =>
+            a.startTime.toLocal().isBefore(now) &&
+            a.status != AppointmentStatus.cancelled &&
+            a.status != AppointmentStatus.noShow)
+        .toList()
       ..sort((a, b) => b.startTime.compareTo(a.startTime));
     final future = patientApps
-        .where((a) => a.startTime.isAfter(now) && a.status != AppointmentStatus.cancelled)
+        .where((a) =>
+            a.startTime.toLocal().isAfter(now) &&
+            a.status != AppointmentStatus.cancelled)
         .toList()
       ..sort((a, b) => a.startTime.compareTo(b.startTime));
 
@@ -565,7 +573,7 @@ class ProntuarioScreen extends ConsumerWidget {
         clinicName: a.clinicName,
         clinics: clinics,
       );
-      return '${DateFormat('dd/MM/yyyy HH:mm').format(a.startTime)} • $clinic';
+      return '${DateFormat('dd/MM/yyyy HH:mm').format(a.startTime.toLocal())} • $clinic';
     }
 
     final encodedName = Uri.encodeQueryComponent(activePatient.fullName);

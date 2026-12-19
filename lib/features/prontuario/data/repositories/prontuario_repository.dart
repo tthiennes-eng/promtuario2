@@ -149,21 +149,41 @@ class ProntuarioRepository implements IProntuarioRepository {
       } catch (_) {}
     }
 
-    try {
-      final response = await _apiClient.instance.get('Prontuario/$patientId/odontogram');
-      if (response.statusCode != 204 &&
-          response.data != null &&
-          response.data != 'null' &&
-          response.data != '') {
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get('Prontuario/$patientId/odontogram');
+        if (response.statusCode == 204 ||
+            response.data == null ||
+            response.data == 'null' ||
+            response.data == '') {
+          if (existingLocal != null && existingLocal.isSynced) {
+            await (_localDb.delete(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(patientId)))
+                .go();
+          }
+          return _initialOdontogram(patientId);
+        }
         final jsonData = response.data is String ? jsonDecode(response.data) : response.data;
         if (jsonData is Map) {
           final odontogram = Odontogram.fromJson(Map<String, dynamic>.from(jsonData));
           await _saveLocalOdontogram(odontogram, true);
           return odontogram;
         }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        if (status == 404) {
+          if (existingLocal != null && existingLocal.isSynced) {
+            await (_localDb.delete(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(patientId)))
+                .go();
+          }
+          return _initialOdontogram(patientId);
+        }
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
-    } catch (e) {
-      _logger.warning('Falha de sincronização/leitura no prontuário: $e');
     }
 
     if (existingLocal != null) {
@@ -326,6 +346,48 @@ class ProntuarioRepository implements IProntuarioRepository {
               data: jsonDecode(row.dataJson),
               options: _pairOptions(realId, row.responsiblePair),
             );
+          } else if (row.patientId.startsWith('rx_pending_')) {
+            final decoded = jsonDecode(row.dataJson);
+            if (decoded is Map) {
+              final rxMap = Map<String, dynamic>.from(decoded);
+              final pid = (rxMap['patientId'] ?? '').toString();
+              if (!_isValidGuid(pid)) {
+                await (_localDb.delete(_localDb.odontogramLocal)
+                      ..where((t) => t.patientId.equals(row.patientId)))
+                    .go();
+                continue;
+              }
+              await _apiClient.instance.post(
+                'Documentos/receitas',
+                data: rxMap,
+                options: _pairOptions(pid, row.responsiblePair),
+              );
+              await (_localDb.delete(_localDb.odontogramLocal)
+                    ..where((t) => t.patientId.equals(row.patientId)))
+                  .go();
+            }
+            continue;
+          } else if (row.patientId.startsWith('cert_pending_')) {
+            final decoded = jsonDecode(row.dataJson);
+            if (decoded is Map) {
+              final certMap = Map<String, dynamic>.from(decoded);
+              final pid = (certMap['patientId'] ?? '').toString();
+              if (!_isValidGuid(pid)) {
+                await (_localDb.delete(_localDb.odontogramLocal)
+                      ..where((t) => t.patientId.equals(row.patientId)))
+                    .go();
+                continue;
+              }
+              await _apiClient.instance.post(
+                'Documentos/atestados',
+                data: certMap,
+                options: _pairOptions(pid, row.responsiblePair),
+              );
+              await (_localDb.delete(_localDb.odontogramLocal)
+                    ..where((t) => t.patientId.equals(row.patientId)))
+                  .go();
+            }
+            continue;
           } else if (row.patientId.startsWith('rx_') || row.patientId.startsWith('cert_')) {
             await (_localDb.update(_localDb.odontogramLocal)
                   ..where((t) => t.patientId.equals(row.patientId)))
@@ -386,7 +448,10 @@ class ProntuarioRepository implements IProntuarioRepository {
               .write(const drift_db.OdontogramLocalCompanion(isSynced: Value(true)));
         } on DioException catch (e) {
           final status = e.response?.statusCode;
-          if (status == 400 || status == 403 || status == 404) {
+          // CRIT-11: Nunca deleta pendência clínica local em HTTP 403 (mantém na fila para perfil autorizado).
+          if (status == 403) {
+            _logger.warning('Sincronização de ${row.patientId} bloqueada por permissão (HTTP 403); mantida na fila local.');
+          } else if (status == 400 || status == 404) {
             await (_localDb.delete(_localDb.odontogramLocal)
                   ..where((t) => t.patientId.equals(row.patientId)))
                 .go();
@@ -396,7 +461,7 @@ class ProntuarioRepository implements IProntuarioRepository {
                     ..where((t) => t.planId.equals(realId)))
                   .go();
             }
-            _logger.info('Pendência órfã/inválida/sem permissão removida do cache local: ${row.patientId} (HTTP $status)');
+            _logger.info('Pendência órfã/inválida removida do cache local: ${row.patientId} (HTTP $status)');
           } else {
             _logger.warning('Falha de sincronização/leitura no prontuário: $e');
           }
@@ -431,11 +496,14 @@ class ProntuarioRepository implements IProntuarioRepository {
               .write(const drift_db.AnamneseLocalCompanion(isSynced: Value(true)));
         } on DioException catch (e) {
           final status = e.response?.statusCode;
-          if (status == 400 || status == 403 || status == 404) {
+          // CRIT-11: Nunca deleta anamnese pendente em HTTP 403.
+          if (status == 403) {
+            _logger.warning('Anamnese pendente (${anam.patientId}) bloqueada por permissão (HTTP 403); mantida na fila local.');
+          } else if (status == 400 || status == 404) {
             await (_localDb.delete(_localDb.anamneseLocal)
                   ..where((t) => t.patientId.equals(anam.patientId)))
                 .go();
-            _logger.info('Anamnese pendente órfã/sem permissão removida do cache local: ${anam.patientId} (HTTP $status)');
+            _logger.info('Anamnese pendente órfã/inválida removida do cache local: ${anam.patientId} (HTTP $status)');
           } else {
             _logger.warning('Falha ao sincronizar anamnese offline ${anam.patientId}: $e');
           }
@@ -503,11 +571,14 @@ class ProntuarioRepository implements IProntuarioRepository {
           }
         } on DioException catch (e) {
           final status = e.response?.statusCode;
-          if (status == 400 || status == 403 || status == 404) {
+          // CRIT-11: Nunca deleta evolução pendente em HTTP 403.
+          if (status == 403) {
+            _logger.warning('Evolução pendente (${evo.id}) bloqueada por permissão (HTTP 403); mantida na fila local.');
+          } else if (status == 400 || status == 404) {
             await (_localDb.delete(_localDb.evolutionsLocal)
                   ..where((t) => t.id.equals(evo.id)))
                 .go();
-            _logger.info('Evolução pendente órfã/sem permissão removida do cache local: ${evo.id} (HTTP $status)');
+            _logger.info('Evolução pendente órfã/inválida removida do cache local: ${evo.id} (HTTP $status)');
           } else {
             _logger.warning('Falha ao sincronizar evolução offline ${evo.id}: $e');
           }
@@ -875,7 +946,7 @@ class ProntuarioRepository implements IProntuarioRepository {
     final pair = _resolvedPair(prescription.patientId);
     final data = {
       'patientId': prescription.patientId,
-      'clinicId': clinicId,
+      if (clinicId.isNotEmpty && clinicId != _emptyGuid) 'clinicId': clinicId,
       'observations': prescription.observations,
       if (pair != null) 'responsiblePair': pair,
       'items': prescription.items.map((i) => {
@@ -884,12 +955,47 @@ class ProntuarioRepository implements IProntuarioRepository {
         'instructions': i.instructions,
       }).toList(),
     };
-    final response = await _apiClient.instance.post(
-      'Documentos/receitas',
-      data: data,
-      options: _pairOptions(prescription.patientId, pair),
-    );
-    return Prescription.fromJson(Map<String, dynamic>.from(response.data));
+    try {
+      final response = await _apiClient.instance.post(
+        'Documentos/receitas',
+        data: data,
+        options: _pairOptions(prescription.patientId, pair),
+      );
+      final saved = Prescription.fromJson(Map<String, dynamic>.from(response.data as Map));
+      final existing = await _getLocalPrescriptions(prescription.patientId);
+      await _saveLocalPrescriptions(
+        prescription.patientId,
+        [saved, ...existing.where((e) => e.id != saved.id)],
+      );
+      return saved;
+    } on DioException catch (e) {
+      if (_isConnectivityError(e)) {
+        final localId = prescription.id.isNotEmpty ? prescription.id : const Uuid().v4();
+        final offlineRx = Prescription(
+          id: localId,
+          patientId: prescription.patientId,
+          clinicId: clinicId,
+          items: prescription.items,
+          doctorId: prescription.doctorId,
+          doctorName: prescription.doctorName,
+          observations: prescription.observations,
+          date: prescription.createdAt,
+        );
+        await _localDb.into(_localDb.odontogramLocal).insertOnConflictUpdate(
+          drift_db.OdontogramLocalCompanion(
+            patientId: Value('rx_pending_$localId'),
+            dataJson: Value(jsonEncode(data)),
+            responsiblePair: Value(pair),
+            lastUpdated: Value(DateTime.now()),
+            isSynced: const Value(false),
+          ),
+        );
+        final existing = await _getLocalPrescriptions(prescription.patientId);
+        await _saveLocalPrescriptions(prescription.patientId, [offlineRx, ...existing]);
+        return offlineRx;
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -915,18 +1021,53 @@ class ProntuarioRepository implements IProntuarioRepository {
     final pair = _resolvedPair(certificate.patientId);
     final data = {
       'patientId': certificate.patientId,
-      'clinicId': clinicId,
+      if (clinicId.isNotEmpty && clinicId != _emptyGuid) 'clinicId': clinicId,
       'content': certificate.content,
       'daysOfRest': certificate.daysOfRest,
       'cid': certificate.cid,
       if (pair != null) 'responsiblePair': pair,
     };
-    final response = await _apiClient.instance.post(
-      'Documentos/atestados',
-      data: data,
-      options: _pairOptions(certificate.patientId, pair),
-    );
-    return MedicalCertificate.fromJson(Map<String, dynamic>.from(response.data));
+    try {
+      final response = await _apiClient.instance.post(
+        'Documentos/atestados',
+        data: data,
+        options: _pairOptions(certificate.patientId, pair),
+      );
+      final saved = MedicalCertificate.fromJson(Map<String, dynamic>.from(response.data as Map));
+      final existing = await _getLocalCertificates(certificate.patientId);
+      await _saveLocalCertificates(
+        certificate.patientId,
+        [saved, ...existing.where((e) => e.id != saved.id)],
+      );
+      return saved;
+    } on DioException catch (e) {
+      if (_isConnectivityError(e)) {
+        final localId = certificate.id.isNotEmpty ? certificate.id : const Uuid().v4();
+        final offlineCert = MedicalCertificate(
+          id: localId,
+          patientId: certificate.patientId,
+          doctorId: certificate.doctorId,
+          doctorName: certificate.doctorName,
+          content: certificate.content,
+          daysOfRest: certificate.daysOfRest,
+          cid: certificate.cid,
+          date: certificate.createdAt,
+        );
+        await _localDb.into(_localDb.odontogramLocal).insertOnConflictUpdate(
+          drift_db.OdontogramLocalCompanion(
+            patientId: Value('cert_pending_$localId'),
+            dataJson: Value(jsonEncode(data)),
+            responsiblePair: Value(pair),
+            lastUpdated: Value(DateTime.now()),
+            isSynced: const Value(false),
+          ),
+        );
+        final existing = await _getLocalCertificates(certificate.patientId);
+        await _saveLocalCertificates(certificate.patientId, [offlineCert, ...existing]);
+        return offlineCert;
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -936,12 +1077,19 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
     try {
       final response = await _apiClient.instance.get('Documentos/receitas/$patientId');
-      final list = (response.data as List)
-          .whereType<Map>()
-          .map((json) => Prescription.fromJson(Map<String, dynamic>.from(json)))
-          .toList();
+      final raw = response.data;
+      final list = raw is List
+          ? raw
+              .whereType<Map>()
+              .map((json) => Prescription.fromJson(Map<String, dynamic>.from(json)))
+              .toList()
+          : const <Prescription>[];
       await _saveLocalPrescriptions(patientId, list);
       return list;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) rethrow;
+      return _getLocalPrescriptions(patientId);
     } catch (_) {
       return _getLocalPrescriptions(patientId);
     }
@@ -954,12 +1102,19 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
     try {
       final response = await _apiClient.instance.get('Documentos/atestados/$patientId');
-      final list = (response.data as List)
-          .whereType<Map>()
-          .map((json) => MedicalCertificate.fromJson(Map<String, dynamic>.from(json)))
-          .toList();
+      final raw = response.data;
+      final list = raw is List
+          ? raw
+              .whereType<Map>()
+              .map((json) => MedicalCertificate.fromJson(Map<String, dynamic>.from(json)))
+              .toList()
+          : const <MedicalCertificate>[];
       await _saveLocalCertificates(patientId, list);
       return list;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) rethrow;
+      return _getLocalCertificates(patientId);
     } catch (_) {
       return _getLocalCertificates(patientId);
     }
@@ -976,20 +1131,39 @@ class ProntuarioRepository implements IProntuarioRepository {
       } catch (_) {}
     }
 
-    try {
-      final response = await _apiClient.instance.get('Prontuario/$patientId/anamnese');
-      if (response.statusCode == 204 || response.data == null || response.data == '') {
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get('Prontuario/$patientId/anamnese');
+        if (response.statusCode == 204 || response.data == null || response.data == '') {
+          if (existingLocal != null && existingLocal.isSynced) {
+            await (_localDb.delete(_localDb.anamneseLocal)
+                  ..where((t) => t.patientId.equals(patientId)))
+                .go();
+          }
+          return [];
+        }
+        final raw = response.data is String ? jsonDecode(response.data as String) : response.data;
+        if (raw is Map) {
+          final map = Map<String, dynamic>.from(raw);
+          await _saveLocalAnamnese(patientId, map, true);
+          return [Anamnese.fromJson(map)];
+        }
         return [];
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        if (status == 404) {
+          if (existingLocal != null && existingLocal.isSynced) {
+            await (_localDb.delete(_localDb.anamneseLocal)
+                  ..where((t) => t.patientId.equals(patientId)))
+                .go();
+          }
+          return [];
+        }
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
-      final raw = response.data is String ? jsonDecode(response.data as String) : response.data;
-      if (raw is Map) {
-        final map = Map<String, dynamic>.from(raw);
-        await _saveLocalAnamnese(patientId, map, true);
-        return [Anamnese.fromJson(map)];
-      }
-      return [];
-    } catch (e) {
-      _logger.warning('Falha de sincronização/leitura no prontuário: $e');
     }
 
     if (existingLocal == null) return [];
@@ -1335,11 +1509,22 @@ class ProntuarioRepository implements IProntuarioRepository {
       } catch (_) {}
     }
 
-    try {
-      final response = await _apiClient.instance.get(
-        'Prontuario/$realPatientId/fichas/$sheetType',
-      );
-      if (response.statusCode != 204 && response.data != null && response.data != '') {
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get(
+          'Prontuario/$realPatientId/fichas/$sheetType',
+        );
+        if (response.statusCode == 204 ||
+            response.data == null ||
+            response.data == '' ||
+            response.data == 'null') {
+          if (existingLocal != null && existingLocal.isSynced) {
+            await (_localDb.delete(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(localKey)))
+                .go();
+          }
+          return null;
+        }
         final decoded = response.data is String
             ? jsonDecode(response.data as String)
             : response.data;
@@ -1348,9 +1533,22 @@ class ProntuarioRepository implements IProntuarioRepository {
           await _saveLocalEndo(patientId, map, isSynced: true);
           return map;
         }
+        return null;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        if (status == 404) {
+          if (existingLocal != null && existingLocal.isSynced) {
+            await (_localDb.delete(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(localKey)))
+                .go();
+          }
+          return null;
+        }
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
-    } catch (e) {
-      _logger.warning('Falha de sincronização/leitura no prontuário: $e');
     }
 
     if (existingLocal != null) {
@@ -1411,11 +1609,22 @@ class ProntuarioRepository implements IProntuarioRepository {
       } catch (_) {}
     }
 
-    try {
-      final response = await _apiClient.instance.get(
-        'Prontuario/$patientId/fichas/periograma',
-      );
-      if (response.statusCode != 204 && response.data != null && response.data != '') {
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get(
+          'Prontuario/$patientId/fichas/periograma',
+        );
+        if (response.statusCode == 204 ||
+            response.data == null ||
+            response.data == '' ||
+            response.data == 'null') {
+          if (existingLocal != null && existingLocal.isSynced) {
+            await (_localDb.delete(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(localKey)))
+                .go();
+          }
+          return null;
+        }
         final decoded = response.data is String
             ? jsonDecode(response.data as String)
             : response.data;
@@ -1424,9 +1633,22 @@ class ProntuarioRepository implements IProntuarioRepository {
           await _saveLocalPeri(patientId, map, isSynced: true);
           return map;
         }
+        return null;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        if (status == 404) {
+          if (existingLocal != null && existingLocal.isSynced) {
+            await (_localDb.delete(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(localKey)))
+                .go();
+          }
+          return null;
+        }
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
-    } catch (e) {
-      _logger.warning('Falha de sincronização/leitura no prontuário: $e');
     }
 
     if (existingLocal != null) {
@@ -1478,18 +1700,74 @@ class ProntuarioRepository implements IProntuarioRepository {
     String patientId,
     String sheetType,
   ) async {
-    try {
-      final response = await _apiClient.instance.get(
-        'Prontuario/$patientId/fichas/$sheetType/history',
-      );
-      if (response.data is List) {
-        return (response.data as List)
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get(
+          'Prontuario/$patientId/fichas/$sheetType/history',
+        );
+        if (response.data is List) {
+          return (response.data as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
-    } catch (e) {
-      _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+    }
+
+    // Fallback offline para SheetHistoryDialog (MED-14): sintetiza versão local em cache.
+    final normalizedType = sheetType.trim().toLowerCase();
+    final candidateKeys = <String>[
+      if (normalizedType == 'periograma') 'peri_$patientId',
+      if (normalizedType == 'endodontia') 'endo_$patientId',
+      'endo_${normalizedType}_$patientId',
+    ];
+    for (final key in candidateKeys) {
+      final row = await (_localDb.select(_localDb.odontogramLocal)
+            ..where((t) => t.patientId.equals(key)))
+          .getSingleOrNull();
+      if (row != null) {
+        try {
+          final decoded = jsonDecode(row.dataJson);
+          return [
+            {
+              'id': key,
+              'version': 1,
+              'createdAt': row.lastUpdated.toIso8601String(),
+              'createdBy': row.responsiblePair ?? _currentUser?.name ?? 'Cache Local (Offline)',
+              'responsiblePair': row.responsiblePair,
+              'data': decoded,
+              'dataJson': row.dataJson,
+            },
+          ];
+        } catch (_) {}
+      }
+    }
+    if (normalizedType == 'anamnese') {
+      final anamRow = await (_localDb.select(_localDb.anamneseLocal)
+            ..where((t) => t.patientId.equals(patientId)))
+          .getSingleOrNull();
+      if (anamRow != null) {
+        try {
+          final decoded = jsonDecode(anamRow.responsesJson);
+          return [
+            {
+              'id': patientId,
+              'version': 1,
+              'createdAt': anamRow.lastUpdated.toIso8601String(),
+              'createdBy': anamRow.responsiblePair ?? _currentUser?.name ?? 'Cache Local (Offline)',
+              'responsiblePair': anamRow.responsiblePair,
+              'data': decoded,
+              'dataJson': anamRow.responsesJson,
+            },
+          ];
+        } catch (_) {}
+      }
     }
     return [];
   }
@@ -1839,18 +2117,59 @@ class ProntuarioRepository implements IProntuarioRepository {
         }
       } catch (_) {}
     }
-    try {
-      final response = await _apiClient.instance.get('TreatmentPlans/active/$id');
-      if (response.statusCode != 204 && response.data is Map) {
-        final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
-        await _saveLocalTreatmentPlan(plan, isSynced: true);
-        return [plan];
+
+    Future<void> clearStaleSyncedPlan() async {
+      if (localRow != null && localRow.isSynced) {
+        await (_localDb.delete(_localDb.odontogramLocal)
+              ..where((t) => t.patientId.equals('tp_$id')))
+            .go();
+        await (_localDb.delete(_localDb.treatmentItemsLocal)
+              ..where((t) => t.planId.equals(id) & t.isSynced.equals(true)))
+            .go();
       }
-      return [];
-    } catch (_) {
-      final local = await _getLocalTreatmentPlan(id);
-      return local != null ? [local] : [];
     }
+
+    try {
+      final allResponse = await _apiClient.instance.get('TreatmentPlans/patient/$id/all');
+      if (allResponse.data is List) {
+        final plans = (allResponse.data as List)
+            .whereType<Map>()
+            .map((m) => TreatmentPlan.fromJson(Map<String, dynamic>.from(m)))
+            .toList();
+        if (plans.isEmpty) {
+          await clearStaleSyncedPlan();
+          return [];
+        }
+        await _saveLocalTreatmentPlan(plans.first, isSynced: true);
+        return plans;
+      }
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) rethrow;
+      // Fallback para servidores mais antigos que só expõem /active/{id}
+      if (status == 404) {
+        try {
+          final response = await _apiClient.instance.get('TreatmentPlans/active/$id');
+          if (response.statusCode != 204 && response.data is Map) {
+            final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+            await _saveLocalTreatmentPlan(plan, isSynced: true);
+            return [plan];
+          }
+          await clearStaleSyncedPlan();
+          return [];
+        } on DioException catch (inner) {
+          final innerStatus = inner.response?.statusCode;
+          if (innerStatus == 401 || innerStatus == 403) rethrow;
+          if (innerStatus == 404) {
+            await clearStaleSyncedPlan();
+            return [];
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+
+    final local = await _getLocalTreatmentPlan(id);
+    return local != null ? [local] : [];
   }
 
   Future<TreatmentPlan?> getTreatmentPlan(String id) async {

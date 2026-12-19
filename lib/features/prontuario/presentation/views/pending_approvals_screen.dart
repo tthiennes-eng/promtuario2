@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -116,8 +117,19 @@ class PendingApprovalsData {
 }
 
 final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData>((ref) async {
-  final api = ref.read(apiClientProvider);
-  final db = ref.read(databaseProvider);
+  ref.watch(sessionEpochProvider);
+  final user = ref.watch(authViewModelProvider.select((s) => s.user));
+  final isSupervisor = user != null &&
+      (user.role == UserRole.admin ||
+          user.role == UserRole.coordenador ||
+          user.role == UserRole.professor);
+  // HIGH-17: Nunca consulta API nem cai em SQLite local sem sessão autenticada de supervisor.
+  if (!isSupervisor) {
+    return const PendingApprovalsData(evolutions: [], plans: []);
+  }
+
+  final api = ref.watch(apiClientProvider);
+  final db = ref.watch(databaseProvider);
 
   List<PendingEvolutionItem> evolutions = [];
   List<PendingTreatmentPlanItem> plans = [];
@@ -141,6 +153,12 @@ final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData
           .toList();
 
       return PendingApprovalsData(evolutions: evolutions, plans: plans);
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) {
+        rethrow;
+      }
+      // Fallback para cache local SQLite apenas em indisponibilidade de rede/servidor
     } catch (_) {
       // Fallback para cache local SQLite quando offline
     }
@@ -249,7 +267,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
   }
 
   bool _canSignEvolution(User? user, PendingEvolutionItem item) {
-    if (user == null) return true; // Compatibilidade com testes isolados sem auth mockado
+    if (user == null) return false;
     if (user.role == UserRole.admin || user.role == UserRole.coordenador) {
       return true;
     }
@@ -264,17 +282,26 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
     return text.toLowerCase().contains(_search.trim().toLowerCase());
   }
 
-  void _openProntuario(String patientId, String patientName) {
+  Future<void> _openProntuario(String patientId, String patientName) async {
     final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
-    final matched = patients.where((p) => p.id == patientId).firstOrNull;
-    final patient = matched ??
-        Patient(
-          id: patientId,
-          fullName: patientName,
-          cpf: '',
-          birthDate: DateTime(2000, 1, 1),
-          createdAt: DateTime.now(),
-        );
+    Patient? patient = patients.where((p) => p.id == patientId).firstOrNull;
+    if (patient == null) {
+      try {
+        patient = await ref.read(patientRepositoryProvider).getPatientById(patientId);
+      } catch (_) {
+        patient = null;
+      }
+    }
+    if (!mounted) return;
+    if (patient == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Não foi possível localizar o cadastro completo de $patientName.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
     context.push('/dashboard/patients/prontuario', extra: patient);
   }
 
@@ -282,19 +309,18 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
     setState(() => _busyIds.add(item.id));
     try {
       await ref.read(prontuarioRepositoryProvider).signEvolution(item.id);
+      if (!mounted) return;
       ref.invalidate(pendingApprovalsProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
       ref.invalidate(clinicalTimelineProvider(item.patientId));
       ref.invalidate(evolutionViewModelProvider(item.patientId));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Evolução de ${item.patientName} assinada com sucesso!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Evolução de ${item.patientName} assinada com sucesso!'),
+          backgroundColor: Colors.green,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -310,19 +336,18 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
     setState(() => _busyIds.add(item.id));
     try {
       await ref.read(prontuarioRepositoryProvider).approveTreatmentPlan(item.id);
+      if (!mounted) return;
       ref.invalidate(pendingApprovalsProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
       ref.invalidate(clinicalTimelineProvider(item.patientId));
       ref.invalidate(treatmentPlanViewModelProvider(item.patientId));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Plano de tratamento de ${item.patientName} aprovado!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Plano de tratamento de ${item.patientName} aprovado!'),
+          backgroundColor: Colors.green,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -628,10 +653,10 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
     final successColor = AppTheme.successColor(context);
     final warningColor = AppTheme.warningColor(context);
     final currentUser = ref.watch(authViewModelProvider).user;
-    final canApprovePlan = currentUser == null ||
-        currentUser.role == UserRole.admin ||
-        currentUser.role == UserRole.coordenador ||
-        currentUser.role == UserRole.professor;
+    final canApprovePlan = currentUser != null &&
+        (currentUser.role == UserRole.admin ||
+            currentUser.role == UserRole.coordenador ||
+            currentUser.role == UserRole.professor);
 
     if (items.isEmpty) {
       return Center(

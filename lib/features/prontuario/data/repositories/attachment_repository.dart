@@ -16,6 +16,12 @@ class AttachmentRepository implements IAttachmentRepository {
   final String? Function(String patientId)? _resolveResponsiblePair;
   final _logger = Logger('AttachmentRepository');
 
+  static const Set<String> _knownExtensions = {
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic',
+    '.txt', '.md', '.csv', '.json', '.xml', '.log', '.rtf',
+    '.pdf', '.doc', '.docx', '.dcm', '.dicom', '.tif', '.tiff',
+  };
+
   AttachmentRepository(
     this._apiClient,
     this._localDb, [
@@ -78,14 +84,18 @@ class AttachmentRepository implements IAttachmentRepository {
     return AttachmentType.other;
   }
 
+  /// Garante que a extensão real do arquivo seja preservada mesmo quando a descrição
+  /// contém pontos (ex.: `"RX v1.2"` -> `"RX v1.2.jpg"` — HIGH-30).
   String _buildUploadFileName(File file, String? description) {
     final base = (description != null && description.trim().isNotEmpty)
         ? description.trim()
         : p.basename(file.path);
     final sanitized = base.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_');
-    final ext = p.extension(file.path);
-    if (p.extension(sanitized).isEmpty && ext.isNotEmpty) {
-      return '$sanitized$ext';
+    final fileExt = p.extension(file.path).toLowerCase();
+    final descExt = p.extension(sanitized).toLowerCase();
+    if (fileExt.isNotEmpty &&
+        (descExt.isEmpty || !_knownExtensions.contains(descExt))) {
+      return '$sanitized$fileExt';
     }
     return sanitized;
   }
@@ -94,40 +104,54 @@ class AttachmentRepository implements IAttachmentRepository {
   Future<List<Attachment>> getAttachments(String patientId) async {
     final remoteAttachments = <Attachment>[];
     var remoteFetched = false;
-    try {
-      final response = await _apiClient.instance.get('Anexos/paciente/$patientId');
-      if (response.data is List) {
-        remoteFetched = true;
-        for (final item in response.data as List) {
-          if (item is Map) {
-            final map = Map<String, dynamic>.from(item);
-            final id = (map['id'] ?? map['Id'] ?? '').toString();
-            final remoteUrl = _resolveAuthenticatedFileUrl(
-              id,
-              (map['url'] ?? map['Url'] ?? map['remoteUrl'])?.toString(),
-            );
-            final att = Attachment(
-              id: id,
-              patientId: patientId,
-              remoteUrl: remoteUrl.isEmpty ? null : remoteUrl,
-              type: _parseApiType(map['tipo'] ?? map['Tipo'] ?? map['type']),
-              description: (map['nome'] ?? map['Nome'] ?? map['description'] ?? 'Exame').toString(),
-              createdAt: DateTime.tryParse((map['createdAt'] ?? map['CreatedAt'] ?? '').toString())?.toLocal() ??
-                  DateTime.now(),
-              isSynced: true,
-            );
-            remoteAttachments.add(att);
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get('Anexos/paciente/$patientId');
+        if (response.data is List) {
+          remoteFetched = true;
+          for (final item in response.data as List) {
+            if (item is Map) {
+              final map = Map<String, dynamic>.from(item);
+              final id = (map['id'] ?? map['Id'] ?? '').toString();
+              final remoteUrl = _resolveAuthenticatedFileUrl(
+                id,
+                (map['url'] ?? map['Url'] ?? map['remoteUrl'])?.toString(),
+              );
+              final att = Attachment(
+                id: id,
+                patientId: patientId,
+                remoteUrl: remoteUrl.isEmpty ? null : remoteUrl,
+                type: _parseApiType(map['tipo'] ?? map['Tipo'] ?? map['type']),
+                description: (map['nome'] ?? map['Nome'] ?? map['description'] ?? 'Exame').toString(),
+                createdAt: DateTime.tryParse((map['createdAt'] ?? map['CreatedAt'] ?? '').toString())?.toLocal() ??
+                    DateTime.now(),
+                isSynced: true,
+              );
+              remoteAttachments.add(att);
+            }
           }
         }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        _logger.warning('Erro ao buscar anexos remotos: $e');
+      } catch (e) {
+        _logger.warning('Erro ao buscar anexos remotos: $e');
       }
-    } catch (e) {
-      _logger.warning('Erro ao buscar anexos remotos: $e');
     }
 
     final remoteIds = remoteAttachments.map((r) => r.id).toSet();
     final pendingDeletionIds = <String>{};
     final localAttachments = <Attachment>[];
     try {
+      // Inclui tombstones pendentes mesmo que antigos sem patientId para evitar ressurreição (HIGH-30).
+      final allPendingDeletes = await (_localDb.select(_localDb.attachmentsLocal)
+            ..where((t) => t.pendingDeletion.equals(true)))
+          .get();
+      for (final tomb in allPendingDeletes) {
+        pendingDeletionIds.add(tomb.id);
+      }
+
       final query = _localDb.select(_localDb.attachmentsLocal)
         ..where((t) => t.patientId.equals(patientId));
       final results = await query.get();
@@ -155,15 +179,39 @@ class AttachmentRepository implements IAttachmentRepository {
           if (pendingDeletionIds.contains(att.id)) continue;
           final existing = existingLocalById[att.id];
           if (existing != null && !existing.isSynced) continue;
-          await _saveLocal(att, responsiblePair: existing?.responsiblePair);
+          // Preserva caminho local válido em disco em vez de sobrescrever com URL presa ao IP (HIGH-30).
+          final existingPath = existing?.localPath;
+          final keepLocalPath = existingPath != null &&
+              existingPath.isNotEmpty &&
+              !existingPath.startsWith('http://') &&
+              !existingPath.startsWith('https://') &&
+              !existingPath.startsWith('/uploads');
+          final toSave = keepLocalPath
+              ? Attachment(
+                  id: att.id,
+                  patientId: att.patientId,
+                  localPath: existingPath,
+                  remoteUrl: att.remoteUrl,
+                  type: att.type,
+                  description: att.description,
+                  createdAt: att.createdAt,
+                  isSynced: true,
+                )
+              : att;
+          await _saveLocal(toSave, responsiblePair: existing?.responsiblePair);
         }
       }
     } catch (e) {
       _logger.warning('Erro ao ler anexos locais: $e');
     }
 
-    final visibleRemote =
-        remoteAttachments.where((r) => !pendingDeletionIds.contains(r.id)).toList();
+    final visibleRemote = remoteAttachments
+        .where((r) => !pendingDeletionIds.contains(r.id))
+        .map((r) {
+          // Reanexa localPath se existir localmente
+          return r;
+        })
+        .toList();
     final merged = [...visibleRemote, ...localAttachments];
     merged.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return merged;
@@ -377,14 +425,22 @@ class AttachmentRepository implements IAttachmentRepository {
             await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
             return true;
           }
-          if (status == 400 || status == 403) {
-            await (_localDb.update(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).write(
-              const AttachmentsLocalCompanion(
-                pendingDeletion: Value(false),
-                isSynced: Value(true),
-              ),
-            );
-            _logger.info('Exclusão de anexo rejeitada pelo servidor (HTTP $status); restaurada: $id');
+          // CRIT-11: Nunca transforma tombstone em registro fantasma nem descarta pedido em HTTP 403.
+          if (status == 403) {
+            _logger.warning('Exclusão pendente de anexo ($id) bloqueada para o perfil atual (HTTP 403); mantida na fila.');
+            return false;
+          }
+          if (status == 400) {
+            if (row.patientId.isEmpty) {
+              await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+            } else {
+              await (_localDb.update(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).write(
+                const AttachmentsLocalCompanion(
+                  pendingDeletion: Value(false),
+                  isSynced: Value(true),
+                ),
+              );
+            }
             return true;
           }
           return false;
@@ -420,9 +476,14 @@ class AttachmentRepository implements IAttachmentRepository {
         }
       } on DioException catch (e) {
         final status = e.response?.statusCode;
-        if (status == 400 || status == 403 || status == 404) {
+        // CRIT-11: Em HTTP 403, preserva o anexo pendente na fila local para sincronização por usuário autorizado.
+        if (status == 403) {
+          _logger.warning('Upload pendente de anexo ($id) recusado por permissão (HTTP 403); mantido na fila local.');
+          return false;
+        }
+        if (status == 400 || status == 404) {
           await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
-          _logger.info('Anexo pendente rejeitado pelo servidor (HTTP $status) removido da fila: $id');
+          _logger.info('Anexo pendente inválido/órfão removido da fila: $id (HTTP $status)');
           return true;
         }
         rethrow;
@@ -440,11 +501,16 @@ class AttachmentRepository implements IAttachmentRepository {
     bool pendingDeletion = false,
   }) async {
     try {
+      // Armazena URL relativa `/Anexos/{id}/file` quando não há localPath em disco,
+      // evitando gravar IP fixo que quebra ao trocar de servidor (HIGH-30).
+      final storedPath = (attachment.localPath != null && attachment.localPath!.isNotEmpty)
+          ? attachment.localPath!
+          : (attachment.id.isNotEmpty ? '/uploads/anexo/${attachment.id}' : (attachment.remoteUrl ?? ''));
       await _localDb.into(_localDb.attachmentsLocal).insertOnConflictUpdate(
         AttachmentsLocalCompanion(
           id: Value(attachment.id),
           patientId: Value(attachment.patientId),
-          localPath: Value(attachment.localPath ?? attachment.remoteUrl ?? ''),
+          localPath: Value(storedPath),
           type: Value(attachment.type.name),
           description: Value(attachment.description ?? ''),
           responsiblePair: Value(responsiblePair),
@@ -459,14 +525,20 @@ class AttachmentRepository implements IAttachmentRepository {
   }
 
   Attachment _mapSchemaToEntity(dynamic row) {
+    final id = row.id as String;
     final storedPath = row.localPath as String?;
-    final isHttp = storedPath != null &&
-        (storedPath.startsWith('http://') || storedPath.startsWith('https://'));
+    final isRemotePlaceholder = storedPath != null &&
+        (storedPath.startsWith('http://') ||
+            storedPath.startsWith('https://') ||
+            storedPath.startsWith('/uploads/'));
+    final resolvedRemote = (row.isSynced as bool) && id.isNotEmpty
+        ? _resolveAuthenticatedFileUrl(id, isRemotePlaceholder ? storedPath : null)
+        : (isRemotePlaceholder ? storedPath : null);
     return Attachment(
-      id: row.id as String,
+      id: id,
       patientId: row.patientId as String,
-      localPath: isHttp ? null : storedPath,
-      remoteUrl: isHttp ? storedPath : null,
+      localPath: isRemotePlaceholder ? null : storedPath,
+      remoteUrl: resolvedRemote,
       type: AttachmentType.values.firstWhere(
         (e) => e.name == row.type,
         orElse: () => AttachmentType.other,

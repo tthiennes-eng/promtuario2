@@ -1,11 +1,64 @@
 import 'package:flutter/material.dart';
 import '../../domain/entities/periograma.dart';
 
-class DenteSondagemWidget extends StatelessWidget {
+class DenteSondagemWidget extends StatefulWidget {
   final DenteSondagem dente;
   final VoidCallback onChanged;
 
   const DenteSondagemWidget({super.key, required this.dente, required this.onChanged});
+
+  @override
+  State<DenteSondagemWidget> createState() => _DenteSondagemWidgetState();
+}
+
+class _DenteSondagemWidgetState extends State<DenteSondagemWidget> {
+  final Map<String, TextEditingController> _controllers = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _syncControllers(force: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant DenteSondagemWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final toothChanged = oldWidget.dente.toothNumber != widget.dente.toothNumber ||
+        !identical(oldWidget.dente, widget.dente);
+    _syncControllers(force: toothChanged);
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    _controllers.clear();
+    super.dispose();
+  }
+
+  String _formatValue(int value, {required bool isProbing}) {
+    return value == 0 && !isProbing ? '' : value.toString();
+  }
+
+  void _syncControllers({required bool force}) {
+    for (var i = 0; i < widget.dente.pontos.length; i++) {
+      final p = widget.dente.pontos[i];
+      _syncSingle('ps_$i', _formatValue(p.profundidade, isProbing: true), force: force);
+      _syncSingle('mg_$i', _formatValue(p.recessao, isProbing: false), force: force);
+    }
+  }
+
+  void _syncSingle(String key, String desired, {required bool force}) {
+    final existing = _controllers[key];
+    if (existing == null) {
+      _controllers[key] = TextEditingController(text: desired);
+      return;
+    }
+    if (force && existing.text != desired) {
+      existing.text = desired;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +82,7 @@ class DenteSondagemWidget extends StatelessWidget {
 
   Widget _buildHeader(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final dente = widget.dente;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
@@ -53,7 +107,7 @@ class DenteSondagemWidget extends StatelessWidget {
             items: [0, 1, 2, 3],
             onChanged: (v) {
               dente.mobilidade = v!;
-              onChanged();
+              widget.onChanged();
             },
           ),
           const SizedBox(width: 24),
@@ -64,7 +118,7 @@ class DenteSondagemWidget extends StatelessWidget {
             items: ["N/A", "I", "II", "III"],
             onChanged: (v) {
               dente.furca = v!;
-              onChanged();
+              widget.onChanged();
             },
           ),
         ],
@@ -130,7 +184,7 @@ class DenteSondagemWidget extends StatelessWidget {
             p.nivelInsercao = p.profundidade + p.recessao;
           }, isProbing: true),
 
-          // Recessão (MG)
+          // Recessão / Margem Gengival (MG — aceita valores negativos para hiperplasia)
           _buildDataRow(context, "Margem Gengival", (p) => p.recessao, (p, v) {
             p.recessao = v;
             p.nivelInsercao = p.profundidade + p.recessao;
@@ -143,7 +197,7 @@ class DenteSondagemWidget extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text("NIC (Calculado)", style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
               ),
-              ...dente.pontos.map((p) => Center(
+              ...widget.dente.pontos.map((p) => Center(
                 child: Text("${p.profundidade + p.recessao}", style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary)),
               )),
             ],
@@ -166,14 +220,22 @@ class DenteSondagemWidget extends StatelessWidget {
     bool isProbing = false,
   }) {
     final cs = Theme.of(context).colorScheme;
+    final prefix = isProbing ? 'ps' : 'mg';
     return TableRow(
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: cs.onSurface)),
         ),
-        ...dente.pontos.map((p) {
+        ...widget.dente.pontos.asMap().entries.map((entry) {
+          final idx = entry.key;
+          final p = entry.value;
           final value = getter(p);
+          final ctrlKey = '${prefix}_$idx';
+          final ctrl = _controllers.putIfAbsent(
+            ctrlKey,
+            () => TextEditingController(text: _formatValue(value, isProbing: isProbing)),
+          );
           Color? bgColor;
           if (isProbing) {
             if (value >= 6) {
@@ -190,8 +252,11 @@ class DenteSondagemWidget extends StatelessWidget {
               borderRadius: BorderRadius.circular(6),
             ),
             child: TextFormField(
-              initialValue: value == 0 && !isProbing ? "" : value.toString(),
-              keyboardType: TextInputType.number,
+              key: ValueKey('sondagem_${widget.dente.toothNumber}_$ctrlKey'),
+              controller: ctrl,
+              keyboardType: isProbing
+                  ? TextInputType.number
+                  : const TextInputType.numberWithOptions(signed: true, decimal: false),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: cs.onSurface),
               decoration: const InputDecoration(
@@ -203,8 +268,11 @@ class DenteSondagemWidget extends StatelessWidget {
                 focusedBorder: InputBorder.none,
               ),
               onChanged: (v) {
-                setter(p, int.tryParse(v) ?? 0);
-                onChanged();
+                final trimmed = v.trim();
+                if (trimmed == '-') return;
+                final parsed = int.tryParse(trimmed) ?? 0;
+                setter(p, isProbing ? parsed.clamp(0, 20) : parsed.clamp(-15, 20));
+                widget.onChanged();
               },
             ),
           );
@@ -220,13 +288,13 @@ class DenteSondagemWidget extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Text(label, style: TextStyle(fontSize: 11, color: color.withValues(alpha: 0.8))),
         ),
-        ...dente.pontos.map((p) => Checkbox(
+        ...widget.dente.pontos.map((p) => Checkbox(
           value: getter(p),
           activeColor: color,
           visualDensity: VisualDensity.compact,
           onChanged: (v) {
             setter(p, v);
-            onChanged();
+            widget.onChanged();
           },
         )),
       ],

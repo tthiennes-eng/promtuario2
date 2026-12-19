@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -9,6 +10,7 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 /// a partir do agendamento ativo/mais recente do paciente ou do usuário aluno autenticado.
 final activeResponsiblePairOverrideProvider =
     StateProvider.family<String?, String>((ref, patientId) {
+  ref.watch(sessionEpochProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return null;
 });

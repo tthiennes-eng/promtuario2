@@ -285,6 +285,7 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
   final _formKey = GlobalKey<FormState>();
   final FichaEndodontiaModel _model = FichaEndodontiaModel();
   bool _initialized = false;
+  bool _isSaving = false;
   int _dataVersion = 0;
 
   @override
@@ -321,10 +322,12 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
       ),
       body: endoAsync.when(
         data: (data) {
-          if (!_initialized && data != null) {
-            _model.fromMap(data);
+          if (!_initialized) {
+            if (data != null) {
+              _model.fromMap(data);
+              _dataVersion++;
+            }
             _initialized = true;
-            _dataVersion++;
           }
           return _buildForm();
         },
@@ -705,18 +708,39 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
       height: 56,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-        onPressed: () async {
-          if (_formKey.currentState!.validate()) {
-            try {
-              await ref.read(endodontiaViewModelProvider(widget.patientId).notifier).save(_model.toMap());
-              if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Ficha de Endodontia salva com sucesso!"), backgroundColor: Colors.green, behavior: SnackBarBehavior.floating));
-            } catch (e) {
-              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Erro ao salvar: $e"), backgroundColor: Colors.red));
-            }
-          }
-        },
-        icon: const Icon(Icons.save),
-        label: const Text("SALVAR FICHA ENDODÔNTICA", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        onPressed: (_isSaving || !_initialized)
+            ? null
+            : () async {
+                if (!_formKey.currentState!.validate()) return;
+                setState(() => _isSaving = true);
+                try {
+                  await ref.read(endodontiaViewModelProvider(widget.patientId).notifier).save(_model.toMap());
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text("Ficha de Endodontia salva com sucesso!"),
+                        backgroundColor: Colors.green,
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text("Erro ao salvar: $e"), backgroundColor: Colors.red),
+                    );
+                  }
+                } finally {
+                  if (mounted) setState(() => _isSaving = false);
+                }
+              },
+        icon: _isSaving
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+            : const Icon(Icons.save),
+        label: Text(
+          _isSaving ? "SALVANDO..." : "SALVAR FICHA ENDODÔNTICA",
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
       ),
     );
   }
@@ -795,7 +819,7 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
             children: [
               const Text("Intensidade (0-10): ", style: TextStyle(fontSize: 12)),
               SizedBox(
-                width: 52,
+                width: 60,
                 child: TextFormField(
                   key: ValueKey('intensity_${label}_$_dataVersion'),
                   initialValue: intensity.toString(),
@@ -804,7 +828,14 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
                   textAlign: TextAlign.center,
                   decoration: const InputDecoration(isDense: true),
                   onChanged: onChangedValue,
-                  validator: (v) => (isPositive && (int.tryParse(v ?? '') ?? -1) > 10) ? "!" : null,
+                  validator: (v) {
+                    if (!isPositive) return null;
+                    final parsed = int.tryParse((v ?? '').trim());
+                    if (parsed == null || parsed < 0 || parsed > 10) {
+                      return '0-10';
+                    }
+                    return null;
+                  },
                 ),
               ),
             ],

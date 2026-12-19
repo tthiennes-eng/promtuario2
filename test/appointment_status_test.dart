@@ -11,12 +11,26 @@ import 'package:promt/features/agenda/domain/repositories/i_appointment_reposito
 import 'package:promt/features/agenda/presentation/views/add_appointment_screen.dart';
 import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/domain/repositories/i_patient_repository.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
+
+class _FakeAuthViewModel extends AuthViewModel {
+  _FakeAuthViewModel(super.ref, User user) {
+    state = AuthState(user: user, isInitialized: true);
+  }
+}
+
+const _testAdminUser = User(
+  id: 'admin-agenda-1',
+  name: 'Admin Agenda',
+  email: 'admin@ufma.br',
+  role: UserRole.admin,
+);
 
 class _FakePatientRepository implements IPatientRepository {
   final List<Patient> patients;
@@ -200,6 +214,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, _testAdminUser)),
           realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
           proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
           appointmentRepositoryProvider.overrideWithValue(repo),
@@ -275,6 +290,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, _testAdminUser)),
           realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
           proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
           appointmentRepositoryProvider.overrideWithValue(repo),

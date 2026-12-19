@@ -200,16 +200,28 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     }
     if (target.isEmpty) return;
 
+    final file = File(target);
+    if (!await file.exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Arquivo local não encontrado.'), backgroundColor: Colors.red),
+        );
+      }
+      return;
+    }
+    final resolvedPath = p.normalize(file.absolute.path);
+
     try {
       if (Platform.isWindows) {
-        await Process.run('cmd', ['/c', 'start', '', target]);
+        // CRIT-09: Nunca invoca cmd.exe (/c start) para evitar injeção de comando via metacaracteres no caminho.
+        await Process.run('explorer.exe', [resolvedPath], runInShell: false);
       } else if (Platform.isLinux) {
-        await Process.run('xdg-open', [target]);
+        await Process.run('xdg-open', [resolvedPath], runInShell: false);
       } else if (Platform.isMacOS) {
-        await Process.run('open', [target]);
+        await Process.run('open', [resolvedPath], runInShell: false);
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Arquivo salvo em: $target')),
+          SnackBar(content: Text('Arquivo salvo em: $resolvedPath')),
         );
       }
     } catch (e) {
@@ -225,7 +237,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   Widget build(BuildContext context) {
     final attachmentsAsync = ref.watch(attachmentViewModelProvider(widget.patientId));
     final canManageDocs =
-        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? true;
+        ref.watch(authViewModelProvider).user?.role.canIssueClinicalDocuments ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -477,7 +489,8 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
       allowedExtensions: imagesOnly ? _allowedImageExtensions : _allowedTextAndDocExtensions,
     );
 
-    final path = result?.files.single.path;
+    if (result == null || result.files.isEmpty) return;
+    final path = result.files.first.path;
     if (path == null || path.isEmpty) return;
 
     final file = File(path);
@@ -537,16 +550,15 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
       await ref
           .read(attachmentViewModelProvider(widget.patientId).notifier)
           .uploadFile(file, type, description: description);
+      if (!mounted) return;
       ref.invalidate(prontuarioSummaryProvider(widget.patientId));
       ref.invalidate(clinicalTimelineProvider(widget.patientId));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Arquivo anexado com sucesso!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Arquivo anexado com sucesso!'),
+          backgroundColor: Colors.green,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -587,12 +599,14 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   }
 
   void _showAttachmentFullScreen(Attachment attachment) {
+    final Future<String>? textFuture =
+        attachment.isTextFile ? _loadTextContent(attachment) : null;
     showDialog(
       context: context,
       builder: (dialogContext) => Dialog.fullscreen(
         child: Scaffold(
           appBar: AppBar(
-            title: Text('${attachment.name} • ${DateFormat('dd/MM/yyyy').format(attachment.date)}'),
+            title: Text('${attachment.name} • ${DateFormat('dd/MM/yyyy').format(attachment.date.toLocal())}'),
             actions: [
               if (!attachment.isImageFile)
                 IconButton(
@@ -610,8 +624,10 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                       await ref
                           .read(attachmentViewModelProvider(widget.patientId).notifier)
                           .removeAttachment(attachment.id);
-                      ref.invalidate(prontuarioSummaryProvider(widget.patientId));
-                      ref.invalidate(clinicalTimelineProvider(widget.patientId));
+                      if (mounted) {
+                        ref.invalidate(prontuarioSummaryProvider(widget.patientId));
+                        ref.invalidate(clinicalTimelineProvider(widget.patientId));
+                      }
                       if (dialogContext.mounted) Navigator.pop(dialogContext);
                     } catch (e) {
                       if (mounted) {
@@ -632,7 +648,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                 )
               : attachment.isTextFile
                   ? FutureBuilder<String>(
-                      future: _loadTextContent(attachment),
+                      future: textFuture,
                       builder: (context, snapshot) {
                         if (snapshot.connectionState == ConnectionState.waiting) {
                           return const Center(child: CircularProgressIndicator());

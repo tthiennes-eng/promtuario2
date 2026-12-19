@@ -10,6 +10,7 @@ import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
 import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/domain/repositories/i_patient_repository.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
@@ -20,6 +21,12 @@ import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_vie
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import 'package:promt/features/prontuario/presentation/views/prontuario_screen.dart';
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
+
+class _FakeAuthViewModel extends AuthViewModel {
+  _FakeAuthViewModel(super.ref, User user) {
+    state = AuthState(user: user, isInitialized: true);
+  }
+}
 
 class _InMemorySecureStorage extends FlutterSecureStorage {
   final Map<String, String> backing;
@@ -272,6 +279,17 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            authViewModelProvider.overrideWith(
+              (ref) => _FakeAuthViewModel(
+                ref,
+                const User(
+                  id: 'admin-1',
+                  name: 'Admin Teste',
+                  email: 'admin@ufma.br',
+                  role: UserRole.admin,
+                ),
+              ),
+            ),
             proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
             appointmentRepositoryProvider.overrideWithValue(_FakeAppointmentRepository([appt])),
             patientRepositoryProvider.overrideWithValue(_FakePatientRepository()),

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -35,7 +36,7 @@ class ProntuarioPdfService {
 
   static Future<File> _saveDocument(pw.Document doc, String prefix, String patientName) async {
     final dir = await _ensureExportDirectory();
-    final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+    final stamp = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
     final safeName = _sanitizeFileName(patientName);
     final fileName = '${prefix}_${safeName.isEmpty ? "paciente" : safeName}_$stamp.pdf';
     final file = File(p.join(dir.path, fileName));
@@ -230,6 +231,13 @@ class ProntuarioPdfService {
     required String patientName,
     required TreatmentPlan plan,
   }) async {
+    return generateTreatmentPlansPdf(patientName: patientName, plans: [plan]);
+  }
+
+  static Future<File> generateTreatmentPlansPdf({
+    required String patientName,
+    required List<TreatmentPlan> plans,
+  }) async {
     final doc = await PdfFontHelper.createDocument();
     doc.addPage(
       pw.MultiPage(
@@ -238,30 +246,154 @@ class ProntuarioPdfService {
         build: (context) => [
           _header('Plano de Tratamento Odontológico', patientName),
           pw.SizedBox(height: 12),
-          pw.Text('Descrição: ${plan.description}', style: const pw.TextStyle(fontSize: 10)),
-          pw.Text('Status do Plano: ${plan.status.name.toUpperCase()}', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 14),
-          pw.TableHelper.fromTextArray(
-            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColors.white),
-            headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#006494')),
-            cellStyle: const pw.TextStyle(fontSize: 9),
-            headers: const ['#', 'Procedimento', 'Dente', 'Status', 'Observações'],
-            data: plan.items.asMap().entries.map((e) {
-              final item = e.value;
-              return [
-                '${e.key + 1}',
-                item.procedureName,
-                item.toothNumber != null ? '${item.toothNumber}' : 'Geral',
-                item.status.name.toUpperCase(),
-                item.observation ?? '-',
-              ];
-            }).toList(),
-          ),
+          if (plans.isEmpty)
+            pw.Text('Nenhum plano de tratamento registrado.', style: const pw.TextStyle(fontSize: 10))
+          else
+            for (int pIdx = 0; pIdx < plans.length; pIdx++) ...[
+              if (pIdx > 0) pw.SizedBox(height: 18),
+              pw.Text(
+                plans.length > 1
+                    ? 'Plano ${pIdx + 1}: ${plans[pIdx].description}'
+                    : 'Descrição: ${plans[pIdx].description}',
+                style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+              ),
+              pw.Text(
+                'Status do Plano: ${plans[pIdx].status.name.toUpperCase()}  |  Criado em: ${_dateFmt.format(plans[pIdx].createdAt.toLocal())}',
+                style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey800),
+              ),
+              pw.SizedBox(height: 8),
+              if (plans[pIdx].items.isEmpty)
+                pw.Text('Nenhum procedimento registrado neste plano.', style: const pw.TextStyle(fontSize: 9))
+              else
+                pw.TableHelper.fromTextArray(
+                  headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColors.white),
+                  headerDecoration: pw.BoxDecoration(color: PdfColor.fromHex('#006494')),
+                  cellStyle: const pw.TextStyle(fontSize: 9),
+                  headers: const ['#', 'Procedimento', 'Dente', 'Status', 'Observações'],
+                  data: plans[pIdx].items.asMap().entries.map((e) {
+                    final item = e.value;
+                    return [
+                      '${e.key + 1}',
+                      item.procedureName,
+                      item.toothNumber != null ? '${item.toothNumber}' : 'Geral',
+                      item.status.name.toUpperCase(),
+                      item.observation ?? '-',
+                    ];
+                  }).toList(),
+                ),
+            ],
           _signatureFooter('Professor Supervisor / Responsável'),
         ],
       ),
     );
     return _saveDocument(doc, 'plano_tratamento', patientName);
+  }
+
+  static PdfColor _pdfColorFromArgb(int argb) {
+    final r = ((argb >> 16) & 0xFF) / 255.0;
+    final g = ((argb >> 8) & 0xFF) / 255.0;
+    final b = (argb & 0xFF) / 255.0;
+    return PdfColor(r, g, b);
+  }
+
+  static pw.Widget _buildPprArchDiagramWidget(dynamic rawStrokes) {
+    final parsedStrokes = <({PdfColor color, List<(double, double)> points})>[];
+    if (rawStrokes is List) {
+      for (final item in rawStrokes) {
+        if (item is! Map) continue;
+        final colorVal = (item['color'] as num?)?.toInt() ?? 0xFFD32F2F;
+        final ptsRaw = item['points'];
+        if (ptsRaw is! List) continue;
+        final pts = <(double, double)>[];
+        for (final pt in ptsRaw) {
+          if (pt is Map && pt['x'] is num && pt['y'] is num) {
+            final x = (pt['x'] as num).toDouble();
+            final y = (pt['y'] as num).toDouble();
+            if (x.isFinite && y.isFinite) {
+              pts.add((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
+            }
+          }
+        }
+        if (pts.isNotEmpty) {
+          parsedStrokes.add((color: _pdfColorFromArgb(colorVal), points: pts));
+        }
+      }
+    }
+
+    const rightHalfTeeth = <List<double>>[
+      [13, 20, 22, 24],
+      [35, 28, 19, 22],
+      [53, 44, 22, 23],
+      [66, 65, 25, 21],
+      [75, 88, 26, 21],
+      [80, 114, 29, 25],
+      [82, 143, 28, 25],
+      [81, 171, 26, 23],
+    ];
+
+    return pw.Container(
+      padding: const pw.EdgeInsets.all(8),
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(color: PdfColors.grey400),
+        borderRadius: pw.BorderRadius.circular(4),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.center,
+        children: [
+          pw.Text(
+            'Diagrama da Arcada e Delineamento (${parsedStrokes.length} traço(s))',
+            style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 6),
+          pw.CustomPaint(
+            size: const PdfPoint(220, 210),
+            painter: (PdfGraphics canvas, PdfPoint size) {
+              final centerX = size.x / 2;
+              final scale = math.min(size.x / 240.0, size.y / 230.0);
+
+              canvas
+                ..setFillColor(PdfColors.white)
+                ..setStrokeColor(PdfColors.grey700)
+                ..setLineWidth(1.0);
+
+              for (final side in const [-1.0, 1.0]) {
+                for (final spec in rightHalfTeeth) {
+                  final cx = centerX + side * spec[0] * scale;
+                  final cy = size.y - (spec[1] + 10) * scale;
+                  final rx = (spec[2] * scale) / 2;
+                  final ry = (spec[3] * scale) / 2;
+                  canvas
+                    ..drawEllipse(cx, cy, rx, ry)
+                    ..fillAndStrokePath();
+                }
+              }
+
+              canvas.setLineCap(PdfLineCap.round);
+              for (final stroke in parsedStrokes) {
+                canvas
+                  ..setStrokeColor(stroke.color)
+                  ..setFillColor(stroke.color)
+                  ..setLineWidth(2.0);
+                if (stroke.points.length == 1) {
+                  final pt = stroke.points.first;
+                  canvas
+                    ..drawEllipse(pt.$1 * size.x, size.y - pt.$2 * size.y, 1.5, 1.5)
+                    ..fillPath();
+                } else {
+                  final first = stroke.points.first;
+                  canvas.moveTo(first.$1 * size.x, size.y - first.$2 * size.y);
+                  for (var i = 1; i < stroke.points.length; i++) {
+                    final pt = stroke.points[i];
+                    canvas.lineTo(pt.$1 * size.x, size.y - pt.$2 * size.y);
+                  }
+                  canvas.strokePath();
+                }
+              }
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   static Future<File> generatePprPdf({
@@ -297,14 +429,20 @@ class ProntuarioPdfService {
         .whereType<Map>()
         .where((r) =>
             (r['dente'] ?? '').toString().trim().isNotEmpty ||
-            (r['local'] ?? '').toString().trim().isNotEmpty)
+            (r['local'] ?? '').toString().trim().isNotEmpty ||
+            (r['trajetoria1'] ?? '').toString().trim().isNotEmpty ||
+            (r['trajetoria2'] ?? '').toString().trim().isNotEmpty ||
+            (r['trajetoria3'] ?? '').toString().trim().isNotEmpty)
         .toList();
 
     final areaRetentiva = (pprData['areaRetentiva'] as List? ?? const [])
         .whereType<Map>()
         .where((r) =>
             (r['dente'] ?? '').toString().trim().isNotEmpty ||
-            (r['local'] ?? '').toString().trim().isNotEmpty)
+            (r['local'] ?? '').toString().trim().isNotEmpty ||
+            (r['trajetoria1'] ?? '').toString().trim().isNotEmpty ||
+            (r['trajetoria2'] ?? '').toString().trim().isNotEmpty ||
+            (r['trajetoria3'] ?? '').toString().trim().isNotEmpty)
         .toList();
 
     final preparos = pprData['preparos'] is Map
@@ -326,6 +464,8 @@ class ProntuarioPdfService {
             style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 10),
+          pw.Center(child: _buildPprArchDiagramWidget(pprData['desenhoArcada'])),
+          pw.SizedBox(height: 10),
           pw.Text('Retentores Diretos', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
           if (retDiretos.isEmpty)
             pw.Text('Nenhum retentor direto registrado.', style: const pw.TextStyle(fontSize: 9))
@@ -333,7 +473,7 @@ class ProntuarioPdfService {
             pw.TableHelper.fromTextArray(
               headerStyle: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
               cellStyle: const pw.TextStyle(fontSize: 8.5),
-              headers: const ['Dente', 'Apoio', 'Grampos'],
+              headers: const ['Dente', 'Apoio', 'Grampos Retenção e Oposição'],
               data: retDiretos
                   .map((r) => [
                         (r['dente'] ?? '').toString(),
@@ -357,7 +497,7 @@ class ProntuarioPdfService {
             ),
           pw.SizedBox(height: 8),
           if (planoGuia.isNotEmpty) ...[
-            pw.Text('Plano Guia', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+            pw.Text('1.b Plano-Guia (Ponta Analisadora)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
             pw.TableHelper.fromTextArray(
               headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
               cellStyle: const pw.TextStyle(fontSize: 8),
@@ -375,7 +515,7 @@ class ProntuarioPdfService {
             pw.SizedBox(height: 8),
           ],
           if (areaRetentiva.isNotEmpty) ...[
-            pw.Text('Área Retentiva', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+            pw.Text('1.c Área Retentiva (Ponta Calibradora)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
             pw.TableHelper.fromTextArray(
               headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
               cellStyle: const pw.TextStyle(fontSize: 8),
@@ -393,8 +533,14 @@ class ProntuarioPdfService {
             pw.SizedBox(height: 8),
           ],
           if (preparos.isNotEmpty) ...[
-            pw.Text('Preparos Prévios', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-            ...preparos.map((e) => pw.Text('• ${e.key}: ${e.value}', style: const pw.TextStyle(fontSize: 9))),
+            pw.Text('3. Preparos e Adequações', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+              cellStyle: const pw.TextStyle(fontSize: 8.5),
+              headers: const ['Tipo de Preparo', 'Dentes (Face)'],
+              data: preparos.map((e) => [e.key, e.value.toString().trim()]).toList(),
+            ),
             pw.SizedBox(height: 8),
           ],
           if (field('observacoes').isNotEmpty) ...[
@@ -593,6 +739,92 @@ class ProntuarioPdfService {
     return _saveDocument(doc, 'ficha_odontopediatria', patientName);
   }
 
+  static pw.Widget? _buildSignatureWidget(dynamic rawStrokes) {
+    if (rawStrokes is! List || rawStrokes.isEmpty) return null;
+    final strokes = <List<(double, double)>>[];
+    double minX = double.infinity;
+    double minY = double.infinity;
+    double maxX = double.negativeInfinity;
+    double maxY = double.negativeInfinity;
+
+    for (final rawStroke in rawStrokes) {
+      if (rawStroke is! List) continue;
+      final pts = <(double, double)>[];
+      for (final pt in rawStroke) {
+        if (pt is Map && pt['x'] is num && pt['y'] is num) {
+          final x = (pt['x'] as num).toDouble();
+          final y = (pt['y'] as num).toDouble();
+          if (x.isFinite && y.isFinite) {
+            pts.add((x, y));
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (pts.isNotEmpty) strokes.add(pts);
+    }
+    if (strokes.isEmpty || !minX.isFinite) return null;
+
+    const double boxW = 260;
+    const double boxH = 74;
+    const double pad = 8;
+    final spanX = math.max(1.0, maxX - minX);
+    final spanY = math.max(1.0, maxY - minY);
+    final scale = math.min((boxW - pad * 2) / spanX, (boxH - pad * 2) / spanY);
+    final offsetX = (boxW - spanX * scale) / 2;
+    final offsetY = (boxH - spanY * scale) / 2;
+
+    return pw.Container(
+      width: boxW,
+      padding: const pw.EdgeInsets.all(6),
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(color: PdfColors.grey400),
+        borderRadius: pw.BorderRadius.circular(4),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.center,
+        children: [
+          pw.CustomPaint(
+            size: const PdfPoint(boxW - 12, boxH),
+            painter: (PdfGraphics canvas, PdfPoint size) {
+              canvas
+                ..setStrokeColor(PdfColor.fromHex('#0F172A'))
+                ..setFillColor(PdfColor.fromHex('#0F172A'))
+                ..setLineWidth(1.6)
+                ..setLineCap(PdfLineCap.round);
+
+              double mapX(double x) => (x - minX) * scale + offsetX - 6;
+              double mapY(double y) => size.y - ((y - minY) * scale + offsetY);
+
+              for (final stroke in strokes) {
+                if (stroke.length == 1) {
+                  canvas
+                    ..drawEllipse(mapX(stroke.first.$1), mapY(stroke.first.$2), 1.2, 1.2)
+                    ..fillPath();
+                } else {
+                  canvas.moveTo(mapX(stroke.first.$1), mapY(stroke.first.$2));
+                  for (var i = 1; i < stroke.length; i++) {
+                    canvas.lineTo(mapX(stroke[i].$1), mapY(stroke[i].$2));
+                  }
+                  canvas.strokePath();
+                }
+              }
+            },
+          ),
+          pw.SizedBox(height: 4),
+          pw.Container(width: 210, height: 0.7, color: PdfColors.grey600),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            'Assinatura do Paciente / Responsável',
+            style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
+          ),
+        ],
+      ),
+    );
+  }
+
   static Future<File> generateTclePdf({
     required String patientName,
     required Map<String, dynamic> tcleData,
@@ -602,6 +834,7 @@ class ProntuarioPdfService {
     final acceptedAt = (tcleData['acceptedAt'] ?? '').toString();
     final text = (tcleData['termText'] ?? '').toString();
     final witness = (tcleData['professionalName'] ?? '').toString();
+    final signatureWidget = _buildSignatureWidget(tcleData['strokes']);
 
     doc.addPage(
       pw.MultiPage(
@@ -625,6 +858,10 @@ class ProntuarioPdfService {
               style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
             ),
           ),
+          if (signatureWidget != null) ...[
+            pw.SizedBox(height: 18),
+            pw.Center(child: signatureWidget),
+          ],
           _signatureFooter(witness),
         ],
       ),
@@ -642,12 +879,12 @@ class ProntuarioPdfService {
     return cleaned[0].toUpperCase() + cleaned.substring(1);
   }
 
-  static List<String> _extractFilledSheetLines(Map<String, dynamic>? data, {int maxLines = 60}) {
+  static List<String> _extractFilledSheetLines(Map<String, dynamic>? data, {int? maxLines}) {
     if (data == null || data.isEmpty) return const [];
     final lines = <String>[];
 
     void visit(dynamic value, String prefix) {
-      if (lines.length >= maxLines || value == null) return;
+      if ((maxLines != null && lines.length >= maxLines) || value == null) return;
       if (value is bool) {
         if (value) lines.add('$prefix: Sim');
         return;
@@ -671,9 +908,11 @@ class ProntuarioPdfService {
             final parts = <String>[];
             item.forEach((k, v) {
               if (v == null || v == false) return;
+              final keyStr = k.toString();
+              if (keyStr == 'id' || keyStr == 'strokes' || keyStr == 'points') return;
               final s = v.toString().trim();
               if (s.isNotEmpty && s != 'false') {
-                parts.add('${_humanizeFieldKey(k.toString())}: ${v == true ? "Sim" : s}');
+                parts.add('${_humanizeFieldKey(keyStr)}: ${v == true ? "Sim" : s}');
               }
             });
             if (parts.isNotEmpty) nonEmpty.add(parts.join(', '));
@@ -683,18 +922,27 @@ class ProntuarioPdfService {
           }
         }
         if (nonEmpty.isNotEmpty) {
-          lines.add('$prefix: ${nonEmpty.take(8).join(" | ")}');
+          if (nonEmpty.length > 4) {
+            for (var i = 0; i < nonEmpty.length; i++) {
+              if (maxLines != null && lines.length >= maxLines) break;
+              lines.add('$prefix [${i + 1}]: ${nonEmpty[i]}');
+            }
+          } else {
+            lines.add('$prefix: ${nonEmpty.join(" | ")}');
+          }
         }
         return;
       }
       if (value is Map) {
         value.forEach((k, v) {
+          if (maxLines != null && lines.length >= maxLines) return;
           final keyStr = k.toString();
           if (keyStr == 'updatedAt' ||
               keyStr == 'createdAt' ||
               keyStr == 'patientId' ||
               keyStr == 'signaturePoints' ||
-              keyStr == 'strokes') {
+              keyStr == 'strokes' ||
+              keyStr == 'desenhoArcada') {
             return;
           }
           final label = _humanizeFieldKey(keyStr);
@@ -706,6 +954,27 @@ class ProntuarioPdfService {
 
     visit(data, '');
     return lines;
+  }
+
+  static String _formatAddress(PatientAddress? address) {
+    if (address == null) return '';
+    final streetPart = [
+      address.street.trim(),
+      if (address.number.trim().isNotEmpty) 'nº ${address.number.trim()}',
+      if (address.complement != null && address.complement!.trim().isNotEmpty)
+        address.complement!.trim(),
+    ].where((s) => s.isNotEmpty).join(', ');
+    final cityState = [
+      address.city.trim(),
+      address.state.trim(),
+    ].where((s) => s.isNotEmpty).join('/');
+    final parts = [
+      if (streetPart.isNotEmpty) streetPart,
+      if (address.neighborhood.trim().isNotEmpty) address.neighborhood.trim(),
+      if (cityState.isNotEmpty) cityState,
+      if (address.zipCode.trim().isNotEmpty) 'CEP ${address.zipCode.trim()}',
+    ];
+    return parts.join(' — ');
   }
 
   static Future<File> generateFullProntuarioPdf({
@@ -731,6 +1000,7 @@ class ProntuarioPdfService {
   }) async {
     final doc = await PdfFontHelper.createDocument();
     final age = SafeDateParser.calculateAge(patient.birthDate);
+    final formattedAddress = _formatAddress(patient.address);
 
     final anamneseLines = <String>[];
     if (anamnese != null && anamnese.isNotEmpty) {
@@ -777,10 +1047,19 @@ class ProntuarioPdfService {
           }
           if (v['sim'] == true || v['sim'] == 'true') {
             final detalhe = (v['qual'] ?? v['obs'] ?? v['controlada'] ?? v['periodo'] ?? v['mes'] ?? '').toString().trim();
-            anamneseLines.add(detalhe.isEmpty ? 'Condição sistêmica ($k): Sim' : 'Condição sistêmica ($k): Sim ($detalhe)');
+            anamneseLines.add(detalhe.isEmpty ? 'Condição sistêmica (${_humanizeFieldKey(k.toString())}): Sim' : 'Condição sistêmica (${_humanizeFieldKey(k.toString())}): Sim ($detalhe)');
           }
         });
       }
+
+      // Inclui todos os demais campos preenchidos da anamnese unificada (medicamentos, hábitos, história familiar/dental, etc.)
+      final remainingAnamnese = Map<String, dynamic>.from(anamnese)
+        ..remove('queixaPrincipal')
+        ..remove('hda')
+        ..remove('historiaDoencaAtual')
+        ..remove('sistemico')
+        ..remove('paciente');
+      anamneseLines.addAll(_extractFilledSheetLines(remainingAnamnese));
     }
 
     final bpLines = <String>[];
@@ -826,6 +1105,8 @@ class ProntuarioPdfService {
       ('Encaminhamentos Internos', encaminhamentos),
     ];
 
+    final tcleSignatureWidget = tcle != null ? _buildSignatureWidget(tcle['strokes']) : null;
+
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
@@ -839,11 +1120,15 @@ class ProntuarioPdfService {
                 '  •  Documento compilado conforme LGPD',
           ),
           pw.SizedBox(height: 8),
+          if (patient.socialName != null && patient.socialName!.trim().isNotEmpty)
+            pw.Text('Nome Social: ${patient.socialName!.trim()}', style: const pw.TextStyle(fontSize: 9)),
           pw.Text('Código do Prontuário: ${patient.displayProntuarioCode}  |  CPF: ${patient.cpf}  |  Nascimento: ${_dateFmt.format(patient.birthDate)} ($age anos)  |  Sexo: ${patient.gender ?? "N/I"}', style: const pw.TextStyle(fontSize: 9)),
           if (patient.susNumber != null && patient.susNumber!.isNotEmpty)
             pw.Text('Cartão SUS: ${patient.susNumber}', style: const pw.TextStyle(fontSize: 9)),
-          if (patient.phone != null && patient.phone!.isNotEmpty)
-            pw.Text('Telefone: ${patient.phone}  |  E-mail: ${patient.email ?? "-"}', style: const pw.TextStyle(fontSize: 9)),
+          if ((patient.phone != null && patient.phone!.isNotEmpty) || (patient.email != null && patient.email!.isNotEmpty))
+            pw.Text('Telefone: ${patient.phone ?? "-"}  |  E-mail: ${patient.email ?? "-"}', style: const pw.TextStyle(fontSize: 9)),
+          if (formattedAddress.isNotEmpty)
+            pw.Text('Endereço: $formattedAddress', style: const pw.TextStyle(fontSize: 9)),
           pw.SizedBox(height: 12),
 
           pw.Text('0. ANAMNESE', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
@@ -878,15 +1163,25 @@ class ProntuarioPdfService {
           ],
           pw.SizedBox(height: 12),
 
-          pw.Text('2. PLANO DE TRATAMENTO', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+          pw.Text('2. PLANO DE TRATAMENTO (${plans.length})', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 4),
           if (plans.isEmpty)
-            pw.Text('Nenhum plano de tratamento ativo.', style: const pw.TextStyle(fontSize: 9))
+            pw.Text('Nenhum plano de tratamento registrado.', style: const pw.TextStyle(fontSize: 9))
           else
-            ...plans.first.items.map((item) => pw.Text(
-                  '• ${item.procedureName}${item.toothNumber != null ? " (Dente ${item.toothNumber})" : ""} — ${item.status.name.toUpperCase()}',
-                  style: const pw.TextStyle(fontSize: 9),
-                )),
+            for (int pIdx = 0; pIdx < plans.length; pIdx++) ...[
+              if (plans.length > 1)
+                pw.Padding(
+                  padding: const pw.EdgeInsets.only(top: 4, bottom: 2),
+                  child: pw.Text(
+                    'Plano ${pIdx + 1} (${plans[pIdx].status.name.toUpperCase()} • ${_dateFmt.format(plans[pIdx].createdAt.toLocal())}): ${plans[pIdx].description}',
+                    style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+                  ),
+                ),
+              ...plans[pIdx].items.map((item) => pw.Text(
+                    '• ${item.procedureName}${item.toothNumber != null ? " (Dente ${item.toothNumber})" : ""} — ${item.status.name.toUpperCase()}${item.observation != null && item.observation!.trim().isNotEmpty ? " (${item.observation!.trim()})" : ""}',
+                    style: const pw.TextStyle(fontSize: 9),
+                  )),
+            ],
           pw.SizedBox(height: 12),
 
           pw.Text('3. EVOLUÇÕES CLÍNICAS (${evolutions.length})', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
@@ -900,7 +1195,7 @@ class ProntuarioPdfService {
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       pw.Text(
-                        '${_dateTimeFmt.format(e.createdAt)} • ${e.clinicName ?? "Clínica"} • Dupla: ${e.studentName ?? "N/I"} • ${e.isSignedByProfessor ? "ASSINADO" : "PENDENTE"}',
+                        '${_dateTimeFmt.format(e.createdAt.toLocal())} • ${e.clinicName ?? "Clínica"} • Dupla: ${e.studentName ?? "N/I"} • ${e.isSignedByProfessor ? "ASSINADO" : "PENDENTE"}',
                         style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
                       ),
                       pw.Text(e.displayDescription, style: const pw.TextStyle(fontSize: 9)),
@@ -912,11 +1207,11 @@ class ProntuarioPdfService {
           pw.Text('4. RECEITAS (${prescriptions.length}) E ATESTADOS (${certificates.length})', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 4),
           ...prescriptions.map((r) => pw.Text(
-                '• Receita (${_dateFmt.format(r.createdAt)}): ${r.items.map((i) => "${i.medicineName} ${i.dosage}").join("; ")}',
+                '• Receita (${_dateFmt.format(r.createdAt.toLocal())}): ${r.items.map((i) => "${i.medicineName} ${i.dosage}").join("; ")}',
                 style: const pw.TextStyle(fontSize: 9),
               )),
           ...certificates.map((c) => pw.Text(
-                '• Atestado (${_dateFmt.format(c.createdAt)}): ${c.daysOfRest} dia(s)${c.cid != null && c.cid!.isNotEmpty ? " • CID ${c.cid}" : ""}',
+                '• Atestado (${_dateFmt.format(c.createdAt.toLocal())}): ${c.daysOfRest} dia(s)${c.cid != null && c.cid!.isNotEmpty ? " • CID ${c.cid}" : ""}',
                 style: const pw.TextStyle(fontSize: 9),
               )),
           pw.SizedBox(height: 12),
@@ -925,7 +1220,11 @@ class ProntuarioPdfService {
           pw.SizedBox(height: 4),
           ...specialtyEntries.expand((entry) {
             final details = _extractFilledSheetLines(entry.$2);
-            if (details.isEmpty) {
+            final hasPprDrawing = entry.$1 == 'PPR' &&
+                entry.$2 != null &&
+                entry.$2!['desenhoArcada'] is List &&
+                (entry.$2!['desenhoArcada'] as List).isNotEmpty;
+            if (details.isEmpty && !hasPprDrawing) {
               return [
                 pw.Text('• ${entry.$1}: Sem registro', style: const pw.TextStyle(fontSize: 9)),
               ];
@@ -942,6 +1241,10 @@ class ProntuarioPdfService {
                   child: pw.Text('- $line', style: const pw.TextStyle(fontSize: 8.5)),
                 ),
               ),
+              if (hasPprDrawing) ...[
+                pw.SizedBox(height: 6),
+                pw.Center(child: _buildPprArchDiagramWidget(entry.$2!['desenhoArcada'])),
+              ],
             ];
           }),
           pw.SizedBox(height: 12),
@@ -953,6 +1256,10 @@ class ProntuarioPdfService {
                 : 'Termo pendente de assinatura.',
             style: const pw.TextStyle(fontSize: 9),
           ),
+          if (tcleSignatureWidget != null) ...[
+            pw.SizedBox(height: 8),
+            tcleSignatureWidget,
+          ],
         ],
       ),
     );

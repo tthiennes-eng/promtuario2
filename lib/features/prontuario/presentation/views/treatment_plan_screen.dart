@@ -10,6 +10,7 @@ import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart'
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/procedures_viewmodel.dart';
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
@@ -122,11 +123,12 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
   }
 
   bool _canEditPlan(User? user) {
-    if (user == null) return true; // Preserva compatibilidade em testes sem auth mockado
-    return user.role != UserRole.recepcionista && user.role != UserRole.secretaria;
+    if (user == null) return false;
+    return user.role.canEditClinicalSheets;
   }
 
   void _invalidateRelated() {
+    if (!mounted) return;
     ref.invalidate(prontuarioSummaryProvider(widget.patientId));
     ref.invalidate(clinicalTimelineProvider(widget.patientId));
     ref.invalidate(pendingApprovalsProvider);
@@ -150,13 +152,15 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
   }
 
   /// Associa cada procedimento do plano à sua evolução/assinatura correspondente
-  /// (priorizando vínculo explícito `[item:<id>]` e mantendo fallback legado para
-  /// registros antigos sem tag) e retorna também evoluções legadas não vinculadas.
+  /// (priorizando vínculo explícito `[item:<id>]` e mantendo fallback legado seguro
+  /// que jamais rouba evolução explicitamente vinculada a outro dente) e retorna
+  /// também evoluções legadas não vinculadas.
   ({Map<String, Evolution> linkedByItemId, List<Evolution> standaloneEvolutions})
       _matchEvolutionsToItems(List<TreatmentItem> items, List<Evolution> evolutions) {
     final linked = <String, Evolution>{};
     final usedEvoIds = <String>{};
     final currentItemIds = items.map((i) => i.id).toSet();
+    final toothMentionRegex = RegExp(r'\bdente\s+(\d+)\b');
 
     // Passagem 1: vínculo explícito por TreatmentItem.id (imune a procedimentos repetidos)
     for (final item in items) {
@@ -193,10 +197,17 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
       if (best == null) {
         for (final evo in evolutions) {
           if (usedEvoIds.contains(evo.id) || isReservedForAnotherItem(evo)) continue;
-          if (evo.displayDescription.toLowerCase().contains(procLower)) {
-            best = evo;
-            break;
+          final descLower = evo.displayDescription.toLowerCase();
+          if (!descLower.contains(procLower)) continue;
+          // HIGH-29: Nunca vincula evolução que menciona outro dente diferente do item
+          final mentionedTooth = toothMentionRegex.firstMatch(descLower)?.group(1);
+          if (mentionedTooth != null) {
+            if (item.toothNumber == null || mentionedTooth != '${item.toothNumber}') {
+              continue;
+            }
           }
+          best = evo;
+          break;
         }
       }
       if (best != null) {
@@ -210,7 +221,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
   }
 
   Future<void> _showAddProcedureDialog({String? initialObservation}) async {
-    final procedures = ref.read(proceduresViewModelProvider).valueOrNull ?? const [];
+    final procedures = ref.read(proceduresViewModelProvider).valueOrNull ?? const <Procedure>[];
     final options = procedures.isEmpty
         ? _defaultProcedures
         : <String>{...procedures.map((p) => p.name), ..._defaultProcedures}.toList();
@@ -220,6 +231,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
       context: context,
       builder: (_) => _AddProcedureDialog(
         options: options,
+        catalogProcedures: procedures,
         initialObservation: initialObservation,
         onSave: (newItem, professorId, clinicId) async {
           final savedItem = await ref
@@ -271,6 +283,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     required TreatmentPlan? plan,
     required Evolution? evolution,
     required String busyKey,
+    required Map<String, Evolution> linkedByItemId,
   }) async {
     setState(() => _signingIds.add(busyKey));
     try {
@@ -279,10 +292,21 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
             .read(evolutionViewModelProvider(widget.patientId).notifier)
             .signEvolution(evolution.id);
       }
+      if (!mounted) return;
+      // HIGH-29: Só aprova automaticamente o plano inteiro quando não restarem outros itens
+      // pendentes de assinatura docente neste plano (preserva aprovação direta em planos de 1 item).
       if (plan != null && plan.status == TreatmentPlanStatus.draft) {
-        await ref
-            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-            .approvePlan(plan.id);
+        final hasOtherUnsigned = plan.items.any((it) {
+          final linked = linkedByItemId[it.id];
+          if (linked == null) return false;
+          if (evolution != null && linked.id == evolution.id) return false;
+          return !linked.isSignedByProfessor;
+        });
+        if (!hasOtherUnsigned) {
+          await ref
+              .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+              .approvePlan(plan.id);
+        }
       }
       _invalidateRelated();
       if (mounted) {
@@ -316,6 +340,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
             .approvePlan(plan.id);
       }
       for (final evo in pendingEvolutions) {
+        if (!mounted) return;
         await ref
             .read(evolutionViewModelProvider(widget.patientId).notifier)
             .signEvolution(evo.id);
@@ -359,11 +384,11 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     }
   }
 
-  Future<void> _exportPdf(TreatmentPlan plan) async {
+  Future<void> _exportPdf(List<TreatmentPlan> plans) async {
     try {
-      final file = await ProntuarioPdfService.generateTreatmentPlanPdf(
+      final file = await ProntuarioPdfService.generateTreatmentPlansPdf(
         patientName: widget.patientName,
-        plan: plan,
+        plans: plans,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -407,8 +432,8 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           if (planAsync.valueOrNull != null && planAsync.valueOrNull!.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.picture_as_pdf_outlined),
-              tooltip: 'Exportar Plano em PDF',
-              onPressed: () => _exportPdf(planAsync.valueOrNull!.first),
+              tooltip: 'Exportar Plano(s) em PDF',
+              onPressed: () => _exportPdf(planAsync.valueOrNull!),
             ),
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -433,13 +458,26 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Erro ao carregar: $err')),
         data: (plans) {
-          final plan = plans.isNotEmpty ? plans.first : null;
-          final items = plan?.items ?? const <TreatmentItem>[];
-          final matched = _matchEvolutionsToItems(items, evolutions);
+          // Prioriza plano aberto (Draft/Approved/InProgress) como principal; demais ficam no histórico abaixo
+          TreatmentPlan? activePlan;
+          for (final p in plans) {
+            if (p.status != TreatmentPlanStatus.completed &&
+                p.status != TreatmentPlanStatus.canceled) {
+              activePlan = p;
+              break;
+            }
+          }
+          activePlan ??= plans.isNotEmpty ? plans.first : null;
+          final historicalPlans = plans.where((p) => p.id != activePlan?.id).toList();
+
+          final allItems = plans.expand((p) => p.items).toList();
+          final matched = _matchEvolutionsToItems(allItems, evolutions);
           final linkedByItemId = matched.linkedByItemId;
           final standaloneEvolutions = matched.standaloneEvolutions;
 
-          if (items.isEmpty && standaloneEvolutions.isEmpty) {
+          final activeItems = activePlan?.items ?? const <TreatmentItem>[];
+
+          if (allItems.isEmpty && standaloneEvolutions.isEmpty) {
             return _buildEmptyState(context, canEdit: canEdit);
           }
 
@@ -447,37 +485,91 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
               .where((e) => !e.isSignedByProfessor && _canSignEvolution(currentUser, e))
               .toList();
           final totalPendingSignatures = evolutions.where((e) => !e.isSignedByProfessor).length +
-              (plan != null && plan.status == TreatmentPlanStatus.draft && evolutions.isEmpty ? 1 : 0);
+              (activePlan != null && activePlan.status == TreatmentPlanStatus.draft && evolutions.isEmpty ? 1 : 0);
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
             children: [
               _buildUnifiedHeader(
                 context,
-                plan: plan,
+                plan: activePlan,
                 currentUser: currentUser,
                 totalPendingSignatures: totalPendingSignatures,
                 signablePendingEvos: signablePendingEvos,
               ),
               const SizedBox(height: 16),
-              ...items.map((item) {
-                final evo = linkedByItemId[item.id];
-                return _buildProcedureEvolutionCard(
-                  context,
-                  plan: plan!,
-                  item: item,
-                  evolution: evo,
-                  currentUser: currentUser,
-                );
-              }),
+              if (activePlan != null)
+                ...activeItems.map((item) {
+                  final evo = linkedByItemId[item.id];
+                  return _buildProcedureEvolutionCard(
+                    context,
+                    plan: activePlan!,
+                    item: item,
+                    evolution: evo,
+                    currentUser: currentUser,
+                    linkedByItemId: linkedByItemId,
+                  );
+                }),
               ...standaloneEvolutions.map(
                 (evo) => _buildStandaloneEvolutionCard(
                   context,
-                  plan: plan,
+                  plan: activePlan,
                   evolution: evo,
                   currentUser: currentUser,
+                  linkedByItemId: linkedByItemId,
                 ),
               ),
+              if (historicalPlans.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                Text(
+                  'PLANOS ANTERIORES (${historicalPlans.length})',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                for (final oldPlan in historicalPlans) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: cs.outlineVariant),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.history, size: 18, color: cs.onSurfaceVariant),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${oldPlan.description} • ${_planStatusLabel(oldPlan.status)} • ${DateFormat('dd/MM/yyyy').format(oldPlan.createdAt.toLocal())}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ...oldPlan.items.map((item) {
+                    final evo = linkedByItemId[item.id];
+                    return _buildProcedureEvolutionCard(
+                      context,
+                      plan: oldPlan,
+                      item: item,
+                      evolution: evo,
+                      currentUser: currentUser,
+                      linkedByItemId: linkedByItemId,
+                    );
+                  }),
+                ],
+              ],
             ],
           );
         },
@@ -622,6 +714,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     required TreatmentItem item,
     required Evolution? evolution,
     required User? currentUser,
+    required Map<String, Evolution> linkedByItemId,
   }) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
@@ -629,15 +722,44 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     final statusColor = _itemStatusColor(context, item.status);
 
     final canEdit = _canEditPlan(currentUser);
-    final isSupervisor = currentUser == null || _canApprove(currentUser);
-    final canDelete = canEdit && (plan.status == TreatmentPlanStatus.draft || isSupervisor);
+    final isSupervisor = _canApprove(currentUser);
+    final isPlanClosed = plan.status == TreatmentPlanStatus.completed ||
+        plan.status == TreatmentPlanStatus.canceled;
+    final canDelete = canEdit &&
+        ((plan.status == TreatmentPlanStatus.draft) || (isSupervisor && !isPlanClosed));
 
-    final bool isSigned = evolution != null
-        ? evolution.isSignedByProfessor
-        : plan.status != TreatmentPlanStatus.draft;
+    // HIGH-18: Aluno só altera status (Pending/InProgress) em planos aprovados/em andamento
+    // e nunca em itens já concluídos ou cancelados.
+    final canStudentChangeStatus = !isSupervisor &&
+        canEdit &&
+        (plan.status == TreatmentPlanStatus.approved ||
+            plan.status == TreatmentPlanStatus.inProgress ||
+            plan.status == TreatmentPlanStatus.active) &&
+        item.status != TreatmentItemStatus.completed &&
+        item.status != TreatmentItemStatus.canceled;
+    final canSupervisorChangeStatus =
+        isSupervisor && plan.status != TreatmentPlanStatus.canceled;
+    final canChangeStatus = canSupervisorChangeStatus || canStudentChangeStatus;
+
+    // HIGH-29: Nunca exibe "Assinado pelo Professor" se não houver evolução assinada
+    final bool isSigned = evolution != null && evolution.isSignedByProfessor;
+    final bool isApprovedWithoutEvolution =
+        evolution == null && plan.status != TreatmentPlanStatus.draft && plan.status != TreatmentPlanStatus.canceled;
     final bool canSignNow = !isSigned &&
-        (evolution != null ? _canSignEvolution(currentUser, evolution) : _canApprove(currentUser));
+        (evolution != null
+            ? _canSignEvolution(currentUser, evolution)
+            : (plan.status == TreatmentPlanStatus.draft && _canApprove(currentUser)));
     final bool isSigning = _signingIds.contains(item.id);
+
+    final badgeColor = isSigned
+        ? successColor
+        : (isApprovedWithoutEvolution ? cs.primary : warningColor);
+    final badgeIcon = isSigned
+        ? Icons.verified_outlined
+        : (isApprovedWithoutEvolution ? Icons.check_circle_outline : Icons.draw_outlined);
+    final badgeText = isSigned
+        ? 'Assinado pelo Professor'
+        : (isApprovedWithoutEvolution ? 'Plano Aprovado (sem evolução)' : 'Aguardando Assinatura');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -646,7 +768,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
         color: cs.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isSigned
+          color: (isSigned || isApprovedWithoutEvolution)
               ? cs.outlineVariant
               : warningColor.withValues(alpha: 0.45),
         ),
@@ -707,22 +829,22 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: (isSigned ? successColor : warningColor).withValues(alpha: 0.14),
+                            color: badgeColor.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                isSigned ? Icons.verified_outlined : Icons.draw_outlined,
+                                badgeIcon,
                                 size: 12,
-                                color: isSigned ? successColor : warningColor,
+                                color: badgeColor,
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                isSigned ? 'Assinado pelo Professor' : 'Aguardando Assinatura',
+                                badgeText,
                                 style: TextStyle(
-                                  color: isSigned ? successColor : warningColor,
+                                  color: badgeColor,
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
                                 ),
@@ -735,7 +857,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                   ],
                 ),
               ),
-              if (canEdit)
+              if (canChangeStatus || canDelete)
                 PopupMenuButton<String>(
                   onSelected: (action) async {
                     if (action == 'delete') {
@@ -743,7 +865,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                         await ref
                             .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
                             .removeItem(plan.id, item.id);
-                        if (evolution != null && !evolution.isSignedByProfessor) {
+                        if (mounted && evolution != null && !evolution.isSignedByProfessor) {
                           try {
                             await ref
                                 .read(evolutionViewModelProvider(widget.patientId).notifier)
@@ -766,14 +888,16 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                     }
                   },
                   itemBuilder: (context) => [
-                    const PopupMenuItem(value: 'pending', child: Text('Marcar Pendente')),
-                    const PopupMenuItem(value: 'inProgress', child: Text('Marcar Em andamento')),
-                    if (isSupervisor) ...[
-                      const PopupMenuItem(value: 'completed', child: Text('Marcar Concluído')),
-                      const PopupMenuItem(value: 'canceled', child: Text('Cancelar item')),
+                    if (canChangeStatus) ...[
+                      const PopupMenuItem(value: 'pending', child: Text('Marcar Pendente')),
+                      const PopupMenuItem(value: 'inProgress', child: Text('Marcar Em andamento')),
+                      if (isSupervisor) ...[
+                        const PopupMenuItem(value: 'completed', child: Text('Marcar Concluído')),
+                        const PopupMenuItem(value: 'canceled', child: Text('Cancelar item')),
+                      ],
                     ],
                     if (canDelete) ...[
-                      const PopupMenuDivider(),
+                      if (canChangeStatus) const PopupMenuDivider(),
                       const PopupMenuItem(
                         value: 'delete',
                         child: Text('Remover', style: TextStyle(color: Colors.red)),
@@ -790,7 +914,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
               runSpacing: 4,
               children: [
                 Text(
-                  '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt)} • ${evolution.clinicName ?? "Clínica"}',
+                  '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt.toLocal())} • ${evolution.clinicName ?? "Clínica"}',
                   style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                 ),
                 if (evolution.studentName != null && evolution.studentName!.isNotEmpty)
@@ -808,7 +932,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
             if (isSigned && evolution.signedAt != null) ...[
               const SizedBox(height: 6),
               Text(
-                'Assinado digitalmente em ${DateFormat('dd/MM/yyyy HH:mm').format(evolution.signedAt!)}',
+                'Assinado digitalmente em ${DateFormat('dd/MM/yyyy HH:mm').format(evolution.signedAt!.toLocal())}',
                 style: TextStyle(fontSize: 11.5, color: successColor, fontWeight: FontWeight.w600),
               ),
             ],
@@ -818,7 +942,12 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
             FilledButton.icon(
               onPressed: isSigning
                   ? null
-                  : () => _signProcedure(plan: plan, evolution: evolution, busyKey: item.id),
+                  : () => _signProcedure(
+                        plan: plan,
+                        evolution: evolution,
+                        busyKey: item.id,
+                        linkedByItemId: linkedByItemId,
+                      ),
               icon: isSigning
                   ? const SizedBox(
                       width: 16,
@@ -842,6 +971,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     required TreatmentPlan? plan,
     required Evolution evolution,
     required User? currentUser,
+    required Map<String, Evolution> linkedByItemId,
   }) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
@@ -868,7 +998,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt)} • ${evolution.clinicName ?? "Clínica Geral"}',
+                  '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt.toLocal())} • ${evolution.clinicName ?? "Clínica Geral"}',
                   style: TextStyle(fontWeight: FontWeight.bold, color: cs.onSurface, fontSize: 13.5),
                 ),
               ),
@@ -903,7 +1033,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           if (signed && evolution.signedAt != null) ...[
             const SizedBox(height: 6),
             Text(
-              'Assinado digitalmente em ${DateFormat('dd/MM/yyyy HH:mm').format(evolution.signedAt!)}',
+              'Assinado digitalmente em ${DateFormat('dd/MM/yyyy HH:mm').format(evolution.signedAt!.toLocal())}',
               style: TextStyle(fontSize: 11.5, color: successColor, fontWeight: FontWeight.w600),
             ),
           ],
@@ -912,7 +1042,12 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
             FilledButton.icon(
               onPressed: isSigning
                   ? null
-                  : () => _signProcedure(plan: plan, evolution: evolution, busyKey: evolution.id),
+                  : () => _signProcedure(
+                        plan: plan,
+                        evolution: evolution,
+                        busyKey: evolution.id,
+                        linkedByItemId: linkedByItemId,
+                      ),
               icon: isSigning
                   ? const SizedBox(
                       width: 16,
@@ -934,6 +1069,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
 
 class _AddProcedureDialog extends ConsumerStatefulWidget {
   final List<String> options;
+  final List<Procedure> catalogProcedures;
   final String? initialObservation;
   final Future<void> Function(
     TreatmentItem item,
@@ -943,6 +1079,7 @@ class _AddProcedureDialog extends ConsumerStatefulWidget {
 
   const _AddProcedureDialog({
     required this.options,
+    this.catalogProcedures = const [],
     this.initialObservation,
     required this.onSave,
   });
@@ -987,9 +1124,21 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
 
     try {
       final isDemo = OfflineDemoSession.isActive;
+      final selectedNameLower = _selectedProcedure!.trim().toLowerCase();
+      Procedure? matchedCatalog;
+      for (final p in widget.catalogProcedures) {
+        if (p.name.trim().toLowerCase() == selectedNameLower) {
+          matchedCatalog = p;
+          break;
+        }
+      }
+      final resolvedProcedureId = (matchedCatalog != null && matchedCatalog.id.isNotEmpty)
+          ? matchedCatalog.id
+          : (isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4());
+
       final newItem = TreatmentItem(
         id: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
-        procedureId: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
+        procedureId: resolvedProcedureId,
         procedureName: _selectedProcedure!,
         toothNumber: int.tryParse(_toothController.text.trim()),
         observation: _obsController.text.trim(),

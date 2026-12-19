@@ -13,10 +13,25 @@ import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/prontuario/presentation/views/pending_approvals_screen.dart';
 import 'package:promt/features/reports/data/repositories/reports_repository.dart';
+
+class _FakeAuthViewModel extends AuthViewModel {
+  _FakeAuthViewModel(super.ref, User user) {
+    state = AuthState(user: user, isInitialized: true);
+  }
+}
+
+const _testAdminUser = User(
+  id: 'admin-test-1',
+  name: 'Prof. Coordenador Teste',
+  email: 'coord@ufma.br',
+  role: UserRole.admin,
+);
 
 void main() {
   setUpAll(() async {
@@ -210,6 +225,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, _testAdminUser)),
             pendingApprovalsProvider.overrideWith(
               (ref) async => PendingApprovalsData(
                 evolutions: [
@@ -308,6 +324,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, _testAdminUser)),
             appointmentViewModelProvider.overrideWith(
               (ref) => _StaticAppointmentViewModel(
                 ref,

@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
-import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/providers/sync_status_provider.dart';
 import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/core/widgets/app_shell.dart';

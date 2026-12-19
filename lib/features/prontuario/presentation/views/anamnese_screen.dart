@@ -47,22 +47,61 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
     return 'bp_$_bpRowSeq';
   }
 
+  void _syncBpRowSeqFromId(String id) {
+    final match = RegExp(r'^bp_(\d+)$').firstMatch(id.trim());
+    if (match != null) {
+      final seq = int.tryParse(match.group(1)!);
+      if (seq != null && seq > _bpRowSeq) {
+        _bpRowSeq = seq;
+      }
+    }
+  }
+
   List<Map<String, dynamic>> _ensurePressaoAfericoes(
     Map<String, dynamic> pressao,
   ) {
     final raw = pressao['afericoes'];
     if (raw is List<Map<String, dynamic>> && raw.isNotEmpty) {
+      final seen = <String>{};
+      for (final item in raw) {
+        final existingId = (item['id'] ?? '').toString().trim();
+        if (existingId.isNotEmpty) {
+          _syncBpRowSeqFromId(existingId);
+        }
+      }
+      for (final item in raw) {
+        final existingId = (item['id'] ?? '').toString().trim();
+        if (existingId.isEmpty || !seen.add(existingId)) {
+          final fresh = _nextBpRowId();
+          item['id'] = fresh;
+          seen.add(fresh);
+        }
+      }
       return raw;
     }
 
     final normalized = <Map<String, dynamic>>[];
     if (raw is List && raw.isNotEmpty) {
+      // Primeiro avança _bpRowSeq acima de todos os IDs existentes para evitar colisão (CRIT-13)
+      for (final item in raw) {
+        if (item is Map) {
+          final existingId = (item['id'] ?? '').toString().trim();
+          if (existingId.isNotEmpty) {
+            _syncBpRowSeqFromId(existingId);
+          }
+        }
+      }
+      final seen = <String>{};
       for (final item in raw) {
         if (item is Map) {
           final m = Map<String, dynamic>.from(item);
           final existingId = (m['id'] ?? '').toString().trim();
+          final resolvedId = (existingId.isNotEmpty && seen.add(existingId))
+              ? existingId
+              : _nextBpRowId();
+          seen.add(resolvedId);
           normalized.add(<String, dynamic>{
-            'id': existingId.isNotEmpty ? existingId : _nextBpRowId(),
+            'id': resolvedId,
             'qual': (m['qual'] ?? m['pressure'] ?? '').toString(),
             'pulso': (m['pulso'] ?? '').toString(),
             'data': (m['data'] ?? m['date'] ?? '').toString(),

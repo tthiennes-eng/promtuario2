@@ -28,8 +28,15 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
       'Selamento Provisório': false, 'Dente em sobre-oclusão': false,
     }
   };
+  final TextEditingController _profundidadeController = TextEditingController();
   bool _initialized = false;
   bool _isSaving = false;
+
+  @override
+  void dispose() {
+    _profundidadeController.dispose();
+    super.dispose();
+  }
 
   void _mergeSavedData(Map<String, dynamic> saved) {
     if (saved['moles'] is Map) {
@@ -51,7 +58,9 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
       });
     }
     if (saved.containsKey('profundidade')) {
-      _data['profundidade'] = (saved['profundidade'] ?? '').toString();
+      final val = (saved['profundidade'] ?? '').toString();
+      _data['profundidade'] = val;
+      _profundidadeController.text = val;
     }
   }
 
@@ -63,8 +72,10 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
       appBar: AppBar(title: const Text("Exame Intraoral")),
       body: endoAsync.when(
         data: (saved) {
-          if (!_initialized && saved != null) {
-            _mergeSavedData(saved);
+          if (!_initialized) {
+            if (saved != null) {
+              _mergeSavedData(saved);
+            }
             _initialized = true;
           }
           return _buildForm();
@@ -115,8 +126,9 @@ class _ExameIntraoralScreenState extends ConsumerState<ExameIntraoralScreen> {
                         SizedBox(
                           width: 60,
                           child: TextFormField(
-                            initialValue: (_data['profundidade'] ?? '').toString(),
-                            keyboardType: TextInputType.number,
+                            key: const Key('intraoral_profundidade_field'),
+                            controller: _profundidadeController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: const InputDecoration(isDense: true),
                             onChanged: (v) => _data['profundidade'] = v,
                           ),

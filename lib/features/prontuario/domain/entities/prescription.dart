@@ -1,3 +1,23 @@
+import 'package:promt/core/utils/date_utils.dart';
+
+String _safeStr(dynamic v, [String fallback = '']) {
+  if (v == null) return fallback;
+  return v.toString();
+}
+
+String? _safeNullableStr(dynamic v) {
+  if (v == null) return null;
+  final s = v.toString();
+  return s.isEmpty ? null : s;
+}
+
+int _safeInt(dynamic v, [int fallback = 0]) {
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  if (v != null) return int.tryParse(v.toString().trim()) ?? fallback;
+  return fallback;
+}
+
 class PrescriptionItem {
   final String medicineName;
   final String dosage;
@@ -11,9 +31,9 @@ class PrescriptionItem {
 
   factory PrescriptionItem.fromJson(Map<String, dynamic> json) {
     return PrescriptionItem(
-      medicineName: (json['medicineName'] ?? json['MedicineName'] ?? '') as String,
-      dosage: (json['dosage'] ?? json['Dosage'] ?? '') as String,
-      instructions: (json['instructions'] ?? json['Instructions'] ?? '') as String,
+      medicineName: _safeStr(json['medicineName'] ?? json['MedicineName']),
+      dosage: _safeStr(json['dosage'] ?? json['Dosage']),
+      instructions: _safeStr(json['instructions'] ?? json['Instructions']),
     );
   }
 
@@ -45,33 +65,25 @@ class Prescription {
     DateTime? date,
   }) : createdAt = date ?? DateTime.now();
 
-  static DateTime _safeParse(dynamic v) {
-    if (v == null || v.toString().trim().isEmpty || v.toString() == 'null') {
-      return DateTime.now();
-    }
-    try {
-      if (v is DateTime) return v.isUtc ? v.toLocal() : v;
-      final s = v.toString();
-      final dateStr = s.contains('T') || s.contains(' ') ? s : '${s}T00:00:00';
-      final dt = DateTime.parse(dateStr);
-      return dt.isUtc ? dt.toLocal() : dt;
-    } catch (_) {
-      return DateTime.now();
-    }
-  }
-
   factory Prescription.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] ?? json['Items'];
+    final parsedItems = rawItems is List
+        ? rawItems
+            .whereType<Map>()
+            .map((e) => PrescriptionItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : const <PrescriptionItem>[];
     return Prescription(
-      id: (json['id'] ?? json['Id'])?.toString() ?? '',
-      patientId: (json['patientId'] ?? json['PatientId'])?.toString() ?? '',
-      clinicId: (json['clinicId'] ?? json['ClinicId'])?.toString() ?? '',
-      items: (json['items'] as List<dynamic>? ?? [])
-          .map((e) => PrescriptionItem.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      doctorId: (json['doctorId'] ?? json['DoctorId'])?.toString() ?? '',
-      doctorName: (json['doctorName'] ?? json['DoctorName'] ?? '') as String,
-      observations: (json['observations'] ?? json['Observations']) as String?,
-      date: _safeParse(json['date'] ?? json['Date'] ?? json['createdAt'] ?? json['CreatedAt']),
+      id: _safeStr(json['id'] ?? json['Id']),
+      patientId: _safeStr(json['patientId'] ?? json['PatientId']),
+      clinicId: _safeStr(json['clinicId'] ?? json['ClinicId']),
+      items: parsedItems,
+      doctorId: _safeStr(json['doctorId'] ?? json['DoctorId']),
+      doctorName: _safeStr(json['doctorName'] ?? json['DoctorName']),
+      observations: _safeNullableStr(json['observations'] ?? json['Observations']),
+      date: SafeDateParser.parse(
+        json['date'] ?? json['Date'] ?? json['createdAt'] ?? json['CreatedAt'],
+      ).toLocal(),
     );
   }
 
@@ -108,31 +120,18 @@ class MedicalCertificate {
     DateTime? date,
   }) : createdAt = date ?? DateTime.now();
 
-  static DateTime _safeParse(dynamic v) {
-    if (v == null || v.toString().trim().isEmpty || v.toString() == 'null') {
-      return DateTime.now();
-    }
-    try {
-      if (v is DateTime) return v.isUtc ? v.toLocal() : v;
-      final s = v.toString();
-      final dateStr = s.contains('T') || s.contains(' ') ? s : '${s}T00:00:00';
-      final dt = DateTime.parse(dateStr);
-      return dt.isUtc ? dt.toLocal() : dt;
-    } catch (_) {
-      return DateTime.now();
-    }
-  }
-
   factory MedicalCertificate.fromJson(Map<String, dynamic> json) {
     return MedicalCertificate(
-      id: (json['id'] ?? json['Id'])?.toString() ?? '',
-      patientId: (json['patientId'] ?? json['PatientId'])?.toString() ?? '',
-      content: (json['content'] ?? json['Content'] ?? '') as String,
-      daysOfRest: (json['daysOfRest'] ?? json['DaysOfRest'] ?? 0) as int,
-      doctorId: (json['doctorId'] ?? json['DoctorId'])?.toString() ?? '',
-      doctorName: (json['doctorName'] ?? json['DoctorName'] ?? '') as String,
-      cid: (json['cid'] ?? json['CID']) as String?,
-      date: _safeParse(json['date'] ?? json['Date'] ?? json['createdAt'] ?? json['CreatedAt']),
+      id: _safeStr(json['id'] ?? json['Id']),
+      patientId: _safeStr(json['patientId'] ?? json['PatientId']),
+      content: _safeStr(json['content'] ?? json['Content']),
+      daysOfRest: _safeInt(json['daysOfRest'] ?? json['DaysOfRest']),
+      doctorId: _safeStr(json['doctorId'] ?? json['DoctorId']),
+      doctorName: _safeStr(json['doctorName'] ?? json['DoctorName']),
+      cid: _safeNullableStr(json['cid'] ?? json['CID'] ?? json['Cid']),
+      date: SafeDateParser.parse(
+        json['date'] ?? json['Date'] ?? json['createdAt'] ?? json['CreatedAt'],
+      ).toLocal(),
     );
   }
 

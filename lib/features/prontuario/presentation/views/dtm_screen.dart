@@ -105,7 +105,7 @@ class FichaDtmModel {
 
     final savedProf = map['profissional']?.toString() ?? '';
     return FichaDtmModel(
-      profissional: savedProf.trim().toLowerCase() == 'dra. andrea alac' ? '' : savedProf,
+      profissional: savedProf,
       data: map['data']?.toString() ?? '',
       riscoCarie: map['riscoCarie']?.toString() ?? '',
       riscoOclusal: map['riscoOclusal']?.toString() ?? '',
@@ -277,22 +277,22 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
   }
 
   Future<void> _saveForm() async {
+    if (_saving || !_initialized) return;
     _syncModelFromControllers();
     setState(() => _saving = true);
     try {
       await ref
           .read(endodontiaViewModelProvider(_storageKey).notifier)
           .save(_model.toMap());
+      if (!mounted) return;
       ref.invalidate(prontuarioSummaryProvider(widget.patientId));
       ref.invalidate(clinicalTimelineProvider(widget.patientId));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Ficha DTM salva com sucesso!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ficha DTM salva com sucesso!'),
+          backgroundColor: Colors.green,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -341,6 +341,9 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
   @override
   Widget build(BuildContext context) {
     final asyncData = ref.watch(endodontiaViewModelProvider(_storageKey));
+    if (!_initialized && asyncData.hasValue) {
+      _hydrate(asyncData.value);
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -371,7 +374,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
-              onPressed: _saving ? null : _saveForm,
+              onPressed: (_saving || !_initialized) ? null : _saveForm,
               icon: _saving
                   ? SizedBox(
                       width: 16,
@@ -388,8 +391,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
         ],
       ),
       body: asyncData.when(
-        data: (saved) {
-          _hydrate(saved);
+        data: (_) {
           final cs = Theme.of(context).colorScheme;
           return SingleChildScrollView(
             padding: const EdgeInsets.all(20),

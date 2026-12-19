@@ -9,6 +9,7 @@ import '../viewmodels/endodontia_viewmodel.dart';
 import '../viewmodels/prontuario_summary_provider.dart';
 import '../../../auth/domain/entities/user.dart';
 import '../../../auth/presentation/viewmodels/auth_viewmodel.dart';
+import '../../../procedures/domain/entities/clinic.dart';
 import '../../../procedures/presentation/viewmodels/clinics_viewmodel.dart';
 
 class PrescriptionScreen extends ConsumerStatefulWidget {
@@ -31,7 +32,6 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
   final _observationsController = TextEditingController();
   bool _isSaving = false;
   String? _selectedClinicId;
-  String? _selectedClinicName;
 
   final _medicineController = TextEditingController();
   final _dosageController = TextEditingController();
@@ -81,7 +81,11 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
       final alergia = sistemico['alergia'];
       if (alergia is Map && (alergia['sim'] == true || alergia['sim'] == 'true')) {
         final qual = (alergia['qual'] ?? '').toString().trim();
-        if (qual.isNotEmpty) parts.add(qual);
+        parts.add(
+          qual.isNotEmpty
+              ? qual
+              : 'Alergia informada na anamnese (especificação não informada)',
+        );
       }
     }
 
@@ -98,7 +102,11 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
         final qual = pedStr('t5_hma_alergia_qual');
         final tipo = pedStr('t5_hmat_tipo_alergia');
         final merged = [qual, tipo].where((s) => s.isNotEmpty).join(' / ');
-        if (merged.isNotEmpty) parts.add(merged);
+        parts.add(
+          merged.isNotEmpty
+              ? merged
+              : 'Alergia informada na Odontopediatria (especificação não informada)',
+        );
       } else if (pedStr('t5_hmat_tipo_alergia').isNotEmpty) {
         parts.add(pedStr('t5_hmat_tipo_alergia'));
       }
@@ -143,12 +151,20 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
     });
   }
 
-  Future<void> _exportPdf(Prescription prescription) async {
+  Future<void> _exportPdf(Prescription prescription, List<Clinic> clinics) async {
     try {
+      String? resolvedClinicName;
+      if (prescription.clinicId.isNotEmpty &&
+          prescription.clinicId != '00000000-0000-0000-0000-000000000000') {
+        resolvedClinicName = clinics
+            .where((c) => c.id == prescription.clinicId)
+            .map((c) => c.name)
+            .firstOrNull;
+      }
       final file = await ProntuarioPdfService.generatePrescriptionPdf(
         patientName: widget.patientName,
         prescription: prescription,
-        clinicName: _selectedClinicName,
+        clinicName: resolvedClinicName,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -166,10 +182,22 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
     }
   }
 
-  Future<void> _submit(String allergyText) async {
+  Future<void> _submit(String allergyText, List<Clinic> activeClinics) async {
     if (_items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Adicione pelo menos um medicamento.')),
+      );
+      return;
+    }
+
+    final resolvedClinicId = _selectedClinicId ??
+        (activeClinics.isNotEmpty ? activeClinics.first.id : null);
+    if (resolvedClinicId == null || resolvedClinicId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Selecione a clínica de emissão antes de salvar a receita.'),
+          backgroundColor: Colors.orange,
+        ),
       );
       return;
     }
@@ -198,7 +226,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
           ],
         ),
       );
-      if (proceed != true) return;
+      if (proceed != true || !mounted) return;
     }
 
     final authState = ref.read(authViewModelProvider);
@@ -211,7 +239,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
       final prescription = Prescription(
         id: const Uuid().v4(),
         patientId: widget.patientId,
-        clinicId: _selectedClinicId ?? '00000000-0000-0000-0000-000000000000',
+        clinicId: resolvedClinicId,
         items: List.from(_items),
         doctorId: user.id,
         doctorName: user.name,
@@ -222,21 +250,20 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
       await ref
           .read(documentsViewModelProvider(widget.patientId).notifier)
           .emitPrescription(prescription);
+      if (!mounted) return;
       ref.invalidate(prontuarioSummaryProvider(widget.patientId));
       ref.invalidate(clinicalTimelineProvider(widget.patientId));
 
-      if (mounted) {
-        setState(() {
-          _items.clear();
-          _observationsController.clear();
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Receita emitida e salva no histórico!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
+      setState(() {
+        _items.clear();
+        _observationsController.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Receita emitida e salva no histórico!'),
+          backgroundColor: Colors.green,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -256,9 +283,8 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
     final anamneseData = ref.watch(endodontiaViewModelProvider('anamnese_${widget.patientId}')).valueOrNull;
     final pedData = ref.watch(endodontiaViewModelProvider('odontopediatria_${widget.patientId}')).valueOrNull;
     final allergyText = _extractAllergy(anamneseData, pedData);
-    final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const [])
-        .where((c) => c.isActive)
-        .toList();
+    final allClinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
+    final clinics = allClinics.where((c) => c.isActive).toList();
     final docsAsync = ref.watch(documentsViewModelProvider(widget.patientId));
     final currentRole = ref.watch(authViewModelProvider).user?.role;
     final canEmit = currentRole == UserRole.admin ||
@@ -341,7 +367,9 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
               if (canEmit) ...[
                 if (clinics.isNotEmpty) ...[
                   DropdownButtonFormField<String>(
-                    initialValue: _selectedClinicId,
+                    initialValue: _selectedClinicId != null && clinics.any((c) => c.id == _selectedClinicId)
+                        ? _selectedClinicId
+                        : null,
                     decoration: const InputDecoration(
                       labelText: 'Clínica de Emissão',
                       border: OutlineInputBorder(),
@@ -350,15 +378,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                     items: clinics
                         .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
                         .toList(),
-                    onChanged: (val) {
-                      setState(() {
-                        _selectedClinicId = val;
-                        _selectedClinicName = clinics
-                            .where((c) => c.id == val)
-                            .map((c) => c.name)
-                            .firstOrNull;
-                      });
-                    },
+                    onChanged: (val) => setState(() => _selectedClinicId = val),
                   ),
                   const SizedBox(height: 16),
                 ],
@@ -458,7 +478,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                 ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
-                  onPressed: _isSaving ? null : () => _submit(allergyText),
+                  onPressed: _isSaving ? null : () => _submit(allergyText, clinics),
                   icon: _isSaving
                       ? const SizedBox(
                           width: 18,
@@ -504,14 +524,14 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '${DateFormat('dd/MM/yyyy HH:mm').format(rx.createdAt)} • ${rx.doctorName}',
+                                      '${DateFormat('dd/MM/yyyy HH:mm').format(rx.createdAt.toLocal())} • ${rx.doctorName}',
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                   const SizedBox(width: 8),
                                   OutlinedButton.icon(
-                                    onPressed: () => _exportPdf(rx),
+                                    onPressed: () => _exportPdf(rx, allClinics),
                                     icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
                                     label: const Text('PDF'),
                                   ),
