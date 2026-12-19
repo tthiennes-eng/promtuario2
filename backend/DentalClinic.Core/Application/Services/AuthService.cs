@@ -3,63 +3,93 @@ using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Common;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace DentalClinic.Core.Application.Services;
 
 public class AuthService : IAuthService
 {
+    // Hash BCrypt WorkFactor 12 pré-computado para equalização de tempo quando usuário não existe (HIGH-05)
+    private static readonly Lazy<string> DummyPasswordHash = new(
+        () => BCrypt.Net.BCrypt.EnhancedHashPassword("DummyTimingParityPassword!@#2026", 12));
+
     private readonly IUserRepository _userRepository;
     private readonly IUserSessionRepository _sessionRepository;
     private readonly ITokenService _tokenService;
     private readonly IPasswordHasher _passwordHasher;
     private readonly ILogger<AuthService> _logger;
+    private readonly IConfiguration? _configuration;
 
     public AuthService(
         IUserRepository userRepository,
         IUserSessionRepository sessionRepository,
         ITokenService tokenService,
         IPasswordHasher passwordHasher,
-        ILogger<AuthService> logger)
+        ILogger<AuthService> logger,
+        IConfiguration? configuration = null)
     {
         _userRepository = userRepository;
         _sessionRepository = sessionRepository;
         _tokenService = tokenService;
         _passwordHasher = passwordHasher;
         _logger = logger;
+        _configuration = configuration;
+    }
+
+    private int ResolveRefreshTokenExpirationDays()
+    {
+        var raw = _configuration?["Jwt:RefreshTokenExpirationDays"];
+        if (int.TryParse(raw, out var days) && days > 0)
+            return Math.Clamp(days, 1, 90);
+        return 7;
     }
 
     public async Task<Result<TokenDto>> AuthenticateAsync(LoginDto loginDto, string? ipAddress = null)
     {
-        _logger.LogInformation(">>> Tentativa de login: {Email}", loginDto.Email);
+        var normalizedEmail = (loginDto.Email ?? string.Empty).Trim().ToLowerInvariant();
+        _logger.LogInformation("Tentativa de login registrada para: {Email}", normalizedEmail);
 
-        var user = await _userRepository.GetByEmailAsync(loginDto.Email);
-
-        if (user == null)
+        if (string.IsNullOrWhiteSpace(normalizedEmail) || string.IsNullOrEmpty(loginDto.Password))
         {
-            _logger.LogWarning(">>> Falha: Usuário não encontrado.");
+            _passwordHasher.VerifyPassword(loginDto.Password ?? string.Empty, DummyPasswordHash.Value);
             return Result<TokenDto>.Failure("Credenciais inválidas.");
         }
 
-        if (!user.IsActive) // Sincronizado: IsActive em vez de Status
+        var user = await _userRepository.GetByEmailAsync(normalizedEmail);
+
+        if (user == null)
         {
-            _logger.LogWarning(">>> Falha: Conta inativa.");
-            return Result<TokenDto>.Failure("Sua conta está bloqueada.");
+            // Verificação dummy em tempo constante para evitar enumeração por timing (HIGH-05)
+            _passwordHasher.VerifyPassword(loginDto.Password, DummyPasswordHash.Value);
+            _logger.LogWarning("Falha de autenticação: credenciais inválidas.");
+            return Result<TokenDto>.Failure("Credenciais inválidas.");
+        }
+
+        // Verifica senha ANTES de expor estado de bloqueio/inatividade (evita account state oracle)
+        var passwordMatches = _passwordHasher.VerifyPassword(loginDto.Password, user.PasswordHash);
+        if (!passwordMatches)
+        {
+            _logger.LogWarning("Falha de autenticação para usuário {UserId}: senha incorreta.", user.Id);
+            if (user.IsActive && !user.IsLockedOut)
+            {
+                user.IncrementFailedLogin();
+                await _userRepository.UpdateAsync(user);
+            }
+            return Result<TokenDto>.Failure("Credenciais inválidas.");
+        }
+
+        if (!user.IsActive)
+        {
+            _logger.LogWarning("Falha de autenticação para usuário {UserId}: conta inativa.", user.Id);
+            return Result<TokenDto>.Failure("Sua conta está inativa ou bloqueada.");
         }
 
         if (user.IsLockedOut)
         {
             var remaining = Math.Max(1, (int)Math.Ceiling((user.BlockedAt!.Value - DateTime.UtcNow).TotalMinutes));
-            _logger.LogWarning(">>> Falha: Conta temporariamente bloqueada por excesso de tentativas ({Remaining} min).", remaining);
+            _logger.LogWarning("Falha de autenticação para usuário {UserId}: conta temporariamente bloqueada ({Remaining} min).", user.Id, remaining);
             return Result<TokenDto>.Failure($"Conta temporariamente bloqueada por excesso de tentativas. Tente novamente em {remaining} minuto(s).");
-        }
-
-        if (!_passwordHasher.VerifyPassword(loginDto.Password, user.PasswordHash))
-        {
-            _logger.LogWarning(">>> Falha: Senha incorreta.");
-            user.IncrementFailedLogin();
-            await _userRepository.UpdateAsync(user);
-            return Result<TokenDto>.Failure("Credenciais inválidas.");
         }
 
         var accessToken = _tokenService.GenerateAccessToken(user);
@@ -67,14 +97,26 @@ public class AuthService : IAuthService
 
         var effectiveIp = string.IsNullOrWhiteSpace(ipAddress) ? "127.0.0.1" : ipAddress.Trim();
         if (effectiveIp.Length > 45) effectiveIp = effectiveIp[..45];
-        var session = UserSession.Create(user.Id, refreshToken, 7, effectiveIp);
+
+        var refreshDays = ResolveRefreshTokenExpirationDays();
+        // UserSession.Create armazena o hash SHA-256 do refreshToken (HIGH-04)
+        var session = UserSession.Create(user.Id, refreshToken, refreshDays, effectiveIp);
         await _sessionRepository.AddAsync(session);
+
+        try
+        {
+            await _sessionRepository.PruneExpiredSessionsAsync(DateTime.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Falha não crítica ao podar sessões expiradas.");
+        }
 
         user.UpdateLoginInfo();
         user.ResetFailedLogin();
         await _userRepository.UpdateAsync(user);
 
-        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLower(), user.IsActive);
+        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLowerInvariant(), user.IsActive);
         return Result<TokenDto>.Ok(new TokenDto(accessToken, refreshToken, userDto));
     }
 
@@ -85,8 +127,21 @@ public class AuthService : IAuthService
 
         var session = await _sessionRepository.GetByTokenAsync(request.RefreshToken);
 
-        if (session == null || !session.IsActive)
+        if (session == null)
             return Result<TokenDto>.Failure("Sessão inválida.");
+
+        // Detecção de reuso/replay de refresh token já rotacionado/revogado (HIGH-04)
+        if (session.IsRevoked)
+        {
+            _logger.LogCritical(
+                "ALERTA DE SEGURANÇA: Reuso de refresh token revogado detectado para usuário {UserId}. Revogando todas as sessões ativas.",
+                session.UserId);
+            await _sessionRepository.RevokeAllUserSessionsAsync(session.UserId);
+            return Result<TokenDto>.Failure("Sessão inválida ou reutilizada. Faça login novamente.");
+        }
+
+        if (!session.IsActive)
+            return Result<TokenDto>.Failure("Sessão expirada.");
 
         var user = await _userRepository.GetByIdAsync(session.UserId);
         if (user == null || !user.IsActive)
@@ -97,15 +152,29 @@ public class AuthService : IAuthService
 
         var revoked = await _sessionRepository.TryRevokeAsync(session.Id);
         if (!revoked)
+        {
+            // Concorrência / possível reuso simultâneo
+            _logger.LogWarning("Tentativa concorrente de revogação da sessão {SessionId} para usuário {UserId}.", session.Id, session.UserId);
             return Result<TokenDto>.Failure("Sessão inválida ou já utilizada.");
+        }
 
         var newAccessToken = _tokenService.GenerateAccessToken(user);
         var newRefreshToken = _tokenService.GenerateRefreshToken();
+        var refreshDays = ResolveRefreshTokenExpirationDays();
 
-        var newSession = UserSession.Create(user.Id, newRefreshToken, 7, session.CreatedByIp);
+        var newSession = UserSession.Create(user.Id, newRefreshToken, refreshDays, session.CreatedByIp);
         await _sessionRepository.AddAsync(newSession);
 
-        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLower(), user.IsActive);
+        try
+        {
+            await _sessionRepository.PruneExpiredSessionsAsync(DateTime.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Falha não crítica ao podar sessões expiradas.");
+        }
+
+        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLowerInvariant(), user.IsActive);
         return Result<TokenDto>.Ok(new TokenDto(newAccessToken, newRefreshToken, userDto));
     }
 

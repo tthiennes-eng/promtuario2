@@ -1,10 +1,14 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
+using System.Text.Json;
+using DentalClinic.Api.Hubs;
 using DentalClinic.Core.Application.DTOs;
 using DentalClinic.Core.Application.Services;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 
 namespace DentalClinic.Api.Controllers;
 
@@ -19,17 +23,23 @@ public class AuthController : ControllerBase
     private readonly IUserRepository _userRepository;
     private readonly ILogger<AuthController> _logger;
     private readonly INotificationRepository? _notificationRepository;
+    private readonly IHubContext<ClinicHub>? _hubContext;
+    private readonly ILogAuditoriaRepository? _auditRepository;
 
     public AuthController(
         IAuthService authService,
         IUserRepository userRepository,
         ILogger<AuthController> logger,
-        INotificationRepository? notificationRepository = null)
+        INotificationRepository? notificationRepository = null,
+        IHubContext<ClinicHub>? hubContext = null,
+        ILogAuditoriaRepository? auditRepository = null)
     {
         _authService = authService;
         _userRepository = userRepository;
         _logger = logger;
         _notificationRepository = notificationRepository;
+        _hubContext = hubContext;
+        _auditRepository = auditRepository;
     }
 
     /// <summary>
@@ -57,72 +67,105 @@ public class AuthController : ControllerBase
             user.Id,
             user.Name,
             user.EmailAddress.Value,
-            user.Role.ToString().ToLower(),
+            user.Role.ToString().ToLowerInvariant(),
             user.IsActive);
 
         return Ok(userDto);
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ForgotPasswordEmailCooldown = new();
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (int Count, DateTime WindowStart)> ForgotPasswordIpRate = new();
+    private const int MaxRateLimitEntries = 4096;
+    private static readonly ConcurrentDictionary<string, DateTime> ForgotPasswordEmailCooldown = new();
+    private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> ForgotPasswordIpRate = new();
+    private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> LoginIpRate = new();
+    private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> LoginAccountRate = new();
     private static readonly TimeSpan ForgotEmailCooldownWindow = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ForgotIpWindow = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan LoginRateWindow = TimeSpan.FromMinutes(5);
     private const int ForgotIpMaxPerWindow = 5;
+    private const int LoginIpMaxPerWindow = 30;
+    private const int LoginAccountMaxPerWindow = 10;
 
-    private static bool IsTrustedProxyIp(System.Net.IPAddress? ip)
+    /// <summary>
+    /// Usa exclusivamente RemoteIpAddress já processado pelo ForwardedHeadersMiddleware confiável (HIGH-06).
+    /// Nunca lê X-Forwarded-For diretamente de proxies não autorizados.
+    /// </summary>
+    private string? ResolveClientIp() => HttpContext?.Connection?.RemoteIpAddress?.ToString();
+
+    private static void PruneWindowedDict(ConcurrentDictionary<string, (int Count, DateTime WindowStart)> dict, TimeSpan window, DateTime now)
     {
-        if (ip == null) return false;
-        if (System.Net.IPAddress.IsLoopback(ip)) return true;
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        var bytes = ip.GetAddressBytes();
-        if (bytes.Length == 4)
+        if (dict.Count <= MaxRateLimitEntries) return;
+        foreach (var kv in dict)
         {
-            // RFC1918 private ranges: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
-            return bytes[0] == 10 ||
-                   (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
-                   (bytes[0] == 192 && bytes[1] == 168);
+            if (now - kv.Value.WindowStart > window)
+                dict.TryRemove(kv.Key, out _);
         }
-        return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal;
-    }
-
-    private string? ResolveClientIp()
-    {
-        var remoteIp = HttpContext?.Connection?.RemoteIpAddress;
-        if (IsTrustedProxyIp(remoteIp))
+        // Evicção rígida caso ainda acima do teto (previne OOM sob flood de IPs forjados - HIGH-06)
+        if (dict.Count > MaxRateLimitEntries)
         {
-            var forwarded = HttpContext?.Request?.Headers["X-Forwarded-For"].FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(forwarded))
+            var excess = dict.Count - (MaxRateLimitEntries / 2);
+            foreach (var key in dict.OrderBy(k => k.Value.WindowStart).Take(excess).Select(k => k.Key).ToList())
             {
-                var first = forwarded.Split(',')[0].Trim();
-                if (System.Net.IPAddress.TryParse(first, out var parsed))
-                {
-                    return parsed.ToString();
-                }
+                dict.TryRemove(key, out _);
             }
         }
-        return remoteIp?.ToString();
+    }
+
+    private static void PruneCooldownDict(ConcurrentDictionary<string, DateTime> dict, TimeSpan window, DateTime now)
+    {
+        if (dict.Count <= MaxRateLimitEntries) return;
+        foreach (var kv in dict)
+        {
+            if (now - kv.Value > window)
+                dict.TryRemove(kv.Key, out _);
+        }
+        if (dict.Count > MaxRateLimitEntries)
+        {
+            var excess = dict.Count - (MaxRateLimitEntries / 2);
+            foreach (var key in dict.OrderBy(k => k.Value).Take(excess).Select(k => k.Key).ToList())
+            {
+                dict.TryRemove(key, out _);
+            }
+        }
+    }
+
+    private static bool TryConsumeLoginQuota(string normalizedEmail, string clientIp)
+    {
+        var now = DateTime.UtcNow;
+        PruneWindowedDict(LoginIpRate, LoginRateWindow, now);
+        PruneWindowedDict(LoginAccountRate, LoginRateWindow, now);
+
+        if (!string.IsNullOrWhiteSpace(clientIp))
+        {
+            var ipState = LoginIpRate.AddOrUpdate(
+                clientIp,
+                _ => (1, now),
+                (_, existing) => now - existing.WindowStart > LoginRateWindow
+                    ? (1, now)
+                    : (existing.Count + 1, existing.WindowStart));
+            if (ipState.Count > LoginIpMaxPerWindow)
+                return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(normalizedEmail))
+        {
+            var acctState = LoginAccountRate.AddOrUpdate(
+                normalizedEmail,
+                _ => (1, now),
+                (_, existing) => now - existing.WindowStart > LoginRateWindow
+                    ? (1, now)
+                    : (existing.Count + 1, existing.WindowStart));
+            if (acctState.Count > LoginAccountMaxPerWindow)
+                return false;
+        }
+
+        return true;
     }
 
     private static bool TryConsumeForgotPasswordQuota(string normalizedEmail, string clientIp)
     {
         var now = DateTime.UtcNow;
-
-        if (ForgotPasswordEmailCooldown.Count > 2000)
-        {
-            foreach (var kv in ForgotPasswordEmailCooldown)
-            {
-                if (now - kv.Value > ForgotEmailCooldownWindow)
-                    ForgotPasswordEmailCooldown.TryRemove(kv.Key, out _);
-            }
-        }
-        if (ForgotPasswordIpRate.Count > 2000)
-        {
-            foreach (var kv in ForgotPasswordIpRate)
-            {
-                if (now - kv.Value.WindowStart > ForgotIpWindow)
-                    ForgotPasswordIpRate.TryRemove(kv.Key, out _);
-            }
-        }
+        PruneCooldownDict(ForgotPasswordEmailCooldown, ForgotEmailCooldownWindow, now);
+        PruneWindowedDict(ForgotPasswordIpRate, ForgotIpWindow, now);
 
         if (!string.IsNullOrWhiteSpace(clientIp))
         {
@@ -146,6 +189,31 @@ public class AuthController : ControllerBase
         return true;
     }
 
+    private async Task TryWriteAuthAuditAsync(Guid? userId, string action, string detailsJson)
+    {
+        if (_auditRepository == null) return;
+        try
+        {
+            var ua = HttpContext?.Request?.Headers.UserAgent.ToString();
+            await _auditRepository.CreateAsync(new LogAuditoria
+            {
+                UsuarioId = userId,
+                Acao = action,
+                Recurso = "Auth",
+                IpAddress = ResolveClientIp() ?? "127.0.0.1",
+                UserAgent = string.IsNullOrWhiteSpace(ua) ? null : (ua.Length > 500 ? ua[..500] : ua),
+                DataHora = DateTime.UtcNow,
+                Detalhes = detailsJson
+            });
+            await _auditRepository.SaveChangesAsync();
+            if (HttpContext != null) HttpContext.Items["AuditLogged"] = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Falha não crítica ao gravar log de auditoria de autenticação.");
+        }
+    }
+
     /// <summary>
     /// Realiza o login do usuário.
     /// </summary>
@@ -153,17 +221,30 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     [ProducesResponseType(typeof(TokenDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Login([FromBody] LoginDto loginDto)
     {
-        _logger.LogInformation("Tentativa de login para: {Email}", loginDto.Email);
+        var normalizedEmail = (loginDto.Email ?? string.Empty).Trim().ToLowerInvariant();
+        var clientIp = ResolveClientIp() ?? string.Empty;
 
-        var result = await _authService.AuthenticateAsync(loginDto, ResolveClientIp());
+        if (!TryConsumeLoginQuota(normalizedEmail, clientIp))
+        {
+            _logger.LogWarning("Login throttled para {Email} (IP: {Ip}).", normalizedEmail, clientIp);
+            await TryWriteAuthAuditAsync(null, "LOGIN_THROTTLED", JsonSerializer.Serialize(new { email = normalizedEmail }));
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "Muitas tentativas de login. Aguarde alguns minutos e tente novamente." });
+        }
+
+        _logger.LogInformation("Tentativa de login para: {Email}", normalizedEmail);
+
+        var result = await _authService.AuthenticateAsync(loginDto, clientIp);
 
         if (!result.Success)
         {
+            await TryWriteAuthAuditAsync(null, "LOGIN_FAILED", JsonSerializer.Serialize(new { email = normalizedEmail }));
             return Unauthorized(new { message = result.Message });
         }
 
+        await TryWriteAuthAuditAsync(result.Data?.User?.Id, "LOGIN_SUCCESS", JsonSerializer.Serialize(new { email = normalizedEmail }));
         return Ok(result.Data);
     }
 
@@ -178,7 +259,8 @@ public class AuthController : ControllerBase
 
         if (!result.Success)
         {
-            return BadRequest(new { message = result.Message });
+            await TryWriteAuthAuditAsync(null, "REFRESH_FAILED", JsonSerializer.Serialize(new { reason = result.Message }));
+            return Unauthorized(new { message = result.Message });
         }
 
         return Ok(result.Data);
@@ -195,6 +277,10 @@ public class AuthController : ControllerBase
         if (userId != null)
         {
             await _authService.RevokeTokenAsync(userId);
+            if (Guid.TryParse(userId, out var parsedId))
+            {
+                await TryWriteAuthAuditAsync(parsedId, "LOGOUT", JsonSerializer.Serialize(new { userId = parsedId }));
+            }
         }
         return NoContent();
     }
@@ -245,6 +331,12 @@ public class AuthController : ControllerBase
                             NotificationType.SystemAlert,
                             user.Id.ToString());
                         await _notificationRepository.AddAsync(notification);
+                        if (_hubContext != null)
+                        {
+                            await _hubContext.Clients
+                                .Group(ClinicHub.UserGroup(recipient.Id))
+                                .SendAsync("ReceiveNotification", notification);
+                        }
                     }
                 }
                 catch (Exception ex)

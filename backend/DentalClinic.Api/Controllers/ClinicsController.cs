@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
@@ -13,6 +14,21 @@ namespace DentalClinic.Api.Controllers;
 [Route("api/[controller]")]
 public class ClinicsController : ControllerBase
 {
+    private static readonly Dictionary<Guid, string> LegacyDeterministicClinicNames = new()
+    {
+        [Guid.Parse("d502762e-ea17-58c8-a6f1-c6411b2fc980")] = "Clinica I",
+        [Guid.Parse("60a9416e-1abd-57d5-9f47-fa96c248e9b8")] = "Clinica II",
+        [Guid.Parse("290d2cd7-1c89-573b-a963-22a7ab246a4d")] = "Clinica III",
+        [Guid.Parse("6b26aa0d-aa35-5ce6-af4b-425473ad9cae")] = "Clinica IV",
+        [Guid.Parse("d4d1d4be-420e-5e7e-aa97-3e0f3a10dbfd")] = "Clinica V",
+        [Guid.Parse("5b634cc2-2e86-5dd6-8087-65083457185a")] = "Clinica Integrada Infantil",
+        [Guid.Parse("4c63ead2-3450-5e19-abe9-d4bfd2cbc048")] = "Clinica de Emergência",
+        [Guid.Parse("5c2d2861-af19-5b42-960b-e733383c2005")] = "Clinica Integrada Adulto I",
+        [Guid.Parse("c51bd540-63b7-55ac-a5b3-3dff10456bc7")] = "Clinica Integrada Adulto II",
+        [Guid.Parse("a1c3ab4d-0cc3-57c4-8959-5104e5265ec1")] = "Clinica de DTM",
+        [Guid.Parse("c4a77fa1-57e0-5685-b28c-a0ef2193f222")] = "Clinica de Odontopediatria"
+    };
+
     private readonly IClinicRepository _repository;
 
     public ClinicsController(IClinicRepository repository)
@@ -31,6 +47,56 @@ public class ClinicsController : ControllerBase
         return Ok(result);
     }
 
+    private static object? DeserializeMetadata(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? SerializeMetadata(JsonElement? metadata, string? metadataJson, out bool provided)
+    {
+        if (metadata.HasValue && metadata.Value.ValueKind != JsonValueKind.Undefined)
+        {
+            provided = true;
+            return metadata.Value.ValueKind == JsonValueKind.Null ? null : metadata.Value.GetRawText();
+        }
+        if (metadataJson != null)
+        {
+            provided = true;
+            return string.IsNullOrWhiteSpace(metadataJson) ? null : metadataJson.Trim();
+        }
+        provided = false;
+        return null;
+    }
+
+    private static Specialty? ParseSpecialty(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (Enum.TryParse<Specialty>(raw.Trim(), true, out var parsed) && Enum.IsDefined(typeof(Specialty), parsed))
+            return parsed;
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "endodontia" => Specialty.Endodontics,
+            "periodontia" => Specialty.Periodontics,
+            "protese" or "prótese" => Specialty.Prosthodontics,
+            "cirurgia" => Specialty.Surgery,
+            "ortodontia" => Specialty.Orthodontics,
+            "odontopediatria" => Specialty.PediatricDentistry,
+            "implantodontia" => Specialty.Implantology,
+            "dentistica" or "dentística" => Specialty.RestorativeDentistry,
+            "clinica integrada" or "clínica integrada" => Specialty.IntegratedClinic,
+            _ => null
+        };
+    }
+
     private static ClinicResponse MapClinic(Clinic clinic) => new(
         clinic.Id,
         clinic.Name ?? string.Empty,
@@ -40,7 +106,11 @@ public class ClinicsController : ControllerBase
         clinic.IsActive,
         ParseHour(clinic.OpeningTime, 8),
         ParseHour(clinic.ClosingTime, 18),
-        clinic.SlotDurationMinutes > 0 ? clinic.SlotDurationMinutes : 60);
+        clinic.SlotDurationMinutes > 0 ? clinic.SlotDurationMinutes : 60,
+        clinic.Specialty.ToString(),
+        clinic.OpeningTime,
+        clinic.ClosingTime,
+        DeserializeMetadata(clinic.MetadataJson));
 
     private static string NormalizeClinicName(string? name)
     {
@@ -92,6 +162,9 @@ public class ClinicsController : ControllerBase
         var validationError = ValidateRequest(request, out var startHour, out var endHour, out var slotDuration);
         if (validationError != null) return BadRequest(new { message = validationError });
 
+        var metadataJson = SerializeMetadata(request.Metadata, request.MetadataJson, out var hasMetadata);
+        var specialty = ParseSpecialty(request.Specialty);
+
         try
         {
             var allClinics = (await _repository.GetAllAsync(includeInactive: true)).ToList();
@@ -113,7 +186,12 @@ public class ClinicsController : ControllerBase
                         endHour,
                         request.IsActive,
                         request.Location,
-                        slotDuration);
+                        slotDuration,
+                        metadataJson,
+                        hasMetadata,
+                        specialty,
+                        request.OpeningTime,
+                        request.ClosingTime);
                     await _repository.UpdateAsync(existing);
                     return Ok(MapClinic(existing));
                 }
@@ -129,7 +207,11 @@ public class ClinicsController : ControllerBase
                 startHour,
                 endHour,
                 request.Location,
-                slotDuration);
+                slotDuration,
+                metadataJson,
+                specialty,
+                request.OpeningTime,
+                request.ClosingTime);
 
             if (!request.IsActive)
                 clinic.Deactivate();
@@ -147,7 +229,7 @@ public class ClinicsController : ControllerBase
     }
 
     /// <summary>
-    /// Atualiza os dados de uma clínica.
+    /// Atualiza os dados de uma clínica (também resolve IDs determinísticos legados - HIGH-30).
     /// </summary>
     [HttpPut("{id}")]
     [Authorize(Roles = "Admin,Coordinator")]
@@ -156,13 +238,25 @@ public class ClinicsController : ControllerBase
         var validationError = ValidateRequest(request, out var startHour, out var endHour, out var slotDuration);
         if (validationError != null) return BadRequest(new { message = validationError });
 
+        var allClinics = (await _repository.GetAllAsync(includeInactive: true)).ToList();
         var clinic = await _repository.GetByIdAsync(id);
+        if (clinic == null && LegacyDeterministicClinicNames.TryGetValue(id, out var legacyName))
+        {
+            var legacyTarget = NormalizeClinicName(legacyName);
+            var matched = allClinics.FirstOrDefault(c => NormalizeClinicName(c.Name) == legacyTarget);
+            if (matched != null)
+            {
+                clinic = await _repository.GetByIdAsync(matched.Id);
+            }
+        }
         if (clinic == null) return NotFound();
 
-        var allClinics = (await _repository.GetAllAsync(includeInactive: true)).ToList();
         var normalizedName = NormalizeClinicName(request.Name);
-        if (allClinics.Any(c => c.Id != id && NormalizeClinicName(c.Name) == normalizedName))
+        if (allClinics.Any(c => c.Id != clinic.Id && NormalizeClinicName(c.Name) == normalizedName))
             return Conflict(new { message = "Já existe outra clínica cadastrada com este nome." });
+
+        var metadataJson = SerializeMetadata(request.Metadata, request.MetadataJson, out var hasMetadata);
+        var specialty = ParseSpecialty(request.Specialty);
 
         try
         {
@@ -174,7 +268,12 @@ public class ClinicsController : ControllerBase
                 endHour,
                 request.IsActive,
                 request.Location,
-                slotDuration);
+                slotDuration,
+                metadataJson,
+                hasMetadata,
+                specialty,
+                request.OpeningTime,
+                request.ClosingTime);
 
             await _repository.UpdateAsync(clinic);
             return NoContent();
@@ -201,7 +300,12 @@ public record CreateClinicRequest(
     bool IsActive = true,
     int StartHour = 8,
     int EndHour = 18,
-    int SlotDurationMinutes = 60);
+    int SlotDurationMinutes = 60,
+    JsonElement? Metadata = null,
+    string? MetadataJson = null,
+    string? Specialty = null,
+    string? OpeningTime = null,
+    string? ClosingTime = null);
 
 public record ClinicResponse(
     Guid Id,
@@ -212,4 +316,8 @@ public record ClinicResponse(
     bool IsActive,
     int StartHour,
     int EndHour,
-    int SlotDurationMinutes);
+    int SlotDurationMinutes,
+    string? Specialty = null,
+    string? OpeningTime = null,
+    string? ClosingTime = null,
+    object? Metadata = null);

@@ -46,7 +46,11 @@ public class WaitListRepository : IWaitListRepository
 
     public async Task UpdateAsync(WaitListEntry entry)
     {
-        _context.WaitListEntries.Update(entry);
+        var dbEntry = _context.Entry(entry);
+        if (dbEntry.State == EntityState.Detached)
+        {
+            dbEntry.State = EntityState.Modified;
+        }
         await _context.SaveChangesAsync();
     }
 

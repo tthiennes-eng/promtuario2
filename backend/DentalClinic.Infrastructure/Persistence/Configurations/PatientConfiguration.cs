@@ -45,6 +45,10 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
             .HasColumnName("ordem_cadastro")
             .HasDefaultValue(0);
 
+        builder.HasIndex(p => p.RegistrationOrder)
+            .IsUnique()
+            .HasFilter("ordem_cadastro > 0");
+
         builder.Property(p => p.Email)
             .HasColumnName("email")
             .HasMaxLength(255);

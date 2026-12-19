@@ -169,10 +169,10 @@ public class ReportsController : ControllerBase
             var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
             var payload = await _reportRepository.GetStatisticalStudiesAsync(start, end, resolvedClinicId);
 
-            var isPrivileged = User?.Identity?.IsAuthenticated != true ||
-                               User.IsInRole("Admin") ||
-                               User.IsInRole("Coordinator") ||
-                               User.IsInRole("Professor");
+            var isPrivileged = User?.Identity?.IsAuthenticated == true &&
+                               (User.IsInRole("Admin") ||
+                                User.IsInRole("Coordinator") ||
+                                User.IsInRole("Professor"));
             if (!isPrivileged && payload != null)
             {
                 var redacted = new Dictionary<string, object>(payload)

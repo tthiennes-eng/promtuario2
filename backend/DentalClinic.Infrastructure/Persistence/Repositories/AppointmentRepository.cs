@@ -34,6 +34,7 @@ public class AppointmentRepository : IAppointmentRepository
         end = NormalizeUtc(end);
 
         var query = _context.Appointments
+            .AsNoTracking()
             .Include(a => a.Patient)
             .Include(a => a.Doctor)
             .Where(a => a.StartTime < end && a.EndTime > start);
@@ -49,6 +50,7 @@ public class AppointmentRepository : IAppointmentRepository
     public async Task<IEnumerable<Appointment>> GetByPatientIdAsync(Guid patientId)
     {
         return await _context.Appointments
+            .AsNoTracking()
             .Include(a => a.Patient)
             .Include(a => a.Doctor)
             .Where(a => a.PatientId == patientId)
@@ -64,7 +66,13 @@ public class AppointmentRepository : IAppointmentRepository
 
     public async Task UpdateAsync(Appointment appointment)
     {
-        _context.Appointments.Update(appointment);
+        // Nunca usar DbSet.Update(entity) com navegações carregadas (Patient/Doctor),
+        // pois marca todo o grafo como Modified causando lost-update concorrente (HIGH-12).
+        var entry = _context.Entry(appointment);
+        if (entry.State == EntityState.Detached)
+        {
+            entry.State = EntityState.Modified;
+        }
         await _context.SaveChangesAsync();
     }
 }

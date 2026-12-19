@@ -21,6 +21,7 @@ public class ProntuarioController : ControllerBase
     private readonly IHubContext<ClinicHub> _hubContext;
     private readonly IUserRepository? _userRepository;
     private readonly IPatientChangeLogRepository? _patientChangeLogRepository;
+    private readonly ILogger<ProntuarioController>? _logger;
 
     public ProntuarioController(
         IProntuarioRepository prontuarioRepository,
@@ -29,7 +30,8 @@ public class ProntuarioController : ControllerBase
         IAppointmentRepository appointmentRepository,
         IHubContext<ClinicHub> hubContext,
         IUserRepository? userRepository = null,
-        IPatientChangeLogRepository? patientChangeLogRepository = null)
+        IPatientChangeLogRepository? patientChangeLogRepository = null,
+        ILogger<ProntuarioController>? logger = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
@@ -38,7 +40,20 @@ public class ProntuarioController : ControllerBase
         _hubContext = hubContext;
         _userRepository = userRepository;
         _patientChangeLogRepository = patientChangeLogRepository;
+        _logger = logger;
     }
+
+    private Task<bool> CanAccessPatientClinicallyAsync(Guid patientId) =>
+        DentalClinic.Api.Infrastructure.PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            User,
+            patientId,
+            _appointmentRepository,
+            _prontuarioRepository,
+            _treatmentPlanRepository);
+
+    private static bool IsAdministrativeSheetType(string sheetType) =>
+        string.Equals(sheetType, "tcle", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(sheetType, "encaminhamentos", StringComparison.OrdinalIgnoreCase);
 
     private Task<string?> ResolveResponsiblePairAsync(Guid patientId, Guid userId, string? explicitPair = null) =>
         DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
@@ -53,15 +68,18 @@ public class ProntuarioController : ControllerBase
     {
         try
         {
-            await _hubContext.Clients.All.SendAsync("ProntuarioUpdated", new
+            if (_hubContext != null)
             {
-                patientId,
-                sheetType
-            });
+                await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup).SendAsync("ProntuarioUpdated", new
+                {
+                    patientId,
+                    sheetType
+                });
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // Não impede a gravação se o hub SignalR falhar
+            _logger?.LogWarning(ex, "Falha ao notificar SignalR ProntuarioUpdated para paciente {PatientId}.", patientId);
         }
     }
 
@@ -115,8 +133,12 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpGet("{patientId}/odontogram")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetOdontogram(Guid patientId)
     {
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var odontogram = await _prontuarioRepository.GetOdontogramByPatientIdAsync(patientId);
         return Ok(MapOdontogram(odontogram));
     }
@@ -132,6 +154,9 @@ public class ProntuarioController : ControllerBase
         if (request.PatientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
 
+        if (!await CanAccessPatientClinicallyAsync(request.PatientId))
+            return Forbid();
+
         var teeth = new List<ToothCondition>();
         if (request.Teeth != null)
         {
@@ -142,18 +167,19 @@ public class ProntuarioController : ControllerBase
                 {
                     foreach (var s in item.Surfaces)
                     {
-                        if (Enum.TryParse<ToothSurface>(s, true, out var parsedSurface) &&
-                            Enum.IsDefined(typeof(ToothSurface), parsedSurface))
+                        if (!Enum.TryParse<ToothSurface>(s, true, out var parsedSurface) ||
+                            !Enum.IsDefined(typeof(ToothSurface), parsedSurface))
                         {
-                            surfaces.Add(parsedSurface);
+                            return BadRequest(new { message = $"Face dentária inválida: '{s}'." });
                         }
+                        surfaces.Add(parsedSurface);
                     }
                 }
 
                 if (!Enum.TryParse<ConditionType>(item.Condition, true, out var parsedCondition) ||
                     !Enum.IsDefined(typeof(ConditionType), parsedCondition))
                 {
-                    parsedCondition = ConditionType.Healthy;
+                    return BadRequest(new { message = $"Condição odontológica inválida: '{item.Condition}'." });
                 }
 
                 teeth.Add(new ToothCondition(item.ToothNumber, surfaces, parsedCondition, item.Observation));
@@ -171,8 +197,12 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpGet("{patientId}/anamnese")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetAnamnese(Guid patientId)
     {
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var anamnese = await _prontuarioRepository.GetAnamneseByPatientIdAsync(patientId);
         return Ok(MapAnamnese(anamnese));
     }
@@ -187,18 +217,23 @@ public class ProntuarioController : ControllerBase
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
 
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var json = responses.GetRawText();
-        var anamnese = Anamnese.Create(patientId, json, userId);
-        await _prontuarioRepository.SaveAnamneseAsync(anamnese);
-        await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "anamnese", json, userId, responsiblePair);
+        await _prontuarioRepository.SaveAnamneseWithSheetAsync(patientId, json, userId, responsiblePair);
         await NotifyProntuarioUpdatedAsync(patientId, "anamnese");
         return Ok();
     }
 
     [HttpGet("{patientId}/endodontia")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetEndodontia(Guid patientId)
     {
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var sheet = await _prontuarioRepository.GetLatestClinicalSheetAsync(patientId, "endodontia");
         if (sheet == null) return Ok(null);
         return Content(sheet.DataJson, "application/json");
@@ -214,6 +249,9 @@ public class ProntuarioController : ControllerBase
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
 
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "endodontia", data.GetRawText(), userId, responsiblePair);
         await NotifyProntuarioUpdatedAsync(patientId, "endodontia");
@@ -221,8 +259,12 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpGet("{patientId}/periograma")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetPeriograma(Guid patientId)
     {
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var sheet = await _prontuarioRepository.GetLatestClinicalSheetAsync(patientId, "periograma");
         if (sheet == null) return Ok(null);
         return Content(sheet.DataJson, "application/json");
@@ -238,6 +280,9 @@ public class ProntuarioController : ControllerBase
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
 
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "periograma", data.GetRawText(), userId, responsiblePair);
         await NotifyProntuarioUpdatedAsync(patientId, "periograma");
@@ -245,15 +290,33 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpGet("{patientId}/fichas/{sheetType}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> GetClinicalSheet(Guid patientId, string sheetType)
     {
-        var sheet = await _prontuarioRepository.GetLatestClinicalSheetAsync(patientId, sheetType);
+        var trimmed = sheetType?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed) || trimmed.Length > 64)
+            return BadRequest(new { message = "Tipo de ficha clínica inválido." });
+
+        if (IsAdministrativeSheetType(trimmed))
+        {
+            var isAdminOrStaff = DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
+                                 || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
+            if (!isAdminOrStaff && !await CanAccessPatientClinicallyAsync(patientId))
+                return Forbid();
+        }
+        else
+        {
+            if (!await CanAccessPatientClinicallyAsync(patientId))
+                return Forbid();
+        }
+
+        var sheet = await _prontuarioRepository.GetLatestClinicalSheetAsync(patientId, trimmed);
         if (sheet == null) return Ok(null);
         return Content(sheet.DataJson, "application/json");
     }
 
     [HttpPost("{patientId}/fichas/{sheetType}")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> SaveClinicalSheet(Guid patientId, string sheetType, [FromBody] JsonElement data)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -265,28 +328,32 @@ public class ProntuarioController : ControllerBase
         if (string.IsNullOrWhiteSpace(trimmedSheetType) || trimmedSheetType.Length > 64)
             return BadRequest(new { message = "Tipo de ficha clínica inválido." });
 
-        var isReadOnlySheetForStudent =
-            string.Equals(trimmedSheetType, "tcle", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(trimmedSheetType, "encaminhamentos", StringComparison.OrdinalIgnoreCase);
-        var isPrivileged = User.IsInRole("Admin") || User.IsInRole("Coordinator") || User.IsInRole("Professor");
-        if (isReadOnlySheetForStudent && !isPrivileged)
-            return Forbid();
+        if (IsAdministrativeSheetType(trimmedSheetType))
+        {
+            // TCLE e encaminhamentos: Admin, Coordinator, Professor, Receptionist e Secretary (bloqueado para Student)
+            var canManageAdminSheets = DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
+                                       || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
+            if (!canManageAdminSheets)
+                return Forbid();
+        }
+        else
+        {
+            // Fichas clínicas: somente Admin, Coordinator, Professor e Student vinculado (bloqueado para Receptionist/Secretary)
+            if (!await CanAccessPatientClinicallyAsync(patientId))
+                return Forbid();
+        }
 
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var rawJson = data.GetRawText();
-        var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, trimmedSheetType, rawJson, userId, responsiblePair);
 
+        ClinicalSheetRecord saved;
         if (string.Equals(trimmedSheetType, "anamnese", StringComparison.OrdinalIgnoreCase))
         {
-            try
-            {
-                var anamnese = Anamnese.Create(patientId, rawJson, userId);
-                await _prontuarioRepository.SaveAnamneseAsync(anamnese);
-            }
-            catch
-            {
-                // Não bloqueia se a tabela legada anamneses não estiver presente
-            }
+            saved = await _prontuarioRepository.SaveAnamneseWithSheetAsync(patientId, rawJson, userId, responsiblePair);
+        }
+        else
+        {
+            saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, trimmedSheetType, rawJson, userId, responsiblePair);
         }
 
         await NotifyProntuarioUpdatedAsync(patientId, trimmedSheetType);
@@ -302,19 +369,40 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpGet("{patientId}/fichas/{sheetType}/history")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> GetClinicalSheetHistory(Guid patientId, string sheetType)
     {
-        var versions = (await _prontuarioRepository.GetClinicalSheetHistoryAsync(patientId, sheetType)).ToList();
+        var trimmed = sheetType?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed) || trimmed.Length > 64)
+            return BadRequest(new { message = "Tipo de ficha clínica inválido." });
+
+        if (IsAdministrativeSheetType(trimmed))
+        {
+            var isAdminOrStaff = DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
+                                 || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
+            if (!isAdminOrStaff && !await CanAccessPatientClinicallyAsync(patientId))
+                return Forbid();
+        }
+        else if (!await CanAccessPatientClinicallyAsync(patientId))
+        {
+            return Forbid();
+        }
+
+        var versions = (await _prontuarioRepository.GetClinicalSheetHistoryAsync(patientId, trimmed)).ToList();
         var appointments = (await _appointmentRepository.GetByPatientIdAsync(patientId)).ToList();
         var usersById = new Dictionary<Guid, User>();
-        if (_userRepository != null)
+        if (_userRepository != null && versions.Count > 0)
         {
             try
             {
-                foreach (var u in await _userRepository.GetAllAsync())
+                var actorIds = versions.Select(v => v.CreatedByUserId).Where(id => id != Guid.Empty).Distinct().ToList();
+                foreach (var u in await _userRepository.GetByIdsAsync(actorIds))
                     usersById[u.Id] = u;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Falha ao carregar autores do histórico de fichas do paciente {PatientId}.", patientId);
+            }
         }
 
         return Ok(versions.Select(v =>
@@ -351,16 +439,19 @@ public class ProntuarioController : ControllerBase
 
     private static string ResolveProfessorDisplayName(Evolution e, string fallback = "Professor")
     {
-        var isUnassigned = !e.IsSignedByProfessor && (e.ProfessorId == Guid.Empty || e.ProfessorId == e.StudentId);
-        if (isUnassigned)
+        if (e.IsUnassignedStudentEvolution())
             return "Aguardando vinculação";
 
         return e.Professor?.Name ?? fallback;
     }
 
     [HttpGet("{patientId}/evolutions")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetEvolutions(Guid patientId)
     {
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var evolutions = await _prontuarioRepository.GetEvolutionHistoryAsync(patientId);
         return Ok(evolutions.Select(e => new
         {
@@ -383,8 +474,12 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpGet("{patientId}/summary")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetSummary(Guid patientId)
     {
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var sheets = (await _prontuarioRepository.GetAllLatestClinicalSheetsAsync(patientId)).ToList();
         var odontogram = await _prontuarioRepository.GetOdontogramByPatientIdAsync(patientId);
         var evolutions = (await _prontuarioRepository.GetEvolutionHistoryAsync(patientId)).ToList();
@@ -414,19 +509,76 @@ public class ProntuarioController : ControllerBase
     }
 
     [HttpGet("{patientId}/timeline")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetTimeline(Guid patientId)
     {
+        if (!await CanAccessPatientClinicallyAsync(patientId))
+            return Forbid();
+
         var items = new List<TimelineEventDto>();
         var appointments = (await _appointmentRepository.GetByPatientIdAsync(patientId)).ToList();
+        var evolutions = (await _prontuarioRepository.GetEvolutionHistoryAsync(patientId)).ToList();
+        var odontogram = await _prontuarioRepository.GetOdontogramByPatientIdAsync(patientId);
+        var prescriptions = (await _prontuarioRepository.GetPrescriptionHistoryAsync(patientId)).ToList();
+        var certificates = (await _prontuarioRepository.GetCertificateHistoryAsync(patientId)).ToList();
+        var attachments = (await _anexoRepository.GetByPacienteIdAsync(patientId)).ToList();
+        var sheetVersions = (await _prontuarioRepository.GetAllClinicalSheetVersionsAsync(patientId)).ToList();
+
+        var plans = new List<TreatmentPlan>();
+        try
+        {
+            plans = (await _treatmentPlanRepository.GetAllByPatientIdAsync(patientId)).ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Falha ao carregar planos de tratamento para timeline do paciente {PatientId}.", patientId);
+        }
+
+        var changeLogs = new List<PatientChangeLog>();
+        if (_patientChangeLogRepository != null)
+        {
+            try
+            {
+                changeLogs = (await _patientChangeLogRepository.GetByPatientIdAsync(patientId)).ToList();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Falha ao carregar histórico cadastral para timeline do paciente {PatientId}.", patientId);
+            }
+        }
+
+        // Carrega apenas os usuários efetivamente referenciados na timeline (HIGH-15)
         var usersById = new Dictionary<Guid, User>();
         if (_userRepository != null)
         {
             try
             {
-                foreach (var u in await _userRepository.GetAllAsync())
+                var actorIds = new HashSet<Guid>();
+                foreach (var e in evolutions) actorIds.Add(e.StudentId);
+                if (odontogram != null && odontogram.UpdatedBy != Guid.Empty) actorIds.Add(odontogram.UpdatedBy);
+                foreach (var p in plans) actorIds.Add(p.CreatedByUserId);
+                foreach (var p in prescriptions) actorIds.Add(p.DoctorId);
+                foreach (var c in certificates) actorIds.Add(c.DoctorId);
+                foreach (var a in attachments)
+                {
+                    if (a.CriadoPorId.HasValue) actorIds.Add(a.CriadoPorId.Value);
+                }
+                foreach (var s in sheetVersions) actorIds.Add(s.CreatedByUserId);
+                foreach (var a in appointments)
+                {
+                    if (a.StudentId.HasValue) actorIds.Add(a.StudentId.Value);
+                    actorIds.Add(a.DoctorId);
+                }
+                foreach (var l in changeLogs) actorIds.Add(l.UserId);
+                actorIds.Remove(Guid.Empty);
+
+                foreach (var u in await _userRepository.GetByIdsAsync(actorIds))
                     usersById[u.Id] = u;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Falha ao carregar usuários da timeline do paciente {PatientId}.", patientId);
+            }
         }
 
         string ResolvePair(string? stored, Guid? actorId, DateTime whenUtc, string? fallback = null)
@@ -442,7 +594,6 @@ public class ProntuarioController : ControllerBase
                 fallback);
         }
 
-        var evolutions = await _prontuarioRepository.GetEvolutionHistoryAsync(patientId);
         foreach (var e in evolutions)
         {
             var cleanDesc = System.Text.RegularExpressions.Regex.Replace(
@@ -462,7 +613,6 @@ public class ProntuarioController : ControllerBase
                 null));
         }
 
-        var odontogram = await _prontuarioRepository.GetOdontogramByPatientIdAsync(patientId);
         if (odontogram != null && (odontogram.Teeth.Count > 0 || odontogram.UpdatedAt.HasValue))
         {
             var odoDate = odontogram.UpdatedAt ?? odontogram.CreatedAt;
@@ -479,33 +629,27 @@ public class ProntuarioController : ControllerBase
                 null));
         }
 
-        try
+        foreach (var plan in plans)
         {
-            var plans = await _treatmentPlanRepository.GetAllByPatientIdAsync(patientId);
-            foreach (var plan in plans)
-            {
-                var planDate = plan.UpdatedAt ?? plan.CreatedAt;
-                var pair = ResolvePair(plan.ResponsiblePair, plan.CreatedByUserId, planDate, plan.CreatedBy?.Name);
-                var doneCount = plan.Items.Count(i => i.Status == TreatmentItemStatus.Completed);
-                var totalCount = plan.Items.Count(i => i.Status != TreatmentItemStatus.Cancelled);
-                var procSummary = plan.Items.Count > 0
-                    ? string.Join(", ", plan.Items.Take(4).Select(i => i.ToothNumber.HasValue ? $"{i.ProcedureName} (Dente {i.ToothNumber})" : i.ProcedureName))
-                    : plan.Description;
-                items.Add(new TimelineEventDto(
-                    plan.Id.ToString(),
-                    "treatment_plan",
-                    "Plano de Tratamento",
-                    string.IsNullOrWhiteSpace(procSummary) ? "Plano de tratamento atualizado." : procSummary,
-                    planDate,
-                    $"{doneCount}/{totalCount} concluído(s)",
-                    $"Status: {plan.Status}",
-                    pair,
-                    null));
-            }
+            var planDate = plan.UpdatedAt ?? plan.CreatedAt;
+            var pair = ResolvePair(plan.ResponsiblePair, plan.CreatedByUserId, planDate, plan.CreatedBy?.Name);
+            var doneCount = plan.Items.Count(i => i.Status == TreatmentItemStatus.Completed);
+            var totalCount = plan.Items.Count(i => i.Status != TreatmentItemStatus.Cancelled);
+            var procSummary = plan.Items.Count > 0
+                ? string.Join(", ", plan.Items.Take(4).Select(i => i.ToothNumber.HasValue ? $"{i.ProcedureName} (Dente {i.ToothNumber})" : i.ProcedureName))
+                : plan.Description;
+            items.Add(new TimelineEventDto(
+                plan.Id.ToString(),
+                "treatment_plan",
+                "Plano de Tratamento",
+                string.IsNullOrWhiteSpace(procSummary) ? "Plano de tratamento atualizado." : procSummary,
+                planDate,
+                $"{doneCount}/{totalCount} concluído(s)",
+                $"Status: {plan.Status}",
+                pair,
+                null));
         }
-        catch { }
 
-        var prescriptions = await _prontuarioRepository.GetPrescriptionHistoryAsync(patientId);
         foreach (var p in prescriptions)
         {
             var meds = string.Join(", ", p.Items.Select(i => i.MedicineName));
@@ -522,7 +666,6 @@ public class ProntuarioController : ControllerBase
                 null));
         }
 
-        var certificates = await _prontuarioRepository.GetCertificateHistoryAsync(patientId);
         foreach (var c in certificates)
         {
             var pair = ResolvePair(c.ResponsiblePair, c.DoctorId, c.CreatedAt, c.Doctor?.Name);
@@ -538,7 +681,6 @@ public class ProntuarioController : ControllerBase
                 null));
         }
 
-        var attachments = await _anexoRepository.GetByPacienteIdAsync(patientId);
         foreach (var a in attachments)
         {
             var pair = ResolvePair(a.ResponsiblePair, a.CriadoPorId, a.CreatedAt, a.CriadoPor?.Name);
@@ -554,7 +696,6 @@ public class ProntuarioController : ControllerBase
                 null));
         }
 
-        var sheetVersions = await _prontuarioRepository.GetAllClinicalSheetVersionsAsync(patientId);
         foreach (var s in sheetVersions)
         {
             var label = s.SheetType switch
@@ -604,27 +745,19 @@ public class ProntuarioController : ControllerBase
                 null));
         }
 
-        if (_patientChangeLogRepository != null)
+        foreach (var log in changeLogs)
         {
-            try
-            {
-                var changeLogs = await _patientChangeLogRepository.GetByPatientIdAsync(patientId);
-                foreach (var log in changeLogs)
-                {
-                    var pair = ResolvePair(log.ResponsiblePair, log.UserId, log.Timestamp, log.UserName);
-                    items.Add(new TimelineEventDto(
-                        log.Id.ToString(),
-                        "registration",
-                        "Alteração Cadastral",
-                        $"Dados cadastrais atualizados por {log.UserName}.",
-                        log.Timestamp,
-                        "Cadastro",
-                        null,
-                        pair,
-                        null));
-                }
-            }
-            catch { }
+            var pair = ResolvePair(log.ResponsiblePair, log.UserId, log.Timestamp, log.UserName);
+            items.Add(new TimelineEventDto(
+                log.Id.ToString(),
+                "registration",
+                "Alteração Cadastral",
+                $"Dados cadastrais atualizados por {log.UserName}.",
+                log.Timestamp,
+                "Cadastro",
+                null,
+                pair,
+                null));
         }
 
         return Ok(items.OrderByDescending(i => i.Date));

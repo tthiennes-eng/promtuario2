@@ -27,10 +27,15 @@ public class WaitListConfiguration : IEntityTypeConfiguration<WaitListEntry>
 
         builder.HasOne(w => w.Patient)
             .WithMany()
-            .HasForeignKey(w => w.PatientId);
+            .HasForeignKey(w => w.PatientId)
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(w => w.Clinic)
             .WithMany()
-            .HasForeignKey(w => w.ClinicId);
+            .HasForeignKey(w => w.ClinicId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(w => w.IsResolved);
+        builder.HasIndex(w => new { w.ClinicId, w.IsResolved });
     }
 }

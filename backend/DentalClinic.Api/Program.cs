@@ -1,4 +1,5 @@
-using System.Text;
+using System.Net;
+using System.Security.Claims;
 using DentalClinic.Api.Filters;
 using DentalClinic.Api.Hubs;
 using DentalClinic.Api.Infrastructure;
@@ -11,6 +12,7 @@ using DentalClinic.Infrastructure.Persistence.Repositories;
 using DentalClinic.Infrastructure.Security;
 using DentalClinic.Infrastructure.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -18,9 +20,8 @@ using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Configuração do Banco de Dados com suporte a JSONB
-var connectionString = Environment.GetEnvironmentVariable("CONNECTION_STRING")
-    ?? builder.Configuration.GetConnectionString("DefaultConnection");
+// 1. Configuração do Banco de Dados com suporte a JSONB (trata CONNECTION_STRING vazia - HIGH-03)
+var connectionString = JwtKeyResolver.ResolveConnectionString(builder.Configuration);
 if (string.IsNullOrWhiteSpace(connectionString))
 {
     throw new InvalidOperationException("ConnectionStrings:DefaultConnection (ou variável CONNECTION_STRING) não configurada.");
@@ -31,8 +32,7 @@ dataSourceBuilder.EnableDynamicJson();
 var dataSource = dataSourceBuilder.Build();
 
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseNpgsql(dataSource)
-           .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)));
+    options.UseNpgsql(dataSource));
 
 builder.Services.AddMemoryCache();
 
@@ -53,10 +53,27 @@ builder.Services.AddScoped<ILogAuditoriaRepository, LogAuditoriaRepository>();
 builder.Services.AddScoped<IProcedureRepository, ProcedureRepository>();
 
 builder.Services.AddScoped<IPasswordHasher, PasswordHasher>();
-builder.Services.AddScoped<ITokenService, TokenService>();
+builder.Services.AddScoped<ITokenService>(sp =>
+    new TokenService(sp.GetRequiredService<IConfiguration>(), builder.Environment.IsDevelopment()));
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IAppointmentService, AppointmentService>();
-builder.Services.AddScoped<IStorageService, LocalStorageService>();
+builder.Services.AddSingleton<IStorageService>(sp =>
+    new LocalStorageService(sp.GetRequiredService<IConfiguration>(), builder.Environment.ContentRootPath));
+
+// Forwarded Headers confiáveis (somente proxies explicitamente configurados - HIGH-06, HIGH-11)
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 1;
+    var knownProxies = builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? Array.Empty<string>();
+    foreach (var proxy in knownProxies)
+    {
+        if (IPAddress.TryParse(proxy?.Trim(), out var ip))
+        {
+            options.KnownProxies.Add(ip);
+        }
+    }
+});
 
 builder.Services.AddSignalR();
 
@@ -69,22 +86,9 @@ builder.Services.AddControllers(options =>
     options.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
 });
 
-// 3. Configuração JWT (suporta variável de ambiente JWT_SECRET_KEY)
+// 3. Configuração JWT via JwtKeyResolver compartilhado (elimina divergência e segredo hardcoded - CRIT-06, HIGH-03)
 var jwtSettings = builder.Configuration.GetSection("Jwt");
-var jwtSecret = Environment.GetEnvironmentVariable("JWT_SECRET_KEY") ?? jwtSettings["Key"];
-if (string.IsNullOrWhiteSpace(jwtSecret) || jwtSecret.Length < 32)
-{
-    if (builder.Environment.IsDevelopment())
-    {
-        jwtSecret = "DevOnlyLocalJwtSecretKeyWithAtLeast32Chars!!";
-    }
-    else
-    {
-        throw new InvalidOperationException("Chave JWT inválida. Defina JWT_SECRET_KEY com pelo menos 32 caracteres.");
-    }
-}
-
-var key = Encoding.UTF8.GetBytes(jwtSecret);
+var key = JwtKeyResolver.ResolveJwtKeyBytes(builder.Configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddAuthentication(x =>
 {
@@ -117,12 +121,77 @@ builder.Services.AddAuthentication(x =>
                 context.Token = accessToken;
             }
             return Task.CompletedTask;
+        },
+        OnTokenValidated = async context =>
+        {
+            // Valida status ativo, bloqueio, revogação de sessão e sincronia de perfis em tempo real (HIGH-03)
+            var userIdRaw = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(userIdRaw, out var userId) || userId == Guid.Empty)
+            {
+                context.Fail("Token sem identificador de usuário válido.");
+                return;
+            }
+
+            var userRepo = context.HttpContext.RequestServices.GetService<IUserRepository>();
+            var sessionRepo = context.HttpContext.RequestServices.GetService<IUserSessionRepository>();
+            if (userRepo == null) return;
+
+            var user = await userRepo.GetByIdAsync(userId);
+            if (user == null || !user.IsActive || user.IsLockedOut)
+            {
+                context.Fail("Usuário inativo, bloqueado ou inexistente.");
+                return;
+            }
+
+            var tokenRoles = context.Principal!.FindAll(ClaimTypes.Role)
+                .Select(c => c.Value)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var currentRoles = (user.Roles != null && user.Roles.Count > 0
+                    ? user.Roles
+                    : new List<DentalClinic.Core.Domain.Entities.UserRole> { user.Role })
+                .Select(r => r.ToString())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (!tokenRoles.SetEquals(currentRoles))
+            {
+                context.Fail("Permissões do usuário foram alteradas. Faça login novamente.");
+                return;
+            }
+
+            if (sessionRepo != null)
+            {
+                var hasActiveSession = await sessionRepo.HasActiveSessionAsync(userId);
+                if (!hasActiveSession)
+                {
+                    context.Fail("Sessão revogada ou expirada.");
+                    return;
+                }
+            }
         }
     };
 });
 
-// 4. CORS configurável (restritivo quando Cors:AllowedOrigins estiver definido)
+// 4. CORS configurável (valida IPs RFC1918 reais em Dev em vez de prefixo string - HIGH-08)
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+var allowLanInDev = builder.Configuration.GetValue<bool>("Cors:AllowPrivateLanInDev", true);
+
+static bool IsSafeDevOrigin(string origin, bool allowPrivateLan)
+{
+    if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+    if (uri.Scheme is not ("http" or "https")) return false;
+    if (uri.IsLoopback) return true;
+    if (!allowPrivateLan) return false;
+
+    if (!IPAddress.TryParse(uri.Host, out var ip)) return false;
+    if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+    if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+
+    var bytes = ip.GetAddressBytes();
+    // Permite somente redes locais típicas de clínica (192.168.0.0/16 e 172.16.0.0/12), não 10.0.0.0/8 amplo
+    return (bytes[0] == 192 && bytes[1] == 168)
+           || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31);
+}
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFlutter", policy =>
@@ -136,14 +205,7 @@ builder.Services.AddCors(options =>
         }
         else if (builder.Environment.IsDevelopment())
         {
-            policy.SetIsOriginAllowed(origin =>
-                {
-                    if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
-                    return uri.IsLoopback
-                        || uri.Host.StartsWith("192.168.")
-                        || uri.Host.StartsWith("10.")
-                        || uri.Host.StartsWith("172.");
-                })
+            policy.SetIsOriginAllowed(origin => IsSafeDevOrigin(origin, allowLanInDev))
                 .AllowAnyMethod()
                 .AllowAnyHeader()
                 .AllowCredentials();
@@ -183,6 +245,7 @@ builder.Services.AddSwaggerGen(c =>
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
 app.UseMiddleware<ExceptionMiddleware>();
 
 if (app.Environment.IsDevelopment())
@@ -196,7 +259,7 @@ if (app.Environment.IsDevelopment())
 
 // Garante existência da pasta de uploads, servida apenas via endpoint autenticado /api/Anexos/{id}/file
 var uploadsDir = builder.Configuration["Storage:LocalPath"]
-    ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads");
+    ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "uploads");
 Directory.CreateDirectory(uploadsDir);
 
 app.UseCors("AllowFlutter");

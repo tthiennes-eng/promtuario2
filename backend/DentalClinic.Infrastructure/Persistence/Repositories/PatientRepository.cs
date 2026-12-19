@@ -43,11 +43,11 @@ public class PatientRepository : IPatientRepository
     {
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 500);
-        var query = _context.Patients.AsQueryable();
+        var query = _context.Patients.AsNoTracking().Where(p => p.IsActive);
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
-            var term = searchTerm.Trim().ToLower();
+            var term = searchTerm.Trim().ToLowerInvariant();
             var digits = new string(term.Where(char.IsDigit).ToArray());
             query = query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||
@@ -66,7 +66,7 @@ public class PatientRepository : IPatientRepository
 
     private async Task<int> AllocateNextRegistrationOrderAsync()
     {
-        if (_context.Database.IsRelational())
+        if (_context.Database.IsNpgsql())
         {
             try
             {
@@ -76,24 +76,12 @@ public class PatientRepository : IPatientRepository
                 try
                 {
                     await using var cmd = connection.CreateCommand();
+                    // nextval é atômico no PostgreSQL entre múltiplas instâncias (MED-01)
                     cmd.CommandText = "SELECT nextval('public.pacientes_ordem_cadastro_seq')";
                     var raw = await cmd.ExecuteScalarAsync();
                     if (raw != null && raw != DBNull.Value)
                     {
-                        var seqVal = Convert.ToInt32(raw);
-                        var currentMax = await _context.Patients
-                            .Select(p => (int?)p.RegistrationOrder)
-                            .MaxAsync() ?? 0;
-                        if (seqVal > currentMax)
-                        {
-                            return seqVal;
-                        }
-
-                        var syncedNext = currentMax + 1;
-                        await using var syncCmd = connection.CreateCommand();
-                        syncCmd.CommandText = $"SELECT setval('public.pacientes_ordem_cadastro_seq', {syncedNext}, true)";
-                        await syncCmd.ExecuteScalarAsync();
-                        return syncedNext;
+                        return Convert.ToInt32(raw);
                     }
                 }
                 finally
@@ -145,13 +133,30 @@ public class PatientRepository : IPatientRepository
                 patient.ProntuarioCode = DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(patient.ProntuarioCode!);
             }
 
-            if (patient.RegistrationOrder <= 0)
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                patient.RegistrationOrder = await AllocateNextRegistrationOrderAsync();
-            }
+                if (patient.RegistrationOrder <= 0 || attempt > 0)
+                {
+                    patient.RegistrationOrder = await AllocateNextRegistrationOrderAsync();
+                }
 
-            await _context.Patients.AddAsync(patient);
-            await _context.SaveChangesAsync();
+                if (_context.Entry(patient).State == EntityState.Detached)
+                {
+                    await _context.Patients.AddAsync(patient);
+                }
+
+                try
+                {
+                    await _context.SaveChangesAsync();
+                    return;
+                }
+                catch (DbUpdateException ex) when (
+                    attempt < 2 &&
+                    (ex.InnerException?.Message.Contains("ordem_cadastro", StringComparison.OrdinalIgnoreCase) ?? false))
+                {
+                    _context.Entry(patient).State = EntityState.Detached;
+                }
+            }
         }
         finally
         {
@@ -161,7 +166,11 @@ public class PatientRepository : IPatientRepository
 
     public async Task UpdateAsync(Patient patient)
     {
-        _context.Patients.Update(patient);
+        var entry = _context.Entry(patient);
+        if (entry.State == EntityState.Detached)
+        {
+            _context.Patients.Update(patient);
+        }
         await _context.SaveChangesAsync();
     }
 
@@ -577,11 +586,11 @@ public class PatientRepository : IPatientRepository
 
     public async Task<int> CountAsync(string? searchTerm)
     {
-        var query = _context.Patients.AsQueryable();
+        var query = _context.Patients.AsNoTracking().Where(p => p.IsActive);
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
-            var term = searchTerm.Trim().ToLower();
+            var term = searchTerm.Trim().ToLowerInvariant();
             var digits = new string(term.Where(char.IsDigit).ToArray());
             query = query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||
@@ -611,6 +620,7 @@ public class PatientRepository : IPatientRepository
     {
         return await _context.Patients
             .AsNoTracking()
+            .Where(p => p.IsActive)
             .OrderBy(p => p.RegistrationOrder > 0 ? 0 : 1)
             .ThenBy(p => p.RegistrationOrder)
             .ThenBy(p => p.CreatedAt)
@@ -626,24 +636,46 @@ public class PatientRepository : IPatientRepository
             patient.FullName = "PACIENTE ANONIMIZADO (LGPD)";
             patient.SocialName = null;
             patient.SusNumber = null;
+            patient.ProntuarioCode = null;
             // Mantém unicidade no índice UNIQUE de CPF (máx 14 chars) sem expor dados reais
             patient.CPF = "A" + patient.Id.ToString("N")[..13];
+            patient.BirthDate = new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            patient.Gender = null;
             patient.Email = null;
             patient.Phone = null;
             patient.Address = null;
+            patient.LgpdConsent = false;
             patient.IsActive = false;
             patient.LastModifiedAt = DateTime.UtcNow;
+
+            // Expurga histórico de alterações cadastrais contendo PII anterior (MED-05)
+            var changeLogs = await _context.PatientChangeLogs
+                .Where(l => l.PatientId == id)
+                .ToListAsync();
+            if (changeLogs.Count > 0)
+            {
+                _context.PatientChangeLogs.RemoveRange(changeLogs);
+            }
 
             await UpdateAsync(patient);
         }
     }
 
+    private static DateTime NormalizeUtc(DateTime value) =>
+        value.Kind == DateTimeKind.Utc
+            ? value
+            : value.Kind == DateTimeKind.Local
+                ? value.ToUniversalTime()
+                : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
     public async Task<IEnumerable<Patient>> GetModifiedSinceAsync(DateTime since, int page = 1, int pageSize = 50)
     {
+        var sinceUtc = NormalizeUtc(since);
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 200);
         return await _context.Patients
-            .Where(p => p.LastModifiedAt > since)
+            .AsNoTracking()
+            .Where(p => p.LastModifiedAt > sinceUtc)
             .OrderByDescending(p => p.LastModifiedAt)
             .Skip((safePage - 1) * safePageSize)
             .Take(safePageSize)
@@ -652,8 +684,10 @@ public class PatientRepository : IPatientRepository
 
     public async Task<int> CountModifiedSinceAsync(DateTime since)
     {
+        var sinceUtc = NormalizeUtc(since);
         return await _context.Patients
-            .Where(p => p.LastModifiedAt > since)
+            .AsNoTracking()
+            .Where(p => p.LastModifiedAt > sinceUtc)
             .CountAsync();
     }
 }

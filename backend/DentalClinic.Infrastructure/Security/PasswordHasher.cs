@@ -12,7 +12,12 @@ public class PasswordHasher : IPasswordHasher
 
     public string HashPassword(string password)
     {
-        return BCrypt.Net.BCrypt.HashPassword(password, WorkFactor);
+        if (string.IsNullOrEmpty(password))
+        {
+            throw new ArgumentException("A senha não pode ser vazia.", nameof(password));
+        }
+
+        return BCrypt.Net.BCrypt.EnhancedHashPassword(password, WorkFactor);
     }
 
     public bool VerifyPassword(string password, string passwordHash)
@@ -24,6 +29,12 @@ public class PasswordHasher : IPasswordHasher
 
         try
         {
+            if (BCrypt.Net.BCrypt.EnhancedVerify(password, passwordHash))
+            {
+                return true;
+            }
+
+            // Compatibilidade retroativa com hashes BCrypt legados (não-Enhanced) já persistidos
             return BCrypt.Net.BCrypt.Verify(password, passwordHash);
         }
         catch (SaltParseException)

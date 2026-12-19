@@ -1,0 +1,68 @@
+using System.Security.Claims;
+using DentalClinic.Core.Domain.Repositories;
+
+namespace DentalClinic.Api.Infrastructure;
+
+/// <summary>
+/// Helper centralizado para controle de acesso horizontal de alunos (CRIT-05):
+/// - Admin, Coordinator e Professor têm acesso assistencial/supervisão amplo.
+/// - Student só acessa pacientes vinculados a ele (agendamento, evolução ou plano de tratamento).
+/// </summary>
+public static class PatientAccessGuard
+{
+    public static bool IsSupervisorOrAdmin(ClaimsPrincipal? user) =>
+        user?.Identity?.IsAuthenticated == true &&
+        (user.IsInRole("Admin") || user.IsInRole("Coordinator") || user.IsInRole("Professor"));
+
+    public static bool IsClinicalRole(ClaimsPrincipal? user) =>
+        IsSupervisorOrAdmin(user) ||
+        (user?.Identity?.IsAuthenticated == true && user.IsInRole("Student"));
+
+    public static bool IsAdministrativeRole(ClaimsPrincipal? user) =>
+        user?.Identity?.IsAuthenticated == true &&
+        (user.IsInRole("Receptionist") || user.IsInRole("Secretary"));
+
+    public static Guid GetUserId(ClaimsPrincipal? user)
+    {
+        var raw = user?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        return Guid.TryParse(raw, out var id) ? id : Guid.Empty;
+    }
+
+    public static async Task<bool> CanAccessPatientClinicallyAsync(
+        ClaimsPrincipal? user,
+        Guid patientId,
+        IAppointmentRepository? appointmentRepository,
+        IProntuarioRepository? prontuarioRepository,
+        ITreatmentPlanRepository? treatmentPlanRepository)
+    {
+        if (user?.Identity?.IsAuthenticated != true) return false;
+        if (IsSupervisorOrAdmin(user)) return true;
+        if (!user.IsInRole("Student")) return false;
+
+        var studentId = GetUserId(user);
+        if (studentId == Guid.Empty) return false;
+
+        if (appointmentRepository != null)
+        {
+            var appointments = await appointmentRepository.GetByPatientIdAsync(patientId);
+            if (appointments.Any(a => a.StudentId == studentId))
+                return true;
+        }
+
+        if (prontuarioRepository != null)
+        {
+            var evolutions = await prontuarioRepository.GetEvolutionHistoryAsync(patientId);
+            if (evolutions.Any(e => e.StudentId == studentId))
+                return true;
+        }
+
+        if (treatmentPlanRepository != null)
+        {
+            var plans = await treatmentPlanRepository.GetAllByPatientIdAsync(patientId);
+            if (plans.Any(p => p.CreatedByUserId == studentId))
+                return true;
+        }
+
+        return false;
+    }
+}

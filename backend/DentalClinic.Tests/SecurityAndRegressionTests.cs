@@ -1,0 +1,688 @@
+using System.Text;
+using System.Text.Json;
+using DentalClinic.Api.Controllers;
+using DentalClinic.Core.Application.DTOs;
+using DentalClinic.Core.Application.Services;
+using DentalClinic.Core.Domain.Entities;
+using DentalClinic.Core.Domain.Repositories;
+using DentalClinic.Core.Domain.ValueObjects;
+using DentalClinic.Infrastructure.Persistence.Repositories;
+using DentalClinic.Infrastructure.Security;
+using DentalClinic.Infrastructure.Storage;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace DentalClinic.Tests;
+
+public class SecurityAndRegressionTests
+{
+    private static Patient NewPatient(string name = "Paciente Teste", string cpf = "52998224725") =>
+        new()
+        {
+            FullName = name,
+            CPF = cpf,
+            BirthDate = new DateTime(1995, 5, 10, 0, 0, 0, DateTimeKind.Utc),
+            Phone = "98999990000",
+            IsActive = true
+        };
+
+    private static User NewUser(string name, string email, UserRole role, string? passwordHash = null)
+    {
+        var user = User.Create(name, email, "", null, null, null, role);
+        if (!string.IsNullOrEmpty(passwordHash))
+            user.SetPasswordHash(passwordHash);
+        user.Activate();
+        return user;
+    }
+
+    [Fact]
+    public void EvolutionConfiguration_UsesRestrictOnAllForeignKeys_Crit02()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var entityType = db.Model.FindEntityType(typeof(Evolution));
+        Assert.NotNull(entityType);
+
+        var foreignKeys = entityType!.GetForeignKeys().ToList();
+        Assert.True(foreignKeys.Count >= 4, "Evolution should have Patient, Student, Professor, and Clinic FKs");
+        foreach (var fk in foreignKeys)
+        {
+            Assert.Equal(DeleteBehavior.Restrict, fk.DeleteBehavior);
+        }
+    }
+
+    [Fact]
+    public async Task LogAuditoriaRepository_GetPagedAsync_FiltersByResourceIdWithoutCrash_Crit03()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var repo = new LogAuditoriaRepository(db);
+        var targetId = Guid.NewGuid().ToString();
+
+        await repo.CreateAsync(new LogAuditoria
+        {
+            UsuarioId = Guid.NewGuid(),
+            Acao = "READ",
+            Recurso = "Patients",
+            IpAddress = "127.0.0.1",
+            UserAgent = "TestAgent",
+            Detalhes = JsonSerializer.Serialize(new { resourceId = targetId })
+        });
+        await repo.CreateAsync(new LogAuditoria
+        {
+            UsuarioId = Guid.NewGuid(),
+            Acao = "READ",
+            Recurso = "Patients",
+            IpAddress = "127.0.0.1",
+            UserAgent = "TestAgent",
+            Detalhes = JsonSerializer.Serialize(new { resourceId = Guid.NewGuid().ToString() })
+        });
+        await repo.SaveChangesAsync();
+
+        var (items, total) = await repo.GetPagedAsync(1, 20, null, null, targetId);
+        Assert.Equal(1, total);
+        Assert.Single(items);
+        Assert.Contains(targetId, items[0].Detalhes ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ProntuarioController_BlocksReceptionistAndUnlinkedStudent_Crit05()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var anexoRepo = new AnexoRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        var clinic = Clinic.CreateBasic("Clinica I", "Desc", 4, 8, 18, "Bloco A");
+        var patient = NewPatient();
+        var linkedStudent = NewUser("Aluno Vinculado", "vinculado@ufma.br", UserRole.Student);
+        var otherStudent = NewUser("Outro Aluno", "outro@ufma.br", UserRole.Student);
+        var prof = NewUser("Prof", "prof@ufma.br", UserRole.Professor);
+
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        db.Users.AddRange(linkedStudent, otherStudent, prof);
+        db.Appointments.Add(Appointment.Create(
+            patient.Id, prof.Id, DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2), clinic.Id,
+            studentId: linkedStudent.Id, professorId: prof.Id));
+        await db.SaveChangesAsync();
+
+        var controller = new ProntuarioController(prontuarioRepo, planRepo, anexoRepo, apptRepo, null!);
+
+        // Recepcionista não pode ler fichas clínicas
+        controller.WithUser("Receptionist");
+        Assert.IsType<ForbidResult>(await controller.GetOdontogram(patient.Id));
+        Assert.IsType<ForbidResult>(await controller.GetClinicalSheet(patient.Id, "anamnese"));
+
+        // Recepcionista PODE salvar TCLE (ficha administrativa)
+        var tcleResult = await controller.SaveClinicalSheet(
+            patient.Id, "tcle", JsonDocument.Parse("{\"accepted\":true}").RootElement.Clone());
+        Assert.IsType<OkObjectResult>(tcleResult);
+
+        // Aluno SEM vínculo não pode ler/escrever prontuário de terceiro (IDOR)
+        controller.WithUser("Student", otherStudent.Id);
+        Assert.IsType<ForbidResult>(await controller.GetOdontogram(patient.Id));
+        Assert.IsType<ForbidResult>(await controller.SaveClinicalSheet(
+            patient.Id, "anamnese", JsonDocument.Parse("{\"queixa\":\"dor\"}").RootElement.Clone()));
+
+        // Aluno COM vínculo (agendamento) pode ler e escrever anamnese
+        controller.WithUser("Student", linkedStudent.Id);
+        var linkedGet = await controller.GetOdontogram(patient.Id);
+        Assert.True(linkedGet is OkObjectResult or NoContentResult);
+        var linkedSave = await controller.SaveClinicalSheet(
+            patient.Id, "anamnese", JsonDocument.Parse("{\"queixa\":\"dor\"}").RootElement.Clone());
+        Assert.IsType<OkObjectResult>(linkedSave);
+    }
+
+    [Fact]
+    public async Task AppointmentsController_GetById_ReturnsAppointment_Crit10_AndFailClosed_High01()
+    {
+        var appt = Appointment.Create(
+            Guid.NewGuid(), Guid.NewGuid(),
+            DateTime.UtcNow.AddHours(2), DateTime.UtcNow.AddHours(3), Guid.NewGuid());
+        var repo = new InMemoryAppointmentRepo(appt);
+        var controller = new AppointmentsController(
+            repo, null!, null!, null!, NullLogger<AppointmentsController>.Instance, null!);
+
+        // HIGH-01: Usuário não autenticado não deve passar CanManageSchedule (fail-closed)
+        controller.WithAnonymousUser();
+        using (var doc = JsonDocument.Parse("\"Confirmed\""))
+        {
+            Assert.IsType<ForbidResult>(await controller.UpdateStatus(appt.Id, new UpdateStatusRequest(doc.RootElement.Clone())));
+        }
+
+        // CRIT-10: GET /api/appointments/{id} deve existir e retornar 200 (evita deleção no sync)
+        controller.WithUser("Admin");
+        var getOk = Assert.IsType<OkObjectResult>(await controller.GetById(appt.Id));
+        Assert.NotNull(getOk.Value);
+        Assert.IsType<NotFoundResult>(await controller.GetById(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task ReportsController_FailClosedWhenUnauthenticated_High01()
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["patientDataset"] = new List<Dictionary<string, object?>> { new() { ["code"] = "P1" } },
+            ["management"] = new Dictionary<string, object>
+            {
+                ["productivityByStudent"] = new List<Dictionary<string, object>> { new() { ["name"] = "A1" } },
+                ["productivityByProfessor"] = new List<Dictionary<string, object>> { new() { ["name"] = "P1" } }
+            },
+            ["quality"] = new Dictionary<string, object>
+            {
+                ["audit"] = new Dictionary<string, object>
+                {
+                    ["topEditors"] = new List<Dictionary<string, object>> { new() { ["name"] = "Admin" } }
+                }
+            }
+        };
+
+        var controller = new ReportsController(new StubReportRepo(payload), new InMemoryClinicRepo(), NullLogger<ReportsController>.Instance)
+            .WithAnonymousUser();
+
+        var res = Assert.IsType<OkObjectResult>(await controller.GetStatisticalStudies(null, null, null));
+        var data = Assert.IsType<Dictionary<string, object>>(res.Value);
+        Assert.Empty((List<Dictionary<string, object?>>)data["patientDataset"]);
+    }
+
+    [Fact]
+    public async Task TreatmentPlansController_StudentAppendingToApprovedPlanRevertsToDraft_AndBlocksAddItemOnCompleted_High02()
+    {
+        var patientId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var plan = TreatmentPlan.Create(patientId, studentId, "Plano Inicial");
+        plan.AddItem(Guid.NewGuid(), "Profilaxia", 0m, 11, null);
+        plan.Approve();
+
+        var repo = new InMemoryTreatmentPlanRepo(plan);
+        var controller = new TreatmentPlansController(repo, NullLogger<TreatmentPlansController>.Instance, null!)
+            .WithUser("Student", studentId);
+
+        // Aluno anexando item a plano Approved -> volta para Draft exigindo nova aprovação docente
+        var appendRes = await controller.Create(new CreateTreatmentPlanRequest(
+            patientId,
+            "Plano Inicial",
+            new List<TreatmentPlanItemInput>
+            {
+                new(Guid.NewGuid(), "Restauração", 0m, 16, null)
+            }));
+        Assert.IsType<OkObjectResult>(appendRes);
+        Assert.Equal(TreatmentPlanStatus.Draft, plan.Status);
+
+        // Conclui todos os itens e valida que AddItem em plano Completed é bloqueado
+        plan.Approve();
+        foreach (var item in plan.Items)
+            plan.UpdateItemStatus(item.Id, TreatmentItemStatus.Completed);
+        Assert.Equal(TreatmentPlanStatus.Completed, plan.Status);
+
+        var addOnCompleted = await controller.AddItem(plan.Id, new AddTreatmentItemRequest(Guid.NewGuid(), "Extração", 0m, 18, null));
+        Assert.IsType<ConflictObjectResult>(addOnCompleted);
+    }
+
+    [Fact]
+    public void JwtKeyResolver_IgnoresEmptyEnvVar_AndUsesSameEphemeralKeyInDev_High03()
+    {
+        var prev = Environment.GetEnvironmentVariable("JWT_SECRET_KEY");
+        try
+        {
+            Environment.SetEnvironmentVariable("JWT_SECRET_KEY", "   ");
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Jwt:Key"] = "ConfiguredKeyWithMoreThanThirtyTwoCharacters!123"
+                })
+                .Build();
+            var bytes = JwtKeyResolver.ResolveJwtKeyBytes(cfg, isDevelopment: false);
+            Assert.Equal("ConfiguredKeyWithMoreThanThirtyTwoCharacters!123", Encoding.UTF8.GetString(bytes));
+
+            var emptyCfg = new ConfigurationBuilder().Build();
+            Assert.Throws<InvalidOperationException>(() => JwtKeyResolver.ResolveJwtKeyBytes(emptyCfg, isDevelopment: false));
+
+            var devKey1 = JwtKeyResolver.ResolveJwtKeyBytes(emptyCfg, isDevelopment: true);
+            var devKey2 = JwtKeyResolver.ResolveJwtKeyBytes(emptyCfg, isDevelopment: true);
+            Assert.Equal(devKey1, devKey2);
+            Assert.True(devKey1.Length >= 32);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("JWT_SECRET_KEY", prev);
+        }
+    }
+
+    [Fact]
+    public async Task AuthService_HashesRefreshToken_AndRevokesAllOnReplay_High04()
+    {
+        var userRepo = new InMemoryUserRepo();
+        var sessionRepo = new TrackingUserSessionRepo();
+        var hasher = new PasswordHasher();
+        var cfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "TestSecretKeyWithMoreThan32Characters123456!",
+                ["Jwt:Issuer"] = "DentalClinic.Api",
+                ["Jwt:Audience"] = "DentalClinic.App",
+                ["Jwt:RefreshTokenExpirationDays"] = "14"
+            })
+            .Build();
+        var tokenService = new TokenService(cfg);
+        var authService = new AuthService(userRepo, sessionRepo, tokenService, hasher, NullLogger<AuthService>.Instance, cfg);
+
+        var user = NewUser("Prof", "prof.replay@ufma.br", UserRole.Professor, hasher.HashPassword("SenhaForte123!"));
+        await userRepo.AddAsync(user);
+
+        var login = await authService.AuthenticateAsync(new LoginDto("prof.replay@ufma.br", "SenhaForte123!"));
+        Assert.True(login.Success);
+        var rawRefresh1 = login.Data!.RefreshToken;
+
+        // Refresh token persistido deve estar em hash SHA-256 (nunca texto puro)
+        var storedSession = await sessionRepo.GetByTokenAsync(rawRefresh1);
+        Assert.NotNull(storedSession);
+        Assert.NotEqual(rawRefresh1, storedSession!.Token);
+        Assert.Equal(UserSession.HashToken(rawRefresh1), storedSession.Token);
+
+        // Primeira rotação funciona
+        var rotated = await authService.RefreshTokenAsync(new RefreshTokenRequest(rawRefresh1));
+        Assert.True(rotated.Success);
+        var rawRefresh2 = rotated.Data!.RefreshToken;
+        Assert.True(await sessionRepo.HasActiveSessionAsync(user.Id));
+
+        // Reuso (replay) do token antigo deve falhar E revogar TODAS as sessões do usuário (incluindo rawRefresh2)
+        var replay = await authService.RefreshTokenAsync(new RefreshTokenRequest(rawRefresh1));
+        Assert.False(replay.Success);
+        Assert.Contains(user.Id, sessionRepo.RevokedUserIds);
+        Assert.False(await sessionRepo.HasActiveSessionAsync(user.Id));
+
+        var afterReplay = await authService.RefreshTokenAsync(new RefreshTokenRequest(rawRefresh2));
+        Assert.False(afterReplay.Success);
+    }
+
+    [Fact]
+    public async Task LocalStorageService_BlocksPathTraversalAndDisallowedExtensions_High07()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dental_storage_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Storage:LocalPath"] = tempDir,
+                    ["Storage:MaxFileSizeBytes"] = "1024"
+                })
+                .Build();
+            var storage = new LocalStorageService(cfg, tempDir);
+
+            // Extensão proibida (.html)
+            await using (var s = new MemoryStream(Encoding.UTF8.GetBytes("<script>alert(1)</script>")))
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => storage.UploadFileAsync(s, "xss.html", "text/html"));
+            }
+
+            // Tamanho acima do limite
+            await using (var big = new MemoryStream(new byte[2048]))
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => storage.UploadFileAsync(big, "big.pdf", "application/pdf"));
+            }
+
+            // Tentativa de traversal no DeleteFileAsync não deleta arquivo fora da pasta
+            var outsideFile = Path.Combine(Path.GetTempPath(), $"dental_outside_{Guid.NewGuid():N}.txt");
+            await File.WriteAllTextAsync(outsideFile, "keep-me");
+            try
+            {
+                await storage.DeleteFileAsync($"../{Path.GetFileName(outsideFile)}");
+                Assert.True(File.Exists(outsideFile), "Path traversal must never delete files outside storage root");
+            }
+            finally
+            {
+                if (File.Exists(outsideFile)) File.Delete(outsideFile);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AnexosController_ServesXmlAsAttachmentWithNosniffAndCsp_High07()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dental_anexo_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var xmlFile = Path.Combine(tempDir, "payload.xml");
+            await File.WriteAllTextAsync(xmlFile, "<?xml version=\"1.0\"?><root/>");
+
+            using var db = TestHelpers.CreateInMemoryDb();
+            var patient = NewPatient();
+            var anexo = Anexo.Create(
+                patient.Id,
+                "payload.xml",
+                "Documento",
+                "/uploads/payload.xml",
+                32,
+                Guid.NewGuid());
+            db.Patients.Add(patient);
+            db.Anexos.Add(anexo);
+            await db.SaveChangesAsync();
+
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:LocalPath"] = tempDir })
+                .Build();
+            var controller = new AnexosController(
+                new LocalStorageService(cfg, tempDir),
+                new AnexoRepository(db),
+                cfg,
+                NullLogger<AnexosController>.Instance)
+                .WithUser("Admin");
+
+            var res = await controller.GetFile(anexo.Id);
+            var fileResult = Assert.IsType<PhysicalFileResult>(res);
+            Assert.Equal("application/octet-stream", fileResult.ContentType);
+            Assert.Equal("payload.xml", fileResult.FileDownloadName);
+            Assert.Equal("nosniff", controller.Response.Headers["X-Content-Type-Options"].ToString());
+            Assert.Contains("sandbox", controller.Response.Headers["Content-Security-Policy"].ToString());
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UsersController_DoesNotExposeEmailSearchOracleToNonAdmins_High08()
+    {
+        var repo = new InMemoryUserRepo();
+        var prof = NewUser("Prof Maria", "segredo.pessoal@ufma.br", UserRole.Professor);
+        await repo.AddAsync(prof);
+
+        var controller = new UsersController(repo, new StubHasher(), NullLogger<UsersController>.Instance);
+
+        controller.WithUser("Student");
+        var studentRes = Assert.IsType<OkObjectResult>(await controller.Get(search: "segredo.pessoal"));
+        var studentList = Assert.IsAssignableFrom<IEnumerable<UserDto>>(studentRes.Value).ToList();
+        Assert.Empty(studentList);
+
+        var studentByName = Assert.IsType<OkObjectResult>(await controller.Get(search: "Maria"));
+        var byNameList = Assert.IsAssignableFrom<IEnumerable<UserDto>>(studentByName.Value).ToList();
+        Assert.Single(byNameList);
+        Assert.Equal(string.Empty, byNameList[0].Email);
+
+        controller.WithUser("Admin");
+        var adminRes = Assert.IsType<OkObjectResult>(await controller.Get(search: "segredo.pessoal"));
+        var adminList = Assert.IsAssignableFrom<IEnumerable<UserDto>>(adminRes.Value).ToList();
+        Assert.Single(adminList);
+        Assert.Equal("segredo.pessoal@ufma.br", adminList[0].Email);
+
+        Assert.IsType<BadRequestObjectResult>(await controller.Get(role: "cargo_inexistente"));
+    }
+
+    [Fact]
+    public async Task AppointmentsController_DeniesStudentStartOnUnassignedAppointment_High09()
+    {
+        var studentId = Guid.NewGuid();
+        var unassigned = Appointment.Create(
+            Guid.NewGuid(), Guid.NewGuid(),
+            DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2),
+            Guid.NewGuid(), studentId: null);
+
+        var controller = new AppointmentsController(
+            new InMemoryAppointmentRepo(unassigned), null!, null!, null!, NullLogger<AppointmentsController>.Instance, null!)
+            .WithUser("Student", studentId);
+
+        Assert.IsType<ForbidResult>(await controller.RegisterStart(unassigned.Id));
+        Assert.IsType<ForbidResult>(await controller.RegisterFinish(unassigned.Id));
+    }
+
+    [Fact]
+    public async Task EvolutionsController_ValidatesProfessorIdRole_High10()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var userRepo = new UserRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        var clinic = Clinic.CreateBasic("Clinica II", "Desc", 4, 8, 18, "Bloco B");
+        var patient = NewPatient("Paciente Evo");
+        var studentA = NewUser("Aluno A", "alunoa@ufma.br", UserRole.Student);
+        var studentB = NewUser("Aluno B", "alunob@ufma.br", UserRole.Student);
+        var prof = NewUser("Prof Real", "profreal@ufma.br", UserRole.Professor);
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        db.Users.AddRange(studentA, studentB, prof);
+        db.Appointments.Add(Appointment.Create(patient.Id, prof.Id, DateTime.UtcNow, DateTime.UtcNow.AddHours(1), clinic.Id, studentId: studentA.Id, professorId: prof.Id));
+        await db.SaveChangesAsync();
+
+        var controller = new EvolutionsController(prontuarioRepo, NullLogger<EvolutionsController>.Instance, null!, apptRepo, userRepo)
+            .WithUser("Student", studentA.Id);
+
+        // Tentar apontar outro Student como ProfessorId deve retornar 400
+        var invalidProf = await controller.Create(new CreateEvolutionRequest(
+            patient.Id, "Procedimento realizado", studentB.Id, clinic.Id));
+        Assert.IsType<BadRequestObjectResult>(invalidProf);
+
+        // Apontar um Professor válido deve funcionar (200)
+        var validProf = await controller.Create(new CreateEvolutionRequest(
+            patient.Id, "Procedimento realizado", prof.Id, clinic.Id));
+        Assert.IsType<OkObjectResult>(validProf);
+    }
+
+    [Fact]
+    public async Task LogsController_RejectsDisallowedClientAction_AndHonorsOccurredAt_High11()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var repo = new LogAuditoriaRepository(db);
+        var controller = new LogsController(repo, NullLogger<LogsController>.Instance)
+            .WithUser("Student");
+
+        // Ação forjada fora da allowlist -> 400
+        var forged = await controller.RegisterAccess(new RegisterAuditAccessRequest("123", "DELETE_ALL_PATIENTS"));
+        Assert.IsType<BadRequestObjectResult>(forged);
+
+        // Ação permitida com OccurredAt retroativo válido (MED-11)
+        var pastUtc = DateTime.UtcNow.AddHours(-2);
+        var ok = await controller.RegisterAccess(new RegisterAuditAccessRequest(Guid.NewGuid().ToString(), "VIEW_PRONTUARIO", pastUtc));
+        var created = Assert.IsType<ObjectResult>(ok);
+        Assert.Equal(201, created.StatusCode);
+
+        var (items, total) = await repo.GetPagedAsync(1, 10, null, "VIEW_PRONTUARIO", null);
+        Assert.Equal(1, total);
+        Assert.True(Math.Abs((items[0].DataHora - pastUtc).TotalSeconds) < 2);
+    }
+
+    [Fact]
+    public async Task AppointmentRepository_UpdateAsync_DoesNotOverwriteConcurrentPatientChanges_High12()
+    {
+        var dbName = $"high12_{Guid.NewGuid():N}";
+        Guid apptId;
+        Guid patientId;
+
+        using (var seedDb = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var clinic = Clinic.CreateBasic("Clinica III", "Desc", 4, 8, 18, "Bloco C");
+            var patient = NewPatient("Nome Original");
+            var doctor = NewUser("Doc", "doc@ufma.br", UserRole.Professor);
+            var appt = Appointment.Create(patient.Id, doctor.Id, DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2), clinic.Id);
+            seedDb.Clinics.Add(clinic);
+            seedDb.Patients.Add(patient);
+            seedDb.Users.Add(doctor);
+            seedDb.Appointments.Add(appt);
+            await seedDb.SaveChangesAsync();
+            apptId = appt.Id;
+            patientId = patient.Id;
+        }
+
+        // Contexto 1 lê appointment (com Include(Patient) contendo "Nome Original")
+        using var db1 = TestHelpers.CreateInMemoryDb(dbName);
+        var repo1 = new AppointmentRepository(db1);
+        var loadedAppt = await repo1.GetByIdAsync(apptId);
+        Assert.NotNull(loadedAppt);
+
+        // Contexto 2 altera o nome do paciente concorrentemente
+        using (var db2 = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var p2 = await db2.Patients.FindAsync(patientId);
+            p2!.FullName = "Nome Atualizado Pela Recepcao";
+            await db2.SaveChangesAsync();
+        }
+
+        // Contexto 1 atualiza apenas o status do agendamento
+        loadedAppt!.RegisterArrival();
+        await repo1.UpdateAsync(loadedAppt);
+
+        // Contexto 3 verifica que a alteração do paciente NÃO foi sobrescrita (lost-update prevenido!)
+        using var db3 = TestHelpers.CreateInMemoryDb(dbName);
+        var finalPatient = await db3.Patients.FindAsync(patientId);
+        var finalAppt = await db3.Appointments.FindAsync(apptId);
+        Assert.Equal("Nome Atualizado Pela Recepcao", finalPatient!.FullName);
+        Assert.Equal(AppointmentStatus.Arrived, finalAppt!.Status);
+    }
+
+    [Fact]
+    public async Task TreatmentPlanRepository_UpdateAsync_PersistsDetachedItemAddModifyRemove_High13()
+    {
+        var dbName = $"high13_{Guid.NewGuid():N}";
+        Guid planId;
+        Guid item1Id;
+        Guid item2Id;
+
+        using (var seedDb = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var repo = new TreatmentPlanRepository(seedDb);
+            var plan = TreatmentPlan.Create(Guid.NewGuid(), Guid.NewGuid(), "Plano Detached");
+            plan.Approve();
+            plan.AddItem(Guid.NewGuid(), "Item 1", 10m, 11, null);
+            plan.AddItem(Guid.NewGuid(), "Item 2", 20m, 12, null);
+            await repo.AddAsync(plan);
+            planId = plan.Id;
+            item1Id = plan.Items[0].Id;
+            item2Id = plan.Items[1].Id;
+        }
+
+        TreatmentPlan detached;
+        using (var readDb = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            detached = await readDb.TreatmentPlans.AsNoTracking().Include(p => p.Items).FirstAsync(p => p.Id == planId);
+        }
+
+        detached.UpdateItemStatus(item1Id, TreatmentItemStatus.Completed);
+        detached.RemoveItem(item2Id);
+        detached.AddItem(Guid.NewGuid(), "Item 3", 30m, 13, null);
+
+        using (var updateDb = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var repo = new TreatmentPlanRepository(updateDb);
+            await repo.UpdateAsync(detached);
+        }
+
+        using (var verifyDb = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var saved = await verifyDb.TreatmentPlans.Include(p => p.Items).FirstAsync(p => p.Id == planId);
+            Assert.Equal(2, saved.Items.Count);
+            Assert.Contains(saved.Items, i => i.Id == item1Id && i.Status == TreatmentItemStatus.Completed);
+            Assert.DoesNotContain(saved.Items, i => i.Id == item2Id);
+            Assert.Contains(saved.Items, i => i.ProcedureName == "Item 3");
+        }
+    }
+
+    [Fact]
+    public async Task PatientsController_ValidatesCpf_ClearsAddress_AndAnonymizesOnDelete_High21_Med05()
+    {
+        Assert.False(CPF.IsValid("11111111111"));
+        Assert.False(CPF.IsValid("12345678900"));
+        Assert.True(CPF.IsValid("52998224725"));
+
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patientRepo = new PatientRepository(db);
+        var changeRepo = new PatientChangeLogRepository(db);
+        var controller = new PatientsController(patientRepo, changeRepo, NullLogger<PatientsController>.Instance, null!)
+            .WithUser("Admin");
+
+        // CPF com dígito verificador inválido -> 400
+        var badCpf = await controller.Create(new PatientsController.CreatePatientRequest(
+            null, "Paciente Ruim", null, "12345678900", null, null, null, "98999990000",
+            new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc), "M", null, true, null));
+        Assert.IsType<BadRequestObjectResult>(badCpf);
+
+        // Criação válida com endereço e depois limpeza explícita via ClearAddress=true (HIGH-27)
+        var address = Address.Create("Rua A", "10", null, "Centro", "São Luís", "MA", "65000-000");
+        var created = Assert.IsType<CreatedAtActionResult>(await controller.Create(new PatientsController.CreatePatientRequest(
+            null, "Paciente Bom", null, "52998224725", null, null, null, "98999990000",
+            new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc), "M", address, true, null)));
+        var patient = Assert.IsType<Patient>(created.Value);
+        Assert.NotNull(patient.Address);
+
+        var updateResult = await controller.Update(patient.Id, new PatientsController.UpdatePatientRequest(
+            patient.Id, "Paciente Bom", null, "52998224725", null, null, null, "98999990000",
+            new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc), "M", null, true, IsActive: null, ClearAddress: true));
+        Assert.IsType<NoContentResult>(updateResult);
+        var updatedPatient = await db.Patients.FindAsync(patient.Id);
+        Assert.NotNull(updatedPatient);
+        Assert.Null(updatedPatient!.Address);
+
+        // Anonimização LGPD via DELETE limpa PII e marca inativo (MED-05)
+        Assert.IsType<NoContentResult>(await controller.Delete(patient.Id));
+        var anonymized = await db.Patients.FindAsync(patient.Id);
+        Assert.NotNull(anonymized);
+        Assert.False(anonymized!.IsActive);
+        Assert.Null(anonymized.Address);
+        Assert.Empty(await patientRepo.GetAllAsync(1, 20, null));
+    }
+
+    [Fact]
+    public async Task ReportRepository_StatisticalStudies_HandlesNumericJsonWithoutAborting_Med07()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clinica Infantil", "Desc", 4, 8, 18, "Bloco A");
+        var patient = NewPatient("Crianca Teste");
+        patient.BirthDate = new DateTime(2018, 3, 15, 0, 0, 0, DateTimeKind.Utc);
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        // JSON contendo números e booleanos em campos que antes faziam .GetString() direto
+        db.ClinicalSheets.Add(ClinicalSheetRecord.Create(
+            patient.Id, "odontopediatria",
+            "{\"escovacoesDia\": 3, \"usoFluor\": true, \"mamadeiraNoturna\": 1}",
+            1, Guid.NewGuid()));
+        await db.SaveChangesAsync();
+
+        var repo = new ReportRepository(db, null, NullLogger<ReportRepository>.Instance);
+        var result = await repo.GetStatisticalStudiesAsync(null, null, null);
+        Assert.NotNull(result);
+        Assert.True(result.ContainsKey("management"));
+        Assert.True(result.ContainsKey("patientDataset"));
+    }
+
+    [Fact]
+    public async Task TreatmentPlansController_GetAllByPatient_ReturnsFullPlanHistory_Crit12()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patientId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        var completedPlan = TreatmentPlan.Create(patientId, userId, "Plano Anterior");
+        completedPlan.AddItem(Guid.NewGuid(), "Profilaxia", 0m, 11, null);
+        completedPlan.Approve();
+        completedPlan.UpdateItemStatus(completedPlan.Items[0].Id, TreatmentItemStatus.Completed);
+        Assert.Equal(TreatmentPlanStatus.Completed, completedPlan.Status);
+
+        var newPlan = TreatmentPlan.Create(patientId, userId, "Novo Plano");
+        newPlan.AddItem(Guid.NewGuid(), "Restauração", 0m, 26, null);
+
+        var repo = new TreatmentPlanRepository(db);
+        await repo.AddAsync(completedPlan);
+        await repo.AddAsync(newPlan);
+
+        var controller = new TreatmentPlansController(repo, NullLogger<TreatmentPlansController>.Instance, null!)
+            .WithUser("Professor", userId);
+
+        var res = Assert.IsType<OkObjectResult>(await controller.GetAllByPatient(patientId));
+        var plans = Assert.IsAssignableFrom<IEnumerable<TreatmentPlan>>(res.Value).ToList();
+        Assert.Equal(2, plans.Count);
+        Assert.Contains(plans, p => p.Id == completedPlan.Id && p.Status == TreatmentPlanStatus.Completed);
+        Assert.Contains(plans, p => p.Id == newPlan.Id && p.Status == TreatmentPlanStatus.Draft);
+    }
+}

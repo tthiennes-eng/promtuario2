@@ -51,6 +51,12 @@ public sealed class TreatmentPlan : Entity
 
     public void AddItem(Guid procedureId, string procedureName, decimal value, int? toothNumber, string? observation = null, Guid? itemId = null)
     {
+        if (value < 0m)
+            throw new InvalidOperationException("O valor do procedimento não pode ser negativo.");
+
+        if (Status == TreatmentPlanStatus.Cancelled)
+            throw new InvalidOperationException("Não é possível adicionar itens a um plano cancelado.");
+
         if (itemId.HasValue && itemId.Value != Guid.Empty && Items.Exists(i => i.Id == itemId.Value))
         {
             return;
@@ -62,6 +68,15 @@ public sealed class TreatmentPlan : Entity
             Status = TreatmentPlanStatus.InProgress;
         }
         UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void RevertToDraft()
+    {
+        if (Status == TreatmentPlanStatus.Approved || Status == TreatmentPlanStatus.InProgress)
+        {
+            Status = TreatmentPlanStatus.Draft;
+            UpdatedAt = DateTime.UtcNow;
+        }
     }
 
     public bool UpdateItemStatus(Guid itemId, TreatmentItemStatus status)
@@ -87,8 +102,6 @@ public sealed class TreatmentPlan : Entity
 
     private void RecalculateStatusFromItems()
     {
-        if (Status == TreatmentPlanStatus.Cancelled) return;
-
         if (Items.Count == 0)
         {
             if (Status == TreatmentPlanStatus.InProgress || Status == TreatmentPlanStatus.Completed)
@@ -105,26 +118,33 @@ public sealed class TreatmentPlan : Entity
             return;
         }
 
+        // Plano em rascunho não pode avançar automaticamente para InProgress/Completed sem aprovação docente
+        if (Status == TreatmentPlanStatus.Draft)
+        {
+            return;
+        }
+
+        // Se estava cancelado e um item foi reaberto (activeItems.Count > 0), recalcula o status ativo
         if (activeItems.TrueForAll(i => i.Status == TreatmentItemStatus.Completed))
         {
             Status = TreatmentPlanStatus.Completed;
         }
         else if (activeItems.Exists(i => i.Status == TreatmentItemStatus.InProgress || i.Status == TreatmentItemStatus.Completed))
         {
-            if (Status == TreatmentPlanStatus.Approved ||
-                Status == TreatmentPlanStatus.Completed)
-            {
-                Status = TreatmentPlanStatus.InProgress;
-            }
+            Status = TreatmentPlanStatus.InProgress;
         }
-        else if (Status == TreatmentPlanStatus.Completed)
+        else
         {
+            // Todos os itens ativos estão Pending -> retorna para Approved (saindo de Completed, InProgress ou Cancelled)
             Status = TreatmentPlanStatus.Approved;
         }
     }
 
     public void Approve()
     {
+        if (Status == TreatmentPlanStatus.Completed || Status == TreatmentPlanStatus.Cancelled)
+            throw new InvalidOperationException("Não é possível aprovar um plano já concluído ou cancelado.");
+
         Status = TreatmentPlanStatus.Approved;
         RecalculateStatusFromItems();
         UpdatedAt = DateTime.UtcNow;
@@ -132,6 +152,11 @@ public sealed class TreatmentPlan : Entity
 
     public void Complete()
     {
+        if (Status == TreatmentPlanStatus.Draft)
+            throw new InvalidOperationException("Não é possível concluir um plano de tratamento ainda em rascunho (aguardando aprovação docente).");
+        if (Status == TreatmentPlanStatus.Cancelled)
+            throw new InvalidOperationException("Não é possível concluir um plano de tratamento cancelado.");
+
         Status = TreatmentPlanStatus.Completed;
         UpdatedAt = DateTime.UtcNow;
     }

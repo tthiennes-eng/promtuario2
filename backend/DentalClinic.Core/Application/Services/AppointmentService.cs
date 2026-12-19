@@ -45,21 +45,23 @@ public class AppointmentService : IAppointmentService
 
     public async Task<bool> HasConflictAsync(Guid doctorId, DateTime start, DateTime end)
     {
-        var existing = await _appointmentRepository.GetByRangeAsync(start.Date, start.Date.AddDays(1), null);
+        var startUtc = BrazilTimeHelper.NormalizeUtc(start);
+        var endUtc = BrazilTimeHelper.NormalizeUtc(end);
+        if (endUtc <= startUtc) return false;
+
+        var existing = await _appointmentRepository.GetByRangeAsync(startUtc, endUtc, null);
 
         return existing.Any(a =>
-            a.DoctorId == doctorId &&
+            (a.DoctorId == doctorId || a.ProfessorId == doctorId || a.StudentId == doctorId) &&
             a.Status != AppointmentStatus.Cancelled &&
             a.Status != AppointmentStatus.NoShow &&
             a.Status != AppointmentStatus.Missed &&
-            ((start >= a.StartTime && start < a.EndTime) ||
-             (end > a.StartTime && end <= a.EndTime) ||
-             (start <= a.StartTime && end >= a.EndTime)));
+            a.StartTime < endUtc &&
+            a.EndTime > startUtc);
     }
 
     public async Task AddToWaitListAsync(Guid patientId, Guid clinicId, string procedure)
     {
-        // Lógica para lista de espera (seria uma nova tabela no banco)
         await Task.CompletedTask;
     }
 
@@ -68,8 +70,10 @@ public class AppointmentService : IAppointmentService
         var appointment = await _appointmentRepository.GetByIdAsync(appointmentId);
         if (appointment == null) return Result<bool>.Failure("Agendamento não encontrado.");
 
+        if (appointment.Status == AppointmentStatus.Completed)
+            return Result<bool>.Failure("Não é possível cancelar um agendamento já concluído.");
+
         appointment.UpdateStatus(AppointmentStatus.Cancelled);
-        // Em produção, registraríamos o motivo e quem cancelou para auditoria
         await _appointmentRepository.UpdateAsync(appointment);
 
         return Result<bool>.Ok(true);

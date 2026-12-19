@@ -23,6 +23,7 @@ public class TreatmentPlansController : ControllerBase
     private readonly IAppointmentRepository? _appointmentRepository;
     private readonly IWaitListRepository? _waitListRepository;
     private readonly IUserRepository? _userRepository;
+    private readonly IProntuarioRepository? _prontuarioRepository;
 
     public TreatmentPlansController(
         ITreatmentPlanRepository repository,
@@ -30,7 +31,8 @@ public class TreatmentPlansController : ControllerBase
         IHubContext<ClinicHub> hubContext,
         IAppointmentRepository? appointmentRepository = null,
         IWaitListRepository? waitListRepository = null,
-        IUserRepository? userRepository = null)
+        IUserRepository? userRepository = null,
+        IProntuarioRepository? prontuarioRepository = null)
     {
         _repository = repository;
         _logger = logger;
@@ -38,12 +40,22 @@ public class TreatmentPlansController : ControllerBase
         _appointmentRepository = appointmentRepository;
         _waitListRepository = waitListRepository;
         _userRepository = userRepository;
+        _prontuarioRepository = prontuarioRepository;
     }
 
     private bool IsSupervisor() =>
-        User?.IsInRole("Professor") == true ||
-        User?.IsInRole("Admin") == true ||
-        User?.IsInRole("Coordinator") == true;
+        User?.Identity?.IsAuthenticated == true &&
+        (User.IsInRole("Professor") ||
+         User.IsInRole("Admin") ||
+         User.IsInRole("Coordinator"));
+
+    private Task<bool> CanAccessPatientAsync(Guid patientId) =>
+        DentalClinic.Api.Infrastructure.PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            User,
+            patientId,
+            _appointmentRepository,
+            _prontuarioRepository,
+            _repository);
 
     private async Task<string?> ResolveResponsiblePairAsync(Guid patientId, Guid actorUserId)
     {
@@ -69,7 +81,7 @@ public class TreatmentPlansController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients.All.SendAsync("ProntuarioUpdated", new
+                await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup).SendAsync("ProntuarioUpdated", new
                 {
                     patientId,
                     sheetType = "treatment_plan"
@@ -87,6 +99,7 @@ public class TreatmentPlansController : ControllerBase
         try
         {
             var completedItem = plan.Items.FirstOrDefault(i => i.Id == completedItemId);
+            Guid? finishedApptId = null;
             if (_appointmentRepository != null)
             {
                 var todayBrazil = BrazilTimeHelper.ToBrazilTime(DateTime.UtcNow).Date;
@@ -112,6 +125,7 @@ public class TreatmentPlansController : ControllerBase
                 {
                     matchingAppt.RegisterFinish();
                     await _appointmentRepository.UpdateAsync(matchingAppt);
+                    finishedApptId = matchingAppt.Id;
 
                     if (_waitListRepository != null)
                     {
@@ -125,7 +139,7 @@ public class TreatmentPlansController : ControllerBase
                         }
                         if (waitEntries.Count > 0 && _hubContext != null)
                         {
-                            await _hubContext.Clients.All.SendAsync("WaitListUpdated", new
+                            await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("WaitListUpdated", new
                             {
                                 clinicId = matchingAppt.ClinicId,
                                 patientId = plan.PatientId
@@ -137,8 +151,9 @@ public class TreatmentPlansController : ControllerBase
 
             if (_hubContext != null)
             {
-                await _hubContext.Clients.All.SendAsync("AppointmentUpdated", new
+                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("AppointmentUpdated", new
                 {
+                    id = finishedApptId,
                     patientId = plan.PatientId,
                     procedureCompleted = true
                 });
@@ -151,15 +166,35 @@ public class TreatmentPlansController : ControllerBase
     }
 
     /// <summary>
-    /// Obtém o plano de tratamento ativo (ou último plano concluído) de um paciente.
+    /// Obtém o plano de tratamento ativo (ou último plano concluído) de um paciente (CRIT-05).
     /// </summary>
     [HttpGet("active/{patientId}")]
     [HttpGet("patient/{patientId}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetActive(Guid patientId)
     {
+        if (!await CanAccessPatientAsync(patientId))
+            return Forbid();
+
         var plan = await _repository.GetActivePlanByPatientIdAsync(patientId);
         if (plan == null) return NotFound();
         return Ok(plan);
+    }
+
+    /// <summary>
+    /// Lista todos os planos de tratamento de um paciente (ativo e históricos concluídos).
+    /// </summary>
+    [HttpGet("patient/{patientId}/all")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
+    public async Task<IActionResult> GetAllByPatient(Guid patientId)
+    {
+        if (!await CanAccessPatientAsync(patientId))
+            return Forbid();
+
+        var plans = (await _repository.GetAllByPatientIdAsync(patientId))
+            .OrderByDescending(p => p.CreatedAt)
+            .ToList();
+        return Ok(plans);
     }
 
     /// <summary>
@@ -211,6 +246,9 @@ public class TreatmentPlansController : ControllerBase
         if (request.PatientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
 
+        if (!IsSupervisor() && (_appointmentRepository != null || _prontuarioRepository != null) && !await CanAccessPatientAsync(request.PatientId))
+            return Forbid();
+
         var responsiblePair = await ResolveResponsiblePairAsync(request.PatientId, userId);
 
         var existing = await _repository.GetActivePlanByPatientIdAsync(request.PatientId);
@@ -219,83 +257,101 @@ public class TreatmentPlansController : ControllerBase
              existing.Status == TreatmentPlanStatus.Approved ||
              existing.Status == TreatmentPlanStatus.InProgress);
 
-        if (canAppendToExisting && existing != null)
+        try
         {
+            if (canAppendToExisting && existing != null)
+            {
+                if (request.Items != null && request.Items.Count > 0)
+                {
+                    var existingIds = existing.Items.Select(i => i.Id).ToHashSet();
+                    var existingKeys = existing.Items
+                        .Select(i => $"{i.ProcedureName}|{i.ToothNumber}|{i.Observation}")
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                    // Valida antecipadamente se algum item.Id pertence a outro plano para evitar erro 500 (23505)
+                    foreach (var item in request.Items)
+                    {
+                        if (item.Id.HasValue && item.Id.Value != Guid.Empty && !existingIds.Contains(item.Id.Value))
+                        {
+                            var ownerPlanId = await _repository.GetItemOwnerPlanIdAsync(item.Id.Value);
+                            if (ownerPlanId.HasValue && ownerPlanId.Value != existing.Id)
+                            {
+                                return Conflict(new { message = "Um ou mais procedimentos possuem identificador já vinculado a outro plano de tratamento." });
+                            }
+                        }
+                    }
+
+                    var addedAny = false;
+                    foreach (var item in request.Items)
+                    {
+                        if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
+                        var procName = item.ProcedureName.Trim();
+                        var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
+
+                        if (item.Id.HasValue && item.Id.Value != Guid.Empty)
+                        {
+                            if (existingIds.Contains(item.Id.Value)) continue;
+                            existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation, item.Id.Value);
+                            existingIds.Add(item.Id.Value);
+                            addedAny = true;
+                        }
+                        else
+                        {
+                            var key = $"{procName}|{item.ToothNumber}|{item.Observation}";
+                            if (existingKeys.Contains(key)) continue;
+                            existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation);
+                            existingKeys.Add(key);
+                            addedAny = true;
+                        }
+                    }
+                    if (addedAny)
+                    {
+                        // Aluno adicionando procedimento a plano já aprovado/em andamento exige nova aprovação docente (HIGH-02)
+                        if (!IsSupervisor() &&
+                            (existing.Status == TreatmentPlanStatus.Approved || existing.Status == TreatmentPlanStatus.InProgress))
+                        {
+                            existing.RevertToDraft();
+                        }
+                        existing.SetResponsiblePair(responsiblePair);
+                        await _repository.UpdateAsync(existing);
+                        await NotifyProntuarioUpdatedAsync(existing.PatientId);
+                    }
+                }
+                return Ok(existing);
+            }
+
+            // Se o plano anterior do mesmo paciente já está Completed/Cancelled, ignora itens legados desse plano
+            // para evitar deadlock HTTP 409 ao iniciar um novo ciclo de tratamento (CRIT-12).
+            var previousCompletedPlanItemIds = existing != null &&
+                (existing.Status == TreatmentPlanStatus.Completed || existing.Status == TreatmentPlanStatus.Cancelled)
+                ? existing.Items.Select(i => i.Id).ToHashSet()
+                : new HashSet<Guid>();
+
+            var filteredNewItems = new List<TreatmentPlanItemInput>();
             if (request.Items != null && request.Items.Count > 0)
             {
-                var existingIds = existing.Items.Select(i => i.Id).ToHashSet();
-                var existingKeys = existing.Items
-                    .Select(i => $"{i.ProcedureName}|{i.ToothNumber}|{i.Observation}")
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-                // Valida antecipadamente se algum item.Id pertence a outro plano para evitar erro 500 (23505)
                 foreach (var item in request.Items)
                 {
-                    if (item.Id.HasValue && item.Id.Value != Guid.Empty && !existingIds.Contains(item.Id.Value))
+                    if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
+                    if (item.Id.HasValue && item.Id.Value != Guid.Empty)
                     {
+                        if (previousCompletedPlanItemIds.Contains(item.Id.Value))
+                            continue;
+
                         var ownerPlanId = await _repository.GetItemOwnerPlanIdAsync(item.Id.Value);
-                        if (ownerPlanId.HasValue && ownerPlanId.Value != existing.Id)
+                        if (ownerPlanId.HasValue)
                         {
                             return Conflict(new { message = "Um ou mais procedimentos possuem identificador já vinculado a outro plano de tratamento." });
                         }
                     }
-                }
-
-                var addedAny = false;
-                foreach (var item in request.Items)
-                {
-                    if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
-                    var procName = item.ProcedureName.Trim();
-                    var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
-
-                    if (item.Id.HasValue && item.Id.Value != Guid.Empty)
-                    {
-                        if (existingIds.Contains(item.Id.Value)) continue;
-                        existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation, item.Id.Value);
-                        existingIds.Add(item.Id.Value);
-                        addedAny = true;
-                    }
-                    else
-                    {
-                        var key = $"{procName}|{item.ToothNumber}|{item.Observation}";
-                        if (existingKeys.Contains(key)) continue;
-                        existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation);
-                        existingKeys.Add(key);
-                        addedAny = true;
-                    }
-                }
-                if (addedAny)
-                {
-                    existing.SetResponsiblePair(responsiblePair);
-                    await _repository.UpdateAsync(existing);
-                    await NotifyProntuarioUpdatedAsync(existing.PatientId);
+                    filteredNewItems.Add(item);
                 }
             }
-            return Ok(existing);
-        }
 
-        if (request.Items != null && request.Items.Count > 0)
-        {
-            foreach (var item in request.Items)
-            {
-                if (item.Id.HasValue && item.Id.Value != Guid.Empty)
-                {
-                    var ownerPlanId = await _repository.GetItemOwnerPlanIdAsync(item.Id.Value);
-                    if (ownerPlanId.HasValue)
-                    {
-                        return Conflict(new { message = "Um ou mais procedimentos possuem identificador já vinculado a outro plano de tratamento." });
-                    }
-                }
-            }
-        }
-
-        var plan = TreatmentPlan.Create(request.PatientId, userId, request.Description ?? "Plano de tratamento", responsiblePair);
-        if (request.Items != null)
-        {
+            var plan = TreatmentPlan.Create(request.PatientId, userId, request.Description ?? "Plano de tratamento", responsiblePair);
             var seenNewIds = new HashSet<Guid>();
-            foreach (var item in request.Items)
+            foreach (var item in filteredNewItems)
             {
-                if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
                 if (item.Id.HasValue && item.Id.Value != Guid.Empty && !seenNewIds.Add(item.Id.Value))
                 {
                     continue;
@@ -303,11 +359,16 @@ public class TreatmentPlansController : ControllerBase
                 var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
                 plan.AddItem(procId, item.ProcedureName.Trim(), item.Value ?? 0, item.ToothNumber, item.Observation, item.Id);
             }
-        }
-        await _repository.AddAsync(plan);
-        await NotifyProntuarioUpdatedAsync(plan.PatientId);
 
-        return CreatedAtAction(nameof(GetActive), new { patientId = plan.PatientId }, plan);
+            await _repository.AddAsync(plan);
+            await NotifyProntuarioUpdatedAsync(plan.PatientId);
+
+            return CreatedAtAction(nameof(GetActive), new { patientId = plan.PatientId }, plan);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     /// <summary>
@@ -317,11 +378,23 @@ public class TreatmentPlansController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> AddItem(Guid id, [FromBody] AddTreatmentItemRequest request)
     {
+        if (!Guid.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actorId) || actorId == Guid.Empty)
+            return Unauthorized();
+
         if (string.IsNullOrWhiteSpace(request.ProcedureName))
             return BadRequest(new { message = "Nome do procedimento é obrigatório." });
 
         var plan = await _repository.GetByIdAsync(id);
         if (plan == null) return NotFound();
+
+        if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
+            return Forbid();
+
+        // Impede reabrir plano Completed ou alterar plano Cancelled via AddItem (HIGH-02)
+        if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
+        {
+            return Conflict(new { message = "Este plano já está concluído ou cancelado. Crie um novo plano de tratamento para adicionar procedimentos." });
+        }
 
         if (request.Id.HasValue && request.Id.Value != Guid.Empty)
         {
@@ -337,16 +410,30 @@ public class TreatmentPlansController : ControllerBase
             }
         }
 
-        Guid.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actorId);
-        var responsiblePair = await ResolveResponsiblePairAsync(plan.PatientId, actorId);
-        plan.SetResponsiblePair(responsiblePair);
+        try
+        {
+            var responsiblePair = await ResolveResponsiblePairAsync(plan.PatientId, actorId);
+            plan.SetResponsiblePair(responsiblePair);
 
-        var procId = request.ProcedureId == Guid.Empty ? Guid.NewGuid() : request.ProcedureId;
-        plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation, request.Id);
-        await _repository.UpdateAsync(plan);
-        await NotifyProntuarioUpdatedAsync(plan.PatientId);
+            var procId = request.ProcedureId == Guid.Empty ? Guid.NewGuid() : request.ProcedureId;
+            plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation, request.Id);
 
-        return Ok(plan);
+            // Se um aluno adicionar item a plano já aprovado/em andamento, exige nova aprovação docente (HIGH-02)
+            if (!IsSupervisor() &&
+                (plan.Status == TreatmentPlanStatus.Approved || plan.Status == TreatmentPlanStatus.InProgress))
+            {
+                plan.RevertToDraft();
+            }
+
+            await _repository.UpdateAsync(plan);
+            await NotifyProntuarioUpdatedAsync(plan.PatientId);
+
+            return Ok(plan);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     /// <summary>
@@ -356,8 +443,14 @@ public class TreatmentPlansController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> UpdateItemStatus(Guid planId, Guid itemId, [FromBody] UpdateTreatmentItemStatusRequest request)
     {
+        if (!Guid.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actorId) || actorId == Guid.Empty)
+            return Unauthorized();
+
         var plan = await _repository.GetByIdAsync(planId);
         if (plan == null) return NotFound(new { message = "Plano de tratamento não encontrado." });
+
+        if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
+            return Forbid();
 
         var raw = request.Status?.Trim() ?? string.Empty;
         TreatmentItemStatus parsedStatus;
@@ -394,7 +487,6 @@ public class TreatmentPlansController : ControllerBase
         if (!plan.UpdateItemStatus(itemId, parsedStatus))
             return NotFound(new { message = "Item não encontrado no plano." });
 
-        Guid.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actorId);
         var responsiblePair = await ResolveResponsiblePairAsync(plan.PatientId, actorId);
         plan.SetResponsiblePair(responsiblePair);
 
@@ -416,6 +508,9 @@ public class TreatmentPlansController : ControllerBase
     {
         var plan = await _repository.GetByIdAsync(planId);
         if (plan == null) return NotFound();
+
+        if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
+            return Forbid();
 
         // Após aprovado/em andamento/concluído, somente Professor, Coordenador ou Admin podem remover itens
         if (plan.Status != TreatmentPlanStatus.Draft && !IsSupervisor())

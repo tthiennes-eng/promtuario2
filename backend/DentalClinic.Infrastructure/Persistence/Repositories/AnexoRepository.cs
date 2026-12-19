@@ -26,6 +26,8 @@ public class AnexoRepository : IAnexoRepository
     public async Task<IEnumerable<Anexo>> GetByPacienteIdAsync(Guid pacienteId)
     {
         return await _context.Anexos
+            .AsNoTracking()
+            .Include(a => a.CriadoPor)
             .Where(a => a.PacienteId == pacienteId)
             .OrderByDescending(a => a.CreatedAt)
             .ToListAsync();

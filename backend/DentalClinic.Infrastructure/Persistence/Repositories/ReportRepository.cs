@@ -31,14 +31,20 @@ public class ReportRepository : IReportRepository
 
     /// <summary>
     /// Normaliza um intervalo de datas para consulta em UTC de forma inclusiva no dia final
-    /// quando o horário final for 00:00:00 ou igual ao início, sem expandir indevidamente para +1 mês.
+    /// quando o horário final for 00:00:00 (UTC ou horário de Brasília) ou igual ao início,
+    /// sem expandir indevidamente para +1 mês.
     /// </summary>
     public static (DateTime StartUtc, DateTime EndUtc, bool IsEmpty) NormalizeInclusiveRange(DateTime start, DateTime end)
     {
         var startUtc = NormalizeUtc(start);
         var endUtc = NormalizeUtc(end);
 
-        if (endUtc.TimeOfDay == TimeSpan.Zero && endUtc.Date >= startUtc.Date)
+        if (BrazilTimeHelper.IsBrazilMidnight(endUtc) && endUtc >= startUtc)
+        {
+            var endBrazilDate = BrazilTimeHelper.ToBrazilTime(endUtc).Date;
+            endUtc = BrazilTimeHelper.BrazilDateToUtcEndInclusive(endBrazilDate);
+        }
+        else if (endUtc.TimeOfDay == TimeSpan.Zero && endUtc.Date >= startUtc.Date)
         {
             endUtc = endUtc.Date.AddDays(1).AddTicks(-1);
         }
@@ -57,7 +63,7 @@ public class ReportRepository : IReportRepository
 
     public async Task<DashboardStats> GetDashboardStatsAsync()
     {
-        var totalPatients = await _context.Patients.CountAsync(p => p.IsActive);
+        var totalPatients = await _context.Patients.AsNoTracking().CountAsync(p => p.IsActive);
 
         var todayBrazil = BrazilTimeHelper.ToBrazilTime(DateTime.UtcNow).Date;
         var todayStartUtc = BrazilTimeHelper.BrazilDateToUtcStart(todayBrazil);
@@ -65,29 +71,42 @@ public class ReportRepository : IReportRepository
         var firstDayOfMonthUtc = BrazilTimeHelper.BrazilDateToUtcStart(new DateTime(todayBrazil.Year, todayBrazil.Month, 1));
 
         var appointmentsToday = await _context.Appointments
+            .AsNoTracking()
             .CountAsync(a => a.StartTime >= todayStartUtc && a.StartTime < tomorrowStartUtc
                 && a.Status != AppointmentStatus.Cancelled
                 && a.Status != AppointmentStatus.NoShow
                 && a.Status != AppointmentStatus.Missed);
 
         var proceduresThisMonth = await _context.Set<TreatmentItem>()
-            .CountAsync(i => i.Status == TreatmentItemStatus.Completed && i.UpdatedAt >= firstDayOfMonthUtc);
+            .AsNoTracking()
+            .CountAsync(i => i.Status == TreatmentItemStatus.Completed && (i.UpdatedAt ?? i.CreatedAt) >= firstDayOfMonthUtc);
 
         var pendingAlerts = await _context.Evolutions
+            .AsNoTracking()
             .CountAsync(e => !e.IsSignedByProfessor);
 
-        var growthData = new List<MonthlyGrowth>();
+        // Consulta única dos últimos 6 meses em vez de 6 CountAsync sequenciais (LOW-02)
+        var firstMonthBrazil = new DateTime(todayBrazil.Year, todayBrazil.Month, 1).AddMonths(-5);
+        var rangeStartUtc = BrazilTimeHelper.BrazilDateToUtcStart(firstMonthBrazil);
+        var rangeEndUtc = BrazilTimeHelper.BrazilDateToUtcStart(new DateTime(todayBrazil.Year, todayBrazil.Month, 1).AddMonths(1));
+
+        var completedStartTimes = await _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.StartTime >= rangeStartUtc && a.StartTime < rangeEndUtc && a.Status == AppointmentStatus.Completed)
+            .Select(a => a.StartTime)
+            .ToListAsync();
+
+        var monthCounts = completedStartTimes
+            .Select(t => BrazilTimeHelper.ToBrazilTime(t))
+            .GroupBy(b => (b.Year, b.Month))
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        var growthData = new List<MonthlyGrowth>(6);
         for (int i = 5; i >= 0; i--)
         {
-            var monthDate = todayBrazil.AddMonths(-i);
-            var monthStartBrazil = new DateTime(monthDate.Year, monthDate.Month, 1);
-            var start = BrazilTimeHelper.BrazilDateToUtcStart(monthStartBrazil);
-            var end = BrazilTimeHelper.BrazilDateToUtcStart(monthStartBrazil.AddMonths(1));
-
-            var count = await _context.Appointments
-                .CountAsync(a => a.StartTime >= start && a.StartTime < end && a.Status == AppointmentStatus.Completed);
-
-            growthData.Add(new MonthlyGrowth(monthDate.ToString("MMM"), count));
+            var monthDate = new DateTime(todayBrazil.Year, todayBrazil.Month, 1).AddMonths(-i);
+            var count = monthCounts.GetValueOrDefault((monthDate.Year, monthDate.Month), 0);
+            growthData.Add(new MonthlyGrowth(monthDate.ToString("MMM", CultureInfo.GetCultureInfo("pt-BR")), count));
         }
 
         return new DashboardStats(
@@ -104,11 +123,13 @@ public class ReportRepository : IReportRepository
         var (startUtc, endUtc, isEmpty) = NormalizeInclusiveRange(start, end);
         if (isEmpty) return Array.Empty<ProductionReport>();
 
+        // Agrupa por ProfessorId + Nome para não mesclar docentes homônimos (LOW-02)
         var report = await _context.Evolutions
+            .AsNoTracking()
             .Where(e => e.CreatedAt >= startUtc && e.CreatedAt <= endUtc && e.IsSignedByProfessor)
-            .GroupBy(e => e.Professor.Name)
+            .GroupBy(e => new { e.ProfessorId, Name = e.Professor.Name })
             .Select(g => new ProductionReport(
-                g.Key,
+                g.Key.Name,
                 "Professor",
                 g.Count(),
                 0
@@ -138,23 +159,26 @@ public class ReportRepository : IReportRepository
         var clinicMap = clinics.ToDictionary(c => c.Id, c => c.Name);
 
         var totalAppointments = appointments.Count;
+        var effectiveAppointments = appointments.Count(a => a.Status != AppointmentStatus.Cancelled);
         var completed = appointments.Count(a => a.Status == AppointmentStatus.Completed);
         var absent = appointments.Count(a => a.Status == AppointmentStatus.NoShow || a.Status == AppointmentStatus.Missed);
 
-        var occupancyRate = totalAppointments > 0 ? Math.Round(completed * 100.0 / totalAppointments, 1) : 0.0;
-        var absenceRate = totalAppointments > 0 ? Math.Round(absent * 100.0 / totalAppointments, 1) : 0.0;
+        // Exclui cancelados do denominador da taxa de ocupação/efetivação (MED-07)
+        var occupancyRate = effectiveAppointments > 0 ? Math.Round(completed * 100.0 / effectiveAppointments, 1) : 0.0;
+        var absenceRate = effectiveAppointments > 0 ? Math.Round(absent * 100.0 / effectiveAppointments, 1) : 0.0;
 
         var byClinic = appointments
             .GroupBy(a => a.ClinicId)
             .Select(g =>
             {
                 var groupTotal = g.Count();
+                var groupEffective = g.Count(a => a.Status != AppointmentStatus.Cancelled);
                 var groupCompleted = g.Count(a => a.Status == AppointmentStatus.Completed);
                 var name = clinicMap.TryGetValue(g.Key, out var n) ? n : "Clínica Geral";
                 return new SpecialtyProductionDto(
                     name,
                     groupTotal,
-                    groupTotal > 0 ? Math.Round(groupCompleted * 100.0 / groupTotal, 1) : 0.0
+                    groupEffective > 0 ? Math.Round(groupCompleted * 100.0 / groupEffective, 1) : 0.0
                 );
             })
             .OrderByDescending(s => s.AppointmentCount)
@@ -163,21 +187,20 @@ public class ReportRepository : IReportRepository
         int completedItems;
         if (clinicId.HasValue && clinicId.Value != Guid.Empty)
         {
-            var clinicPatientIds = appointments.Select(a => a.PatientId).Distinct().ToList();
-            completedItems = clinicPatientIds.Count == 0
-                ? 0
-                : await _context.Set<TreatmentItem>()
-                    .AsNoTracking()
-                    .CountAsync(i =>
-                        i.Status == TreatmentItemStatus.Completed &&
-                        i.UpdatedAt >= startUtc && i.UpdatedAt <= endUtc &&
-                        _context.TreatmentPlans.Any(p => p.Id == i.TreatmentPlanId && clinicPatientIds.Contains(p.PatientId)));
+            // Quando filtrado por clínica, contabiliza procedimentos/evoluções concluídas na própria clínica (MED-07)
+            var clinicEvolutions = await _context.Evolutions
+                .AsNoTracking()
+                .CountAsync(e => e.ClinicId == clinicId.Value && e.CreatedAt >= startUtc && e.CreatedAt <= endUtc);
+            completedItems = Math.Max(completed, clinicEvolutions);
         }
         else
         {
             completedItems = await _context.Set<TreatmentItem>()
                 .AsNoTracking()
-                .CountAsync(i => i.Status == TreatmentItemStatus.Completed && i.UpdatedAt >= startUtc && i.UpdatedAt <= endUtc);
+                .CountAsync(i =>
+                    i.Status == TreatmentItemStatus.Completed &&
+                    (i.UpdatedAt ?? i.CreatedAt) >= startUtc &&
+                    (i.UpdatedAt ?? i.CreatedAt) <= endUtc);
         }
 
         return new ClinicMetricsReport(
@@ -276,18 +299,29 @@ public class ReportRepository : IReportRepository
     {
         DateTime? startUtc = start.HasValue ? NormalizeUtc(start.Value) : null;
         DateTime? endUtc = end.HasValue ? NormalizeUtc(end.Value) : null;
-        if (endUtc.HasValue && endUtc.Value.TimeOfDay == TimeSpan.Zero && (!startUtc.HasValue || endUtc.Value.Date >= startUtc.Value.Date))
+        if (endUtc.HasValue)
         {
-            endUtc = endUtc.Value.Date.AddDays(1).AddTicks(-1);
+            if (BrazilTimeHelper.IsBrazilMidnight(endUtc.Value) && (!startUtc.HasValue || endUtc.Value >= startUtc.Value))
+            {
+                var endBrazilDate = BrazilTimeHelper.ToBrazilTime(endUtc.Value).Date;
+                endUtc = BrazilTimeHelper.BrazilDateToUtcEndInclusive(endBrazilDate);
+            }
+            else if (endUtc.Value.TimeOfDay == TimeSpan.Zero && (!startUtc.HasValue || endUtc.Value.Date >= startUtc.Value.Date))
+            {
+                endUtc = endUtc.Value.Date.AddDays(1).AddTicks(-1);
+            }
         }
 
-        var cacheKey = $"stats:v3:{startUtc?.ToString("yyyyMMddHH") ?? "all"}:{endUtc?.ToString("yyyyMMddHH") ?? "all"}:{clinicId?.ToString() ?? "all"}";
+        var cacheKey = $"stats:v4:{startUtc?.ToString("yyyyMMddHH") ?? "all"}:{endUtc?.ToString("yyyyMMddHH") ?? "all"}:{clinicId?.ToString() ?? "all"}";
         if (_cache != null && _cache.TryGetValue(cacheKey, out Dictionary<string, object>? cached) && cached != null)
         {
             return cached;
         }
 
-        var clinics = await SafeLoadAsync(() => _context.Clinics.AsNoTracking().ToListAsync());
+        var hadLoadError = false;
+        void MarkLoadError() => hadLoadError = true;
+
+        var clinics = await SafeLoadAsync(() => _context.Clinics.AsNoTracking().ToListAsync(), MarkLoadError);
 
         // Aplica filtros de data e clínica diretamente no SQL antes de materializar
         var filteredAppointments = await SafeLoadAsync(() =>
@@ -297,7 +331,7 @@ public class ReportRepository : IReportRepository
             if (endUtc.HasValue) q = q.Where(a => a.StartTime <= endUtc.Value);
             if (clinicId.HasValue) q = q.Where(a => a.ClinicId == clinicId.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         var filteredEvolutions = await SafeLoadAsync(() =>
         {
@@ -310,7 +344,7 @@ public class ReportRepository : IReportRepository
             if (endUtc.HasValue) q = q.Where(e => e.CreatedAt <= endUtc.Value);
             if (clinicId.HasValue) q = q.Where(e => e.ClinicId == clinicId.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         var filteredPrescriptions = await SafeLoadAsync(() =>
         {
@@ -319,7 +353,7 @@ public class ReportRepository : IReportRepository
             if (endUtc.HasValue) q = q.Where(p => p.CreatedAt <= endUtc.Value);
             if (clinicId.HasValue) q = q.Where(p => p.ClinicId == clinicId.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         var filteredCertificates = await SafeLoadAsync(() =>
         {
@@ -328,7 +362,7 @@ public class ReportRepository : IReportRepository
             if (endUtc.HasValue) q = q.Where(c => c.CreatedAt <= endUtc.Value);
             if (clinicId.HasValue) q = q.Where(c => c.ClinicId == clinicId.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         var filteredWaitList = await SafeLoadAsync(() =>
         {
@@ -337,78 +371,130 @@ public class ReportRepository : IReportRepository
             if (endUtc.HasValue) q = q.Where(w => w.CreatedAt <= endUtc.Value);
             if (clinicId.HasValue) q = q.Where(w => w.ClinicId == clinicId.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
-        // Carrega fichas clínicas, odontogramas, planos, anexos e auditoria já respeitando o período selecionado
+        // Quando filtrado por clínica, restringe os IDs de pacientes ANTES de consultar as demais tabelas (HIGH-15)
+        List<Guid>? clinicScopedIds = null;
+        if (clinicId.HasValue)
+        {
+            clinicScopedIds = filteredAppointments.Select(a => a.PatientId)
+                .Concat(filteredEvolutions.Select(e => e.PatientId))
+                .Concat(filteredPrescriptions.Select(p => p.PatientId))
+                .Concat(filteredCertificates.Select(c => c.PatientId))
+                .Concat(filteredWaitList.Select(w => w.PatientId))
+                .Distinct()
+                .ToList();
+        }
+
         var periodPlans = await SafeLoadAsync(() =>
         {
+            if (clinicScopedIds != null && clinicScopedIds.Count == 0)
+                return Task.FromResult(new List<TreatmentPlan>());
             var q = _context.TreatmentPlans.AsNoTracking().Include(p => p.Items).AsQueryable();
+            if (clinicScopedIds != null) q = q.Where(p => clinicScopedIds.Contains(p.PatientId));
             if (startUtc.HasValue) q = q.Where(p => p.CreatedAt >= startUtc.Value);
             if (endUtc.HasValue) q = q.Where(p => p.CreatedAt <= endUtc.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         var periodOdontograms = await SafeLoadAsync(() =>
         {
+            if (clinicScopedIds != null && clinicScopedIds.Count == 0)
+                return Task.FromResult(new List<Odontogram>());
             var q = _context.Odontograms.AsNoTracking().AsQueryable();
+            if (clinicScopedIds != null) q = q.Where(o => clinicScopedIds.Contains(o.PatientId));
             if (startUtc.HasValue) q = q.Where(o => (o.UpdatedAt ?? o.CreatedAt) >= startUtc.Value);
             if (endUtc.HasValue) q = q.Where(o => (o.UpdatedAt ?? o.CreatedAt) <= endUtc.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
-        var periodClinicalSheets = await SafeLoadAsync(() =>
+        var periodClinicalSheets = await SafeLoadAsync(async () =>
         {
+            if (clinicScopedIds != null && clinicScopedIds.Count == 0)
+                return new List<ClinicalSheetRecord>();
+
+            if (_context.Database.IsNpgsql())
+            {
+                // Carrega apenas a 1ª e a última versão por (paciente_id, tipo) no período para evitar OOM com JSONB histórico (HIGH-15)
+                var sqlQuery = _context.ClinicalSheets
+                    .FromSqlInterpolated($@"
+                        SELECT id, paciente_id, tipo, dados_json, versao, criado_por, dupla_responsavel, criado_em, atualizado_em
+                        FROM (
+                            SELECT f.*,
+                                   ROW_NUMBER() OVER (PARTITION BY f.paciente_id, LOWER(TRIM(f.tipo)) ORDER BY f.versao ASC, f.criado_em ASC) AS rn_asc,
+                                   ROW_NUMBER() OVER (PARTITION BY f.paciente_id, LOWER(TRIM(f.tipo)) ORDER BY f.versao DESC, f.criado_em DESC) AS rn_desc
+                            FROM prontuario_fichas f
+                            WHERE ({startUtc}::timestamptz IS NULL OR f.criado_em >= {startUtc})
+                              AND ({endUtc}::timestamptz IS NULL OR f.criado_em <= {endUtc})
+                        ) sub
+                        WHERE rn_asc = 1 OR rn_desc = 1")
+                    .AsNoTracking();
+                if (clinicScopedIds != null)
+                {
+                    sqlQuery = sqlQuery.Where(s => clinicScopedIds.Contains(s.PatientId));
+                }
+                return await sqlQuery.OrderBy(s => s.Version).ThenBy(s => s.CreatedAt).ToListAsync();
+            }
+
             var q = _context.ClinicalSheets.AsNoTracking().AsQueryable();
+            if (clinicScopedIds != null) q = q.Where(s => clinicScopedIds.Contains(s.PatientId));
             if (startUtc.HasValue) q = q.Where(s => s.CreatedAt >= startUtc.Value);
             if (endUtc.HasValue) q = q.Where(s => s.CreatedAt <= endUtc.Value);
-            return q.OrderBy(s => s.Version).ThenBy(s => s.CreatedAt).ToListAsync();
-        });
+            return await q.OrderBy(s => s.Version).ThenBy(s => s.CreatedAt).ToListAsync();
+        }, MarkLoadError);
 
         var periodLegacyAnamneses = await SafeLoadAsync(() =>
         {
+            if (clinicScopedIds != null && clinicScopedIds.Count == 0)
+                return Task.FromResult(new List<Anamnese>());
             var q = _context.Anamneses.AsNoTracking().AsQueryable();
+            if (clinicScopedIds != null) q = q.Where(a => clinicScopedIds.Contains(a.PatientId));
             if (startUtc.HasValue) q = q.Where(a => a.CreatedAt >= startUtc.Value);
             if (endUtc.HasValue) q = q.Where(a => a.CreatedAt <= endUtc.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         var periodAnexos = await SafeLoadAsync(() =>
         {
+            if (clinicScopedIds != null && clinicScopedIds.Count == 0)
+                return Task.FromResult(new List<Anexo>());
             var q = _context.Anexos.AsNoTracking().AsQueryable();
+            if (clinicScopedIds != null) q = q.Where(a => clinicScopedIds.Contains(a.PacienteId));
             if (startUtc.HasValue) q = q.Where(a => a.CreatedAt >= startUtc.Value);
             if (endUtc.HasValue) q = q.Where(a => a.CreatedAt <= endUtc.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         var periodAttachments = await SafeLoadAsync(() =>
         {
+            if (clinicScopedIds != null && clinicScopedIds.Count == 0)
+                return Task.FromResult(new List<Attachment>());
             var q = _context.Attachments.AsNoTracking().AsQueryable();
+            if (clinicScopedIds != null) q = q.Where(a => clinicScopedIds.Contains(a.PatientId));
             if (startUtc.HasValue) q = q.Where(a => a.UploadDate >= startUtc.Value);
             if (endUtc.HasValue) q = q.Where(a => a.UploadDate <= endUtc.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         var periodChangeLogs = await SafeLoadAsync(() =>
         {
+            if (clinicScopedIds != null && clinicScopedIds.Count == 0)
+                return Task.FromResult(new List<PatientChangeLog>());
             var q = _context.PatientChangeLogs.AsNoTracking().AsQueryable();
+            if (clinicScopedIds != null) q = q.Where(l => clinicScopedIds.Contains(l.PatientId));
             if (startUtc.HasValue) q = q.Where(l => l.Timestamp >= startUtc.Value);
             if (endUtc.HasValue) q = q.Where(l => l.Timestamp <= endUtc.Value);
             return q.ToListAsync();
-        });
+        }, MarkLoadError);
 
         // Escopo de pacientes: respeita clínica e/ou período selecionado (exclui pacientes inativos/anonimizados)
         var patients = await SafeLoadAsync(() =>
         {
-            if (clinicId.HasValue)
+            if (clinicScopedIds != null)
             {
-                var ids = filteredAppointments.Select(a => a.PatientId)
-                    .Concat(filteredEvolutions.Select(e => e.PatientId))
-                    .Concat(filteredPrescriptions.Select(p => p.PatientId))
-                    .Concat(filteredCertificates.Select(c => c.PatientId))
-                    .Concat(filteredWaitList.Select(w => w.PatientId))
-                    .Distinct()
-                    .ToList();
-                return _context.Patients.AsNoTracking().Where(p => p.IsActive && ids.Contains(p.Id)).ToListAsync();
+                if (clinicScopedIds.Count == 0)
+                    return Task.FromResult(new List<Patient>());
+                return _context.Patients.AsNoTracking().Where(p => p.IsActive && clinicScopedIds.Contains(p.Id)).ToListAsync();
             }
 
             if (startUtc.HasValue || endUtc.HasValue)
@@ -436,7 +522,7 @@ public class ReportRepository : IReportRepository
             }
 
             return _context.Patients.AsNoTracking().Where(p => p.IsActive).ToListAsync();
-        });
+        }, MarkLoadError);
 
         var scopedPatientIds = patients.Select(p => p.Id).ToHashSet();
         var scopedPatients = patients;
@@ -1172,13 +1258,15 @@ public class ReportRepository : IReportRepository
             ? Math.Round(filteredCertificates.Average(c => c.DaysOfRest), 1)
             : 0.0;
 
-        // Série mensal (últimos 6 meses)
+        // Série mensal (últimos 6 meses no fuso de Brasília - MED-07)
         var monthlyTrend = new List<Dictionary<string, object>>();
+        var nowBrazil = BrazilTimeHelper.ToBrazilTime(now);
+        var currentMonthStartBrazil = new DateTime(nowBrazil.Year, nowBrazil.Month, 1);
         for (int i = 5; i >= 0; i--)
         {
-            var mRef = now.AddMonths(-i);
-            var mStart = new DateTime(mRef.Year, mRef.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-            var mEnd = mStart.AddMonths(1);
+            var mRefBrazil = currentMonthStartBrazil.AddMonths(-i);
+            var mStart = BrazilTimeHelper.BrazilDateToUtcStart(mRefBrazil);
+            var mEnd = BrazilTimeHelper.BrazilDateToUtcStart(mRefBrazil.AddMonths(1));
 
             var mAppts = filteredAppointments.Where(a => a.StartTime >= mStart && a.StartTime < mEnd).ToList();
             var mEvos = filteredEvolutions.Count(e => e.CreatedAt >= mStart && e.CreatedAt < mEnd);
@@ -1188,7 +1276,7 @@ public class ReportRepository : IReportRepository
 
             monthlyTrend.Add(new Dictionary<string, object>
             {
-                ["month"] = mStart.ToString("MM/yyyy"),
+                ["month"] = mRefBrazil.ToString("MM/yyyy"),
                 ["appointments"] = mAppts.Count,
                 ["completed"] = mAppts.Count(a => a.Status == AppointmentStatus.Completed),
                 ["missed"] = mAppts.Count(a => a.Status is AppointmentStatus.NoShow or AppointmentStatus.Missed),
@@ -1606,7 +1694,10 @@ public class ReportRepository : IReportRepository
             ["patientDataset"] = patientDataset,
         };
 
-        _cache?.Set(cacheKey, payload, TimeSpan.FromSeconds(30));
+        if (!hadLoadError)
+        {
+            _cache?.Set(cacheKey, payload, TimeSpan.FromSeconds(30));
+        }
         return payload;
     }
 
@@ -1617,7 +1708,7 @@ public class ReportRepository : IReportRepository
                 ? dt.ToUniversalTime()
                 : DateTime.SpecifyKind(dt, DateTimeKind.Utc);
 
-    private async Task<List<T>> SafeLoadAsync<T>(Func<Task<List<T>>> loader)
+    private async Task<List<T>> SafeLoadAsync<T>(Func<Task<List<T>>> loader, Action? onError = null)
     {
         try
         {
@@ -1625,10 +1716,20 @@ public class ReportRepository : IReportRepository
         }
         catch (Exception ex)
         {
+            onError?.Invoke();
             _logger?.LogWarning(ex, "Falha ao carregar dados de {EntityType} para relatório.", typeof(T).Name);
             return new List<T>();
         }
     }
+
+    private static string SafeJsonString(JsonElement el) => el.ValueKind switch
+    {
+        JsonValueKind.String => (el.GetString() ?? string.Empty).Trim(),
+        JsonValueKind.Number => el.GetRawText().Trim(),
+        JsonValueKind.True => "true",
+        JsonValueKind.False => "false",
+        _ => string.Empty,
+    };
 
     private static int ComputeAge(DateTime birthDate, DateTime now)
     {
@@ -2130,7 +2231,7 @@ public class ReportRepository : IReportRepository
             // Avaliação da Dor (Clínica II e legada)
             string dorStatus = root.TryGetProperty("dor", out var dorEl) && dorEl.ValueKind == JsonValueKind.String ? (dorEl.GetString() ?? "").Trim() : "";
             double? painScale = root.TryGetProperty("dorIntensidadeEscala", out var scaleEl)
-                ? TryParseFirstDouble(scaleEl.ValueKind == JsonValueKind.Number ? scaleEl.GetRawText() : scaleEl.GetString())
+                ? TryParseFirstDouble(SafeJsonString(scaleEl))
                 : null;
             bool hasPainTypes = false;
             if (root.TryGetProperty("dorTipos", out var dtArr) && dtArr.ValueKind == JsonValueKind.Array)
@@ -2227,7 +2328,7 @@ public class ReportRepository : IReportRepository
 
             if (root.TryGetProperty("profundidade", out var profEl))
             {
-                var raw = profEl.ValueKind == JsonValueKind.Number ? profEl.GetRawText() : profEl.GetString();
+                var raw = SafeJsonString(profEl);
                 var depth = TryParseFirstDouble(raw);
                 if (depth.HasValue && depth.Value > 0 && depth.Value <= 25)
                 {
@@ -2846,7 +2947,7 @@ public class ReportRepository : IReportRepository
                 if (tooth.Value.ValueKind != JsonValueKind.Object) continue;
                 foreach (var surf in tooth.Value.EnumerateObject())
                 {
-                    var v = (surf.Value.GetString() ?? "").Trim();
+                    var v = SafeJsonString(surf.Value);
                     if (v == "0" || v == "1")
                     {
                         total++;
@@ -3008,7 +3109,7 @@ public class ReportRepository : IReportRepository
                     if (tooth.Value.ValueKind != JsonValueKind.Object) continue;
                     foreach (var surf in tooth.Value.EnumerateObject())
                     {
-                        var code = (surf.Value.GetString() ?? "").Trim();
+                        var code = SafeJsonString(surf.Value);
                         if (code is "1" or "3" or "8" or "9" or "10") result.HasCaries = true;
                         if (code is "9" or "10") result.HasExtractionOrEndo = true;
                     }
@@ -3023,7 +3124,7 @@ public class ReportRepository : IReportRepository
                     if (tooth.Value.ValueKind != JsonValueKind.Object) continue;
                     foreach (var surf in tooth.Value.EnumerateObject())
                     {
-                        var code = (surf.Value.GetString() ?? "").Trim();
+                        var code = SafeJsonString(surf.Value);
                         var label = code switch
                         {
                             "1" or "2" => "Lesão em esmalte (RX)",

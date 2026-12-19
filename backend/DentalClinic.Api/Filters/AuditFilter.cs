@@ -36,11 +36,19 @@ public class AuditFilter : IAsyncActionFilter
         if (path.StartsWith("/api/logs", StringComparison.OrdinalIgnoreCase))
             return;
         var method = context.HttpContext.Request.Method;
+        var isSensitiveRead = method == "GET" && (
+            path.Contains("/prontuario", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/odontogram", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/patients", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/anexos", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/documentos", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/treatmentplans", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/evolutions", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/reports", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/users", StringComparison.OrdinalIgnoreCase));
 
-        // Registra apenas ações de escrita ou acessos a dados sensíveis (case-insensitive)
-        if (method != "GET"
-            || path.Contains("prontuario", StringComparison.OrdinalIgnoreCase)
-            || path.Contains("odontogram", StringComparison.OrdinalIgnoreCase))
+        // Registra ações de escrita, autenticação e leituras de dados clínicos/LGPD (HIGH-11)
+        if (method != "GET" || isSensitiveRead)
         {
             try
             {
@@ -54,6 +62,7 @@ public class AuditFilter : IAsyncActionFilter
 
                 var rawRecurso = path.Split('/').Skip(2).FirstOrDefault() ?? "API";
                 var recurso = rawRecurso.Length > 100 ? rawRecurso[..100] : rawRecurso;
+                var userAgent = context.HttpContext.Request.Headers.UserAgent.ToString();
 
                 var auditLog = new LogAuditoria
                 {
@@ -61,6 +70,7 @@ public class AuditFilter : IAsyncActionFilter
                     Acao = acao,
                     Recurso = recurso,
                     IpAddress = context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1",
+                    UserAgent = string.IsNullOrWhiteSpace(userAgent) ? null : (userAgent.Length > 500 ? userAgent[..500] : userAgent),
                     DataHora = DateTime.UtcNow,
                     Detalhes = JsonSerializer.Serialize(new
                     {

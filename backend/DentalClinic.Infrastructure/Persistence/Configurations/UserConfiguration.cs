@@ -55,15 +55,18 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.CreatedAt).HasColumnName("criado_em");
         builder.Property(u => u.UpdatedAt).HasColumnName("atualizado_em");
 
+        var rolesComparer = new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<UserRole>>(
+            (c1, c2) => (c1 ?? new List<UserRole>()).SequenceEqual(c2 ?? new List<UserRole>()),
+            c => (c ?? new List<UserRole>()).Aggregate(0, (a, v) => HashCode.Combine(a, v.GetHashCode())),
+            c => (c ?? new List<UserRole>()).ToList());
+
         // Roles como JSONB
         builder.Property(u => u.Roles)
             .HasColumnName("perfis_json")
-            .HasColumnType("jsonb");
+            .HasColumnType("jsonb")
+            .Metadata.SetValueComparer(rolesComparer);
 
         // Ignora a Role única se ela for apenas um helper da lista de Roles
         builder.Ignore(u => u.Role);
-        
-        // Ignora Address pois está marcado como [NotMapped] na entidade
-        builder.Ignore(u => u.Address);
     }
 }

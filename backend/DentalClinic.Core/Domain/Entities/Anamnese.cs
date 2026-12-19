@@ -32,9 +32,13 @@ public sealed class Anamnese : Entity
         };
     }
 
-    public void Update(string respostasJson)
+    public void Update(string respostasJson, Guid? updatedByUserId = null)
     {
         RespostasJson = respostasJson;
+        if (updatedByUserId.HasValue && updatedByUserId.Value != Guid.Empty)
+        {
+            CriadoPorId = updatedByUserId.Value;
+        }
         UpdatedAt = DateTime.UtcNow;
     }
 }

@@ -58,17 +58,26 @@ public class ProntuarioRepository : IProntuarioRepository
         Guid resolvedClinicId = Guid.Empty;
         if (clinicId.HasValue && clinicId.Value != Guid.Empty)
         {
-            var clinicExists = await _context.Clinics.AnyAsync(c => c.Id == clinicId.Value);
-            if (clinicExists)
+            var clinicExists = await _context.Clinics.AsNoTracking().AnyAsync(c => c.Id == clinicId.Value);
+            if (!clinicExists)
             {
-                resolvedClinicId = clinicId.Value;
+                throw new InvalidOperationException("Clínica informada não foi encontrada.");
             }
+            resolvedClinicId = clinicId.Value;
         }
-
-        if (resolvedClinicId == Guid.Empty)
+        else
         {
-            var clinic = await _context.Clinics.FirstOrDefaultAsync();
-            resolvedClinicId = clinic?.Id ?? Guid.Empty;
+            var clinic = await _context.Clinics
+                .AsNoTracking()
+                .Where(c => c.IsActive)
+                .OrderBy(c => c.CreatedAt)
+                .FirstOrDefaultAsync()
+                ?? await _context.Clinics.AsNoTracking().OrderBy(c => c.CreatedAt).FirstOrDefaultAsync();
+            if (clinic == null)
+            {
+                throw new InvalidOperationException("Nenhuma clínica cadastrada para registrar a evolução.");
+            }
+            resolvedClinicId = clinic.Id;
         }
 
         var resolvedProfessorId = professorId == Guid.Empty ? studentId : professorId;
@@ -95,6 +104,7 @@ public class ProntuarioRepository : IProntuarioRepository
     public async Task<IEnumerable<Evolution>> GetEvolutionHistoryAsync(Guid patientId)
     {
         return await _context.Evolutions
+            .AsNoTracking()
             .Include(e => e.Professor)
             .Include(e => e.Student)
             .Include(e => e.Clinic)
@@ -134,7 +144,12 @@ public class ProntuarioRepository : IProntuarioRepository
 
     public async Task UpdateEvolutionAsync(Evolution evolution)
     {
-        _context.Evolutions.Update(evolution);
+        // Evita DbSet.Update(evolution), que marca Professor/Student/Clinic/Patient como Modified (HIGH-12)
+        var entry = _context.Entry(evolution);
+        if (entry.State == EntityState.Detached)
+        {
+            entry.State = EntityState.Modified;
+        }
         await _context.SaveChangesAsync();
     }
 
@@ -156,6 +171,7 @@ public class ProntuarioRepository : IProntuarioRepository
     public async Task<IEnumerable<Prescription>> GetPrescriptionHistoryAsync(Guid patientId)
     {
         return await _context.Prescriptions
+            .AsNoTracking()
             .Include(p => p.Doctor)
             .Where(p => p.PatientId == patientId)
             .OrderByDescending(p => p.CreatedAt)
@@ -174,6 +190,7 @@ public class ProntuarioRepository : IProntuarioRepository
     public async Task<IEnumerable<MedicalCertificate>> GetCertificateHistoryAsync(Guid patientId)
     {
         return await _context.Certificates
+            .AsNoTracking()
             .Include(c => c.Doctor)
             .Where(c => c.PatientId == patientId)
             .OrderByDescending(c => c.CreatedAt)
@@ -196,9 +213,74 @@ public class ProntuarioRepository : IProntuarioRepository
             if (existing == null)
                 _context.Anamneses.Add(anamnese);
             else
-                existing.Update(anamnese.RespostasJson);
+                existing.Update(anamnese.RespostasJson, anamnese.CriadoPorId);
 
             await _context.SaveChangesAsync();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    public async Task<ClinicalSheetRecord> SaveAnamneseWithSheetAsync(
+        Guid patientId,
+        string respostasJson,
+        Guid userId,
+        string? responsiblePair = null)
+    {
+        var gate = GetWriteLock($"anamnese:{patientId:N}");
+        await gate.WaitAsync();
+        try
+        {
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                await using var tx = _context.Database.IsRelational()
+                    ? await _context.Database.BeginTransactionAsync()
+                    : null;
+                ClinicalSheetRecord? record = null;
+                try
+                {
+                    var existing = await GetAnamneseByPatientIdAsync(patientId);
+                    if (existing == null)
+                    {
+                        var created = Anamnese.Create(patientId, respostasJson, userId);
+                        _context.Anamneses.Add(created);
+                    }
+                    else
+                    {
+                        existing.Update(respostasJson, userId);
+                    }
+
+                    var latestVersion = await _context.ClinicalSheets
+                        .Where(s => s.PatientId == patientId && s.SheetType == "anamnese")
+                        .Select(s => (int?)s.Version)
+                        .MaxAsync() ?? 0;
+
+                    record = ClinicalSheetRecord.Create(
+                        patientId,
+                        "anamnese",
+                        respostasJson,
+                        latestVersion + 1,
+                        userId,
+                        responsiblePair);
+                    _context.ClinicalSheets.Add(record);
+
+                    await _context.SaveChangesAsync();
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    return record;
+                }
+                catch (DbUpdateException) when (attempt < 2)
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    if (record != null)
+                        _context.Entry(record).State = EntityState.Detached;
+                }
+            }
+
+            throw new InvalidOperationException("Não foi possível salvar a anamnese devido a conflito concorrente de versão.");
         }
         finally
         {
@@ -210,6 +292,7 @@ public class ProntuarioRepository : IProntuarioRepository
     {
         var normalized = sheetType.Trim().ToLowerInvariant();
         return await _context.ClinicalSheets
+            .AsNoTracking()
             .Where(s => s.PatientId == patientId && s.SheetType == normalized)
             .OrderByDescending(s => s.Version)
             .ThenByDescending(s => s.CreatedAt)
@@ -223,15 +306,27 @@ public class ProntuarioRepository : IProntuarioRepository
         await gate.WaitAsync();
         try
         {
-            var latestVersion = await _context.ClinicalSheets
-                .Where(s => s.PatientId == patientId && s.SheetType == normalized)
-                .Select(s => (int?)s.Version)
-                .MaxAsync() ?? 0;
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                var latestVersion = await _context.ClinicalSheets
+                    .Where(s => s.PatientId == patientId && s.SheetType == normalized)
+                    .Select(s => (int?)s.Version)
+                    .MaxAsync() ?? 0;
 
-            var record = ClinicalSheetRecord.Create(patientId, normalized, dataJson, latestVersion + 1, userId, responsiblePair);
-            _context.ClinicalSheets.Add(record);
-            await _context.SaveChangesAsync();
-            return record;
+                var record = ClinicalSheetRecord.Create(patientId, normalized, dataJson, latestVersion + 1, userId, responsiblePair);
+                _context.ClinicalSheets.Add(record);
+                try
+                {
+                    await _context.SaveChangesAsync();
+                    return record;
+                }
+                catch (DbUpdateException) when (attempt < 2)
+                {
+                    _context.Entry(record).State = EntityState.Detached;
+                }
+            }
+
+            throw new InvalidOperationException($"Conflito de versão ao salvar ficha '{normalized}'.");
         }
         finally
         {
@@ -243,6 +338,7 @@ public class ProntuarioRepository : IProntuarioRepository
     {
         var normalized = sheetType.Trim().ToLowerInvariant();
         return await _context.ClinicalSheets
+            .AsNoTracking()
             .Where(s => s.PatientId == patientId && s.SheetType == normalized)
             .OrderByDescending(s => s.Version)
             .ThenByDescending(s => s.CreatedAt)
@@ -251,21 +347,36 @@ public class ProntuarioRepository : IProntuarioRepository
 
     public async Task<IEnumerable<ClinicalSheetRecord>> GetAllLatestClinicalSheetsAsync(Guid patientId)
     {
-        var all = await _context.ClinicalSheets
+        if (_context.Database.IsNpgsql())
+        {
+            // Usa DISTINCT ON no PostgreSQL para evitar carregar todas as versões JSONB históricas em RAM (MED-04)
+            return await _context.ClinicalSheets
+                .FromSqlInterpolated(
+                    $"SELECT DISTINCT ON (tipo) * FROM prontuario_fichas WHERE paciente_id = {patientId} ORDER BY tipo, versao DESC, criado_em DESC")
+                .AsNoTracking()
+                .ToListAsync();
+        }
+
+        var latestIds = await _context.ClinicalSheets
+            .AsNoTracking()
             .Where(s => s.PatientId == patientId)
-            .OrderByDescending(s => s.Version)
-            .ThenByDescending(s => s.CreatedAt)
+            .GroupBy(s => s.SheetType)
+            .Select(g => g.OrderByDescending(s => s.Version).ThenByDescending(s => s.CreatedAt).Select(s => s.Id).First())
             .ToListAsync();
 
-        return all
-            .GroupBy(s => s.SheetType)
-            .Select(g => g.First())
-            .ToList();
+        if (latestIds.Count == 0)
+            return Array.Empty<ClinicalSheetRecord>();
+
+        return await _context.ClinicalSheets
+            .AsNoTracking()
+            .Where(s => latestIds.Contains(s.Id))
+            .ToListAsync();
     }
 
     public async Task<IEnumerable<ClinicalSheetRecord>> GetAllClinicalSheetVersionsAsync(Guid patientId)
     {
         return await _context.ClinicalSheets
+            .AsNoTracking()
             .Where(s => s.PatientId == patientId)
             .OrderByDescending(s => s.CreatedAt)
             .ToListAsync();

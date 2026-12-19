@@ -38,7 +38,11 @@ public class NotificationRepository : INotificationRepository
 
     public async Task UpdateAsync(Notification notification)
     {
-        _context.Set<Notification>().Update(notification);
+        var entry = _context.Entry(notification);
+        if (entry.State == EntityState.Detached)
+        {
+            entry.State = EntityState.Modified;
+        }
         await _context.SaveChangesAsync();
     }
 

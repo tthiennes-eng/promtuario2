@@ -87,4 +87,22 @@ public class NotificationsController : ControllerBase
         await _repository.MarkAllAsReadAsync(parsedId);
         return NoContent();
     }
+
+    /// <summary>
+    /// Remove todas as notificações do usuário autenticado.
+    /// </summary>
+    [HttpDelete("all")]
+    [HttpDelete]
+    public async Task<IActionResult> DeleteAll()
+    {
+        var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var parsedId)) return Unauthorized();
+
+        var existing = (await _repository.GetByUserIdAsync(parsedId)).ToList();
+        foreach (var n in existing)
+        {
+            await _repository.DeleteAsync(n);
+        }
+        return NoContent();
+    }
 }

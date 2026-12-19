@@ -29,7 +29,7 @@ public class MedicalCertificateConfiguration : IEntityTypeConfiguration<MedicalC
         builder.HasOne(c => c.Patient)
             .WithMany()
             .HasForeignKey(c => c.PatientId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(c => c.Doctor)
             .WithMany()

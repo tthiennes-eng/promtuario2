@@ -73,8 +73,8 @@ public class PatientsController : ControllerBase
             return "Nome completo deve ter pelo menos 2 caracteres.";
 
         var cpfDigits = new string((patient.CPF ?? string.Empty).Where(char.IsDigit).ToArray());
-        if (cpfDigits.Length != 11)
-            return "CPF inválido. Informe exatamente 11 dígitos.";
+        if (!DentalClinic.Core.Domain.ValueObjects.CPF.IsValid(cpfDigits))
+            return "CPF inválido. Verifique os 11 dígitos e os dígitos verificadores.";
 
         if (!string.IsNullOrWhiteSpace(patient.SusNumber))
         {
@@ -145,6 +145,16 @@ public class PatientsController : ControllerBase
         return null;
     }
 
+    private static bool IsAddressEmpty(DentalClinic.Core.Domain.ValueObjects.Address? addr) =>
+        addr == null ||
+        (string.IsNullOrWhiteSpace(addr.Street) &&
+         string.IsNullOrWhiteSpace(addr.Number) &&
+         string.IsNullOrWhiteSpace(addr.Complement) &&
+         string.IsNullOrWhiteSpace(addr.Neighborhood) &&
+         string.IsNullOrWhiteSpace(addr.City) &&
+         string.IsNullOrWhiteSpace(addr.State) &&
+         string.IsNullOrWhiteSpace(addr.ZipCode));
+
     public sealed record CreatePatientRequest(
         Guid? Id,
         string FullName,
@@ -173,7 +183,8 @@ public class PatientsController : ControllerBase
         string? Gender,
         DentalClinic.Core.Domain.ValueObjects.Address? Address,
         bool LgpdConsent,
-        bool IsActive = true);
+        bool? IsActive = null,
+        bool ClearAddress = false);
 
     [HttpPost]
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
@@ -192,7 +203,7 @@ public class PatientsController : ControllerBase
             Phone = request.Phone,
             BirthDate = request.BirthDate,
             Gender = request.Gender,
-            Address = request.Address,
+            Address = IsAddressEmpty(request.Address) ? null : request.Address,
             LgpdConsent = request.LgpdConsent,
             IsActive = true,
             CreatedAt = request.CreatedAt.HasValue && request.CreatedAt.Value != default
@@ -213,7 +224,7 @@ public class PatientsController : ControllerBase
 
             try
             {
-                await _hubContext.Clients.All.SendAsync("PatientCreated", new { id = patient.Id });
+                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientCreated", new { id = patient.Id });
             }
             catch (Exception hubEx)
             {
@@ -221,6 +232,10 @@ public class PatientsController : ControllerBase
             }
 
             return CreatedAtAction(nameof(GetById), new { id = patient.Id }, patient);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
         }
         catch (Exception ex)
         {
@@ -247,7 +262,8 @@ public class PatientsController : ControllerBase
                 return Conflict(new { message = "Já existe um paciente cadastrado com estes dados." });
             }
 
-            return BadRequest(new { message = "Não foi possível cadastrar o paciente. Verifique os dados informados." });
+            // Erros inesperados de banco/infra devem retornar 500, nunca 400 (HIGH-21)
+            return StatusCode(500, new { message = "Erro interno temporário ao cadastrar o paciente. Tente novamente." });
         }
     }
 
@@ -257,6 +273,12 @@ public class PatientsController : ControllerBase
     {
         if (request.Id.HasValue && request.Id.Value != Guid.Empty && id != request.Id.Value)
             return BadRequest();
+
+        var existing = await _patientRepository.GetByIdAsync(id);
+        if (existing == null) return NotFound();
+
+        var effectiveIsActive = request.IsActive ?? existing.IsActive;
+        var shouldClearAddress = request.ClearAddress || (request.Address != null && IsAddressEmpty(request.Address));
 
         var patient = new Patient
         {
@@ -270,17 +292,14 @@ public class PatientsController : ControllerBase
             Phone = request.Phone,
             BirthDate = request.BirthDate,
             Gender = request.Gender,
-            Address = request.Address,
+            Address = shouldClearAddress ? null : request.Address,
             LgpdConsent = request.LgpdConsent,
-            IsActive = request.IsActive
+            IsActive = effectiveIsActive
         };
 
         var validationError = ValidatePatient(patient);
         if (validationError != null)
             return BadRequest(new { message = validationError });
-
-        var existing = await _patientRepository.GetByIdAsync(id);
-        if (existing == null) return NotFound();
 
         var normalizedBirthDate = NormalizeUtc(patient.BirthDate);
 
@@ -311,8 +330,12 @@ public class PatientsController : ControllerBase
         if (existing.Gender != patient.Gender)
             changes["Gender"] = new { old = existing.Gender, @new = patient.Gender };
 
-        // Só registra e aplica alteração de endereço quando o payload inclui Address
-        if (patient.Address != null)
+        if (shouldClearAddress)
+        {
+            if (existing.Address != null)
+                changes["Address"] = new { old = existing.Address, @new = (object?)null };
+        }
+        else if (patient.Address != null)
         {
             var existingAddressJson = JsonSerializer.Serialize(existing.Address);
             var newAddressJson = JsonSerializer.Serialize(patient.Address);
@@ -335,7 +358,11 @@ public class PatientsController : ControllerBase
         existing.Phone = patient.Phone;
         existing.BirthDate = normalizedBirthDate;
         existing.Gender = patient.Gender;
-        if (patient.Address != null)
+        if (shouldClearAddress)
+        {
+            existing.Address = null;
+        }
+        else if (patient.Address != null)
         {
             existing.Address = patient.Address;
         }
@@ -347,6 +374,10 @@ public class PatientsController : ControllerBase
         {
             await _patientRepository.UpdateAsync(existing);
         }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
         catch (Exception ex)
         {
             var root = ex;
@@ -357,7 +388,8 @@ public class PatientsController : ControllerBase
                 return Conflict(new { message = "Já existe outro paciente cadastrado com este CPF." });
             }
             _logger.LogError(ex, "Erro ao atualizar paciente {PatientId}", id);
-            return BadRequest(new { message = "Não foi possível atualizar os dados do paciente." });
+            // Erros inesperados retornam 500 para o cliente não descartar o registro offline (HIGH-21)
+            return StatusCode(500, new { message = "Erro interno temporário ao atualizar os dados do paciente." });
         }
 
         // Se houver mudanças, criar log de alteração
@@ -395,7 +427,7 @@ public class PatientsController : ControllerBase
 
         try
         {
-            await _hubContext.Clients.All.SendAsync("PatientUpdated", new { id = existing.Id });
+            await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientUpdated", new { id = existing.Id });
         }
         catch (Exception hubEx)
         {
@@ -405,6 +437,9 @@ public class PatientsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Remove/anonimiza o paciente em conformidade com a LGPD preservando integridade legal do prontuário (MED-05).
+    /// </summary>
     [HttpDelete("{id}")]
     [Authorize(Roles = "Admin,Coordinator")]
     public async Task<IActionResult> Delete(Guid id)
@@ -414,22 +449,22 @@ public class PatientsController : ControllerBase
             var existing = await _patientRepository.GetByIdAsync(id);
             if (existing == null) return NotFound();
 
-            await _patientRepository.DeleteAsync(id);
+            await _patientRepository.AnonymizeAsync(id);
 
             try
             {
-                await _hubContext.Clients.All.SendAsync("PatientDeleted", id);
+                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientDeleted", id);
             }
             catch (Exception hubEx)
             {
-                _logger.LogWarning(hubEx, "Paciente {PatientId} excluído, mas falhou a notificação SignalR.", id);
+                _logger.LogWarning(hubEx, "Paciente {PatientId} anonimizado, mas falhou a notificação SignalR.", id);
             }
 
             return NoContent();
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Erro ao excluir paciente {PatientId}", id);
+            _logger.LogError(ex, "Erro ao excluir/anonimizar paciente {PatientId}", id);
             return StatusCode(500, new
             {
                 message = "Erro interno ao excluir paciente."
@@ -438,15 +473,14 @@ public class PatientsController : ControllerBase
     }
 
     /// <summary>
-    /// Retorna o histórico de alterações de um paciente específico.
+    /// Retorna o histórico de alterações cadastrais de um paciente específico (restrito a perfis administrativos/docentes - CRIT-05).
     /// </summary>
     [HttpGet("{id}/history")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> GetHistory(Guid id)
     {
         var logs = await _patientChangeLogRepository.GetByPatientIdAsync(id);
 
-        // Retorna no formato esperado pelo Flutter:
-        // id, patientId, userId, userName, timestamp, changesJson
         return Ok(logs.Select(l => new
         {
             id = l.Id.ToString(),
@@ -463,9 +497,6 @@ public class PatientsController : ControllerBase
     /// Endpoint para sincronização de pacientes entre dispositivos.
     /// Retorna todos os pacientes modificados após a data informada.
     /// </summary>
-    /// <param name="since">Data da última sincronização (UTC)</param>
-    /// <param name="page">Página (padrão: 1)</param>
-    /// <param name="pageSize">Tamanho da página (padrão: 50)</param>
     [HttpGet("sync")]
     public async Task<IActionResult> Sync(
         [FromQuery] DateTime since,
@@ -475,6 +506,8 @@ public class PatientsController : ControllerBase
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 200);
         var sinceUtc = NormalizeUtc(since);
+        // Captura timestamp ANTES da consulta para não perder alterações concorrentes (MED-05)
+        var syncedAt = DateTime.UtcNow;
         var patients = await _patientRepository.GetModifiedSinceAsync(sinceUtc, safePage, safePageSize);
         var total = await _patientRepository.CountModifiedSinceAsync(sinceUtc);
 
@@ -484,7 +517,7 @@ public class PatientsController : ControllerBase
             Total = total,
             Page = safePage,
             PageSize = safePageSize,
-            SyncedAt = DateTime.UtcNow
+            SyncedAt = syncedAt
         });
     }
 }

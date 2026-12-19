@@ -1,4 +1,6 @@
+using DentalClinic.Core.Common;
 using DentalClinic.Core.Domain.Entities;
+using DentalClinic.Core.Domain.ValueObjects;
 using FluentValidation;
 
 namespace DentalClinic.Core.Application.Validators;
@@ -7,32 +9,30 @@ public class PatientValidator : AbstractValidator<Patient>
 {
     public PatientValidator()
     {
-        // Regra para Nome: sincronizado com propriedade FullName
         RuleFor(x => x.FullName)
-            .NotEmpty().WithMessage("O nome do paciente é obrigatório.")
-            .MinimumLength(3).WithMessage("O nome deve ter pelo menos 3 caracteres.")
-            .MaximumLength(255).WithMessage("O nome não pode exceder 255 caracteres.");
+            .NotEmpty().WithMessage("Nome completo deve ter pelo menos 2 caracteres.")
+            .Must(v => !string.IsNullOrWhiteSpace(v) && v.Trim().Length >= 2)
+                .WithMessage("Nome completo deve ter pelo menos 2 caracteres.")
+            .Must(v => string.IsNullOrWhiteSpace(v) || v.Trim().Length <= 255)
+                .WithMessage("Nome completo deve ter no máximo 255 caracteres.");
 
         RuleFor(x => x.CPF)
-            .NotEmpty().WithMessage("O CPF é obrigatório.")
-            .Matches(@"^\d{11}$|^\d{3}\.\d{3}\.\d{3}-\d{2}$")
-            .WithMessage("O CPF deve conter 11 dígitos.");
+            .NotEmpty().WithMessage("CPF inválido. Informe um CPF válido com 11 dígitos.")
+            .Must(CPF.IsValid)
+            .WithMessage("CPF inválido. Verifique os 11 dígitos e os dígitos verificadores.");
 
         RuleFor(x => x.SusNumber)
-            .Must(value => string.IsNullOrWhiteSpace(value) || value.Length == 15)
-            .WithMessage("O número do SUS deve conter 15 dígitos.");
+            .Must(value => string.IsNullOrWhiteSpace(value) || value.Count(char.IsDigit) == 15)
+            .WithMessage("Número do Cartão SUS inválido. Deve conter 15 dígitos.");
 
-        // CORREÇÃO: Email passa a ser opcional (validar formato apenas quando preenchido).
-        // A regra NotEmpty() anterior rejeitava cadastros vindos do app Flutter
-        // que não informavam e-mail, impedindo a sincronização do paciente com o
-        // servidor e causando o erro "paciente não existe" ao agendar.
         RuleFor(x => x.Email)
             .EmailAddress().WithMessage("O formato do email é inválido.")
+            .MaximumLength(255).WithMessage("E-mail deve ter no máximo 255 caracteres.")
             .When(x => !string.IsNullOrWhiteSpace(x.Email));
 
-        // Regra para Data de Nascimento: Sincronizado com propriedade BirthDate
         RuleFor(x => x.BirthDate)
             .NotEmpty().WithMessage("A data de nascimento é obrigatória.")
-            .LessThan(DateTime.Now).WithMessage("A data de nascimento deve ser no passado.");
+            .Must(dt => BrazilTimeHelper.NormalizeUtc(dt) <= DateTime.UtcNow.AddDays(1))
+            .WithMessage("A data de nascimento não pode ser no futuro.");
     }
 }

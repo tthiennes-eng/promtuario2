@@ -8,8 +8,10 @@ namespace DentalClinic.Core.Domain.Repositories;
 public interface IUserSessionRepository
 {
     Task<UserSession?> GetByTokenAsync(string token);
+    Task<bool> HasActiveSessionAsync(Guid userId);
     Task AddAsync(UserSession session);
     Task UpdateAsync(UserSession session);
     Task<bool> TryRevokeAsync(Guid sessionId);
     Task RevokeAllUserSessionsAsync(Guid userId);
+    Task<int> PruneExpiredSessionsAsync(DateTime utcNow);
 }

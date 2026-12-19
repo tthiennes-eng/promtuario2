@@ -45,6 +45,34 @@ public static class BrazilTimeHelper
     public static DateTime BrazilDateToUtcStart(DateTime brazilDate)
     {
         var localMidnight = DateTime.SpecifyKind(brazilDate.Date, DateTimeKind.Unspecified);
+        if (BrazilTimeZone.IsInvalidTime(localMidnight))
+        {
+            // Transição de horário de verão (00:00 inexistente) avança para o primeiro instante válido do dia
+            localMidnight = localMidnight.AddHours(1);
+            while (BrazilTimeZone.IsInvalidTime(localMidnight))
+            {
+                localMidnight = localMidnight.AddMinutes(30);
+            }
+        }
+
+        if (BrazilTimeZone.IsAmbiguousTime(localMidnight))
+        {
+            var offsets = BrazilTimeZone.GetAmbiguousTimeOffsets(localMidnight);
+            var earliestOffset = offsets.Max();
+            return new DateTimeOffset(localMidnight, earliestOffset).UtcDateTime;
+        }
+
         return TimeZoneInfo.ConvertTimeToUtc(localMidnight, BrazilTimeZone);
+    }
+
+    public static DateTime BrazilDateToUtcEndInclusive(DateTime brazilDate)
+    {
+        return BrazilDateToUtcStart(brazilDate.Date.AddDays(1)).AddTicks(-1);
+    }
+
+    public static bool IsBrazilMidnight(DateTime utcDateTime)
+    {
+        var brt = ToBrazilTime(utcDateTime);
+        return brt.TimeOfDay == TimeSpan.Zero;
     }
 }

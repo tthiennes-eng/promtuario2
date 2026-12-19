@@ -29,5 +29,9 @@ public class LogAuditoriaConfiguration : IEntityTypeConfiguration<LogAuditoria>
             .WithMany()
             .HasForeignKey(l => l.UsuarioId)
             .OnDelete(DeleteBehavior.SetNull);
+
+        builder.HasIndex(l => l.DataHora);
+        builder.HasIndex(l => l.UsuarioId);
+        builder.HasIndex(l => l.Acao);
     }
 }

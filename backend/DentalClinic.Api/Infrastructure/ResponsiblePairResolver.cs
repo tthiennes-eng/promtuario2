@@ -1,3 +1,4 @@
+using DentalClinic.Core.Common;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 
@@ -6,8 +7,8 @@ namespace DentalClinic.Api.Infrastructure;
 /// <summary>
 /// Resolve o nome da dupla responsável por uma alteração clínica no prontuário.
 /// Prioridade:
-/// 1. Nome explícito informado no cabeçalho HTTP (X-Responsible-Pair) ou no payload;
-/// 2. Dupla (StudentName) do agendamento do paciente na mesma data (ou mais recente ativo);
+/// 1. Nome explícito informado no cabeçalho HTTP (X-Responsible-Pair) ou no payload (validado contra vínculo do aluno);
+/// 2. Dupla (StudentName) do agendamento do paciente na mesma data no fuso de Brasília (ou mais recente em até 30 dias);
 /// 3. Nome do usuário aluno/responsável que executou a ação.
 /// </summary>
 public static class ResponsiblePairResolver
@@ -40,14 +41,6 @@ public static class ResponsiblePairResolver
         IAppointmentRepository? appointmentRepository,
         IUserRepository? userRepository)
     {
-        var candidate = !string.IsNullOrWhiteSpace(explicitPair)
-            ? explicitPair.Trim()
-            : ExtractFromHeader(request);
-        if (!string.IsNullOrWhiteSpace(candidate))
-        {
-            return candidate.Length > 255 ? candidate[..255] : candidate;
-        }
-
         User? actingUser = null;
         if (userRepository != null && actingUserId != Guid.Empty)
         {
@@ -64,11 +57,59 @@ public static class ResponsiblePairResolver
             catch { }
         }
 
+        var candidate = !string.IsNullOrWhiteSpace(explicitPair)
+            ? explicitPair.Trim()
+            : ExtractFromHeader(request);
+
+        if (!string.IsNullOrWhiteSpace(candidate))
+        {
+            var isStudentOnly = actingUser != null
+                && (actingUser.Role == UserRole.Student || actingUser.Roles.Contains(UserRole.Student))
+                && !actingUser.Roles.Contains(UserRole.Admin)
+                && !actingUser.Roles.Contains(UserRole.Coordinator)
+                && !actingUser.Roles.Contains(UserRole.Professor);
+
+            if (!isStudentOnly || IsValidPairForStudent(candidate, actingUser!, appointments))
+            {
+                return candidate.Length > 255 ? candidate[..255] : candidate;
+            }
+        }
+
         return ResolveFromContext(
             storedPair: null,
             actingUser: actingUser,
             appointments: appointments,
             referenceUtc: DateTime.UtcNow);
+    }
+
+    private static bool IsValidPairForStudent(string candidate, User student, IReadOnlyList<Appointment> appointments)
+    {
+        var normalizedCandidate = candidate.Trim();
+        // Aceita se corresponder exatamente à dupla de um agendamento real do aluno com o paciente
+        if (appointments.Any(a =>
+                a.Status != AppointmentStatus.Cancelled &&
+                a.StudentId == student.Id &&
+                !string.IsNullOrWhiteSpace(a.StudentName) &&
+                string.Equals(a.StudentName.Trim(), normalizedCandidate, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        // Ou se o nome completo / primeiro nome do aluno autenticado estiver presente na dupla declarada (ex: "João / Maria")
+        var studentName = student.Name?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(studentName))
+        {
+            if (normalizedCandidate.Contains(studentName, StringComparison.OrdinalIgnoreCase))
+                return true;
+            var firstName = studentName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(firstName) && firstName.Length >= 3 &&
+                normalizedCandidate.Contains(firstName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static string ResolveFromContext(
@@ -119,11 +160,12 @@ public static class ResponsiblePairResolver
             .ToList();
         if (valid.Count == 0) return null;
 
-        var refDate = referenceUtc.Date;
+        // Usa data no fuso de Brasília em vez de UTC (MED-07)
+        var refDateBrazil = BrazilTimeHelper.ToBrazilTime(referenceUtc).Date;
         var sameDay = valid
-            .Where(a => a.StartTime.Date == refDate ||
-                        a.ActualStartTime?.Date == refDate ||
-                        a.ActualEndTime?.Date == refDate)
+            .Where(a => BrazilTimeHelper.ToBrazilTime(a.StartTime).Date == refDateBrazil ||
+                        (a.ActualStartTime.HasValue && BrazilTimeHelper.ToBrazilTime(a.ActualStartTime.Value).Date == refDateBrazil) ||
+                        (a.ActualEndTime.HasValue && BrazilTimeHelper.ToBrazilTime(a.ActualEndTime.Value).Date == refDateBrazil))
             .OrderBy(a => Math.Abs((a.StartTime - referenceUtc).TotalMinutes))
             .ToList();
 
@@ -131,27 +173,32 @@ public static class ResponsiblePairResolver
         {
             if (actingUser != null)
             {
+                var firstName = actingUser.Name?.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
                 var byUser = sameDay.FirstOrDefault(a =>
                     a.StudentId == actingUser.Id ||
-                    (!string.IsNullOrWhiteSpace(actingUser.Name) &&
-                     a.StudentName!.Contains(actingUser.Name.Split(' ')[0], StringComparison.OrdinalIgnoreCase)));
+                    (!string.IsNullOrWhiteSpace(firstName) &&
+                     a.StudentName!.Contains(firstName, StringComparison.OrdinalIgnoreCase)));
                 if (byUser != null) return byUser.StudentName!.Trim();
             }
             return sameDay.First().StudentName!.Trim();
         }
 
+        const double maxDaysWindow = 30.0;
+
         if (actingUser != null &&
             (actingUser.Role == UserRole.Student || actingUser.Roles.Contains(UserRole.Student)))
         {
             var byStudent = valid
-                .Where(a => a.StudentId == actingUser.Id)
+                .Where(a => a.StudentId == actingUser.Id &&
+                            Math.Abs((a.StartTime - referenceUtc).TotalDays) <= maxDaysWindow)
                 .OrderBy(a => Math.Abs((a.StartTime - referenceUtc).TotalHours))
                 .FirstOrDefault();
             if (byStudent != null) return byStudent.StudentName!.Trim();
         }
 
-        // Caso não haja consulta no mesmo dia, busca a consulta mais próxima (até 30 dias) ou a mais recente
+        // Busca consulta mais próxima dentro da janela de 30 dias (MED-07)
         var closest = valid
+            .Where(a => Math.Abs((a.StartTime - referenceUtc).TotalDays) <= maxDaysWindow)
             .OrderBy(a => Math.Abs((a.StartTime - referenceUtc).TotalHours))
             .FirstOrDefault();
         return closest?.StudentName?.Trim();

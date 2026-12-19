@@ -53,13 +53,26 @@ public sealed class Evolution : Entity
         };
     }
 
+    public bool IsUnassignedStudentEvolution()
+    {
+        if (IsSignedByProfessor) return false;
+        if (ProfessorId == Guid.Empty) return true;
+        if (StudentId == Guid.Empty || ProfessorId != StudentId) return false;
+        // Se o autor carregado tem papel docente/gestor, a evolução pertence a ele (não está "sem vínculo")
+        if (Student != null &&
+            (Student.Role == UserRole.Professor || Student.Role == UserRole.Coordinator || Student.Role == UserRole.Admin))
+        {
+            return false;
+        }
+        return true;
+    }
+
     public void Sign(Guid professorId, bool allowOverride = false)
     {
         if (IsSignedByProfessor)
             throw new InvalidOperationException("Esta evolução já foi assinada digitalmente e não pode ser assinada novamente.");
 
-        var isUnassigned = !IsSignedByProfessor &&
-                           (ProfessorId == Guid.Empty || (StudentId != Guid.Empty && ProfessorId == StudentId));
+        var isUnassigned = IsUnassignedStudentEvolution();
         if (!allowOverride && !isUnassigned && ProfessorId != professorId)
             throw new InvalidOperationException("Apenas o professor responsável pode assinar esta evolução.");
 

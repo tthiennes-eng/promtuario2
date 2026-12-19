@@ -71,24 +71,22 @@ public class AppointmentsController : ControllerBase
         }
     }
 
-    private static async Task<IDisposable> AcquireBookingLockAsync(Guid clinicId, DateTime startTimeUtc, DateTime endTimeUtc)
+    private static async Task<IDisposable> AcquireBookingLockAsync(DateTime startTimeUtc, DateTime endTimeUtc)
     {
         var startDate = startTimeUtc.Date;
         var endDate = endTimeUtc > startTimeUtc ? endTimeUtc.AddTicks(-1).Date : startDate;
 
+        // Trava por data global (cross-clinic) pois paciente, dupla e professor são verificados entre todas as clínicas (HIGH-09)
         var stripeIndices = new SortedSet<int>
         {
-            (int)((uint)HashCode.Combine(clinicId, startDate) % (uint)BookingLockStripeCount),
-            (int)((uint)HashCode.Combine(clinicId, endDate) % (uint)BookingLockStripeCount)
+            (int)((uint)HashCode.Combine(startDate) % (uint)BookingLockStripeCount),
+            (int)((uint)HashCode.Combine(endDate) % (uint)BookingLockStripeCount)
         };
 
         var spanDays = (endDate - startDate).Days;
-        if (spanDays > 1 && spanDays <= 7)
+        for (var d = startDate.AddDays(1); d < endDate && (d - startDate).Days <= 7; d = d.AddDays(1))
         {
-            for (var d = startDate.AddDays(1); d < endDate; d = d.AddDays(1))
-            {
-                stripeIndices.Add((int)((uint)HashCode.Combine(clinicId, d) % (uint)BookingLockStripeCount));
-            }
+            stripeIndices.Add((int)((uint)HashCode.Combine(d) % (uint)BookingLockStripeCount));
         }
 
         var acquired = new List<SemaphoreSlim>(stripeIndices.Count);
@@ -216,6 +214,28 @@ public class AppointmentsController : ControllerBase
     }
 
     /// <summary>
+    /// Recupera um agendamento específico pelo ID (necessário para reconciliação offline do cliente - CRIT-10).
+    /// </summary>
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetById(Guid id)
+    {
+        var appointment = await _appointmentRepository.GetByIdAsync(id);
+        if (appointment == null) return NotFound();
+
+        if (!IsStudentAllowedForAppointment(appointment))
+            return Forbid();
+
+        string? clinicName = null;
+        if (_clinicRepository != null)
+        {
+            var clinic = await _clinicRepository.GetByIdAsync(appointment.ClinicId);
+            clinicName = clinic?.Name;
+        }
+
+        return Ok(new AppointmentResponse(appointment, clinicName));
+    }
+
+    /// <summary>
     /// Recupera agendamentos em um intervalo de tempo.
     /// </summary>
     [HttpGet]
@@ -324,14 +344,15 @@ public class AppointmentsController : ControllerBase
             var completedProcs = allItems.Count(it => it.Status == TreatmentItemStatus.Completed);
 
             var hasActiveAppointment = nextAppt != null;
+            // Quando filtrado por clínica, exige conclusão real nesta clínica (MED-03)
             var hasCompletedProcedure = effectiveClinicId.HasValue
-                ? (completedAppts.Count > 0 || (patientAppts.Count > 0 && completedProcs > 0))
+                ? completedAppts.Count > 0
                 : (completedAppts.Count > 0 || completedProcs > 0);
             var isProcedureCompleted = hasCompletedProcedure && !hasActiveAppointment && pendingProcs == 0;
 
             var lastCompletedAt = lastCompleted?.ActualEndTime ?? lastCompleted?.EndTime;
             var lastCompletedProc = lastCompleted?.ProcedureName;
-            if (string.IsNullOrWhiteSpace(lastCompletedProc) && hasCompletedProcedure && completedProcs > 0)
+            if (string.IsNullOrWhiteSpace(lastCompletedProc) && !effectiveClinicId.HasValue && hasCompletedProcedure && completedProcs > 0)
             {
                 var latestItem = allItems
                     .Where(it => it.Status == TreatmentItemStatus.Completed)
@@ -392,6 +413,8 @@ public class AppointmentsController : ControllerBase
 
         if (endTime <= startTime)
             return BadRequest("O horário de término deve ser posterior ao início.");
+        if ((endTime - startTime).TotalHours > 24)
+            return BadRequest("A duração de um agendamento não pode exceder 24 horas.");
 
         var patient = await _patientRepository.GetByIdAsync(request.PatientId);
         if (patient == null)
@@ -469,7 +492,7 @@ public class AppointmentsController : ControllerBase
 
         var effectiveClinicId = clinic.Id;
         Appointment appointment;
-        using (await AcquireBookingLockAsync(effectiveClinicId, startTime, endTime))
+        using (await AcquireBookingLockAsync(startTime, endTime))
         {
             var conflict = await CheckSchedulingConflictAsync(
                 effectiveClinicId,
@@ -509,7 +532,14 @@ public class AppointmentsController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients.All.SendAsync("AppointmentCreated", response);
+                // Envia apenas metadados sem PII para o grupo autenticado da agenda (HIGH-11)
+                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("AppointmentCreated", new
+                {
+                    id = created.Id,
+                    clinicId = created.ClinicId,
+                    startTime = created.StartTime,
+                    status = created.Status.ToString()
+                });
             }
         }
         catch (Exception hubEx)
@@ -589,7 +619,13 @@ public class AppointmentsController : ControllerBase
     {
         try
         {
-            await _hubContext.Clients.All.SendAsync("AppointmentUpdated", appointmentId);
+            if (_hubContext != null)
+            {
+                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("AppointmentUpdated", new
+                {
+                    id = appointmentId
+                });
+            }
         }
         catch (Exception hubEx)
         {
@@ -598,11 +634,11 @@ public class AppointmentsController : ControllerBase
     }
 
     /// <summary>
-    /// Atualiza o status de um agendamento.
+    /// Verifica permissão de gestão da agenda (fail-closed - HIGH-01).
     /// </summary>
     private bool CanManageSchedule()
     {
-        if (User?.Identity?.IsAuthenticated != true) return true;
+        if (User?.Identity?.IsAuthenticated != true) return false;
         return User.IsInRole("Admin") ||
                User.IsInRole("Coordinator") ||
                User.IsInRole("Professor") ||
@@ -613,8 +649,10 @@ public class AppointmentsController : ControllerBase
     private bool IsStudentAllowedForAppointment(Appointment appointment)
     {
         if (CanManageSchedule()) return true;
-        if (!appointment.StudentId.HasValue || appointment.StudentId.Value == Guid.Empty) return true;
-        var rawUserId = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (User?.Identity?.IsAuthenticated != true) return false;
+        // Impede aluno de manipular agendamentos sem aluno atribuído (HIGH-09)
+        if (!appointment.StudentId.HasValue || appointment.StudentId.Value == Guid.Empty) return false;
+        var rawUserId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         return Guid.TryParse(rawUserId, out var currentUserId) && currentUserId == appointment.StudentId.Value;
     }
 
@@ -625,14 +663,14 @@ public class AppointmentsController : ControllerBase
         if (!TryParseAppointmentStatus(request.Status, out var status))
             return BadRequest(new { message = $"Status de agendamento inválido: {request.Status}" });
 
-        var isCancellationOrNoShow = status == AppointmentStatus.Cancelled ||
-                                     status == AppointmentStatus.NoShow ||
-                                     status == AppointmentStatus.Missed;
-        if (isCancellationOrNoShow && !CanManageSchedule())
+        if (!CanManageSchedule())
             return Forbid();
 
         var appointment = await _appointmentRepository.GetByIdAsync(id);
         if (appointment == null) return NotFound();
+
+        if (appointment.Status == AppointmentStatus.Completed && status != AppointmentStatus.Completed)
+            return Conflict(new { message = "Não é possível alterar o status de um agendamento já concluído." });
 
         var isReactivating = !IsBlockingStatus(appointment.Status) && IsBlockingStatus(status);
         if (isReactivating)
@@ -640,9 +678,19 @@ public class AppointmentsController : ControllerBase
             var clinic = _clinicRepository != null
                 ? await _clinicRepository.GetByIdAsync(appointment.ClinicId)
                 : null;
+            if (clinic != null && !clinic.IsActive)
+                return BadRequest(new { message = "Não é possível reativar um agendamento em uma clínica inativa." });
+
+            if (_patientRepository != null)
+            {
+                var patient = await _patientRepository.GetByIdAsync(appointment.PatientId);
+                if (patient != null && !patient.IsActive)
+                    return BadRequest(new { message = "Não é possível reativar um agendamento para um paciente inativo." });
+            }
+
             var clinicCapacity = Math.Max(1, clinic?.MaxCapacity ?? 1);
 
-            using (await AcquireBookingLockAsync(appointment.ClinicId, appointment.StartTime, appointment.EndTime))
+            using (await AcquireBookingLockAsync(appointment.StartTime, appointment.EndTime))
             {
                 var conflict = await CheckSchedulingConflictAsync(
                     appointment.ClinicId,
@@ -664,7 +712,14 @@ public class AppointmentsController : ControllerBase
         }
         else
         {
-            appointment.UpdateStatus(status);
+            try
+            {
+                appointment.UpdateStatus(status);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
             await _appointmentRepository.UpdateAsync(appointment);
         }
 
@@ -694,7 +749,7 @@ public class AppointmentsController : ControllerBase
             }
             if (_hubContext != null)
             {
-                await _hubContext.Clients.All.SendAsync("WaitListUpdated", new { clinicId, patientId });
+                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("WaitListUpdated", new { clinicId, patientId });
             }
         }
         catch (Exception ex)
@@ -722,15 +777,12 @@ public class AppointmentsController : ControllerBase
                 : null;
             if (_hubContext != null)
             {
-                await _hubContext.Clients.All.SendAsync("PatientArrived", new
+                // Não envia nome completo (PII) em broadcast amplo — apenas identificadores/clínica (HIGH-11)
+                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientArrived", new
                 {
                     appointmentId = appointment.Id,
-                    patientId = appointment.PatientId,
-                    patientName = appointment.Patient?.FullName ?? "Paciente",
                     clinicId = appointment.ClinicId,
                     clinicName = clinic?.Name ?? "Clínica",
-                    studentName = appointment.StudentName,
-                    professorName = appointment.ProfessorName,
                     arrivalTime = appointment.ArrivalTime
                 });
             }
@@ -800,13 +852,25 @@ public class AppointmentsController : ControllerBase
 
         if (endTime <= startTime)
             return BadRequest("O horário de término deve ser posterior ao início.");
+        if ((endTime - startTime).TotalHours > 24)
+            return BadRequest("A duração de um agendamento não pode exceder 24 horas.");
 
         var clinic = _clinicRepository != null
             ? await _clinicRepository.GetByIdAsync(appointment.ClinicId)
             : null;
+        if (clinic != null && !clinic.IsActive)
+            return BadRequest(new { message = "Não é possível reagendar em uma clínica inativa." });
+
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(appointment.PatientId);
+            if (patient != null && !patient.IsActive)
+                return BadRequest(new { message = "Não é possível reagendar atendimento para um paciente inativo." });
+        }
+
         var clinicCapacity = Math.Max(1, clinic?.MaxCapacity ?? 1);
 
-        using (await AcquireBookingLockAsync(appointment.ClinicId, startTime, endTime))
+        using (await AcquireBookingLockAsync(startTime, endTime))
         {
             var conflict = await CheckSchedulingConflictAsync(
                 appointment.ClinicId,

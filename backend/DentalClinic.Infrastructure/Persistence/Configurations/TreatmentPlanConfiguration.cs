@@ -28,7 +28,7 @@ public class TreatmentPlanConfiguration : IEntityTypeConfiguration<TreatmentPlan
         builder.HasOne(p => p.Patient)
             .WithMany()
             .HasForeignKey(p => p.PatientId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(p => p.CreatedBy)
             .WithMany()
@@ -39,5 +39,7 @@ public class TreatmentPlanConfiguration : IEntityTypeConfiguration<TreatmentPlan
             .WithOne()
             .HasForeignKey(i => i.TreatmentPlanId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasIndex(p => p.PatientId);
     }
 }

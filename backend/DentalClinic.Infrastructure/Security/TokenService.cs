@@ -15,48 +15,36 @@ namespace DentalClinic.Infrastructure.Security;
 public class TokenService : ITokenService
 {
     private readonly IConfiguration _configuration;
+    private readonly bool? _isDevelopment;
 
-    public TokenService(IConfiguration configuration)
+    public TokenService(IConfiguration configuration, bool? isDevelopment = null)
     {
         _configuration = configuration;
+        _isDevelopment = isDevelopment;
     }
 
-    private byte[] ResolveJwtKeyBytes()
-    {
-        var secret = Environment.GetEnvironmentVariable("JWT_SECRET_KEY");
-        if (string.IsNullOrWhiteSpace(secret))
-        {
-            secret = _configuration["Jwt:Key"];
-        }
-        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32)
-        {
-            var env = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
-                ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
-            if (string.Equals(env, "Development", StringComparison.OrdinalIgnoreCase))
-            {
-                secret = "DevOnlyLocalJwtSecretKeyWithAtLeast32Chars!!";
-            }
-            else
-            {
-                throw new InvalidOperationException("JWT Key not configured (requires at least 32 characters).");
-            }
-        }
-        return Encoding.UTF8.GetBytes(secret);
-    }
+    private byte[] ResolveJwtKeyBytes() => JwtKeyResolver.ResolveJwtKeyBytes(_configuration, _isDevelopment);
 
     public string GenerateAccessToken(User user)
     {
         var tokenHandler = new JwtSecurityTokenHandler();
         var key = ResolveJwtKeyBytes();
+        var nowUtc = DateTime.UtcNow;
 
         var claims = new List<Claim>
         {
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(JwtRegisteredClaimNames.Iat, new DateTimeOffset(nowUtc).ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64),
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Email, user.EmailAddress.Value),
             new(ClaimTypes.Name, user.Name)
         };
 
-        foreach (var role in user.Roles)
+        var roles = user.Roles != null && user.Roles.Count > 0
+            ? user.Roles.Distinct().ToList()
+            : new List<UserRole> { user.Role };
+
+        foreach (var role in roles)
         {
             claims.Add(new Claim(ClaimTypes.Role, role.ToString()));
         }
@@ -66,14 +54,19 @@ public class TokenService : ITokenService
                 rawMinutes,
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture,
-                out var parsedMinutes) && parsedMinutes > 0
-            ? parsedMinutes
+                out var parsedMinutes)
+            && !double.IsNaN(parsedMinutes)
+            && !double.IsInfinity(parsedMinutes)
+            && parsedMinutes > 0
+            ? Math.Clamp(parsedMinutes, 1.0, 1440.0)
             : 15.0;
 
         var tokenDescriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(claims),
-            Expires = DateTime.UtcNow.AddMinutes(expirationMinutes),
+            IssuedAt = nowUtc,
+            NotBefore = nowUtc,
+            Expires = nowUtc.AddMinutes(expirationMinutes),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature),
             Issuer = _configuration["Jwt:Issuer"],
             Audience = _configuration["Jwt:Audience"]
@@ -93,10 +86,15 @@ public class TokenService : ITokenService
 
     public ClaimsPrincipal GetPrincipalFromExpiredToken(string token)
     {
+        var issuer = _configuration["Jwt:Issuer"];
+        var audience = _configuration["Jwt:Audience"];
+
         var tokenValidationParameters = new TokenValidationParameters
         {
-            ValidateAudience = false,
-            ValidateIssuer = false,
+            ValidateAudience = !string.IsNullOrWhiteSpace(audience),
+            ValidAudience = audience,
+            ValidateIssuer = !string.IsNullOrWhiteSpace(issuer),
+            ValidIssuer = issuer,
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = new SymmetricSecurityKey(ResolveJwtKeyBytes()),
             ValidateLifetime = false

@@ -54,23 +54,6 @@ public class ApplicationDbContext : DbContext
                 addressBuilder.Property(a => a.ZipCode).HasColumnName("endereco_cep");
             });
 
-        // Ignora Address em User pois está marcado como [NotMapped]
-        modelBuilder.Entity<User>()
-            .Ignore(u => u.Address);
-
-        // Configurações Adicionais para tipos complexos ou relacionamentos
-        modelBuilder.Entity<Odontogram>()
-            .Property(o => o.Teeth)
-            .HasColumnType("jsonb");
-
-        modelBuilder.Entity<Prescription>()
-            .Property(p => p.Items)
-            .HasColumnType("jsonb");
-
-        modelBuilder.Entity<Anamnese>()
-            .Property(a => a.RespostasJson)
-            .HasColumnType("jsonb");
-
         modelBuilder.Entity<ClinicalSheetRecord>(entity =>
         {
             entity.ToTable("prontuario_fichas");
@@ -84,13 +67,17 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.ResponsiblePair).HasColumnName("dupla_responsavel").HasMaxLength(255);
             entity.Property(e => e.CreatedAt).HasColumnName("criado_em");
             entity.Property(e => e.UpdatedAt).HasColumnName("atualizado_em");
-            entity.HasIndex(e => new { e.PatientId, e.SheetType, e.Version });
+            entity.HasOne<Patient>()
+                .WithMany()
+                .HasForeignKey(e => e.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(e => new { e.PatientId, e.SheetType, e.Version }).IsUnique();
         });
 
         base.OnModelCreating(modelBuilder);
     }
 
-    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    private void ApplyAuditAndUtcNormalization()
     {
         foreach (var entry in ChangeTracker.Entries<Entity>())
         {
@@ -126,7 +113,29 @@ public class ApplicationDbContext : DbContext
                 }
             }
         }
+    }
 
+    public override int SaveChanges()
+    {
+        ApplyAuditAndUtcNormalization();
+        return base.SaveChanges();
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        ApplyAuditAndUtcNormalization();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        ApplyAuditAndUtcNormalization();
         return base.SaveChangesAsync(cancellationToken);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        ApplyAuditAndUtcNormalization();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 }

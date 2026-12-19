@@ -25,6 +25,7 @@ public interface IProntuarioRepository
     // Anamnese
     Task<Anamnese?> GetAnamneseByPatientIdAsync(Guid patientId);
     Task SaveAnamneseAsync(Anamnese anamnese);
+    Task<ClinicalSheetRecord> SaveAnamneseWithSheetAsync(Guid patientId, string respostasJson, Guid userId, string? responsiblePair = null);
 
     // Fichas Clínicas Versionadas (anamnese, extraoral, intraoral, periograma, endodontia, ppr, tcle)
     Task<ClinicalSheetRecord?> GetLatestClinicalSheetAsync(Guid patientId, string sheetType);

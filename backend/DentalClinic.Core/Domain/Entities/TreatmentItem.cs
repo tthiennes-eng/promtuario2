@@ -24,6 +24,9 @@ public sealed class TreatmentItem : Entity
         string? observation = null,
         Guid? id = null)
     {
+        if (value < 0m)
+            throw new InvalidOperationException("O valor do procedimento não pode ser negativo.");
+
         var item = new TreatmentItem
         {
             TreatmentPlanId = treatmentPlanId,

@@ -62,11 +62,17 @@ public sealed class Clinic : Entity
     /// </summary>
     public int SlotDurationMinutes { get; private set; } = 60;
 
+    /// <summary>
+    /// Metadados adicionais da clínica em formato JSON (ex.: turnos, regras, observações).
+    /// </summary>
+    public string? MetadataJson { get; private set; }
+
     private Clinic()
     {
         Name = string.Empty;
         Description = string.Empty;
         Location = string.Empty;
+        Specialty = Specialty.IntegratedClinic;
         OpeningTime = "08:00";
         ClosingTime = "18:00";
         MaxCapacity = 1;
@@ -77,44 +83,114 @@ public sealed class Clinic : Entity
     /// <summary>
     /// Cria uma nova clínica com validações.
     /// </summary>
-    public static Clinic CreateBasic(string name, string description, int maxCapacity, int startHour, int endHour, string? location = null, int slotDurationMinutes = 60)
+    public static Clinic CreateBasic(
+        string name,
+        string description,
+        int maxCapacity,
+        int startHour,
+        int endHour,
+        string? location = null,
+        int slotDurationMinutes = 60,
+        string? metadataJson = null,
+        Specialty? specialty = null,
+        string? openingTime = null,
+        string? closingTime = null)
     {
         ValidateName(name);
         ValidateCapacity(maxCapacity);
-        var opening = $"{startHour:00}:00";
-        var closing = $"{endHour:00}:00";
+        var opening = !string.IsNullOrWhiteSpace(openingTime) ? openingTime.Trim() : $"{startHour:00}:00";
+        var closing = !string.IsNullOrWhiteSpace(closingTime) ? closingTime.Trim() : $"{endHour:00}:00";
         ValidateTime(opening);
         ValidateTime(closing);
         ValidateOpeningClosingTimes(opening, closing);
 
+        var trimmedName = name.Trim();
         var safeDescription = string.IsNullOrWhiteSpace(description)
-            ? $"Clínica {name.Trim()}"
+            ? $"Clínica {trimmedName}"
             : description.Trim();
         var loc = location?.Trim() ?? string.Empty;
         var city = string.IsNullOrWhiteSpace(loc) ? "." : loc;
 
         return new Clinic
         {
-            Name = name.Trim(),
+            Name = trimmedName,
             Description = safeDescription,
             Location = loc,
-            Specialty = Specialty.IntegratedClinic,
+            Specialty = specialty.HasValue && Enum.IsDefined(typeof(Specialty), specialty.Value)
+                ? specialty.Value
+                : Specialty.IntegratedClinic,
             Address = Address.Create(".", ".", null, ".", city, "MA", "00000-000"),
             MaxCapacity = maxCapacity,
             CoordinatorUserId = Guid.Empty,
             OpeningTime = opening,
             ClosingTime = closing,
             SlotDurationMinutes = slotDurationMinutes > 0 ? slotDurationMinutes : 60,
+            MetadataJson = string.IsNullOrWhiteSpace(metadataJson) ? null : metadataJson.Trim(),
             IsActive = true
         };
     }
 
-    public void UpdateBasic(string name, string? description, int maxCapacity, int startHour, int endHour, bool isActive, string? location = null, int slotDurationMinutes = 60)
+    public static Clinic Restore(
+        Guid id,
+        string name,
+        string description,
+        Specialty specialty,
+        int maxCapacity,
+        string openingTime,
+        string closingTime,
+        bool isActive,
+        string? location,
+        int slotDurationMinutes,
+        DateTime createdAt,
+        DateTime? updatedAt,
+        string? metadataJson)
+    {
+        var trimmedName = string.IsNullOrWhiteSpace(name) ? "Clínica" : name.Trim();
+        var loc = location?.Trim() ?? string.Empty;
+        var city = string.IsNullOrWhiteSpace(loc) ? "." : loc;
+        var resolvedSpecialty = Enum.IsDefined(typeof(Specialty), specialty)
+            ? specialty
+            : Specialty.IntegratedClinic;
+
+        return new Clinic
+        {
+            Id = id,
+            Name = trimmedName,
+            Description = description?.Trim() ?? string.Empty,
+            Specialty = resolvedSpecialty,
+            Location = loc,
+            Address = Address.Create(".", ".", null, ".", city, "MA", "00000-000"),
+            MaxCapacity = maxCapacity > 0 ? maxCapacity : 1,
+            CoordinatorUserId = Guid.Empty,
+            OpeningTime = string.IsNullOrWhiteSpace(openingTime) ? "08:00" : openingTime.Trim(),
+            ClosingTime = string.IsNullOrWhiteSpace(closingTime) ? "18:00" : closingTime.Trim(),
+            SlotDurationMinutes = slotDurationMinutes > 0 ? slotDurationMinutes : 60,
+            IsActive = isActive,
+            CreatedAt = createdAt == default ? DateTime.UtcNow : createdAt,
+            UpdatedAt = updatedAt,
+            MetadataJson = string.IsNullOrWhiteSpace(metadataJson) ? null : metadataJson.Trim()
+        };
+    }
+
+    public void UpdateBasic(
+        string name,
+        string? description,
+        int maxCapacity,
+        int startHour,
+        int endHour,
+        bool isActive,
+        string? location = null,
+        int slotDurationMinutes = 60,
+        string? metadataJson = null,
+        bool updateMetadata = false,
+        Specialty? specialty = null,
+        string? openingTime = null,
+        string? closingTime = null)
     {
         ValidateName(name);
         ValidateCapacity(maxCapacity);
-        var opening = $"{startHour:00}:00";
-        var closing = $"{endHour:00}:00";
+        var opening = !string.IsNullOrWhiteSpace(openingTime) ? openingTime.Trim() : $"{startHour:00}:00";
+        var closing = !string.IsNullOrWhiteSpace(closingTime) ? closingTime.Trim() : $"{endHour:00}:00";
         ValidateTime(opening);
         ValidateTime(closing);
         ValidateOpeningClosingTimes(opening, closing);
@@ -122,11 +198,19 @@ public sealed class Clinic : Entity
         Name = name.Trim();
         Description = string.IsNullOrWhiteSpace(description) ? $"Clínica {Name}" : description.Trim();
         Location = location?.Trim() ?? string.Empty;
+        if (specialty.HasValue && Enum.IsDefined(typeof(Specialty), specialty.Value))
+        {
+            Specialty = specialty.Value;
+        }
         MaxCapacity = maxCapacity;
         OpeningTime = opening;
         ClosingTime = closing;
         SlotDurationMinutes = slotDurationMinutes > 0 ? slotDurationMinutes : 60;
         IsActive = isActive;
+        if (updateMetadata)
+        {
+            MetadataJson = string.IsNullOrWhiteSpace(metadataJson) ? null : metadataJson.Trim();
+        }
         if (!string.IsNullOrWhiteSpace(Location))
         {
             Address = Address.Create(".", ".", null, ".", Location, "MA", "00000-000");
@@ -209,10 +293,11 @@ public sealed class Clinic : Entity
         if (string.IsNullOrWhiteSpace(name))
             throw new InvalidOperationException("Nome da clínica não pode ser vazio.");
 
-        if (name.Length < 3)
+        var trimmed = name.Trim();
+        if (trimmed.Length < 3)
             throw new InvalidOperationException("Nome deve ter no mínimo 3 caracteres.");
 
-        if (name.Length > 255)
+        if (trimmed.Length > 255)
             throw new InvalidOperationException("Nome não pode ter mais de 255 caracteres.");
     }
 
@@ -221,10 +306,11 @@ public sealed class Clinic : Entity
         if (string.IsNullOrWhiteSpace(description))
             throw new InvalidOperationException("Descrição não pode ser vazia.");
 
-        if (description.Length < 10)
+        var trimmed = description.Trim();
+        if (trimmed.Length < 10)
             throw new InvalidOperationException("Descrição deve ter no mínimo 10 caracteres.");
 
-        if (description.Length > 1000)
+        if (trimmed.Length > 1000)
             throw new InvalidOperationException("Descrição não pode ter mais de 1000 caracteres.");
     }
 

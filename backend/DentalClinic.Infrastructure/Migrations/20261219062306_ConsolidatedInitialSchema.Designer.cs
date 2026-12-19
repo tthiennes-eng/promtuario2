@@ -14,8 +14,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace DentalClinic.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261121060519_AddPatientSocialNameAndSusNumber")]
-    partial class AddPatientSocialNameAndSusNumber
+    [Migration("20261219062306_ConsolidatedInitialSchema")]
+    partial class ConsolidatedInitialSchema
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -88,6 +88,11 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.Property<Guid>("PacienteId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ResponsiblePair")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("dupla_responsavel");
+
                     b.Property<long>("Tamanho")
                         .HasColumnType("bigint");
 
@@ -119,6 +124,15 @@ namespace DentalClinic.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("ActualEndTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ActualStartTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ArrivalTime")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("ClinicId")
                         .HasColumnType("uuid");
 
@@ -142,11 +156,23 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
 
+                    b.Property<Guid?>("ProfessorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProfessorName")
+                        .HasColumnType("text");
+
                     b.Property<DateTime>("StartTime")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("Status")
                         .HasColumnType("integer");
+
+                    b.Property<Guid?>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("StudentName")
+                        .HasColumnType("text");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -215,6 +241,14 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("ClosingTime")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("18:00")
+                        .HasColumnName("horario_fechamento");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("criado_em");
@@ -230,14 +264,48 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasDefaultValue(true)
                         .HasColumnName("ativo");
 
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasDefaultValue("")
+                        .HasColumnName("localizacao");
+
+                    b.Property<int>("MaxCapacity")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("capacidade");
+
+                    b.Property<string>("MetadataJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("metadata_json");
+
                     b.Property<string>("Name")
                         .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
                         .HasColumnName("nome");
 
-                    b.Property<int>("Specialty")
+                    b.Property<string>("OpeningTime")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("08:00")
+                        .HasColumnName("horario_abertura");
+
+                    b.Property<int>("SlotDurationMinutes")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
+                        .HasDefaultValue(60)
+                        .HasColumnName("duracao_slot_minutos");
+
+                    b.Property<int>("Specialty")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(8)
                         .HasColumnName("especialidade");
 
                     b.Property<DateTime?>("UpdatedAt")
@@ -247,6 +315,57 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("clinicas", (string)null);
+                });
+
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.ClinicalSheetRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("criado_em");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("criado_por");
+
+                    b.Property<string>("DataJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("dados_json");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("paciente_id");
+
+                    b.Property<string>("ResponsiblePair")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("dupla_responsavel");
+
+                    b.Property<string>("SheetType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("tipo");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("atualizado_em");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("versao");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PatientId", "SheetType", "Version")
+                        .IsUnique();
+
+                    b.ToTable("prontuario_fichas", (string)null);
                 });
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Evolution", b =>
@@ -271,7 +390,9 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.Property<string>("IsSignedByProfessor")
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("text")
+                        .HasDefaultValue("")
                         .HasColumnName("assinatura_professor_digital");
 
                     b.Property<Guid>("PatientId")
@@ -282,13 +403,30 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("professor_id");
 
+                    b.Property<string>("ResponsiblePair")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("dupla_responsavel");
+
+                    b.Property<DateTime?>("SignedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("assinado_em");
+
                     b.Property<Guid>("StudentId")
                         .HasColumnType("uuid")
                         .HasColumnName("aluno_id");
 
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("atualizado_em");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClinicId");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("IsSignedByProfessor");
 
                     b.HasIndex("PatientId");
 
@@ -342,6 +480,10 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Acao");
+
+                    b.HasIndex("DataHora");
+
                     b.HasIndex("UsuarioId");
 
                     b.ToTable("logs_auditoria", (string)null);
@@ -376,6 +518,11 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ResponsiblePair")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("dupla_responsavel");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -413,6 +560,59 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.ToTable("MedicalRecords");
                 });
 
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Notification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("criado_em");
+
+                    b.Property<bool>("IsRead")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("lida");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("mensagem");
+
+                    b.Property<string>("RelatedEntityId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("entidade_relacionada_id");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("titulo");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("integer")
+                        .HasColumnName("tipo");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("atualizado_em");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("usuario_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "IsRead");
+
+                    b.ToTable("notificacoes", (string)null);
+                });
+
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Odontogram", b =>
                 {
                     b.Property<Guid>("Id")
@@ -428,7 +628,12 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("paciente_id");
 
-                    b.Property<List<ToothCondition>>("Teeth")
+                    b.Property<string>("ResponsiblePair")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("dupla_responsavel");
+
+                    b.Property<string>("Teeth")
                         .IsRequired()
                         .HasColumnType("jsonb")
                         .HasColumnName("dados_dentes_json");
@@ -471,7 +676,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("criado_em");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")
                         .HasColumnName("email");
@@ -487,6 +691,12 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("character varying(1)")
                         .HasColumnName("sexo");
 
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("ativo");
+
                     b.Property<DateTime>("LastModifiedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -500,10 +710,20 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("consentimento_lgpd");
 
                     b.Property<string>("Phone")
-                        .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
                         .HasColumnName("telefone");
+
+                    b.Property<string>("ProntuarioCode")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("codigo_prontuario");
+
+                    b.Property<int>("RegistrationOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("ordem_cadastro");
 
                     b.Property<string>("SocialName")
                         .HasMaxLength(255)
@@ -528,6 +748,14 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasIndex("LastModifiedAt");
 
+                    b.HasIndex("ProntuarioCode")
+                        .IsUnique()
+                        .HasFilter("codigo_prontuario IS NOT NULL AND codigo_prontuario <> ''");
+
+                    b.HasIndex("RegistrationOrder")
+                        .IsUnique()
+                        .HasFilter("ordem_cadastro > 0");
+
                     b.ToTable("pacientes", (string)null);
                 });
 
@@ -546,6 +774,11 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid")
                         .HasColumnName("patient_id");
+
+                    b.Property<string>("ResponsiblePair")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("dupla_responsavel");
 
                     b.Property<DateTime>("Timestamp")
                         .ValueGeneratedOnAdd()
@@ -587,7 +820,7 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.Property<Guid>("DoctorId")
                         .HasColumnType("uuid");
 
-                    b.Property<List<PrescriptionItem>>("Items")
+                    b.Property<string>("Items")
                         .IsRequired()
                         .HasColumnType("jsonb");
 
@@ -597,6 +830,11 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ResponsiblePair")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("dupla_responsavel");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -612,6 +850,56 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.ToTable("receitas", (string)null);
                 });
 
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Procedure", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("BaseValue")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("numeric(12,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("valor_base");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("codigo");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("criado_em");
+
+                    b.Property<int>("EstimatedTimeMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(60)
+                        .HasColumnName("tempo_estimado_minutos");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("nome");
+
+                    b.Property<int?>("Specialty")
+                        .HasColumnType("integer")
+                        .HasColumnName("especialidade");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("atualizado_em");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code");
+
+                    b.ToTable("procedimentos", (string)null);
+                });
+
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.TreatmentItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -621,12 +909,17 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Observation")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<Guid>("ProcedureId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("ProcedureName")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
 
                     b.Property<int>("Status")
                         .HasColumnType("integer");
@@ -641,11 +934,52 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<decimal>("Value")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.HasKey("Id");
 
-                    b.ToTable("TreatmentItems");
+                    b.HasIndex("TreatmentPlanId");
+
+                    b.ToTable("TreatmentItems", (string)null);
+                });
+
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.TreatmentPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ResponsiblePair")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("PatientId");
+
+                    b.ToTable("TreatmentPlans", (string)null);
                 });
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.User", b =>
@@ -725,17 +1059,21 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.Property<string>("CreatedByIp")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
 
                     b.Property<DateTime>("ExpiryDate")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("IsRevoked")
-                        .HasColumnType("boolean");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Token")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -745,7 +1083,14 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("UserSessions");
+                    b.HasIndex("Token")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "IsRevoked", "ExpiryDate");
+
+                    b.ToTable("UserSessions", (string)null);
                 });
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.WaitListEntry", b =>
@@ -792,9 +1137,11 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ClinicId");
+                    b.HasIndex("IsResolved");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "IsResolved");
 
                     b.ToTable("lista_espera", (string)null);
                 });
@@ -810,7 +1157,7 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("CriadoPor");
@@ -866,30 +1213,39 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.Navigation("Patient");
                 });
 
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.ClinicalSheetRecord", b =>
+                {
+                    b.HasOne("DentalClinic.Core.Domain.Entities.Patient", null)
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Evolution", b =>
                 {
                     b.HasOne("DentalClinic.Core.Domain.Entities.Clinic", "Clinic")
                         .WithMany()
                         .HasForeignKey("ClinicId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
                         .WithMany("Evolutions")
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("DentalClinic.Core.Domain.Entities.User", "Professor")
                         .WithMany()
                         .HasForeignKey("ProfessorId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("DentalClinic.Core.Domain.Entities.User", "Student")
                         .WithMany()
                         .HasForeignKey("StudentId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Clinic");
@@ -922,7 +1278,7 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Doctor");
@@ -941,12 +1297,23 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.Navigation("Patient");
                 });
 
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Notification", b =>
+                {
+                    b.HasOne("DentalClinic.Core.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Odontogram", b =>
                 {
                     b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Patient");
@@ -1026,10 +1393,38 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Doctor");
+
+                    b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.TreatmentItem", b =>
+                {
+                    b.HasOne("DentalClinic.Core.Domain.Entities.TreatmentPlan", null)
+                        .WithMany("Items")
+                        .HasForeignKey("TreatmentPlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.TreatmentPlan", b =>
+                {
+                    b.HasOne("DentalClinic.Core.Domain.Entities.User", "CreatedBy")
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CreatedBy");
 
                     b.Navigation("Patient");
                 });
@@ -1086,18 +1481,27 @@ namespace DentalClinic.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.UserSession", b =>
+                {
+                    b.HasOne("DentalClinic.Core.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.WaitListEntry", b =>
                 {
                     b.HasOne("DentalClinic.Core.Domain.Entities.Clinic", "Clinic")
                         .WithMany()
                         .HasForeignKey("ClinicId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Clinic");
@@ -1112,6 +1516,11 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.Navigation("Appointments");
 
                     b.Navigation("Evolutions");
+                });
+
+            modelBuilder.Entity("DentalClinic.Core.Domain.Entities.TreatmentPlan", b =>
+                {
+                    b.Navigation("Items");
                 });
 #pragma warning restore 612, 618
         }

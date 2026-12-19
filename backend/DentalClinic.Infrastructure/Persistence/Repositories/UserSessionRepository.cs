@@ -15,8 +15,24 @@ public class UserSessionRepository : IUserSessionRepository
 
     public async Task<UserSession?> GetByTokenAsync(string token)
     {
+        if (string.IsNullOrWhiteSpace(token))
+            return null;
+
+        var raw = token.Trim();
+        var hashed = UserSession.HashToken(raw);
+
+        // Retorna também sessões revogadas para detecção de reuso/replay (HIGH-04)
+        // Suporta correspondência por hash SHA-256 (padrão) e legado em texto plano para transição suave.
         return await _context.UserSessions
-            .FirstOrDefaultAsync(s => s.Token == token && !s.IsRevoked);
+            .FirstOrDefaultAsync(s => s.Token == hashed || s.Token == raw);
+    }
+
+    public async Task<bool> HasActiveSessionAsync(Guid userId)
+    {
+        var now = DateTime.UtcNow;
+        return await _context.UserSessions
+            .AsNoTracking()
+            .AnyAsync(s => s.UserId == userId && !s.IsRevoked && s.ExpiryDate > now);
     }
 
     public async Task AddAsync(UserSession session)
@@ -27,7 +43,11 @@ public class UserSessionRepository : IUserSessionRepository
 
     public async Task UpdateAsync(UserSession session)
     {
-        _context.UserSessions.Update(session);
+        var entry = _context.Entry(session);
+        if (entry.State == EntityState.Detached)
+        {
+            entry.State = EntityState.Modified;
+        }
         await _context.SaveChangesAsync();
     }
 
@@ -54,6 +74,17 @@ public class UserSessionRepository : IUserSessionRepository
 
     public async Task RevokeAllUserSessionsAsync(Guid userId)
     {
+        var now = DateTime.UtcNow;
+        if (_context.Database.IsRelational())
+        {
+            await _context.UserSessions
+                .Where(s => s.UserId == userId && !s.IsRevoked)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(s => s.IsRevoked, true)
+                    .SetProperty(s => s.UpdatedAt, now));
+            return;
+        }
+
         var sessions = await _context.UserSessions
             .Where(s => s.UserId == userId && !s.IsRevoked)
             .ToListAsync();
@@ -64,5 +95,26 @@ public class UserSessionRepository : IUserSessionRepository
         }
 
         await _context.SaveChangesAsync();
+    }
+
+    public async Task<int> PruneExpiredSessionsAsync(DateTime utcNow)
+    {
+        var cutoff = utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime();
+        if (_context.Database.IsRelational())
+        {
+            return await _context.UserSessions
+                .Where(s => s.ExpiryDate <= cutoff)
+                .ExecuteDeleteAsync();
+        }
+
+        var expired = await _context.UserSessions
+            .Where(s => s.ExpiryDate <= cutoff)
+            .ToListAsync();
+        if (expired.Count == 0)
+            return 0;
+
+        _context.UserSessions.RemoveRange(expired);
+        await _context.SaveChangesAsync();
+        return expired.Count;
     }
 }

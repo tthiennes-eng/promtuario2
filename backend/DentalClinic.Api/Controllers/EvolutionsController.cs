@@ -20,26 +20,27 @@ public class EvolutionsController : ControllerBase
     private readonly IHubContext<ClinicHub> _hubContext;
     private readonly IAppointmentRepository? _appointmentRepository;
     private readonly IUserRepository? _userRepository;
+    private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
 
     public EvolutionsController(
         IProntuarioRepository prontuarioRepository,
         ILogger<EvolutionsController> logger,
         IHubContext<ClinicHub> hubContext,
         IAppointmentRepository? appointmentRepository = null,
-        IUserRepository? userRepository = null)
+        IUserRepository? userRepository = null,
+        ITreatmentPlanRepository? treatmentPlanRepository = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _logger = logger;
         _hubContext = hubContext;
         _appointmentRepository = appointmentRepository;
         _userRepository = userRepository;
+        _treatmentPlanRepository = treatmentPlanRepository;
     }
 
     private static string ResolveProfessorDisplayName(DentalClinic.Core.Domain.Entities.Evolution evolution)
     {
-        var isUnassigned = !evolution.IsSignedByProfessor &&
-                           (evolution.ProfessorId == Guid.Empty || evolution.ProfessorId == evolution.StudentId);
-        if (isUnassigned)
+        if (evolution.IsUnassignedStudentEvolution())
             return "Aguardando vinculação";
 
         return evolution.Professor?.Name ?? "Professor";
@@ -51,7 +52,7 @@ public class EvolutionsController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients.All.SendAsync("ProntuarioUpdated", new
+                await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup).SendAsync("ProntuarioUpdated", new
                 {
                     patientId,
                     sheetType = "evolution"
@@ -107,6 +108,42 @@ public class EvolutionsController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.Description))
             return BadRequest(new { message = "A descrição da evolução não pode ser vazia." });
 
+        // Valida vínculo horizontal de aluno com o paciente (CRIT-05)
+        if (!DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User))
+        {
+            var canAccess = await DentalClinic.Api.Infrastructure.PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User,
+                request.PatientId,
+                _appointmentRepository,
+                _prontuarioRepository,
+                _treatmentPlanRepository);
+            if (!canAccess)
+                return Forbid();
+        }
+
+        // Valida papel docente/gestor do ProfessorId informado (HIGH-10)
+        var resolvedProfessorId = request.ProfessorId ?? Guid.Empty;
+        if (resolvedProfessorId != Guid.Empty && _userRepository != null)
+        {
+            var supervisor = await _userRepository.GetByIdAsync(resolvedProfessorId);
+            var isValidSupervisor = supervisor != null && supervisor.IsActive &&
+                (supervisor.Role is DentalClinic.Core.Domain.Entities.UserRole.Professor
+                    or DentalClinic.Core.Domain.Entities.UserRole.Coordinator
+                    or DentalClinic.Core.Domain.Entities.UserRole.Admin ||
+                 supervisor.Roles.Any(r => r is DentalClinic.Core.Domain.Entities.UserRole.Professor
+                    or DentalClinic.Core.Domain.Entities.UserRole.Coordinator
+                    or DentalClinic.Core.Domain.Entities.UserRole.Admin));
+            if (!isValidSupervisor)
+            {
+                return BadRequest(new { message = "O professor/supervisor informado não possui perfil docente ou gestor ativo." });
+            }
+        }
+        else if (resolvedProfessorId == Guid.Empty &&
+                 DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User))
+        {
+            resolvedProfessorId = studentId;
+        }
+
         try
         {
             var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
@@ -120,7 +157,7 @@ public class EvolutionsController : ControllerBase
             var created = await _prontuarioRepository.AddEvolutionAsync(
                 request.PatientId,
                 request.Description.Trim(),
-                request.ProfessorId ?? Guid.Empty,
+                resolvedProfessorId,
                 studentId,
                 request.ClinicId,
                 responsiblePair);
@@ -143,6 +180,10 @@ public class EvolutionsController : ControllerBase
                 signedAt = created.SignedAt,
                 createdAt = created.CreatedAt
             });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
         }
         catch (Exception ex)
         {
@@ -218,8 +259,8 @@ public class EvolutionsController : ControllerBase
         {
             if (isProfessor)
             {
-                var isUnassigned = !evolution.IsSignedByProfessor &&
-                                   (evolution.ProfessorId == Guid.Empty || evolution.ProfessorId == evolution.StudentId);
+                // Usa IsUnassignedStudentEvolution() para impedir exclusão de evolução própria de outro docente (HIGH-10)
+                var isUnassigned = evolution.IsUnassignedStudentEvolution();
                 var canDeleteAsProfessor = evolution.ProfessorId == currentUserId ||
                                            evolution.StudentId == currentUserId ||
                                            isUnassigned;

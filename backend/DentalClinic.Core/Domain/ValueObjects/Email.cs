@@ -16,7 +16,7 @@ public record Email
         if (string.IsNullOrWhiteSpace(value))
             throw new InvalidOperationException("Email cannot be empty.");
 
-        value = value.Trim().ToLower();
+        value = value.Trim().ToLowerInvariant();
 
         if (!Regex.IsMatch(value, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
             throw new InvalidOperationException("Invalid email format.");

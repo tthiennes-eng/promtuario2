@@ -27,7 +27,7 @@ public class AnamneseConfiguration : IEntityTypeConfiguration<Anamnese>
         builder.HasOne(a => a.Patient)
             .WithMany()
             .HasForeignKey(a => a.PatientId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(a => a.CriadoPor)
             .WithMany()

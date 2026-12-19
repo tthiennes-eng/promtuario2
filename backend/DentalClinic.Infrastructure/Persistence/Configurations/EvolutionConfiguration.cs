@@ -30,28 +30,41 @@ public class EvolutionConfiguration : IEntityTypeConfiguration<Evolution>
 
         builder.Property(e => e.IsSignedByProfessor)
             .HasColumnName("assinatura_professor_digital")
+            .IsRequired()
             .HasDefaultValue(false)
             .HasConversion(
                 v => v ? "ASSINADO" : "",
-                v => !string.IsNullOrEmpty(v)
+                v => !string.IsNullOrWhiteSpace(v)
             );
 
         builder.Property(e => e.CreatedAt).HasColumnName("data_atendimento");
         builder.Property(e => e.SignedAt).HasColumnName("assinado_em");
         builder.Property(e => e.ResponsiblePair).HasColumnName("dupla_responsavel").HasMaxLength(255);
-        builder.Ignore(e => e.UpdatedAt);
+        builder.Property(e => e.UpdatedAt).HasColumnName("atualizado_em");
 
-        // Relacionamentos
+        // Relacionamentos (sempre Restrict para preservação legal de prontuário - CRIT-02)
         builder.HasOne(e => e.Patient)
             .WithMany(p => p.Evolutions)
-            .HasForeignKey(e => e.PatientId);
+            .HasForeignKey(e => e.PatientId)
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Student)
             .WithMany()
-            .HasForeignKey(e => e.StudentId);
+            .HasForeignKey(e => e.StudentId)
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Professor)
             .WithMany()
-            .HasForeignKey(e => e.ProfessorId);
+            .HasForeignKey(e => e.ProfessorId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(e => e.Clinic)
+            .WithMany()
+            .HasForeignKey(e => e.ClinicId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(e => e.CreatedAt);
+        builder.HasIndex(e => e.IsSignedByProfessor);
+        builder.HasIndex(e => e.PatientId);
     }
 }

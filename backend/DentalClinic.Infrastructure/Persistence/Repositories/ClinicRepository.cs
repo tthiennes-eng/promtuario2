@@ -117,12 +117,16 @@ public class ClinicRepository : IClinicRepository
             var idExpr = Pick("id", "Id", "NULL::uuid");
             var nameExpr = Pick("nome", "Name", "''");
             var descExpr = Pick("descricao", "Description", "''");
+            var specExpr = Pick("especialidade", "Specialty", "8");
             var locExpr = Pick("localizacao", "Location", "''");
             var capExpr = Pick("capacidade", "MaxCapacity", "1");
             var openExpr = Pick("horario_abertura", "OpeningTime", "'08:00'");
             var closeExpr = Pick("horario_fechamento", "ClosingTime", "'18:00'");
             var slotExpr = Pick("duracao_slot_minutos", "SlotDurationMinutes", "60");
             var activeExpr = Pick("ativo", "IsActive", "true");
+            var createdExpr = Pick("criado_em", "CreatedAt", "now()");
+            var updatedExpr = Pick("atualizado_em", "UpdatedAt", "NULL");
+            var metaExpr = Pick("metadata_json", "MetadataJson", "NULL");
 
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = $@"
@@ -130,12 +134,16 @@ public class ClinicRepository : IClinicRepository
                     {idExpr}::text,
                     COALESCE({nameExpr}::text, ''),
                     COALESCE({descExpr}::text, ''),
+                    COALESCE({specExpr}::text, '8'),
                     COALESCE({locExpr}::text, ''),
                     COALESCE({capExpr}::text, '1'),
                     COALESCE({openExpr}::text, '08:00'),
                     COALESCE({closeExpr}::text, '18:00'),
                     COALESCE({slotExpr}::text, '60'),
-                    COALESCE({activeExpr}::text, 'true')
+                    COALESCE({activeExpr}::text, 'true'),
+                    {createdExpr},
+                    {updatedExpr},
+                    {metaExpr}::text
                 FROM public.clinicas;";
 
             await using var r = await cmd.ExecuteReaderAsync();
@@ -145,20 +153,45 @@ public class ClinicRepository : IClinicRepository
                 var name = (r.IsDBNull(1) ? string.Empty : r.GetString(1)).Trim();
                 if (name.Length < 3) continue;
                 var desc = r.IsDBNull(2) ? string.Empty : r.GetString(2);
-                var loc = r.IsDBNull(3) ? string.Empty : r.GetString(3);
-                var cap = int.TryParse(r.IsDBNull(4) ? "1" : r.GetString(4), out var parsedCap) && parsedCap > 0 ? parsedCap : 1;
-                var openHour = ParseHourFromRaw(r.IsDBNull(5) ? "08:00" : r.GetString(5), 8);
-                var closeHour = ParseHourFromRaw(r.IsDBNull(6) ? "18:00" : r.GetString(6), 18);
-                if (closeHour <= openHour) { openHour = 8; closeHour = 18; }
-                var slot = int.TryParse(r.IsDBNull(7) ? "60" : r.GetString(7), out var parsedSlot) && parsedSlot > 0 ? parsedSlot : 60;
-                var rawActive = (r.IsDBNull(8) ? "true" : r.GetString(8)).Trim().ToLowerInvariant();
+                var rawSpec = int.TryParse(r.IsDBNull(3) ? "8" : r.GetString(3), out var parsedSpec) ? parsedSpec : (int)Specialty.IntegratedClinic;
+                var specialty = Enum.IsDefined(typeof(Specialty), rawSpec) ? (Specialty)rawSpec : Specialty.IntegratedClinic;
+                var loc = r.IsDBNull(4) ? string.Empty : r.GetString(4);
+                var cap = int.TryParse(r.IsDBNull(5) ? "1" : r.GetString(5), out var parsedCap) && parsedCap > 0 ? parsedCap : 1;
+                var openTime = NormalizeTimeString(r.IsDBNull(6) ? "08:00" : r.GetString(6), "08:00");
+                var closeTime = NormalizeTimeString(r.IsDBNull(7) ? "18:00" : r.GetString(7), "18:00");
+                if (TimeSpan.TryParse(openTime, out var ot) && TimeSpan.TryParse(closeTime, out var ct) && ct <= ot)
+                {
+                    openTime = "08:00";
+                    closeTime = "18:00";
+                }
+                var slot = int.TryParse(r.IsDBNull(8) ? "60" : r.GetString(8), out var parsedSlot) && parsedSlot > 0 ? parsedSlot : 60;
+                var rawActive = (r.IsDBNull(9) ? "true" : r.GetString(9)).Trim().ToLowerInvariant();
                 var isActive = rawActive is "true" or "t" or "1" or "yes";
 
                 if (!includeInactive && !isActive) continue;
 
-                var clinic = Clinic.CreateBasic(name, desc, cap, openHour, closeHour, loc, slot);
-                clinic.Id = id;
-                if (!isActive) clinic.Deactivate();
+                var createdAt = !r.IsDBNull(10) && r.GetValue(10) is DateTime cdt
+                    ? DateTime.SpecifyKind(cdt, DateTimeKind.Utc)
+                    : DateTime.UtcNow;
+                DateTime? updatedAt = !r.IsDBNull(11) && r.GetValue(11) is DateTime udt
+                    ? DateTime.SpecifyKind(udt, DateTimeKind.Utc)
+                    : null;
+                var metadataJson = r.IsDBNull(12) ? null : r.GetString(12);
+
+                var clinic = Clinic.Restore(
+                    id,
+                    name,
+                    desc,
+                    specialty,
+                    cap,
+                    openTime,
+                    closeTime,
+                    isActive,
+                    loc,
+                    slot,
+                    createdAt,
+                    updatedAt,
+                    metadataJson);
                 result.Add(clinic);
             }
         }
@@ -173,11 +206,14 @@ public class ClinicRepository : IClinicRepository
         return result;
     }
 
-    private static int ParseHourFromRaw(string? raw, int fallback)
+    private static string NormalizeTimeString(string? raw, string fallback)
     {
         if (string.IsNullOrWhiteSpace(raw)) return fallback;
-        if (TimeSpan.TryParse(raw.Trim(), out var ts)) return Math.Clamp(ts.Hours, 0, 23);
-        if (int.TryParse(raw.Trim(), out var h)) return Math.Clamp(h, 0, 23);
+        var trimmed = raw.Trim();
+        if (TimeSpan.TryParse(trimmed, out var ts))
+            return $"{Math.Clamp(ts.Hours, 0, 23):00}:{Math.Clamp(ts.Minutes, 0, 59):00}";
+        if (int.TryParse(trimmed, out var h))
+            return $"{Math.Clamp(h, 0, 23):00}:00";
         return fallback;
     }
 
@@ -246,7 +282,11 @@ public class ClinicRepository : IClinicRepository
     {
         try
         {
-            _context.Set<Clinic>().Update(clinic);
+            var entry = _context.Entry(clinic);
+            if (entry.State == EntityState.Detached)
+            {
+                entry.State = EntityState.Modified;
+            }
             await _context.SaveChangesAsync();
         }
         catch (Exception ex) when (ex.Message.Contains("42703", StringComparison.Ordinal) || (ex.InnerException?.Message.Contains("42703", StringComparison.Ordinal) ?? false))
@@ -261,12 +301,13 @@ public class ClinicRepository : IClinicRepository
         var statements = new[]
         {
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS descricao text NOT NULL DEFAULT '';",
-            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 0;",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 8;",
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS localizacao character varying(255) NOT NULL DEFAULT '';",
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS capacidade integer NOT NULL DEFAULT 1;",
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS horario_abertura character varying(10) NOT NULL DEFAULT '08:00';",
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS horario_fechamento character varying(10) NOT NULL DEFAULT '18:00';",
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS duracao_slot_minutos integer NOT NULL DEFAULT 60;",
+            "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS metadata_json jsonb NULL;",
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true;",
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS criado_em timestamp with time zone NOT NULL DEFAULT now();",
             "ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;"

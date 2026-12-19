@@ -91,13 +91,18 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> Get([FromQuery] string? role = null, [FromQuery] string? search = null)
     {
         UserRole? userRole = null;
-        if (!string.IsNullOrEmpty(role) && TryParseUserRole(role, out var parsedRole))
+        if (!string.IsNullOrWhiteSpace(role))
         {
+            if (!TryParseUserRole(role, out var parsedRole))
+            {
+                return BadRequest(new { message = "Papel de usuário inválido no filtro." });
+            }
             userRole = parsedRole;
         }
 
         var canViewSensitiveInfo = User?.IsInRole("Admin") == true || User?.IsInRole("Coordinator") == true;
-        var users = await _userRepository.GetAllAsync(userRole, search);
+        // Impede oráculo de enumeração de e-mails para perfis não administrativos (HIGH-08)
+        var users = await _userRepository.GetAllAsync(userRole, search, includeEmailSearch: canViewSensitiveInfo);
 
         var userDtos = users.Select(u => new UserDto(
             u.Id,
@@ -156,9 +161,9 @@ public class UsersController : ControllerBase
             return BadRequest(new { message = "E-mail deve ter no máximo 255 caracteres." });
         }
 
-        if (request.Password.Length < 6)
+        if (request.Password.Length < 8)
         {
-            return BadRequest(new { message = "A senha deve ter no mínimo 6 caracteres." });
+            return BadRequest(new { message = "A senha deve ter no mínimo 8 caracteres." });
         }
 
         var trimmedPhone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
@@ -182,28 +187,15 @@ public class UsersController : ControllerBase
             return Conflict(new { message = "Já existe um usuário cadastrado com este e-mail." });
         }
 
-        DentalClinic.Core.Domain.ValueObjects.Address? address = null;
         try
         {
-            if (!string.IsNullOrWhiteSpace(request.Street) && !string.IsNullOrWhiteSpace(request.City))
-            {
-                address = DentalClinic.Core.Domain.ValueObjects.Address.Create(
-                    request.Street,
-                    request.Number ?? "S/N",
-                    request.Complement,
-                    request.Neighborhood ?? "Centro",
-                    request.City,
-                    request.State ?? "MA",
-                    request.ZipCode ?? "00000-000");
-            }
-
             var user = DentalClinic.Core.Domain.Entities.User.Create(
                 trimmedName,
                 normalizedEmail,
                 request.CPF ?? string.Empty,
                 request.DateOfBirth,
                 trimmedPhone,
-                address,
+                null,
                 role
             );
 

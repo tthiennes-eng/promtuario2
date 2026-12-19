@@ -30,9 +30,12 @@ public class UserRepository : IUserRepository
         return await _context.Users.FindAsync(id);
     }
 
-    public async Task<IEnumerable<User>> GetAllAsync(DentalClinic.Core.Domain.Entities.UserRole? role = null, string? search = null)
+    public async Task<IEnumerable<User>> GetAllAsync(
+        DentalClinic.Core.Domain.Entities.UserRole? role = null,
+        string? search = null,
+        bool includeEmailSearch = true)
     {
-        var query = _context.Users.AsQueryable();
+        var query = _context.Users.AsNoTracking().AsQueryable();
 
         if (role.HasValue)
         {
@@ -42,14 +45,33 @@ public class UserRepository : IUserRepository
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            search = search.ToLower();
-            query = query.Where(u =>
-                u.Name.ToLower().Contains(search) ||
-                u.EmailAddress.Value.ToLower().Contains(search));
+            var term = search.Trim().ToLowerInvariant();
+            if (includeEmailSearch)
+            {
+                query = query.Where(u =>
+                    u.Name.ToLower().Contains(term) ||
+                    u.EmailAddress.Value.ToLower().Contains(term));
+            }
+            else
+            {
+                query = query.Where(u => u.Name.ToLower().Contains(term));
+            }
         }
 
         return await query
             .OrderBy(u => u.Name)
+            .ToListAsync();
+    }
+
+    public async Task<IEnumerable<User>> GetByIdsAsync(IEnumerable<Guid> ids)
+    {
+        var idList = ids?.Where(id => id != Guid.Empty).Distinct().ToList() ?? new List<Guid>();
+        if (idList.Count == 0)
+            return Array.Empty<User>();
+
+        return await _context.Users
+            .AsNoTracking()
+            .Where(u => idList.Contains(u.Id))
             .ToListAsync();
     }
 
@@ -61,7 +83,11 @@ public class UserRepository : IUserRepository
 
     public async Task UpdateAsync(User user)
     {
-        _context.Users.Update(user);
+        var entry = _context.Entry(user);
+        if (entry.State == EntityState.Detached)
+        {
+            entry.State = EntityState.Modified;
+        }
         await _context.SaveChangesAsync();
     }
 }

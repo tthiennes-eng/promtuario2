@@ -20,7 +20,12 @@ public interface IUserRepository
     /// <summary>
     /// Lista usuários com filtros opcionais.
     /// </summary>
-    Task<IEnumerable<User>> GetAllAsync(UserRole? role = null, string? search = null);
+    Task<IEnumerable<User>> GetAllAsync(UserRole? role = null, string? search = null, bool includeEmailSearch = true);
+
+    /// <summary>
+    /// Busca usuários por um conjunto específico de IDs.
+    /// </summary>
+    Task<IEnumerable<User>> GetByIdsAsync(IEnumerable<Guid> ids);
 
     /// <summary>
     /// Persiste as alterações de um usuário.

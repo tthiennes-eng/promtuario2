@@ -1,8 +1,11 @@
+using DentalClinic.Api.Hubs;
+using DentalClinic.Api.Infrastructure;
 using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using System.Security.Claims;
 
 namespace DentalClinic.Api.Controllers;
@@ -18,6 +21,10 @@ public class AnexosController : ControllerBase
     private readonly ILogger<AnexosController> _logger;
     private readonly IAppointmentRepository? _appointmentRepository;
     private readonly IUserRepository? _userRepository;
+    private readonly IProntuarioRepository? _prontuarioRepository;
+    private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
+    private readonly IHubContext<ClinicHub>? _hubContext;
+    private readonly IWebHostEnvironment? _environment;
 
     public AnexosController(
         IStorageService storageService,
@@ -25,7 +32,11 @@ public class AnexosController : ControllerBase
         IConfiguration configuration,
         ILogger<AnexosController> logger,
         IAppointmentRepository? appointmentRepository = null,
-        IUserRepository? userRepository = null)
+        IUserRepository? userRepository = null,
+        IProntuarioRepository? prontuarioRepository = null,
+        ITreatmentPlanRepository? treatmentPlanRepository = null,
+        IHubContext<ClinicHub>? hubContext = null,
+        IWebHostEnvironment? environment = null)
     {
         _storageService = storageService;
         _anexoRepository = anexoRepository;
@@ -33,6 +44,10 @@ public class AnexosController : ControllerBase
         _logger = logger;
         _appointmentRepository = appointmentRepository;
         _userRepository = userRepository;
+        _prontuarioRepository = prontuarioRepository;
+        _treatmentPlanRepository = treatmentPlanRepository;
+        _hubContext = hubContext;
+        _environment = environment;
     }
 
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -41,6 +56,9 @@ public class AnexosController : ControllerBase
         ".txt", ".md", ".csv", ".json", ".xml", ".log", ".rtf",
         ".pdf", ".doc", ".docx"
     };
+
+    private static bool IsInlineSafeExtension(string ext) =>
+        ext is ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".bmp" or ".pdf";
 
     private static string ResolveContentType(string fileName)
     {
@@ -56,7 +74,8 @@ public class AnexosController : ControllerBase
             ".md" => "text/markdown; charset=utf-8",
             ".csv" => "text/csv; charset=utf-8",
             ".json" => "application/json; charset=utf-8",
-            ".xml" => "application/xml; charset=utf-8",
+            // XML sempre como octet-stream + attachment para impedir XSS em navegador (HIGH-07)
+            ".xml" => "application/octet-stream",
             ".rtf" => "application/rtf",
             ".pdf" => "application/pdf",
             ".doc" => "application/msword",
@@ -65,11 +84,51 @@ public class AnexosController : ControllerBase
         };
     }
 
-    private const long MaxFileSizeBytes = 20 * 1024 * 1024; // 20 MB
+    private static async Task<bool> ValidateMagicBytesAsync(Stream stream, string normalizedExt)
+    {
+        var header = new byte[12];
+        var read = await stream.ReadAsync(header.AsMemory(0, header.Length));
+        if (stream.CanSeek) stream.Position = 0;
+        if (read == 0) return false;
+
+        return normalizedExt switch
+        {
+            ".pdf" => read >= 5 && header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46 && header[4] == 0x2D,
+            ".png" => read >= 8 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47
+                                && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A,
+            ".jpg" or ".jpeg" => read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+            ".gif" => read >= 6 && header[0] == 0x47 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x38
+                                && (header[4] == 0x37 || header[4] == 0x39) && header[5] == 0x61,
+            ".bmp" => read >= 2 && header[0] == 0x42 && header[1] == 0x4D,
+            ".webp" => read >= 12 && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46
+                                  && header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50,
+            ".docx" => read >= 4 && header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04,
+            ".doc" => read >= 8 && header[0] == 0xD0 && header[1] == 0xCF && header[2] == 0x11 && header[3] == 0xE0,
+            _ => true
+        };
+    }
+
+    private const long MaxFileSizeBytes = 20L * 1024 * 1024; // 20 MB
+    private const long MaxMultipartRequestBytes = 22L * 1024 * 1024; // 20 MB + overhead multipart (LOW-01)
+
+    private async Task NotifyProntuarioUpdatedAsync(Guid pacienteId)
+    {
+        if (_hubContext == null) return;
+        try
+        {
+            await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup)
+                .SendAsync("ProntuarioUpdated", new { patientId = pacienteId, sheetType = "exam" });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Falha ao notificar SignalR sobre anexo do paciente {PacienteId}.", pacienteId);
+        }
+    }
 
     [HttpPost("upload/{pacienteId}")]
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
-    [RequestSizeLimit(MaxFileSizeBytes)]
+    [RequestSizeLimit(MaxMultipartRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxMultipartRequestBytes)]
     public async Task<IActionResult> Upload(Guid pacienteId, IFormFile file, [FromQuery] string? tipo)
     {
         if (pacienteId == Guid.Empty)
@@ -113,10 +172,15 @@ public class AnexosController : ControllerBase
         {
             _logger.LogInformation("Iniciando upload de {Tipo} ({FileName}) para o paciente {PacienteId}", resolvedTipo, safeNome, pacienteId);
 
-            using var stream = file.OpenReadStream();
+            await using var stream = file.OpenReadStream();
+            if (!await ValidateMagicBytesAsync(stream, normalizedExt))
+            {
+                return BadRequest(new { message = "O conteúdo do arquivo não corresponde à extensão declarada." });
+            }
+
             uploadedUrl = await _storageService.UploadFileAsync(stream, safeNome, file.ContentType);
 
-            var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
+            var responsiblePair = await ResponsiblePairResolver.ResolveForWriteAsync(
                 pacienteId,
                 parsedUserId,
                 null,
@@ -135,8 +199,17 @@ public class AnexosController : ControllerBase
             );
 
             await _anexoRepository.AddAsync(anexo);
+            await NotifyProntuarioUpdatedAsync(anexo.PacienteId);
 
             return CreatedAtAction(nameof(GetByPaciente), new { pacienteId = anexo.PacienteId }, anexo);
+        }
+        catch (InvalidOperationException ex)
+        {
+            if (!string.IsNullOrWhiteSpace(uploadedUrl))
+            {
+                try { await _storageService.DeleteFileAsync(uploadedUrl); } catch { }
+            }
+            return BadRequest(new { message = ex.Message });
         }
         catch (Exception ex)
         {
@@ -150,26 +223,41 @@ public class AnexosController : ControllerBase
     }
 
     [HttpGet("paciente/{pacienteId}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetByPaciente(Guid pacienteId)
     {
+        if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository))
+        {
+            return Forbid();
+        }
+
         var anexos = await _anexoRepository.GetByPacienteIdAsync(pacienteId);
         return Ok(anexos);
     }
 
     /// <summary>
-    /// Retorna o arquivo físico de um anexo clínico mediante autenticação JWT (LGPD).
+    /// Retorna o arquivo físico de um anexo clínico mediante autenticação JWT, RBAC e cabeçalhos anti-XSS (CRIT-05, HIGH-07).
     /// </summary>
     [HttpGet("{id}/file")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetFile(Guid id)
     {
         var anexo = await _anexoRepository.GetByIdAsync(id);
         if (anexo == null) return NotFound();
 
+        if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository))
+        {
+            return Forbid();
+        }
+
         var safeFileName = Path.GetFileName(anexo.Url);
         if (string.IsNullOrWhiteSpace(safeFileName)) return NotFound();
 
+        var baseDir = _environment?.ContentRootPath ?? Directory.GetCurrentDirectory();
         var uploadsDir = _configuration["Storage:LocalPath"]
-            ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads");
+            ?? Path.Combine(baseDir, "wwwroot", "uploads");
         var fullPath = Path.GetFullPath(Path.Combine(uploadsDir, safeFileName));
         var normalizedRoot = Path.GetFullPath(uploadsDir)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -180,7 +268,19 @@ public class AnexosController : ControllerBase
             return NotFound("Arquivo físico não encontrado.");
         }
 
-        return PhysicalFile(fullPath, ResolveContentType(anexo.Nome), enableRangeProcessing: true);
+        // Cabeçalhos obrigatórios anti-XSS / anti-MIME-sniffing (HIGH-07)
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
+        Response.Headers["Cache-Control"] = "no-store, private";
+
+        var ext = Path.GetExtension(anexo.Nome).ToLowerInvariant();
+        var contentType = ResolveContentType(anexo.Nome);
+        if (!IsInlineSafeExtension(ext))
+        {
+            return PhysicalFile(fullPath, contentType, fileDownloadName: Path.GetFileName(anexo.Nome), enableRangeProcessing: true);
+        }
+
+        return PhysicalFile(fullPath, contentType, enableRangeProcessing: true);
     }
 
     [HttpDelete("{id}")]
@@ -192,6 +292,7 @@ public class AnexosController : ControllerBase
 
         try
         {
+            var pacienteId = anexo.PacienteId;
             await _anexoRepository.DeleteAsync(id);
             try
             {
@@ -201,6 +302,7 @@ public class AnexosController : ControllerBase
             {
                 _logger.LogWarning(fileEx, "Registro de anexo {AnexoId} removido, mas falhou a remoção do arquivo físico {Url}.", id, anexo.Url);
             }
+            await NotifyProntuarioUpdatedAsync(pacienteId);
             return NoContent();
         }
         catch (Exception ex)

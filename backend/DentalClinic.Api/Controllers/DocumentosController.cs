@@ -1,8 +1,11 @@
 using System.Security.Claims;
+using DentalClinic.Api.Hubs;
+using DentalClinic.Api.Infrastructure;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 
 namespace DentalClinic.Api.Controllers;
 
@@ -19,30 +22,54 @@ public class DocumentosController : ControllerBase
     private readonly ILogger<DocumentosController> _logger;
     private readonly IAppointmentRepository? _appointmentRepository;
     private readonly IUserRepository? _userRepository;
+    private readonly IPatientRepository? _patientRepository;
+    private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
+    private readonly IHubContext<ClinicHub>? _hubContext;
 
     public DocumentosController(
         IProntuarioRepository prontuarioRepository,
         IClinicRepository clinicRepository,
         ILogger<DocumentosController> logger,
         IAppointmentRepository? appointmentRepository = null,
-        IUserRepository? userRepository = null)
+        IUserRepository? userRepository = null,
+        IPatientRepository? patientRepository = null,
+        ITreatmentPlanRepository? treatmentPlanRepository = null,
+        IHubContext<ClinicHub>? hubContext = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _clinicRepository = clinicRepository;
         _logger = logger;
         _appointmentRepository = appointmentRepository;
         _userRepository = userRepository;
+        _patientRepository = patientRepository;
+        _treatmentPlanRepository = treatmentPlanRepository;
+        _hubContext = hubContext;
     }
 
-    private async Task<Guid> ResolveClinicIdAsync(Guid? requestedClinicId)
+    private async Task<Guid?> ResolveClinicIdAsync(Guid? requestedClinicId)
     {
+        // Se ClinicId foi informado explicitamente, exige existência real — nunca substitui silenciosamente por outra clínica (MED-08)
         if (requestedClinicId.HasValue && requestedClinicId.Value != Guid.Empty)
         {
             var clinic = await _clinicRepository.GetByIdAsync(requestedClinicId.Value);
-            if (clinic != null) return clinic.Id;
+            return clinic?.Id;
         }
         var first = (await _clinicRepository.GetAllAsync()).FirstOrDefault();
-        return first?.Id ?? Guid.Empty;
+        return first?.Id;
+    }
+
+    private async Task NotifyProntuarioUpdatedAsync(Guid patientId, string sheetType)
+    {
+        if (_hubContext == null) return;
+        try
+        {
+            await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup)
+                .SendAsync("ProntuarioUpdated", new { patientId, sheetType });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Falha ao notificar SignalR sobre emissão de {SheetType}.", sheetType);
+        }
     }
 
     [HttpPost("receitas")]
@@ -55,6 +82,13 @@ public class DocumentosController : ControllerBase
 
         if (request.PatientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(request.PatientId);
+            if (patient == null || !patient.IsActive)
+                return NotFound(new { message = "Paciente não encontrado ou inativo." });
+        }
+
         var validItems = request.Items?
             .Where(i => !string.IsNullOrWhiteSpace(i.MedicineName))
             .ToList() ?? new List<PrescriptionItemDto>();
@@ -64,17 +98,20 @@ public class DocumentosController : ControllerBase
         if (request.Observations != null && request.Observations.Trim().Length > 1000)
             return BadRequest(new { message = "As observações da receita devem ter no máximo 1000 caracteres." });
 
+        var clinicId = await ResolveClinicIdAsync(request.ClinicId);
+        if (!clinicId.HasValue || clinicId.Value == Guid.Empty)
+            return BadRequest(new { message = "Clínica informada não encontrada." });
+
         try
         {
-            var clinicId = await ResolveClinicIdAsync(request.ClinicId);
-            var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
+            var responsiblePair = await ResponsiblePairResolver.ResolveForWriteAsync(
                 request.PatientId,
                 doctorId,
                 null,
                 Request,
                 _appointmentRepository,
                 _userRepository);
-            var prescription = Prescription.Create(request.PatientId, doctorId, clinicId, request.Observations?.Trim(), responsiblePair);
+            var prescription = Prescription.Create(request.PatientId, doctorId, clinicId.Value, request.Observations?.Trim(), responsiblePair);
             foreach (var item in validItems)
             {
                 prescription.AddItem(
@@ -84,6 +121,7 @@ public class DocumentosController : ControllerBase
             }
 
             var created = await _prontuarioRepository.CreatePrescriptionAsync(prescription);
+            await NotifyProntuarioUpdatedAsync(created.PatientId, "prescription");
             return CreatedAtAction(nameof(GetPrescriptions), new { patientId = created.PatientId }, MapPrescription(created));
         }
         catch (Exception ex)
@@ -94,8 +132,15 @@ public class DocumentosController : ControllerBase
     }
 
     [HttpGet("receitas/{patientId}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetPrescriptions(Guid patientId)
     {
+        if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository))
+        {
+            return Forbid();
+        }
+
         var items = await _prontuarioRepository.GetPrescriptionHistoryAsync(patientId);
         return Ok(items.Select(MapPrescription));
     }
@@ -110,6 +155,12 @@ public class DocumentosController : ControllerBase
 
         if (request.PatientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(request.PatientId);
+            if (patient == null || !patient.IsActive)
+                return NotFound(new { message = "Paciente não encontrado ou inativo." });
+        }
         if (string.IsNullOrWhiteSpace(request.Content))
             return BadRequest(new { message = "O conteúdo do atestado não pode ser vazio." });
 
@@ -117,10 +168,13 @@ public class DocumentosController : ControllerBase
         if (cid.Length > 10)
             return BadRequest(new { message = "O código CID deve ter no máximo 10 caracteres (ex.: K04.0)." });
 
+        var clinicId = await ResolveClinicIdAsync(request.ClinicId);
+        if (!clinicId.HasValue || clinicId.Value == Guid.Empty)
+            return BadRequest(new { message = "Clínica informada não encontrada." });
+
         try
         {
-            var clinicId = await ResolveClinicIdAsync(request.ClinicId);
-            var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
+            var responsiblePair = await ResponsiblePairResolver.ResolveForWriteAsync(
                 request.PatientId,
                 doctorId,
                 null,
@@ -130,13 +184,14 @@ public class DocumentosController : ControllerBase
             var certificate = MedicalCertificate.Create(
                 request.PatientId,
                 doctorId,
-                clinicId,
+                clinicId.Value,
                 request.Content.Trim(),
                 request.DaysOfRest < 0 ? 0 : request.DaysOfRest,
                 cid,
                 responsiblePair);
 
             var created = await _prontuarioRepository.CreateCertificateAsync(certificate);
+            await NotifyProntuarioUpdatedAsync(created.PatientId, "certificate");
             return CreatedAtAction(nameof(GetCertificates), new { patientId = created.PatientId }, MapCertificate(created));
         }
         catch (Exception ex)
@@ -147,8 +202,15 @@ public class DocumentosController : ControllerBase
     }
 
     [HttpGet("atestados/{patientId}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetCertificates(Guid patientId)
     {
+        if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository))
+        {
+            return Forbid();
+        }
+
         var items = await _prontuarioRepository.GetCertificateHistoryAsync(patientId);
         return Ok(items.Select(MapCertificate));
     }

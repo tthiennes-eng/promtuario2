@@ -44,6 +44,9 @@ public class LogAuditoriaRepository : ILogAuditoriaRepository
             .FirstOrDefaultAsync(l => l.Id == id);
     }
 
+    private static string EscapeLikePattern(string input) =>
+        input.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
     public async Task<(IReadOnlyList<LogAuditoria> Items, int Total)> GetPagedAsync(
         int page,
         int pageSize,
@@ -54,22 +57,36 @@ public class LogAuditoriaRepository : ILogAuditoriaRepository
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 200);
 
-        var query = _context.Set<LogAuditoria>().AsNoTracking().AsQueryable();
+        IQueryable<LogAuditoria> query;
+        if (!string.IsNullOrWhiteSpace(resourceId) && _context.Database.IsNpgsql())
+        {
+            var pattern = $"%{EscapeLikePattern(resourceId.Trim())}%";
+            // Em PostgreSQL 'detalhes' é jsonb; requer CAST para text antes de ILIKE (CRIT-03)
+            query = _context.Set<LogAuditoria>()
+                .FromSqlInterpolated(
+                    $"SELECT * FROM logs_auditoria WHERE (recurso IS NOT NULL AND recurso ILIKE {pattern} ESCAPE '\\') OR (detalhes IS NOT NULL AND CAST(detalhes AS text) ILIKE {pattern} ESCAPE '\\')")
+                .AsNoTracking();
+        }
+        else
+        {
+            query = _context.Set<LogAuditoria>().AsNoTracking().AsQueryable();
+            if (!string.IsNullOrWhiteSpace(resourceId))
+            {
+                var resTerm = resourceId.Trim().ToLowerInvariant();
+                query = query.Where(x =>
+                    (x.Recurso != null && x.Recurso.ToLower().Contains(resTerm)) ||
+                    (x.Detalhes != null && x.Detalhes.ToLower().Contains(resTerm)));
+            }
+        }
+
         if (userId.HasValue)
         {
             query = query.Where(x => x.UsuarioId == userId.Value);
         }
         if (!string.IsNullOrWhiteSpace(action))
         {
-            var term = action.Trim().ToLower();
+            var term = action.Trim().ToLowerInvariant();
             query = query.Where(x => x.Acao.ToLower().Contains(term));
-        }
-        if (!string.IsNullOrWhiteSpace(resourceId))
-        {
-            var resTerm = resourceId.Trim().ToLower();
-            query = query.Where(x =>
-                (x.Recurso != null && x.Recurso.ToLower().Contains(resTerm)) ||
-                (x.Detalhes != null && x.Detalhes.ToLower().Contains(resTerm)));
         }
 
         var total = await query.CountAsync();

@@ -25,15 +25,10 @@ public static class DatabaseBootstrap
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseBootstrap");
 
     try {
-        // Se o banco estiver completamente vazio, cria diretamente o schema atual do modelo EF Core
-        // (evita rodar migrations legadas incompatíveis em bancos novos).
-        try
+        // Verifica conectividade básica antes de iniciar bootstrap (MED-01: não silenciar falhas fatais de conexão)
+        if (!await context.Database.CanConnectAsync())
         {
-            context.Database.EnsureCreated();
-        }
-        catch (Exception ensureEx)
-        {
-            logger.LogWarning(ensureEx, "Aviso ao executar EnsureCreated(); prosseguindo com DDL idempotente.");
+            throw new InvalidOperationException("Não foi possível conectar ao banco de dados PostgreSQL na inicialização.");
         }
 
         try
@@ -44,92 +39,26 @@ public static class DatabaseBootstrap
                     ""ProductVersion"" character varying(32) NOT NULL
                 );
 
-                ALTER TABLE IF EXISTS pacientes
-                    ADD COLUMN IF NOT EXISTS ultima_modificacao timestamp with time zone,
-                    ADD COLUMN IF NOT EXISTS nome_social character varying(255),
-                    ADD COLUMN IF NOT EXISTS numero_sus character varying(15),
-                    ADD COLUMN IF NOT EXISTS endereco_rua character varying(255),
-                    ADD COLUMN IF NOT EXISTS endereco_numero character varying(20),
-                    ADD COLUMN IF NOT EXISTS endereco_complemento text,
-                    ADD COLUMN IF NOT EXISTS endereco_bairro character varying(100),
-                    ADD COLUMN IF NOT EXISTS endereco_cidade character varying(100),
-                    ADD COLUMN IF NOT EXISTS endereco_estado character varying(2),
-                    ADD COLUMN IF NOT EXISTS endereco_cep character varying(10),
-                    ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true;
-                ALTER TABLE IF EXISTS pacientes
-                    ALTER COLUMN ultima_modificacao SET DEFAULT now();
-                DO $$
-                BEGIN
-                    IF to_regclass('public.pacientes') IS NOT NULL THEN
-                        UPDATE pacientes SET ultima_modificacao = COALESCE(ultima_modificacao, now())
-                            WHERE ultima_modificacao IS NULL;
-                    END IF;
-                END $$;
-
-                -- CORREÇÃO: remove restrições NOT NULL legadas de colunas que hoje
-                -- são opcionais na entidade Patient (email/telefone). Sem isso, o
-                -- INSERT de um paciente vindo do app sem e-mail falhava no banco,
-                -- o paciente ficava só no SQLite local e o agendamento retornava
-                -- paciente selecionado inexistente no servidor
-                ALTER TABLE IF EXISTS pacientes
-                    ALTER COLUMN email DROP NOT NULL,
-                    ALTER COLUMN telefone DROP NOT NULL,
-                    ALTER COLUMN sexo DROP NOT NULL,
-                    ALTER COLUMN nome_social DROP NOT NULL,
-                    ALTER COLUMN numero_sus DROP NOT NULL,
-                    ALTER COLUMN endereco_rua DROP NOT NULL,
-                    ALTER COLUMN endereco_numero DROP NOT NULL,
-                    ALTER COLUMN endereco_complemento DROP NOT NULL,
-                    ALTER COLUMN endereco_bairro DROP NOT NULL,
-                    ALTER COLUMN endereco_cidade DROP NOT NULL,
-                    ALTER COLUMN endereco_estado DROP NOT NULL,
-                    ALTER COLUMN endereco_cep DROP NOT NULL;
-
+                -- Em bancos legados já populados com tabelas pré-existentes, registra a migration consolidada
+                -- para evitar erro de tabela já existente ao executar Migrate(), mantendo DDL idempotente abaixo.
                 INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
-                SELECT migration_id, '9.0.0'
-                FROM (VALUES
-                    ('20260720024143_FixForeignKeysAndTypes'),
-                    ('20260720025121_InitialCreate'),
-                    ('20260720065402_FixRelations_v2')
-                ) AS applied(migration_id)
+                SELECT '20261219062306_ConsolidatedInitialSchema', '9.0.0'
                 WHERE to_regclass('public.clinicas') IS NOT NULL
                   AND to_regclass('public.pacientes') IS NOT NULL
                   AND to_regclass('public.agendamentos') IS NOT NULL
                 ON CONFLICT (""MigrationId"") DO NOTHING;
-
-                INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
-                SELECT '20261121060519_AddPatientSocialNameAndSusNumber', '9.0.0'
-                WHERE to_regclass('public.pacientes') IS NOT NULL
-                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pacientes' AND column_name = 'nome_social')
-                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pacientes' AND column_name = 'numero_sus')
-                ON CONFLICT (""MigrationId"") DO NOTHING;
-
-                INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
-                SELECT '20261121082236_AddAppointmentResponsiblesAndTimes', '9.0.0'
-                WHERE to_regclass('public.agendamentos') IS NOT NULL
-                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'StudentId')
-                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'ProfessorId')
-                  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'agendamentos' AND column_name = 'ArrivalTime')
-                ON CONFLICT (""MigrationId"") DO NOTHING;
             ");
         }
-        catch (Exception pacientesDdlEx)
+        catch (Exception migrationsHistoryEx)
         {
-            logger.LogWarning(pacientesDdlEx, "Aviso ao ajustar schema legado de pacientes/migrations; prosseguindo.");
+            logger.LogWarning(migrationsHistoryEx, "Aviso ao preparar __EFMigrationsHistory; prosseguindo.");
         }
 
-        try
-        {
-            context.Database.Migrate();
-        }
-        catch (Exception migrateEx)
-        {
-            logger.LogWarning(migrateEx, "Aviso ao executar EF Core Migrate(); prosseguindo com DDL idempotente.");
-        }
+        // Em bancos novos, aplica a migration consolidada completa (CRIT-04)
+        context.Database.Migrate();
 
         // Executa DDL bruto via ADO.NET (DbCommand) para evitar que ExecuteSqlRaw tente aplicar
-        // string.Format sobre chaves literais como '{}'::jsonb (que causava System.FormatException
-        // e impedia a criação de prontuario_fichas e TreatmentPlans em bancos legados).
+        // string.Format sobre chaves literais como '{}'::jsonb.
         void ExecRawDdl(string sql, string step)
         {
             try
@@ -155,20 +84,48 @@ public static class DatabaseBootstrap
             }
         }
 
-        // Garante que todas as tabelas e colunas do Prontuário, Notificações, Procedimentos e Auditoria existam mesmo em bancos legados
+        // Garante colunas opcionais e índices em bancos legados de pacientes
         ExecRawDdl(@"
             ALTER TABLE IF EXISTS public.pacientes
+                ADD COLUMN IF NOT EXISTS ultima_modificacao timestamp with time zone,
+                ADD COLUMN IF NOT EXISTS nome_social character varying(255),
+                ADD COLUMN IF NOT EXISTS numero_sus character varying(15),
+                ADD COLUMN IF NOT EXISTS endereco_rua character varying(255),
+                ADD COLUMN IF NOT EXISTS endereco_numero character varying(20),
+                ADD COLUMN IF NOT EXISTS endereco_complemento text,
+                ADD COLUMN IF NOT EXISTS endereco_bairro character varying(100),
+                ADD COLUMN IF NOT EXISTS endereco_cidade character varying(100),
+                ADD COLUMN IF NOT EXISTS endereco_estado character varying(2),
+                ADD COLUMN IF NOT EXISTS endereco_cep character varying(10),
+                ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true,
                 ADD COLUMN IF NOT EXISTS codigo_prontuario character varying(20) NULL,
                 ADD COLUMN IF NOT EXISTS ordem_cadastro integer NOT NULL DEFAULT 0;
+            ALTER TABLE IF EXISTS public.pacientes
+                ALTER COLUMN ultima_modificacao SET DEFAULT now();
+            UPDATE public.pacientes SET ultima_modificacao = COALESCE(ultima_modificacao, now())
+                WHERE ultima_modificacao IS NULL;
+            ALTER TABLE IF EXISTS public.pacientes
+                ALTER COLUMN email DROP NOT NULL,
+                ALTER COLUMN telefone DROP NOT NULL,
+                ALTER COLUMN sexo DROP NOT NULL,
+                ALTER COLUMN nome_social DROP NOT NULL,
+                ALTER COLUMN numero_sus DROP NOT NULL,
+                ALTER COLUMN endereco_rua DROP NOT NULL,
+                ALTER COLUMN endereco_numero DROP NOT NULL,
+                ALTER COLUMN endereco_complemento DROP NOT NULL,
+                ALTER COLUMN endereco_bairro DROP NOT NULL,
+                ALTER COLUMN endereco_cidade DROP NOT NULL,
+                ALTER COLUMN endereco_estado DROP NOT NULL,
+                ALTER COLUMN endereco_cep DROP NOT NULL;
             CREATE UNIQUE INDEX IF NOT EXISTS ix_pacientes_codigo_prontuario
                 ON public.pacientes (codigo_prontuario)
                 WHERE codigo_prontuario IS NOT NULL AND codigo_prontuario <> '';
-        ", "pacientes_prontuario_code_order");
+        ", "pacientes_schema");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.prontuario_fichas (
                 id uuid PRIMARY KEY,
-                paciente_id uuid NOT NULL,
+                paciente_id uuid NOT NULL REFERENCES public.pacientes(id) ON DELETE RESTRICT,
                 tipo character varying(64) NOT NULL,
                 dados_json jsonb NOT NULL DEFAULT '{}'::jsonb,
                 versao integer NOT NULL DEFAULT 1,
@@ -179,37 +136,41 @@ public static class DatabaseBootstrap
             );
             ALTER TABLE IF EXISTS public.prontuario_fichas
                 ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            CREATE INDEX IF NOT EXISTS ix_prontuario_fichas_paciente_tipo
-                ON public.prontuario_fichas (paciente_id, tipo, versao DESC);
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_prontuario_fichas_paciente_tipo_versao
+                ON public.prontuario_fichas (paciente_id, tipo, versao);
         ", "prontuario_fichas");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.odontogramas (
                 id uuid PRIMARY KEY,
-                paciente_id uuid NOT NULL,
+                paciente_id uuid NOT NULL REFERENCES public.pacientes(id) ON DELETE RESTRICT,
                 dados_dentes_json jsonb NOT NULL DEFAULT '[]'::jsonb,
                 atualizado_por uuid NOT NULL,
                 dupla_responsavel character varying(255) NULL,
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_odontogramas_paciente_id
+                ON public.odontogramas (paciente_id);
         ", "odontogramas");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.anamneses (
                 id uuid PRIMARY KEY,
-                paciente_id uuid NOT NULL,
+                paciente_id uuid NOT NULL REFERENCES public.pacientes(id) ON DELETE RESTRICT,
                 criado_por_id uuid NOT NULL,
                 respostas_json jsonb NOT NULL DEFAULT '{}'::jsonb,
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_anamneses_paciente_id
+                ON public.anamneses (paciente_id);
         ", "anamneses");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.receitas (
                 ""Id"" uuid PRIMARY KEY,
-                ""PatientId"" uuid NOT NULL,
+                ""PatientId"" uuid NOT NULL REFERENCES public.pacientes(id) ON DELETE RESTRICT,
                 ""DoctorId"" uuid NOT NULL,
                 ""Observations"" character varying(1000) NULL,
                 ""Items"" jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -223,7 +184,7 @@ public static class DatabaseBootstrap
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.atestados (
                 ""Id"" uuid PRIMARY KEY,
-                ""PatientId"" uuid NOT NULL,
+                ""PatientId"" uuid NOT NULL REFERENCES public.pacientes(id) ON DELETE RESTRICT,
                 ""DoctorId"" uuid NOT NULL,
                 ""Content"" text NOT NULL,
                 ""DaysOfRest"" integer NOT NULL DEFAULT 1,
@@ -235,10 +196,11 @@ public static class DatabaseBootstrap
             );
         ", "atestados");
 
+        // Garante CreatedByUserId ANTES do UPDATE legado (HIGH-14)
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.""TreatmentPlans"" (
                 ""Id"" uuid PRIMARY KEY,
-                ""PatientId"" uuid NOT NULL,
+                ""PatientId"" uuid NOT NULL REFERENCES public.pacientes(id) ON DELETE RESTRICT,
                 ""Description"" text NOT NULL DEFAULT '',
                 ""CreatedByUserId"" uuid NOT NULL,
                 ""Status"" integer NOT NULL DEFAULT 1,
@@ -247,6 +209,7 @@ public static class DatabaseBootstrap
                 ""UpdatedAt"" timestamp with time zone NULL
             );
             ALTER TABLE IF EXISTS public.""TreatmentPlans""
+                ADD COLUMN IF NOT EXISTS ""CreatedByUserId"" uuid NULL,
                 ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
             DO $$
             BEGIN
@@ -260,7 +223,13 @@ public static class DatabaseBootstrap
                        AND (""CreatedByUserId"" IS NULL OR ""CreatedByUserId"" = '00000000-0000-0000-0000-000000000000');
                     ALTER TABLE public.""TreatmentPlans"" ALTER COLUMN ""CreatedById"" DROP NOT NULL;
                 END IF;
+                UPDATE public.""TreatmentPlans""
+                   SET ""CreatedByUserId"" = '00000000-0000-0000-0000-000000000000'
+                 WHERE ""CreatedByUserId"" IS NULL;
+                ALTER TABLE public.""TreatmentPlans"" ALTER COLUMN ""CreatedByUserId"" SET NOT NULL;
             END $$;
+            CREATE INDEX IF NOT EXISTS ix_treatment_plans_patient_id
+                ON public.""TreatmentPlans"" (""PatientId"");
         ", "TreatmentPlans");
 
         ExecRawDdl(@"
@@ -268,22 +237,24 @@ public static class DatabaseBootstrap
                 ""Id"" uuid PRIMARY KEY,
                 ""TreatmentPlanId"" uuid NOT NULL,
                 ""ProcedureId"" uuid NOT NULL,
-                ""ProcedureName"" text NOT NULL DEFAULT '',
-                ""Value"" numeric NOT NULL DEFAULT 0,
+                ""ProcedureName"" character varying(255) NOT NULL DEFAULT '',
+                ""Value"" numeric(12,2) NOT NULL DEFAULT 0,
                 ""ToothNumber"" integer NULL,
-                ""Observation"" text NULL,
+                ""Observation"" character varying(1000) NULL,
                 ""Status"" integer NOT NULL DEFAULT 1,
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
             ALTER TABLE IF EXISTS public.""TreatmentItems""
-                ADD COLUMN IF NOT EXISTS ""Observation"" text NULL;
+                ADD COLUMN IF NOT EXISTS ""Observation"" character varying(1000) NULL;
+            CREATE INDEX IF NOT EXISTS ix_treatment_items_plan_id
+                ON public.""TreatmentItems"" (""TreatmentPlanId"");
         ", "TreatmentItems");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.patient_change_logs (
                 id uuid PRIMARY KEY,
-                patient_id uuid NOT NULL,
+                patient_id uuid NOT NULL REFERENCES public.pacientes(id) ON DELETE RESTRICT,
                 user_id uuid NOT NULL,
                 user_name character varying(255) NOT NULL DEFAULT '',
                 timestamp timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -294,7 +265,7 @@ public static class DatabaseBootstrap
                 ON public.patient_change_logs (patient_id, timestamp DESC);
         ", "patient_change_logs");
 
-        // Garante que tabelas legadas já existentes antes da criação deste bootstrap também recebam dupla_responsavel
+        // Garante que tabelas legadas recebam dupla_responsavel e índices de sessão/auditoria/fila
         ExecRawDdl(@"
             ALTER TABLE IF EXISTS public.odontogramas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
             ALTER TABLE IF EXISTS public.evolucoes ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
@@ -303,25 +274,16 @@ public static class DatabaseBootstrap
             ALTER TABLE IF EXISTS public.atestados ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
             ALTER TABLE IF EXISTS public.patient_change_logs ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
             ALTER TABLE IF EXISTS public.""TreatmentPlans"" ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
-        ", "dupla_responsavel_columns");
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_user_sessions_token ON public.""UserSessions"" (""Token"");
+            CREATE INDEX IF NOT EXISTS ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");
+            CREATE INDEX IF NOT EXISTS ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);
+            CREATE INDEX IF NOT EXISTS ix_lista_espera_resolvido ON public.lista_espera (resolvido);
+        ", "aux_columns_and_indexes");
 
-        // Garante sequência atômica no PostgreSQL para ordem_cadastro de pacientes (evita colisão multi-computador)
+        // Sequência atômica para ordem_cadastro (o setval definitivo ocorre APÓS o backfill abaixo - MED-01)
         ExecRawDdl(@"
             CREATE SEQUENCE IF NOT EXISTS public.pacientes_ordem_cadastro_seq START WITH 1 INCREMENT BY 1;
-            DO $$
-            DECLARE
-                max_ord bigint;
-            BEGIN
-                IF to_regclass('public.pacientes') IS NOT NULL THEN
-                    SELECT COALESCE(MAX(ordem_cadastro), 0) INTO max_ord FROM public.pacientes;
-                    IF max_ord > 0 THEN
-                        PERFORM setval('public.pacientes_ordem_cadastro_seq', max_ord, true);
-                    ELSE
-                        PERFORM setval('public.pacientes_ordem_cadastro_seq', 1, false);
-                    END IF;
-                END IF;
-            END $$;
-        ", "pacientes_ordem_cadastro_seq");
+        ", "pacientes_ordem_cadastro_seq_create");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.notificacoes (
@@ -355,7 +317,6 @@ public static class DatabaseBootstrap
         ", "procedimentos");
 
         // Bloco isolado: executa CADA comando DDL/UPDATE de public.clinicas em transação independente
-        // para garantir que nenhum erro em uma coluna faça rollback da criação das demais (ex: horario_fechamento).
         void ExecClinicSql(string sql, string step)
         {
             try
@@ -373,12 +334,13 @@ public static class DatabaseBootstrap
                 id uuid PRIMARY KEY,
                 nome character varying(255) NOT NULL,
                 descricao text NOT NULL DEFAULT '',
-                especialidade integer NOT NULL DEFAULT 0,
+                especialidade integer NOT NULL DEFAULT 8,
                 localizacao character varying(255) NOT NULL DEFAULT '',
                 capacidade integer NOT NULL DEFAULT 1,
                 horario_abertura character varying(10) NOT NULL DEFAULT '08:00',
                 horario_fechamento character varying(10) NOT NULL DEFAULT '18:00',
                 duracao_slot_minutos integer NOT NULL DEFAULT 60,
+                metadata_json jsonb NULL,
                 ativo boolean NOT NULL DEFAULT true,
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
@@ -386,12 +348,13 @@ public static class DatabaseBootstrap
 
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ALTER COLUMN nome TYPE character varying(255);", "widen_nome");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS descricao text NOT NULL DEFAULT '';", "add_descricao");
-        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 0;", "add_especialidade");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS especialidade integer NOT NULL DEFAULT 8;", "add_especialidade");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS localizacao character varying(255) NOT NULL DEFAULT '';", "add_localizacao");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS capacidade integer NOT NULL DEFAULT 1;", "add_capacidade");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS horario_abertura character varying(10) NOT NULL DEFAULT '08:00';", "add_horario_abertura");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS horario_fechamento character varying(10) NOT NULL DEFAULT '18:00';", "add_horario_fechamento");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS duracao_slot_minutos integer NOT NULL DEFAULT 60;", "add_duracao_slot_minutos");
+        ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS metadata_json jsonb NULL;", "add_metadata_json");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true;", "add_ativo");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS criado_em timestamp with time zone NOT NULL DEFAULT now();", "add_criado_em");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;", "add_atualizado_em");
@@ -406,8 +369,10 @@ public static class DatabaseBootstrap
                 IF v_esp_type IS NOT NULL AND v_esp_type <> 'integer' THEN
                     ALTER TABLE public.clinicas ALTER COLUMN especialidade DROP DEFAULT;
                     ALTER TABLE public.clinicas ALTER COLUMN especialidade TYPE integer
-                        USING (CASE WHEN trim(COALESCE(especialidade::text, '')) ~ '^[0-9]+$' THEN trim(especialidade::text)::integer ELSE 0 END);
-                    ALTER TABLE public.clinicas ALTER COLUMN especialidade SET DEFAULT 0;
+                        USING (CASE WHEN trim(COALESCE(especialidade::text, '')) ~ '^[1-9][0-9]*$' THEN trim(especialidade::text)::integer ELSE 8 END);
+                    ALTER TABLE public.clinicas ALTER COLUMN especialidade SET DEFAULT 8;
+                ELSE
+                    ALTER TABLE public.clinicas ALTER COLUMN especialidade SET DEFAULT 8;
                 END IF;
             END $$;", "convert_especialidade");
 
@@ -439,7 +404,7 @@ public static class DatabaseBootstrap
 
         ExecClinicSql("UPDATE public.clinicas SET nome = 'Clínica' WHERE nome IS NULL OR trim(nome) = '';", "fill_nome");
         ExecClinicSql("UPDATE public.clinicas SET descricao = '' WHERE descricao IS NULL;", "fill_descricao");
-        ExecClinicSql("UPDATE public.clinicas SET especialidade = 0 WHERE especialidade IS NULL;", "fill_especialidade");
+        ExecClinicSql("UPDATE public.clinicas SET especialidade = 8 WHERE especialidade IS NULL OR especialidade < 1 OR especialidade > 9;", "fill_especialidade");
         ExecClinicSql("UPDATE public.clinicas SET localizacao = '' WHERE localizacao IS NULL;", "fill_localizacao");
         ExecClinicSql("UPDATE public.clinicas SET capacidade = 1 WHERE capacidade IS NULL OR capacidade < 1;", "fill_capacidade");
         ExecClinicSql("UPDATE public.clinicas SET horario_abertura = '08:00' WHERE horario_abertura IS NULL OR trim(horario_abertura) = '';", "fill_horario_abertura");
@@ -492,121 +457,70 @@ public static class DatabaseBootstrap
             logger.LogWarning(treatmentFkEx, "Aviso ao garantir FK de TreatmentItems.");
         }
 
-        // Bloco isolado: ajustes legados em public.evolucoes
-        try
-        {
-            context.Database.ExecuteSqlRaw(@"
-                ALTER TABLE IF EXISTS public.evolucoes
-                    ADD COLUMN IF NOT EXISTS assinado_em timestamp with time zone NULL;
-                DO $$
-                BEGIN
-                    IF EXISTS (
-                        SELECT 1
-                        FROM information_schema.columns
-                        WHERE table_schema = 'public'
-                          AND table_name = 'evolucoes'
-                          AND column_name = 'assinatura_professor_digital'
-                    ) THEN
-                        UPDATE public.evolucoes
-                           SET assinatura_professor_digital = ''
-                         WHERE assinatura_professor_digital IS NULL;
-                        ALTER TABLE public.evolucoes
-                            ALTER COLUMN assinatura_professor_digital SET DEFAULT '';
+        // Bloco isolado: ajustes legados e FKs RESTRICT em public.evolucoes (CRIT-02, MED-04)
+        ExecRawDdl(@"
+            ALTER TABLE IF EXISTS public.evolucoes
+                ADD COLUMN IF NOT EXISTS assinado_em timestamp with time zone NULL,
+                ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'evolucoes'
+                      AND column_name = 'assinatura_professor_digital'
+                ) THEN
+                    UPDATE public.evolucoes
+                       SET assinatura_professor_digital = ''
+                     WHERE assinatura_professor_digital IS NULL;
+                    ALTER TABLE public.evolucoes
+                        ALTER COLUMN assinatura_professor_digital SET DEFAULT '',
+                        ALTER COLUMN assinatura_professor_digital SET NOT NULL;
+                END IF;
+            END $$;
+
+            DO $$
+            DECLARE r record;
+            BEGIN
+                -- Substitui quaisquer FKs CASCADE legadas em evolucoes por ON DELETE RESTRICT (CRIT-02)
+                FOR r IN
+                    SELECT con.conname,
+                           att.attname AS col_name,
+                           ref.relname AS ref_table
+                    FROM pg_constraint con
+                    JOIN pg_class rel ON rel.oid = con.conrelid
+                    JOIN pg_class ref ON ref.oid = con.confrelid
+                    JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey)
+                    WHERE rel.relname = 'evolucoes'
+                      AND con.contype = 'f'
+                      AND con.confdeltype = 'c'
+                LOOP
+                    EXECUTE format('ALTER TABLE public.evolucoes DROP CONSTRAINT %I', r.conname);
+                    IF r.ref_table IN ('pacientes', 'usuarios', 'clinicas') THEN
+                        EXECUTE format(
+                            'ALTER TABLE public.evolucoes ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES public.%I(id) ON DELETE RESTRICT',
+                            r.conname, r.col_name, r.ref_table);
                     END IF;
-                END $$;
+                END LOOP;
 
-                DO $$
-                BEGIN
-                    IF EXISTS (
-                        SELECT 1
-                        FROM pg_constraint con
-                        JOIN pg_class rel ON rel.oid = con.conrelid
-                        JOIN pg_class ref ON ref.oid = con.confrelid
-                        WHERE rel.relname = 'evolucoes'
-                          AND ref.relname = 'prontuarios'
-                          AND con.conname = 'evolucoes_prontuario_id_fkey'
-                    ) THEN
-                        ALTER TABLE public.evolucoes DROP CONSTRAINT evolucoes_prontuario_id_fkey;
-                    END IF;
-                END $$;
-            ");
-        }
-        catch (Exception evolucoesDdlEx)
-        {
-            logger.LogWarning(evolucoesDdlEx, "Aviso ao ajustar schema de public.evolucoes.");
-        }
+                IF EXISTS (
+                    SELECT 1
+                    FROM pg_constraint con
+                    JOIN pg_class rel ON rel.oid = con.conrelid
+                    JOIN pg_class ref ON ref.oid = con.confrelid
+                    WHERE rel.relname = 'evolucoes'
+                      AND ref.relname = 'prontuarios'
+                      AND con.conname = 'evolucoes_prontuario_id_fkey'
+                ) THEN
+                    ALTER TABLE public.evolucoes DROP CONSTRAINT evolucoes_prontuario_id_fkey;
+                END IF;
+            END $$;
+            CREATE INDEX IF NOT EXISTS ix_evolucoes_data_atendimento ON public.evolucoes (data_atendimento DESC);
+            CREATE INDEX IF NOT EXISTS ix_evolucoes_assinatura ON public.evolucoes (assinatura_professor_digital);
+        ", "evolucoes_schema");
 
-        // Limpeza única de pacientes, agendamentos e dados vinculados (mantém usuários e clínicas).
-        try
-        {
-            context.Database.ExecuteSqlRaw(@"
-                CREATE TABLE IF NOT EXISTS public.system_maintenance_log (
-                    key text PRIMARY KEY,
-                    executed_at timestamp with time zone NOT NULL DEFAULT now()
-                );
-
-                DO $$
-                DECLARE
-                    tbl text;
-                BEGIN
-                    IF NOT EXISTS (
-                        SELECT 1 FROM public.system_maintenance_log
-                        WHERE key = 'clear_patients_and_appointments_20261126'
-                    ) THEN
-                        FOREACH tbl IN ARRAY ARRAY[
-                            'public.agendamentos',
-                            'public.lista_espera',
-                            'public.patient_change_logs',
-                            'public.anamneses',
-                            'public.anexos',
-                            'public.""Attachments""',
-                            'public.evolucoes',
-                            'public.prontuarios',
-                            'public.atestados',
-                            'public.""MedicalRecords""',
-                            'public.odontogramas',
-                            'public.receitas',
-                            'public.""TreatmentItems""',
-                            'public.pacientes'
-                        ] LOOP
-                            IF to_regclass(tbl) IS NOT NULL THEN
-                                EXECUTE 'TRUNCATE TABLE ' || tbl || ' RESTART IDENTITY CASCADE';
-                            END IF;
-                        END LOOP;
-
-                        INSERT INTO public.system_maintenance_log (key)
-                        VALUES ('clear_patients_and_appointments_20261126');
-                    END IF;
-                END $$;
-            ");
-        }
-        catch (Exception maintenanceEx)
-        {
-            logger.LogWarning(maintenanceEx, "Aviso na rotina de manutenção inicial; prosseguindo.");
-        }
-
-        try
-        {
-            var testPatients = await context.Patients
-                .Where(p => p.FullName.ToLower().Replace(" ", "").Contains("testecadastro"))
-                .Select(p => new { p.Id, p.FullName })
-                .ToListAsync();
-
-            if (testPatients.Count > 0)
-            {
-                var patientRepo = services.GetRequiredService<IPatientRepository>();
-                foreach (var testPatient in testPatients)
-                {
-                    await patientRepo.DeleteAsync(testPatient.Id);
-                    Console.WriteLine($">>> Paciente de teste removido na inicialização: {testPatient.FullName} ({testPatient.Id})");
-                }
-            }
-        }
-        catch (Exception cleanupEx)
-        {
-            Console.WriteLine($">>> AVISO ao remover paciente de teste: {cleanupEx.Message}");
-        }
-
+        // Backfill idempotente de código de prontuário e ordem_cadastro (sem qualquer limpeza destrutiva - CRIT-01)
         try
         {
             var allPatientsOrdered = await context.Patients
@@ -667,6 +581,26 @@ public static class DatabaseBootstrap
             logger.LogWarning(backfillEx, "Aviso ao preencher códigos de prontuário/ordem de cadastro; prosseguindo.");
         }
 
+        // Sincroniza a sequência e cria índice UNIQUE em ordem_cadastro APÓS o backfill (MED-01)
+        ExecRawDdl(@"
+            DO $$
+            DECLARE
+                max_ord bigint;
+            BEGIN
+                IF to_regclass('public.pacientes') IS NOT NULL THEN
+                    SELECT COALESCE(MAX(ordem_cadastro), 0) INTO max_ord FROM public.pacientes;
+                    IF max_ord > 0 THEN
+                        PERFORM setval('public.pacientes_ordem_cadastro_seq', max_ord, true);
+                    ELSE
+                        PERFORM setval('public.pacientes_ordem_cadastro_seq', 1, false);
+                    END IF;
+                END IF;
+            END $$;
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_pacientes_ordem_cadastro
+                ON public.pacientes (ordem_cadastro)
+                WHERE ordem_cadastro > 0;
+        ", "pacientes_ordem_cadastro_seq_sync");
+
         var defaultClinicNames = new[]
         {
             "Clinica I",
@@ -709,72 +643,91 @@ public static class DatabaseBootstrap
             if (duplicateGroups.Count > 0)
             {
                 var conn = context.Database.GetDbConnection();
-                if (conn.State != System.Data.ConnectionState.Open)
+                var shouldClose = conn.State != ConnectionState.Open;
+                if (shouldClose) await conn.OpenAsync();
+                try
                 {
-                    await conn.OpenAsync();
-                }
-
-                var clinicRefColumns = new List<(string TableName, string ColumnName)>();
-                await using (var metaCmd = conn.CreateCommand())
-                {
-                    metaCmd.CommandText = @"
-                        SELECT DISTINCT table_name, column_name
-                        FROM information_schema.columns
-                        WHERE table_schema = 'public'
-                          AND table_name <> 'clinicas'
-                          AND data_type = 'uuid'
-                          AND lower(column_name) IN ('clinica_id', 'clinicaid', 'clinic_id', 'clinicid');";
-                    await using var reader = await metaCmd.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
+                    await using var tx = await conn.BeginTransactionAsync();
+                    try
                     {
-                        clinicRefColumns.Add((reader.GetString(0), reader.GetString(1)));
-                    }
-                }
-
-                foreach (var group in duplicateGroups)
-                {
-                    var keeper = group
-                        .OrderByDescending(c => c.IsActive)
-                        .ThenBy(c => defaultNameSet.Contains(c.Name) ? 0 : 1)
-                        .ThenBy(c => c.CreatedAt)
-                        .First();
-
-                    foreach (var dup in group.Where(c => c.Id != keeper.Id))
-                    {
-                        foreach (var (tbl, col) in clinicRefColumns)
+                        var clinicRefColumns = new List<(string TableName, string ColumnName)>();
+                        await using (var metaCmd = conn.CreateCommand())
                         {
-                            await using var updCmd = conn.CreateCommand();
-                            var pKeeper = updCmd.CreateParameter();
-                            pKeeper.ParameterName = "@keeper";
-                            pKeeper.Value = keeper.Id;
-                            updCmd.Parameters.Add(pKeeper);
-                            var pDup = updCmd.CreateParameter();
-                            pDup.ParameterName = "@dup";
-                            pDup.Value = dup.Id;
-                            updCmd.Parameters.Add(pDup);
-
-                            var qTbl = "\"" + tbl.Replace("\"", "\"\"") + "\"";
-                            var qCol = "\"" + col.Replace("\"", "\"\"") + "\"";
-                            updCmd.CommandText = $"UPDATE \"public\".{qTbl} SET {qCol} = @keeper WHERE {qCol} = @dup;";
-                            await updCmd.ExecuteNonQueryAsync();
+                            metaCmd.Transaction = tx;
+                            metaCmd.CommandText = @"
+                                SELECT DISTINCT table_name, column_name
+                                FROM information_schema.columns
+                                WHERE table_schema = 'public'
+                                  AND table_name <> 'clinicas'
+                                  AND data_type = 'uuid'
+                                  AND lower(column_name) IN ('clinica_id', 'clinicaid', 'clinic_id', 'clinicid');";
+                            await using var reader = await metaCmd.ExecuteReaderAsync();
+                            while (await reader.ReadAsync())
+                            {
+                                clinicRefColumns.Add((reader.GetString(0), reader.GetString(1)));
+                            }
                         }
 
-                        await using var delCmd = conn.CreateCommand();
-                        var pDel = delCmd.CreateParameter();
-                        pDel.ParameterName = "@dup";
-                        pDel.Value = dup.Id;
-                        delCmd.Parameters.Add(pDel);
-                        delCmd.CommandText = "DELETE FROM \"public\".\"clinicas\" WHERE \"id\" = @dup;";
-                        await delCmd.ExecuteNonQueryAsync();
+                        foreach (var group in duplicateGroups)
+                        {
+                            var keeper = group
+                                .OrderByDescending(c => c.IsActive)
+                                .ThenBy(c => defaultNameSet.Contains(c.Name) ? 0 : 1)
+                                .ThenBy(c => c.CreatedAt)
+                                .First();
 
-                        Console.WriteLine($">>> Clínica duplicada removida: {dup.Name} ({dup.Id}) -> mantida {keeper.Name} ({keeper.Id})");
+                            foreach (var dup in group.Where(c => c.Id != keeper.Id))
+                            {
+                                foreach (var (tbl, col) in clinicRefColumns)
+                                {
+                                    await using var updCmd = conn.CreateCommand();
+                                    updCmd.Transaction = tx;
+                                    var pKeeper = updCmd.CreateParameter();
+                                    pKeeper.ParameterName = "@keeper";
+                                    pKeeper.Value = keeper.Id;
+                                    updCmd.Parameters.Add(pKeeper);
+                                    var pDup = updCmd.CreateParameter();
+                                    pDup.ParameterName = "@dup";
+                                    pDup.Value = dup.Id;
+                                    updCmd.Parameters.Add(pDup);
+
+                                    var qTbl = "\"" + tbl.Replace("\"", "\"\"") + "\"";
+                                    var qCol = "\"" + col.Replace("\"", "\"\"") + "\"";
+                                    updCmd.CommandText = $"UPDATE \"public\".{qTbl} SET {qCol} = @keeper WHERE {qCol} = @dup;";
+                                    await updCmd.ExecuteNonQueryAsync();
+                                }
+
+                                await using var delCmd = conn.CreateCommand();
+                                delCmd.Transaction = tx;
+                                var pDel = delCmd.CreateParameter();
+                                pDel.ParameterName = "@dup";
+                                pDel.Value = dup.Id;
+                                delCmd.Parameters.Add(pDel);
+                                delCmd.CommandText = "DELETE FROM \"public\".\"clinicas\" WHERE \"id\" = @dup;";
+                                await delCmd.ExecuteNonQueryAsync();
+
+                                logger.LogInformation("Clínica duplicada removida: {DupName} ({DupId}) -> mantida {KeeperName} ({KeeperId})", dup.Name, dup.Id, keeper.Name, keeper.Id);
+                            }
+                        }
+
+                        await tx.CommitAsync();
                     }
+                    catch
+                    {
+                        await tx.RollbackAsync();
+                        throw;
+                    }
+                }
+                finally
+                {
+                    if (shouldClose && conn.State == ConnectionState.Open)
+                        await conn.CloseAsync();
                 }
             }
         }
         catch (Exception dedupEx)
         {
-            Console.WriteLine($">>> AVISO ao deduplicar clínicas: {dedupEx.Message}");
+            logger.LogWarning(dedupEx, "Aviso ao deduplicar clínicas.");
         }
 
         try
@@ -802,7 +755,7 @@ public static class DatabaseBootstrap
         }
 
         // Migra agendamentos/registros vinculados a IDs legados (UUIDv5 determinístico do app)
-        // ou clínicas-fantasma ("Clínica selecionada") para o ID real da clínica correspondente.
+        // para o ID real da clínica correspondente, dentro de transação (MED-01).
         try
         {
             var legacyDeterministicClinics = new Dictionary<Guid, string>
@@ -822,84 +775,107 @@ public static class DatabaseBootstrap
 
             var canonicalClinics = await context.Clinics.AsNoTracking().ToListAsync();
             var conn = context.Database.GetDbConnection();
-            if (conn.State != System.Data.ConnectionState.Open)
+            var shouldClose = conn.State != ConnectionState.Open;
+            if (shouldClose) await conn.OpenAsync();
+            try
             {
-                await conn.OpenAsync();
-            }
-
-            var refCols = new List<(string TableName, string ColumnName)>();
-            await using (var metaCmd = conn.CreateCommand())
-            {
-                metaCmd.CommandText = @"
-                    SELECT DISTINCT table_name, column_name
-                    FROM information_schema.columns
-                    WHERE table_schema = 'public'
-                      AND table_name <> 'clinicas'
-                      AND data_type = 'uuid'
-                      AND lower(column_name) IN ('clinica_id', 'clinicaid', 'clinic_id', 'clinicid');";
-                await using var reader = await metaCmd.ExecuteReaderAsync();
-                while (await reader.ReadAsync())
+                await using var tx = await conn.BeginTransactionAsync();
+                try
                 {
-                    refCols.Add((reader.GetString(0), reader.GetString(1)));
+                    var refCols = new List<(string TableName, string ColumnName)>();
+                    await using (var metaCmd = conn.CreateCommand())
+                    {
+                        metaCmd.Transaction = tx;
+                        metaCmd.CommandText = @"
+                            SELECT DISTINCT table_name, column_name
+                            FROM information_schema.columns
+                            WHERE table_schema = 'public'
+                              AND table_name <> 'clinicas'
+                              AND data_type = 'uuid'
+                              AND lower(column_name) IN ('clinica_id', 'clinicaid', 'clinic_id', 'clinicid');";
+                        await using var reader = await metaCmd.ExecuteReaderAsync();
+                        while (await reader.ReadAsync())
+                        {
+                            refCols.Add((reader.GetString(0), reader.GetString(1)));
+                        }
+                    }
+
+                    foreach (var (legacyId, targetName) in legacyDeterministicClinics)
+                    {
+                        var targetKey = NormalizeClinicName(targetName);
+                        var canonical = canonicalClinics.FirstOrDefault(c =>
+                            c.Id != legacyId && NormalizeClinicName(c.Name) == targetKey);
+                        if (canonical == null) continue;
+
+                        var movedRows = 0;
+                        foreach (var (tbl, col) in refCols)
+                        {
+                            await using var updCmd = conn.CreateCommand();
+                            updCmd.Transaction = tx;
+                            var pCanonical = updCmd.CreateParameter();
+                            pCanonical.ParameterName = "@canonical";
+                            pCanonical.Value = canonical.Id;
+                            updCmd.Parameters.Add(pCanonical);
+                            var pLegacy = updCmd.CreateParameter();
+                            pLegacy.ParameterName = "@legacy";
+                            pLegacy.Value = legacyId;
+                            updCmd.Parameters.Add(pLegacy);
+
+                            var qTbl = "\"" + tbl.Replace("\"", "\"\"") + "\"";
+                            var qCol = "\"" + col.Replace("\"", "\"\"") + "\"";
+                            updCmd.CommandText = $"UPDATE \"public\".{qTbl} SET {qCol} = @canonical WHERE {qCol} = @legacy;";
+                            movedRows += await updCmd.ExecuteNonQueryAsync();
+                        }
+
+                        await using var delCmd = conn.CreateCommand();
+                        delCmd.Transaction = tx;
+                        var pDel = delCmd.CreateParameter();
+                        pDel.ParameterName = "@legacy";
+                        pDel.Value = legacyId;
+                        delCmd.Parameters.Add(pDel);
+                        delCmd.CommandText = "DELETE FROM \"public\".\"clinicas\" WHERE \"id\" = @legacy;";
+                        var deletedClinics = await delCmd.ExecuteNonQueryAsync();
+
+                        if (movedRows > 0 || deletedClinics > 0)
+                        {
+                            logger.LogInformation("Migrados {MovedRows} registro(s) do ID legado {LegacyId} para {CanonicalName} ({CanonicalId}).", movedRows, legacyId, canonical.Name, canonical.Id);
+                        }
+                    }
+
+                    await tx.CommitAsync();
+                }
+                catch
+                {
+                    await tx.RollbackAsync();
+                    throw;
                 }
             }
-
-            foreach (var (legacyId, targetName) in legacyDeterministicClinics)
+            finally
             {
-                var targetKey = NormalizeClinicName(targetName);
-                var canonical = canonicalClinics.FirstOrDefault(c =>
-                    c.Id != legacyId && NormalizeClinicName(c.Name) == targetKey);
-                if (canonical == null) continue;
-
-                var movedRows = 0;
-                foreach (var (tbl, col) in refCols)
-                {
-                    await using var updCmd = conn.CreateCommand();
-                    var pCanonical = updCmd.CreateParameter();
-                    pCanonical.ParameterName = "@canonical";
-                    pCanonical.Value = canonical.Id;
-                    updCmd.Parameters.Add(pCanonical);
-                    var pLegacy = updCmd.CreateParameter();
-                    pLegacy.ParameterName = "@legacy";
-                    pLegacy.Value = legacyId;
-                    updCmd.Parameters.Add(pLegacy);
-
-                    var qTbl = "\"" + tbl.Replace("\"", "\"\"") + "\"";
-                    var qCol = "\"" + col.Replace("\"", "\"\"") + "\"";
-                    updCmd.CommandText = $"UPDATE \"public\".{qTbl} SET {qCol} = @canonical WHERE {qCol} = @legacy;";
-                    movedRows += await updCmd.ExecuteNonQueryAsync();
-                }
-
-                await using var delCmd = conn.CreateCommand();
-                var pDel = delCmd.CreateParameter();
-                pDel.ParameterName = "@legacy";
-                pDel.Value = legacyId;
-                delCmd.Parameters.Add(pDel);
-                delCmd.CommandText = "DELETE FROM \"public\".\"clinicas\" WHERE \"id\" = @legacy;";
-                var deletedClinics = await delCmd.ExecuteNonQueryAsync();
-
-                if (movedRows > 0 || deletedClinics > 0)
-                {
-                    Console.WriteLine($">>> Migrados {movedRows} registro(s) do ID legado {legacyId} para {canonical.Name} ({canonical.Id}).");
-                }
+                if (shouldClose && conn.State == ConnectionState.Open)
+                    await conn.CloseAsync();
             }
         }
         catch (Exception legacyClinicEx)
         {
-            Console.WriteLine($">>> AVISO ao migrar clínicas legadas: {legacyClinicEx.Message}");
+            logger.LogWarning(legacyClinicEx, "Aviso ao migrar clínicas legadas.");
         }
 
-
-        var enableDefaultAdmin = config.GetValue<bool?>("Seed:EnableDefaultAdmin") ?? env.IsDevelopment();
+        // Seed de usuários opt-in estritamente via configuração/variáveis de ambiente (sem senhas hardcoded - CRIT-06)
+        var enableDefaultAdmin = config.GetValue<bool>("Seed:EnableDefaultAdmin", false);
         if (enableDefaultAdmin)
         {
-            var adminEmail = config["Seed:AdminEmail"] ?? "admin@odontoclinica.edu.br";
-            var adminPassword = Environment.GetEnvironmentVariable("SEED_ADMIN_PASSWORD")
-                ?? config["Seed:AdminPassword"]
-                ?? (env.IsDevelopment() ? "admin123" : null);
-            var resetPassword = config.GetValue<bool>("Seed:ResetAdminPassword");
+            var adminEmail = (config["Seed:AdminEmail"] ?? "admin@odontoclinica.edu.br").Trim().ToLowerInvariant();
+            var adminPassword = Environment.GetEnvironmentVariable("SEED_ADMIN_PASSWORD");
+            if (string.IsNullOrWhiteSpace(adminPassword))
+                adminPassword = config["Seed:AdminPassword"];
+            var resetPassword = config.GetValue<bool>("Seed:ResetAdminPassword", false);
 
-            if (!string.IsNullOrWhiteSpace(adminPassword))
+            if (string.IsNullOrWhiteSpace(adminPassword) || adminPassword.Length < 8)
+            {
+                logger.LogWarning("Seed:EnableDefaultAdmin ativo, porém SEED_ADMIN_PASSWORD / Seed:AdminPassword não configurado (mínimo 8 caracteres). Seed ignorado.");
+            }
+            else
             {
                 var user = await context.Users.FirstOrDefaultAsync(u => u.EmailAddress.Value == adminEmail);
                 if (user == null)
@@ -924,23 +900,26 @@ public static class DatabaseBootstrap
                 {
                     user.SetPasswordHash(hasher.HashPassword(adminPassword));
                     user.Activate();
-                    context.Users.Update(user);
                     await context.SaveChangesAsync();
                     logger.LogInformation("Senha do administrador redefinida via configuração: {Email}", adminEmail);
                 }
             }
         }
 
-        var enableDefaultStudent = config.GetValue<bool?>("Seed:EnableDefaultStudent") ?? enableDefaultAdmin;
-        if (enableDefaultStudent)
+        var enableDefaultStudent = config.GetValue<bool>("Seed:EnableDefaultStudent", false);
+        if (enableDefaultStudent && env.IsDevelopment())
         {
-            var studentEmail = config["Seed:StudentEmail"] ?? "aluno@odontoclinica.edu.br";
-            var studentPassword = Environment.GetEnvironmentVariable("SEED_STUDENT_PASSWORD")
-                ?? config["Seed:StudentPassword"]
-                ?? (env.IsDevelopment() ? "aluno123" : null);
-            var resetStudentPassword = config.GetValue<bool>("Seed:ResetStudentPassword");
+            var studentEmail = (config["Seed:StudentEmail"] ?? "aluno@odontoclinica.edu.br").Trim().ToLowerInvariant();
+            var studentPassword = Environment.GetEnvironmentVariable("SEED_STUDENT_PASSWORD");
+            if (string.IsNullOrWhiteSpace(studentPassword))
+                studentPassword = config["Seed:StudentPassword"];
+            var resetStudentPassword = config.GetValue<bool>("Seed:ResetStudentPassword", false);
 
-            if (!string.IsNullOrWhiteSpace(studentPassword))
+            if (string.IsNullOrWhiteSpace(studentPassword) || studentPassword.Length < 8)
+            {
+                logger.LogWarning("Seed:EnableDefaultStudent ativo, porém SEED_STUDENT_PASSWORD / Seed:StudentPassword não configurado (mínimo 8 caracteres). Seed ignorado.");
+            }
+            else
             {
                 var student = await context.Users.FirstOrDefaultAsync(u => u.EmailAddress.Value == studentEmail);
                 if (student == null)
@@ -965,18 +944,18 @@ public static class DatabaseBootstrap
                 {
                     student.SetPasswordHash(hasher.HashPassword(studentPassword));
                     student.Activate();
-                    context.Users.Update(student);
                     await context.SaveChangesAsync();
                     logger.LogInformation("Senha do aluno padrão redefinida via configuração: {Email}", studentEmail);
                 }
             }
         }
 
-        logger.LogInformation("Backend inicializado com sucesso. Swagger disponível em /swagger.");
+        logger.LogInformation("Backend inicializado com sucesso.");
     }
     catch (Exception ex)
     {
-        logger.LogError(ex, "Erro crítico durante a inicialização do banco de dados.");
+        logger.LogCritical(ex, "Erro crítico durante a inicialização do banco de dados.");
+        throw;
     }
     }
 }

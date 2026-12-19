@@ -63,6 +63,9 @@ public sealed class Appointment : Entity
 
     public void UpdateStatus(AppointmentStatus status)
     {
+        if (Status == AppointmentStatus.Completed && status != AppointmentStatus.Completed)
+            throw new InvalidOperationException("Não é possível alterar o status de um agendamento já concluído.");
+
         Status = status;
         var now = DateTime.UtcNow;
         if (status == AppointmentStatus.Arrived)

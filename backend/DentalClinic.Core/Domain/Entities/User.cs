@@ -25,9 +25,6 @@ public class User : Entity
     [MaxLength(20)]
     public string? Phone { get; set; }
 
-    [NotMapped]
-    public Address? Address { get; set; }
-
     public List<UserRole> Roles { get; set; } = new();
 
     public UserRole Role
@@ -70,7 +67,6 @@ public class User : Entity
             CPF = !string.IsNullOrEmpty(cpf) ? CPF.Create(cpf) : null,
             DateOfBirth = dateOfBirth,
             Phone = phone,
-            Address = address,
             Role = role,
             Roles = new List<UserRole> { role },
             CreatedAt = DateTime.UtcNow,
@@ -78,8 +74,20 @@ public class User : Entity
         };
     }
 
-    public void Activate() => IsActive = true;
-    public void Deactivate() => IsActive = false;
+    public void Activate()
+    {
+        IsActive = true;
+        FailedLoginAttempts = 0;
+        BlockedAt = null;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void Deactivate()
+    {
+        IsActive = false;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void UpdateRole(UserRole newRole)
     {
         Role = newRole;

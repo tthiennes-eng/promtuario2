@@ -5,6 +5,7 @@ using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 // Alias para resolver ambiguidade
 using Specialty = DentalClinic.Core.Domain.Entities.Specialty;
 
@@ -49,17 +50,20 @@ public class WaitListController : ControllerBase
     private readonly IPatientRepository _patientRepository;
     private readonly IClinicRepository _clinicRepository;
     private readonly ILogger<WaitListController> _logger;
+    private readonly Microsoft.AspNetCore.SignalR.IHubContext<DentalClinic.Api.Hubs.ClinicHub>? _hubContext;
 
     public WaitListController(
         IWaitListRepository repository,
         IPatientRepository patientRepository,
         IClinicRepository clinicRepository,
-        ILogger<WaitListController> logger)
+        ILogger<WaitListController> logger,
+        Microsoft.AspNetCore.SignalR.IHubContext<DentalClinic.Api.Hubs.ClinicHub>? hubContext = null)
     {
         _repository = repository;
         _patientRepository = patientRepository;
         _clinicRepository = clinicRepository;
         _logger = logger;
+        _hubContext = hubContext;
     }
 
     private async Task<Clinic?> ResolveClinicAsync(Guid clinicId)
@@ -78,6 +82,7 @@ public class WaitListController : ControllerBase
     }
 
     [HttpGet("clinic/{clinicId}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> GetByClinic(Guid clinicId)
     {
         var resolvedClinic = await ResolveClinicAsync(clinicId);
@@ -104,12 +109,16 @@ public class WaitListController : ControllerBase
             return BadRequest(new { message = "Paciente e clínica devem possuir IDs válidos." });
 
         var patient = await _patientRepository.GetByIdAsync(request.PatientId);
-        if (patient == null)
-            return BadRequest(new { message = "O paciente informado não existe." });
+        if (patient == null || !patient.IsActive)
+            return BadRequest(new { message = "O paciente informado não existe ou está inativo." });
 
         var clinic = await ResolveClinicAsync(request.ClinicId);
-        if (clinic == null)
-            return BadRequest(new { message = "A clínica informada não existe." });
+        if (clinic == null || !clinic.IsActive)
+            return BadRequest(new { message = "A clínica informada não existe ou está inativa." });
+
+        var existingEntries = await _repository.GetActiveByClinicAsync(clinic.Id);
+        if (existingEntries.Any(e => e.PatientId == request.PatientId && !e.IsResolved))
+            return Conflict(new { message = "O paciente já está aguardando na fila de espera desta clínica." });
 
         var priority = string.IsNullOrWhiteSpace(request.Priority) ? "Normal" : request.Priority.Trim();
         if (priority.Length > 50)
@@ -124,6 +133,20 @@ public class WaitListController : ControllerBase
             request.Observation);
 
         await _repository.AddAsync(entry);
+
+        if (_hubContext != null)
+        {
+            try
+            {
+                await _hubContext.Clients.Group(DentalClinic.Api.Hubs.ClinicHub.ScheduleGroup)
+                    .SendAsync("WaitListUpdated", new { clinicId = entry.ClinicId, entryId = entry.Id });
+            }
+            catch (Exception hubEx)
+            {
+                _logger.LogWarning(hubEx, "Falha ao emitir WaitListUpdated via SignalR.");
+            }
+        }
+
         return CreatedAtAction(nameof(GetByClinic), new { clinicId = entry.ClinicId }, new
         {
             id = entry.Id,
@@ -146,6 +169,20 @@ public class WaitListController : ControllerBase
 
         entry.Resolve();
         await _repository.UpdateAsync(entry);
+
+        if (_hubContext != null)
+        {
+            try
+            {
+                await _hubContext.Clients.Group(DentalClinic.Api.Hubs.ClinicHub.ScheduleGroup)
+                    .SendAsync("WaitListUpdated", new { clinicId = entry.ClinicId, entryId = entry.Id, resolved = true });
+            }
+            catch (Exception hubEx)
+            {
+                _logger.LogWarning(hubEx, "Falha ao emitir WaitListUpdated via SignalR.");
+            }
+        }
+
         return NoContent();
     }
 

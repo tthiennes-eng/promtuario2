@@ -73,17 +73,36 @@ public class ProceduresController : ControllerBase
     public async Task<IActionResult> GetByClinic(Guid clinicId)
     {
         var clinic = await _clinicRepository.GetByIdAsync(clinicId);
-        if (clinic != null && clinic.Specialty != Specialty.IntegratedClinic)
+        if (clinic == null) return NotFound(new { message = "Clínica não encontrada." });
+
+        if (clinic.Specialty != Specialty.IntegratedClinic && Enum.IsDefined(typeof(Specialty), clinic.Specialty))
         {
             var bySpecialty = (await _repository.GetBySpecialtyAsync(clinic.Specialty)).ToList();
-            if (bySpecialty.Count > 0)
-            {
-                return Ok(bySpecialty.Select(MapProcedure));
-            }
+            return Ok(bySpecialty.Select(MapProcedure));
         }
 
         var procedures = await _repository.GetAllAsync();
         return Ok(procedures.Select(MapProcedure));
+    }
+
+    private static Specialty? ParseSpecialty(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (Enum.TryParse<Specialty>(raw.Trim(), true, out var parsed) && Enum.IsDefined(typeof(Specialty), parsed))
+            return parsed;
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "endodontia" => Specialty.Endodontics,
+            "periodontia" => Specialty.Periodontics,
+            "protese" or "prótese" => Specialty.Prosthodontics,
+            "cirurgia" => Specialty.Surgery,
+            "ortodontia" => Specialty.Orthodontics,
+            "odontopediatria" => Specialty.PediatricDentistry,
+            "implantodontia" => Specialty.Implantology,
+            "dentistica" or "dentística" => Specialty.RestorativeDentistry,
+            "clinica integrada" or "clínica integrada" => Specialty.IntegratedClinic,
+            _ => null
+        };
     }
 
     /// <summary>
@@ -104,29 +123,22 @@ public class ProceduresController : ControllerBase
             return BadRequest(new { message = "Código do procedimento deve ter no máximo 50 caracteres." });
 
         var baseValue = request.BaseValue ?? request.BasePrice ?? 0m;
-        if (baseValue < 0m)
-            return BadRequest(new { message = "O valor base do procedimento não pode ser negativo." });
+        if (baseValue < 0m || baseValue > 1_000_000m)
+            return BadRequest(new { message = "O valor base do procedimento deve estar entre 0 e 1.000.000." });
 
-        var specialty = Specialty.IntegratedClinic;
-        if (!string.IsNullOrWhiteSpace(request.Specialty) &&
-            Enum.TryParse<Specialty>(request.Specialty.Trim(), true, out var parsed) &&
-            Enum.IsDefined(typeof(Specialty), parsed))
-        {
-            specialty = parsed;
-        }
-        else if (!string.IsNullOrWhiteSpace(request.Category) &&
-                 Enum.TryParse<Specialty>(request.Category.Trim(), true, out var parsedCat) &&
-                 Enum.IsDefined(typeof(Specialty), parsedCat))
-        {
-            specialty = parsedCat;
-        }
+        if (request.EstimatedTimeMinutes < 5 || request.EstimatedTimeMinutes > 480)
+            return BadRequest(new { message = "A duração estimada deve estar entre 5 e 480 minutos." });
+
+        var specialty = ParseSpecialty(request.Specialty)
+                        ?? ParseSpecialty(request.Category)
+                        ?? Specialty.IntegratedClinic;
 
         var procedure = Procedure.Create(
             trimmedName,
             trimmedCode,
             baseValue,
             specialty,
-            request.EstimatedTimeMinutes > 0 ? request.EstimatedTimeMinutes : 60);
+            request.EstimatedTimeMinutes);
 
         await _repository.AddAsync(procedure);
         return CreatedAtAction(nameof(GetById), new { id = procedure.Id }, MapProcedure(procedure));

@@ -39,7 +39,6 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
         return await _context.Set<TreatmentPlan>()
             .AsNoTracking()
             .Include(p => p.Items)
-            .Include(p => p.CreatedBy)
             .Where(p => p.PatientId == patientId)
             .OrderByDescending(p => p.UpdatedAt ?? p.CreatedAt)
             .ToListAsync();
@@ -91,43 +90,62 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
 
     public async Task UpdateAsync(TreatmentPlan plan)
     {
-        var existingItemIds = await _context.TreatmentItems
-            .AsNoTracking()
+        var existingDbItems = await _context.TreatmentItems
             .Where(i => i.TreatmentPlanId == plan.Id)
-            .Select(i => i.Id)
             .ToListAsync();
-        var existingSet = existingItemIds.ToHashSet();
+        var existingById = existingDbItems.ToDictionary(i => i.Id);
+        var incomingIds = plan.Items.Select(i => i.Id).ToHashSet();
+
+        // Remove itens que foram excluídos da coleção do plano
+        foreach (var dbItem in existingDbItems)
+        {
+            if (!incomingIds.Contains(dbItem.Id))
+            {
+                _context.TreatmentItems.Remove(dbItem);
+            }
+        }
 
         var planEntry = _context.Entry(plan);
-        if (planEntry.State == EntityState.Detached)
+        var wasPlanDetached = planEntry.State == EntityState.Detached;
+        if (wasPlanDetached)
         {
-            _context.Set<TreatmentPlan>().Attach(plan);
-            planEntry.State = EntityState.Modified;
+            var trackedPlan = _context.Set<TreatmentPlan>().Local.FirstOrDefault(p => p.Id == plan.Id);
+            if (trackedPlan != null && !ReferenceEquals(trackedPlan, plan))
+            {
+                _context.Entry(trackedPlan).CurrentValues.SetValues(plan);
+                _context.Entry(trackedPlan).State = EntityState.Modified;
+            }
+            else
+            {
+                planEntry.State = EntityState.Modified;
+            }
         }
 
         var seenIds = new HashSet<Guid>();
         foreach (var item in plan.Items)
         {
             if (!seenIds.Add(item.Id))
-            {
                 continue;
-            }
 
-            var conflictingEntry = _context.ChangeTracker.Entries<TreatmentItem>()
-                .FirstOrDefault(e => e.Entity.Id == item.Id && !ReferenceEquals(e.Entity, item));
-            if (conflictingEntry != null)
+            if (existingById.TryGetValue(item.Id, out var trackedExisting))
             {
-                conflictingEntry.State = EntityState.Detached;
+                if (!ReferenceEquals(trackedExisting, item))
+                {
+                    _context.Entry(trackedExisting).CurrentValues.SetValues(item);
+                    _context.Entry(trackedExisting).State = EntityState.Modified;
+                }
+                else if (wasPlanDetached || _context.Entry(item).State == EntityState.Detached)
+                {
+                    _context.Entry(item).State = EntityState.Modified;
+                }
             }
-
-            var itemEntry = _context.Entry(item);
-            if (!existingSet.Contains(item.Id))
+            else
             {
-                itemEntry.State = EntityState.Added;
-            }
-            else if (itemEntry.State == EntityState.Detached)
-            {
-                itemEntry.State = EntityState.Modified;
+                var itemEntry = _context.Entry(item);
+                if (itemEntry.State != EntityState.Added)
+                {
+                    itemEntry.State = EntityState.Added;
+                }
             }
         }
 
