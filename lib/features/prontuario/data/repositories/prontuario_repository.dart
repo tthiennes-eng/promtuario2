@@ -20,6 +20,7 @@ class ProntuarioRepository implements IProntuarioRepository {
   final drift_db.AppDatabase _localDb;
   final User? _currentUser;
   final String? Function(String patientId)? _resolveResponsiblePair;
+  final Future<String?> Function()? _getPendingQueueOwnerId;
   final _logger = Logger('ProntuarioRepository');
 
   ProntuarioRepository(
@@ -27,7 +28,22 @@ class ProntuarioRepository implements IProntuarioRepository {
     this._localDb, [
     this._currentUser,
     this._resolveResponsiblePair,
+    this._getPendingQueueOwnerId,
   ]);
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (OfflineDemoSession.isActive) return true;
+    final getOwner = _getPendingQueueOwnerId;
+    if (getOwner == null) return true;
+    final ownerId = await getOwner();
+    if (ownerId == null || ownerId.isEmpty) {
+      return false;
+    }
+    final currentUserId = _currentUser?.id;
+    return currentUserId != null &&
+        currentUserId.isNotEmpty &&
+        ownerId == currentUserId;
+  }
 
   String? _resolvedPair(String patientId, [String? explicit]) {
     if (explicit != null && explicit.trim().isNotEmpty) {
@@ -143,7 +159,10 @@ class ProntuarioRepository implements IProntuarioRepository {
     final existingLocal = await (_localDb.select(_localDb.odontogramLocal)
           ..where((t) => t.patientId.equals(patientId)))
         .getSingleOrNull();
-    if (existingLocal != null && !existingLocal.isSynced) {
+    final canUseUnsynced = existingLocal != null && !existingLocal.isSynced
+        ? await _canUseUnsyncedLocal()
+        : false;
+    if (existingLocal != null && !existingLocal.isSynced && canUseUnsynced) {
       try {
         return Odontogram.fromJson(jsonDecode(existingLocal.dataJson));
       } catch (_) {}
@@ -186,7 +205,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     }
 
-    if (existingLocal != null) {
+    if (existingLocal != null && (existingLocal.isSynced || canUseUnsynced)) {
       try {
         return Odontogram.fromJson(jsonDecode(existingLocal.dataJson));
       } catch (e) {
@@ -1125,7 +1144,10 @@ class ProntuarioRepository implements IProntuarioRepository {
     final existingLocal = await (_localDb.select(_localDb.anamneseLocal)
           ..where((t) => t.patientId.equals(patientId)))
         .getSingleOrNull();
-    if (existingLocal != null && !existingLocal.isSynced) {
+    final canUseUnsynced = existingLocal != null && !existingLocal.isSynced
+        ? await _canUseUnsyncedLocal()
+        : false;
+    if (existingLocal != null && !existingLocal.isSynced && canUseUnsynced) {
       try {
         return [Anamnese.fromJson(jsonDecode(existingLocal.responsesJson))];
       } catch (_) {}
@@ -1166,7 +1188,9 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     }
 
-    if (existingLocal == null) return [];
+    if (existingLocal == null || (!existingLocal.isSynced && !canUseUnsynced)) {
+      return [];
+    }
     try {
       return [Anamnese.fromJson(jsonDecode(existingLocal.responsesJson))];
     } catch (_) {
@@ -1510,7 +1534,10 @@ class ProntuarioRepository implements IProntuarioRepository {
     final existingLocal = await (_localDb.select(_localDb.odontogramLocal)
           ..where((t) => t.patientId.equals(localKey)))
         .getSingleOrNull();
-    if (existingLocal != null && !existingLocal.isSynced) {
+    final canUseUnsynced = existingLocal != null && !existingLocal.isSynced
+        ? await _canUseUnsyncedLocal()
+        : false;
+    if (existingLocal != null && !existingLocal.isSynced && canUseUnsynced) {
       try {
         final decoded = jsonDecode(existingLocal.dataJson);
         if (decoded is Map) return Map<String, dynamic>.from(decoded);
@@ -1559,7 +1586,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     }
 
-    if (existingLocal != null) {
+    if (existingLocal != null && (existingLocal.isSynced || canUseUnsynced)) {
       try {
         final decoded = jsonDecode(existingLocal.dataJson);
         if (decoded is Map) return Map<String, dynamic>.from(decoded);
@@ -1610,7 +1637,10 @@ class ProntuarioRepository implements IProntuarioRepository {
     final existingLocal = await (_localDb.select(_localDb.odontogramLocal)
           ..where((t) => t.patientId.equals(localKey)))
         .getSingleOrNull();
-    if (existingLocal != null && !existingLocal.isSynced) {
+    final canUseUnsynced = existingLocal != null && !existingLocal.isSynced
+        ? await _canUseUnsyncedLocal()
+        : false;
+    if (existingLocal != null && !existingLocal.isSynced && canUseUnsynced) {
       try {
         final decoded = jsonDecode(existingLocal.dataJson);
         if (decoded is Map) return Map<String, dynamic>.from(decoded);
@@ -1659,7 +1689,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     }
 
-    if (existingLocal != null) {
+    if (existingLocal != null && (existingLocal.isSynced || canUseUnsynced)) {
       try {
         final decoded = jsonDecode(existingLocal.dataJson);
         if (decoded is Map) return Map<String, dynamic>.from(decoded);

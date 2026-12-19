@@ -98,11 +98,7 @@ public class NotificationsController : ControllerBase
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var parsedId)) return Unauthorized();
 
-        var existing = (await _repository.GetByUserIdAsync(parsedId)).ToList();
-        foreach (var n in existing)
-        {
-            await _repository.DeleteAsync(n);
-        }
+        await _repository.DeleteAllByUserIdAsync(parsedId);
         return NoContent();
     }
 }

@@ -9,5 +9,6 @@ public interface INotificationRepository
     Task AddAsync(Notification notification);
     Task UpdateAsync(Notification notification);
     Task DeleteAsync(Notification notification);
+    Task DeleteAllByUserIdAsync(Guid userId);
     Task MarkAllAsReadAsync(Guid userId);
 }

@@ -726,6 +726,9 @@ class PatientRepository implements IPatientRepository {
             .map((json) => PatientChangeLog.fromJson(Map<String, dynamic>.from(json)))
             .toList();
       }
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) rethrow;
     } catch (_) {}
     return [];
   }

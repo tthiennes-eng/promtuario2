@@ -845,4 +845,25 @@ public class SecurityAndRegressionTests
         Assert.False(isRevokedProp!.IsNullable);
         Assert.Equal(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.Never, isRevokedProp.ValueGenerated);
     }
+
+    [Fact]
+    public async Task NotificationRepository_DeleteAllByUserIdAsync_RemovesMoreThan50OnlyForUser()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var repo = new DentalClinic.Infrastructure.Persistence.Repositories.NotificationRepository(db);
+        var userA = Guid.NewGuid();
+        var userB = Guid.NewGuid();
+
+        for (var i = 0; i < 65; i++)
+        {
+            db.Notifications.Add(Notification.Create(userA, $"T{i}", $"M{i}", NotificationType.SystemAlert));
+        }
+        db.Notifications.Add(Notification.Create(userB, "Other", "Keep", NotificationType.SystemAlert));
+        await db.SaveChangesAsync();
+
+        await repo.DeleteAllByUserIdAsync(userA);
+
+        Assert.Equal(0, await db.Notifications.CountAsync(n => n.UserId == userA));
+        Assert.Equal(1, await db.Notifications.CountAsync(n => n.UserId == userB));
+    }
 }

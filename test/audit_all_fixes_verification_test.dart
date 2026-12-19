@@ -542,5 +542,109 @@ void main() {
         expect(e.toString(), contains('MissingPluginException'));
       }
     });
+
+    test('ProntuarioRepository não vaza linhas locais !isSynced de outro proprietário e propaga 403', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      const patientId = '33333333-3333-3333-3333-333333333333';
+
+      var statusToReturn = 204;
+      final api = _buildMockApiClient((options, handler) async {
+        if (statusToReturn == 204) {
+          handler.resolve(Response(requestOptions: options, statusCode: 204, data: ''));
+          return;
+        }
+        handler.reject(
+          DioException(
+            requestOptions: options,
+            response: Response(
+              requestOptions: options,
+              statusCode: statusToReturn,
+              data: {'message': 'Acesso negado'},
+            ),
+          ),
+        );
+      });
+
+      await db.into(db.anamneseLocal).insert(
+        AnamneseLocalCompanion.insert(
+          patientId: patientId,
+          responsesJson: jsonEncode({'queixaPrincipal': 'Sigilo do Usuário A'}),
+          lastUpdated: DateTime.now(),
+          isSynced: const Value(false),
+        ),
+      );
+      await db.into(db.odontogramLocal).insert(
+        OdontogramLocalCompanion.insert(
+          patientId: 'endo_$patientId',
+          dataJson: jsonEncode({'obs': 'Endo privada do Usuário A'}),
+          lastUpdated: DateTime.now(),
+          isSynced: const Value(false),
+        ),
+      );
+
+      final userB = const User(
+        id: 'user-b',
+        name: 'Usuário B',
+        email: 'b@sigodonto.local',
+        role: UserRole.aluno,
+      );
+      final repoUserB = ProntuarioRepository(
+        api,
+        db,
+        userB,
+        null,
+        () async => 'user-a',
+      );
+
+      // Com API retornando 204, Usuário B não recebe rascunhos !isSynced do Usuário A
+      expect(await repoUserB.getAnamneses(patientId), isEmpty);
+      expect(await repoUserB.getEndodontia(patientId), isNull);
+
+      // Com API retornando 403, o erro é propagado antes de qualquer fallback local
+      statusToReturn = 403;
+      await expectLater(repoUserB.getAnamneses(patientId), throwsA(isA<DioException>()));
+      await expectLater(repoUserB.getEndodontia(patientId), throwsA(isA<DioException>()));
+
+      // Mesmo proprietário ainda lê o rascunho offline
+      final userA = const User(
+        id: 'user-a',
+        name: 'Usuário A',
+        email: 'a@sigodonto.local',
+        role: UserRole.aluno,
+      );
+      final repoUserA = ProntuarioRepository(
+        api,
+        db,
+        userA,
+        null,
+        () async => 'user-a',
+      );
+      final anamnesesA = await repoUserA.getAnamneses(patientId);
+      expect(anamnesesA, hasLength(1));
+      expect(anamnesesA.first.responses['queixaPrincipal'], 'Sigilo do Usuário A');
+    });
+
+    test('PatientRepository.getPatientHistory propaga 401/403 em vez de retornar lista vazia', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final api = _buildMockApiClient((options, handler) async {
+        handler.reject(
+          DioException(
+            requestOptions: options,
+            response: Response(
+              requestOptions: options,
+              statusCode: 403,
+              data: {'message': 'Forbidden'},
+            ),
+          ),
+        );
+      });
+      final repo = PatientRepository(api, db);
+      await expectLater(
+        repo.getPatientHistory('44444444-4444-4444-4444-444444444444'),
+        throwsA(isA<DioException>()),
+      );
+    });
   });
 }

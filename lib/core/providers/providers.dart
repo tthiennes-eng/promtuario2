@@ -70,6 +70,7 @@ final prontuarioRepositoryProvider = Provider<IProntuarioRepository>((ref) {
     localDb,
     currentUser,
     (patientId) => ref.read(effectiveResponsiblePairProvider(patientId)),
+    () => ref.read(storageServiceProvider).getPendingQueueOwnerId(),
   );
 });
 

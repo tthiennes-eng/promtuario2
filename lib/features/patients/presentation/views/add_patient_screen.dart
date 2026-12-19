@@ -388,7 +388,7 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                   Expanded(
                     child: TextFormField(
                       controller: _phoneController,
-                      maxLength: 30,
+                      maxLength: 20,
                       decoration: const InputDecoration(
                         labelText: 'Celular/WhatsApp',
                         border: OutlineInputBorder(),
@@ -486,7 +486,7 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                   Expanded(
                     child: TextFormField(
                       controller: _zipCodeController,
-                      maxLength: 12,
+                      maxLength: 10,
                       decoration: const InputDecoration(
                         labelText: 'CEP',
                         border: OutlineInputBorder(),

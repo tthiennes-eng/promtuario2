@@ -67,6 +67,9 @@ class WaitListRepository implements IWaitListRepository {
                   )),
         ];
         return merged;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
       } catch (_) {}
     }
 

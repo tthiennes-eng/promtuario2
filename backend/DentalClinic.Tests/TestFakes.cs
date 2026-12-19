@@ -221,6 +221,7 @@ internal sealed class InMemoryNotificationRepo : INotificationRepository
     public Task AddAsync(Notification notification) { _items.Add(notification); return Task.CompletedTask; }
     public Task UpdateAsync(Notification notification) => Task.CompletedTask;
     public Task DeleteAsync(Notification notification) { _items.Remove(notification); return Task.CompletedTask; }
+    public Task DeleteAllByUserIdAsync(Guid userId) { _items.RemoveAll(n => n.UserId == userId); return Task.CompletedTask; }
     public Task MarkAllAsReadAsync(Guid userId)
     {
         foreach (var n in _items.Where(x => x.UserId == userId)) n.MarkAsRead();

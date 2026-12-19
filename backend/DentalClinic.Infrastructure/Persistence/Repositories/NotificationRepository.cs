@@ -52,6 +52,25 @@ public class NotificationRepository : INotificationRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task DeleteAllByUserIdAsync(Guid userId)
+    {
+        if (_context.Database.IsRelational())
+        {
+            await _context.Set<Notification>()
+                .Where(n => n.UserId == userId)
+                .ExecuteDeleteAsync();
+            return;
+        }
+
+        var items = await _context.Set<Notification>()
+            .Where(n => n.UserId == userId)
+            .ToListAsync();
+        if (items.Count == 0) return;
+
+        _context.Set<Notification>().RemoveRange(items);
+        await _context.SaveChangesAsync();
+    }
+
     public async Task MarkAllAsReadAsync(Guid userId)
     {
         var unread = await _context.Set<Notification>()
