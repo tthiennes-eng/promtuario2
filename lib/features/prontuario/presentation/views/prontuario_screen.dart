@@ -249,6 +249,7 @@ class ProntuarioScreen extends ConsumerWidget {
                   allAppointments,
                   clinics,
                   canManagePatients: canManagePatients,
+                  isAdministrativeOnlyRole: isAdministrativeOnlyRole,
                   registrationOrder: registrationOrder,
                 ),
                 const SizedBox(height: 16),
@@ -377,15 +378,16 @@ class ProntuarioScreen extends ConsumerWidget {
                         badge: 'Histórico',
                         isFilled: true,
                       ),
-                      _buildMenuCard(
-                        context,
-                        activePatient,
-                        'Histórico Cadastral',
-                        Icons.history_toggle_off,
-                        '/dashboard/patients/prontuario/history',
-                        badge: 'Auditoria',
-                        isFilled: true,
-                      ),
+                      if (canManagePatients)
+                        _buildMenuCard(
+                          context,
+                          activePatient,
+                          'Histórico Cadastral',
+                          Icons.history_toggle_off,
+                          '/dashboard/patients/prontuario/history',
+                          badge: 'Auditoria',
+                          isFilled: true,
+                        ),
                     ],
                   ),
                   const SizedBox(height: 28),
@@ -523,6 +525,7 @@ class ProntuarioScreen extends ConsumerWidget {
     List<Appointment> allAppointments,
     List<Clinic> clinics, {
     bool canManagePatients = true,
+    bool isAdministrativeOnlyRole = false,
     int? registrationOrder,
   }) {
     final cs = Theme.of(context).colorScheme;
@@ -755,22 +758,24 @@ class ProntuarioScreen extends ConsumerWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: () => _exportFullRecord(context, ref, activePatient),
-                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                    label: const Text('Exportar PDF'),
-                  ),
+                  if (!isAdministrativeOnlyRole)
+                    OutlinedButton.icon(
+                      onPressed: () => _exportFullRecord(context, ref, activePatient),
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                      label: const Text('Exportar PDF'),
+                    ),
                   if (canManagePatients)
                     OutlinedButton.icon(
                       onPressed: () => context.push('/dashboard/patients/add', extra: activePatient),
                       icon: const Icon(Icons.edit_outlined, size: 16),
                       label: const Text('Editar'),
                     ),
-                  FilledButton.icon(
-                    onPressed: () => context.push(planEvolutionRoute, extra: activePatient),
-                    icon: const Icon(Icons.history_edu_outlined, size: 17),
-                    label: const Text('Plano e Evolução'),
-                  ),
+                  if (!isAdministrativeOnlyRole)
+                    FilledButton.icon(
+                      onPressed: () => context.push(planEvolutionRoute, extra: activePatient),
+                      icon: const Icon(Icons.history_edu_outlined, size: 17),
+                      label: const Text('Plano e Evolução'),
+                    ),
                 ],
               ),
             ],

@@ -1295,100 +1295,108 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<List<Evolution>> getEvolutions(String patientId) async {
-    try {
-      final response = await _apiClient.instance.get('Prontuario/$patientId/evolutions');
-      final evolutions = (response.data as List)
-          .whereType<Map>()
-          .map((json) => Evolution.fromJson(Map<String, dynamic>.from(json)))
-          .toList();
-      final remoteIds = evolutions.map((e) => e.id).toSet();
-
-      // Remove evoluções sincronizadas que foram excluídas no servidor
+    if (!OfflineDemoSession.isActive) {
       try {
-        final existingRows = await (_localDb.select(_localDb.evolutionsLocal)
-              ..where((t) => t.patientId.equals(patientId)))
-            .get();
-        for (final row in existingRows) {
-          if (row.isSynced && !remoteIds.contains(row.id)) {
-            await (_localDb.delete(_localDb.evolutionsLocal)
-                  ..where((t) => t.id.equals(row.id)))
-                .go();
-          }
-        }
-      } catch (_) {}
-
-      for (final evo in evolutions) {
-        try {
-          await _localDb.into(_localDb.evolutionsLocal).insertOnConflictUpdate(
-            drift_db.EvolutionsLocalCompanion(
-              id: Value(evo.id),
-              patientId: Value(evo.patientId.isNotEmpty ? evo.patientId : patientId),
-              studentId: Value(evo.studentId),
-              studentName: Value(evo.studentName),
-              professorId: Value(evo.professorId),
-              professorName: Value(evo.professorName),
-              clinicId: Value(evo.clinicId),
-              clinicName: Value(evo.clinicName),
-              description: Value(evo.description),
-              isSignedByProfessor: Value(evo.isSignedByProfessor),
-              signedAt: Value(evo.signedAt),
-              createdAt: Value(evo.createdAt),
-              isSynced: const Value(true),
-            ),
-          );
-        } catch (_) {}
-      }
-
-      // Mescla evoluções locais ainda não sincronizadas para não ocultá-las enquanto online
-      final unsyncedLocal = await (_localDb.select(_localDb.evolutionsLocal)
-            ..where((t) => t.patientId.equals(patientId) & t.isSynced.equals(false)))
-          .get();
-      final merged = <Evolution>[
-        ...evolutions,
-        ...unsyncedLocal
-            .where((r) => !remoteIds.contains(r.id))
-            .map((r) => Evolution(
-                  id: r.id,
-                  patientId: r.patientId,
-                  studentId: r.studentId ?? '',
-                  studentName: r.studentName ?? 'Aluno',
-                  professorId: r.professorId ?? '',
-                  professorName: r.professorName ?? 'Professor',
-                  clinicId: r.clinicId,
-                  clinicName: r.clinicName,
-                  description: r.description,
-                  isSignedByProfessor: r.isSignedByProfessor,
-                  signedAt: r.signedAt,
-                  createdAt: r.createdAt,
-                )),
-      ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-      return merged;
-    } catch (_) {
-      try {
-        final localRows = await (_localDb.select(_localDb.evolutionsLocal)
-              ..where((t) => t.patientId.equals(patientId))
-              ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
-            .get();
-        return localRows
-            .map((r) => Evolution(
-                  id: r.id,
-                  patientId: r.patientId,
-                  studentId: r.studentId ?? '',
-                  studentName: r.studentName ?? 'Aluno',
-                  professorId: r.professorId ?? '',
-                  professorName: r.professorName ?? 'Professor',
-                  clinicId: r.clinicId,
-                  clinicName: r.clinicName,
-                  description: r.description,
-                  isSignedByProfessor: r.isSignedByProfessor,
-                  signedAt: r.signedAt,
-                  createdAt: r.createdAt,
-                ))
+        final response = await _apiClient.instance.get('Prontuario/$patientId/evolutions');
+        final evolutions = (response.data as List)
+            .whereType<Map>()
+            .map((json) => Evolution.fromJson(Map<String, dynamic>.from(json)))
             .toList();
-      } catch (_) {
-        return [];
+        final remoteIds = evolutions.map((e) => e.id).toSet();
+
+        // Remove evoluções sincronizadas que foram excluídas no servidor
+        try {
+          final existingRows = await (_localDb.select(_localDb.evolutionsLocal)
+                ..where((t) => t.patientId.equals(patientId)))
+              .get();
+          for (final row in existingRows) {
+            if (row.isSynced && !remoteIds.contains(row.id)) {
+              await (_localDb.delete(_localDb.evolutionsLocal)
+                    ..where((t) => t.id.equals(row.id)))
+                  .go();
+            }
+          }
+        } catch (_) {}
+
+        for (final evo in evolutions) {
+          try {
+            await _localDb.into(_localDb.evolutionsLocal).insertOnConflictUpdate(
+              drift_db.EvolutionsLocalCompanion(
+                id: Value(evo.id),
+                patientId: Value(evo.patientId.isNotEmpty ? evo.patientId : patientId),
+                studentId: Value(evo.studentId),
+                studentName: Value(evo.studentName),
+                professorId: Value(evo.professorId),
+                professorName: Value(evo.professorName),
+                clinicId: Value(evo.clinicId),
+                clinicName: Value(evo.clinicName),
+                description: Value(evo.description),
+                isSignedByProfessor: Value(evo.isSignedByProfessor),
+                signedAt: Value(evo.signedAt),
+                createdAt: Value(evo.createdAt),
+                isSynced: const Value(true),
+              ),
+            );
+          } catch (_) {}
+        }
+
+        // Mescla evoluções locais ainda não sincronizadas para não ocultá-las enquanto online
+        final unsyncedLocal = await (_localDb.select(_localDb.evolutionsLocal)
+              ..where((t) => t.patientId.equals(patientId) & t.isSynced.equals(false)))
+            .get();
+        final merged = <Evolution>[
+          ...evolutions,
+          ...unsyncedLocal
+              .where((r) => !remoteIds.contains(r.id))
+              .map((r) => Evolution(
+                    id: r.id,
+                    patientId: r.patientId,
+                    studentId: r.studentId ?? '',
+                    studentName: r.studentName ?? 'Aluno',
+                    professorId: r.professorId ?? '',
+                    professorName: r.professorName ?? 'Professor',
+                    clinicId: r.clinicId,
+                    clinicName: r.clinicName,
+                    description: r.description,
+                    isSignedByProfessor: r.isSignedByProfessor,
+                    signedAt: r.signedAt,
+                    createdAt: r.createdAt,
+                  )),
+        ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+        return merged;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        _logger.warning('Falha de sincronização/leitura de evoluções no prontuário: $e');
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura de evoluções no prontuário: $e');
       }
+    }
+
+    try {
+      final localRows = await (_localDb.select(_localDb.evolutionsLocal)
+            ..where((t) => t.patientId.equals(patientId))
+            ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+          .get();
+      return localRows
+          .map((r) => Evolution(
+                id: r.id,
+                patientId: r.patientId,
+                studentId: r.studentId ?? '',
+                studentName: r.studentName ?? 'Aluno',
+                professorId: r.professorId ?? '',
+                professorName: r.professorName ?? 'Professor',
+                clinicId: r.clinicId,
+                clinicName: r.clinicName,
+                description: r.description,
+                isSignedByProfessor: r.isSignedByProfessor,
+                signedAt: r.signedAt,
+                createdAt: r.createdAt,
+              ))
+          .toList();
+    } catch (_) {
+      return [];
     }
   }
 
@@ -1774,13 +1782,19 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<Map<String, dynamic>> getProntuarioSummary(String patientId) async {
-    try {
-      final response = await _apiClient.instance.get('Prontuario/$patientId/summary');
-      if (response.data is Map) {
-        return Map<String, dynamic>.from(response.data);
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get('Prontuario/$patientId/summary');
+        if (response.data is Map) {
+          return Map<String, dynamic>.from(response.data);
+        }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
-    } catch (e) {
-      _logger.warning('Falha de sincronização/leitura no prontuário: $e');
     }
 
     // Fallback offline usando o cache SQLite local
@@ -1811,7 +1825,7 @@ class ProntuarioRepository implements IProntuarioRepository {
         .get();
     final pendingSigs = evolutions.where((e) => !e.isSignedByProfessor).length;
     final attachments = await (_localDb.select(_localDb.attachmentsLocal)
-          ..where((t) => t.patientId.equals(patientId)))
+          ..where((t) => t.patientId.equals(patientId) & t.pendingDeletion.equals(false)))
         .get();
     final treatmentItems = await (_localDb.select(_localDb.treatmentItemsLocal)
           ..where((t) => t.planId.equals(patientId)))
@@ -1866,6 +1880,10 @@ class ProntuarioRepository implements IProntuarioRepository {
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
         }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       } catch (e) {
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }

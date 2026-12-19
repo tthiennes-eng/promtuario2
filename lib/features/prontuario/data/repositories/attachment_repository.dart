@@ -19,8 +19,18 @@ class AttachmentRepository implements IAttachmentRepository {
   static const Set<String> _knownExtensions = {
     '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic',
     '.txt', '.md', '.csv', '.json', '.xml', '.log', '.rtf',
-    '.pdf', '.doc', '.docx', '.dcm', '.dicom', '.tif', '.tiff',
+    '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.dcm', '.dicom', '.tif', '.tiff',
   };
+
+  static bool _isRemotePath(String? path) {
+    if (path == null) return false;
+    final normalized = path.trim().toLowerCase();
+    return normalized.startsWith('http://') ||
+        normalized.startsWith('https://') ||
+        normalized.startsWith('/uploads') ||
+        normalized.startsWith('/anexos/') ||
+        normalized.startsWith('/api/anexos/');
+  }
 
   AttachmentRepository(
     this._apiClient,
@@ -183,9 +193,7 @@ class AttachmentRepository implements IAttachmentRepository {
           final existingPath = existing?.localPath;
           final keepLocalPath = existingPath != null &&
               existingPath.isNotEmpty &&
-              !existingPath.startsWith('http://') &&
-              !existingPath.startsWith('https://') &&
-              !existingPath.startsWith('/uploads');
+              !_isRemotePath(existingPath);
           final toSave = keepLocalPath
               ? Attachment(
                   id: att.id,
@@ -527,10 +535,7 @@ class AttachmentRepository implements IAttachmentRepository {
   Attachment _mapSchemaToEntity(dynamic row) {
     final id = row.id as String;
     final storedPath = row.localPath as String?;
-    final isRemotePlaceholder = storedPath != null &&
-        (storedPath.startsWith('http://') ||
-            storedPath.startsWith('https://') ||
-            storedPath.startsWith('/uploads/'));
+    final isRemotePlaceholder = _isRemotePath(storedPath);
     final resolvedRemote = (row.isSynced as bool) && id.isNotEmpty
         ? _resolveAuthenticatedFileUrl(id, isRemotePlaceholder ? storedPath : null)
         : (isRemotePlaceholder ? storedPath : null);

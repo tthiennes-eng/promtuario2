@@ -48,12 +48,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     super.dispose();
   }
 
-  bool _canUseWhatsApp(UserRole? role) {
-    return role == UserRole.admin ||
-        role == UserRole.coordenador ||
-        role == UserRole.recepcionista ||
-        role == UserRole.professor;
-  }
+  bool _canUseWhatsApp(UserRole? role) => role?.canManageAgenda ?? false;
 
   @override
   Widget build(BuildContext context) {

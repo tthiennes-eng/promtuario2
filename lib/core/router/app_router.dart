@@ -122,17 +122,21 @@ final routerProvider = Provider<GoRouter>((ref) {
           return '/dashboard/agenda';
         }
 
-        // RBAC do Prontuário: Receitas e Atestados apenas para Admin, Coordenador e Professor
+        // RBAC do Prontuário:
+        // - Fichas clínicas, Receitas e Atestados (emissão restrita a docentes/gestores na tela;
+        //   Alunos possuem visualização somente leitura): restritos a `canEditClinicalSheets`.
+        // - Histórico Cadastral (`/history`): restrito a `canManagePatients` (bloqueado para Aluno).
+        // - Recepcionista/Secretária mantêm acesso apenas a `/tcle`, `/exams` e `/history`.
         const prontuarioPrefix = '/dashboard/patients/prontuario/';
         if (location.startsWith(prontuarioPrefix)) {
           final subroute = location.substring(prontuarioPrefix.length).split('/').first;
-          if ((subroute == 'prescription' || subroute == 'certificate') &&
-              !role.canIssueClinicalDocuments) {
+          if (subroute == 'history' && !role.canManagePatients) {
             return '/dashboard/patients';
           }
-          // Fichas clínicas restritas a perfis clínicos (Admin, Coordenador, Professor, Aluno);
-          // Recepcionista/Secretária mantêm acesso apenas a `/tcle`, `/exams` e `/history`.
-          if (_clinicalSheetSubroutes.contains(subroute) && !role.canEditClinicalSheets) {
+          if ((subroute == 'prescription' ||
+                  subroute == 'certificate' ||
+                  _clinicalSheetSubroutes.contains(subroute)) &&
+              !role.canEditClinicalSheets) {
             return '/dashboard/patients';
           }
         }
@@ -171,7 +175,10 @@ final routerProvider = Provider<GoRouter>((ref) {
                       }
                       final patientId = state.uri.queryParameters['patientId']?.trim();
                       if (patientId != null && patientId.isNotEmpty) {
-                        return _ProntuarioRouteResolver(patientId: patientId);
+                        return _ProntuarioRouteResolver(
+                          key: ValueKey(patientId),
+                          patientId: patientId,
+                        );
                       }
                       return const PatientListScreen();
                     },
@@ -258,7 +265,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 class _ProntuarioRouteResolver extends ConsumerStatefulWidget {
   final String patientId;
 
-  const _ProntuarioRouteResolver({required this.patientId});
+  const _ProntuarioRouteResolver({super.key, required this.patientId});
 
   @override
   ConsumerState<_ProntuarioRouteResolver> createState() =>
@@ -266,12 +273,20 @@ class _ProntuarioRouteResolver extends ConsumerStatefulWidget {
 }
 
 class _ProntuarioRouteResolverState extends ConsumerState<_ProntuarioRouteResolver> {
-  late final Future<Patient?> _patientFuture;
+  late Future<Patient?> _patientFuture;
 
   @override
   void initState() {
     super.initState();
     _patientFuture = _loadPatient();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProntuarioRouteResolver oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.patientId != widget.patientId) {
+      _patientFuture = _loadPatient();
+    }
   }
 
   Future<Patient?> _loadPatient() async {

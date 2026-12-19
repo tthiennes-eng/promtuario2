@@ -238,18 +238,20 @@ public class ProntuarioRepository : IProntuarioRepository
                 await using var tx = _context.Database.IsRelational()
                     ? await _context.Database.BeginTransactionAsync()
                     : null;
+                Anamnese? existingAnamnese = null;
+                Anamnese? createdAnamnese = null;
                 ClinicalSheetRecord? record = null;
                 try
                 {
-                    var existing = await GetAnamneseByPatientIdAsync(patientId);
-                    if (existing == null)
+                    existingAnamnese = await GetAnamneseByPatientIdAsync(patientId);
+                    if (existingAnamnese == null)
                     {
-                        var created = Anamnese.Create(patientId, respostasJson, userId);
-                        _context.Anamneses.Add(created);
+                        createdAnamnese = Anamnese.Create(patientId, respostasJson, userId);
+                        _context.Anamneses.Add(createdAnamnese);
                     }
                     else
                     {
-                        existing.Update(respostasJson, userId);
+                        existingAnamnese.Update(respostasJson, userId);
                     }
 
                     var latestVersion = await _context.ClinicalSheets
@@ -277,6 +279,10 @@ public class ProntuarioRepository : IProntuarioRepository
                         await tx.RollbackAsync();
                     if (record != null)
                         _context.Entry(record).State = EntityState.Detached;
+                    if (createdAnamnese != null)
+                        _context.Entry(createdAnamnese).State = EntityState.Detached;
+                    if (existingAnamnese != null)
+                        _context.Entry(existingAnamnese).State = EntityState.Detached;
                 }
             }
 

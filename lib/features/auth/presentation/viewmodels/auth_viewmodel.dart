@@ -179,7 +179,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
       // Não usamos 'await' aqui para não travar o carregamento do login
       ref.read(realtimeServiceProvider).init();
       ref.read(notificationHandlerProvider).init();
-      ref.read(auditRepositoryProvider).registerAccess(user.id, 'USER_LOGIN');
+      ref.read(auditRepositoryProvider).registerAccess(user.id, 'ACCESS');
     } on DioException catch (e) {
       String message = 'Falha na autenticação. Verifique suas credenciais.';
       final statusCode = e.response?.statusCode;
@@ -248,7 +248,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
         if (user != null)
           ref
               .read(auditRepositoryProvider)
-              .registerAccess(user.id, 'USER_LOGOUT')
+              .registerAccess(user.id, 'LOGOUT')
               .timeout(const Duration(milliseconds: 1500))
               .catchError((_) {}),
         ref

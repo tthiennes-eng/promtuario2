@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
@@ -7,22 +8,30 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/network/notification_handler.dart';
 import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/providers/sync_status_provider.dart';
+import 'package:promt/core/router/app_router.dart';
 import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
 import 'package:promt/features/agenda/presentation/views/add_appointment_screen.dart';
 import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
+import 'package:promt/features/audit/domain/entities/audit_log.dart';
+import 'package:promt/features/audit/domain/repositories/i_audit_repository.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/domain/repositories/i_auth_repository.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
+import 'package:promt/features/dashboard/domain/models/dashboard_summary.dart';
+import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/domain/repositories/i_patient_repository.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
@@ -30,13 +39,16 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
 import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
+import 'package:promt/features/prontuario/data/repositories/prontuario_repository.dart';
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
 import 'package:promt/features/prontuario/domain/entities/attachment.dart';
+import 'package:promt/features/prontuario/domain/entities/prescription.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/domain/repositories/i_attachment_repository.dart';
 import 'package:promt/features/prontuario/domain/repositories/i_prontuario_repository.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/documents_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/treatment_plan_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/views/anamnese_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/blood_pressure_history_screen.dart';
@@ -158,6 +170,12 @@ class _CapturingTreatmentPlanRepo implements IProntuarioRepository {
   }
 
   @override
+  Future<List<Prescription>> getPrescriptionHistory(String patientId) async => const [];
+
+  @override
+  Future<List<MedicalCertificate>> getCertificateHistory(String patientId) async => const [];
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
@@ -167,6 +185,10 @@ class _FakePatientRepo implements IPatientRepository {
 
   @override
   Future<List<Patient>> getPatients({int page = 1, String? query}) async => patients;
+
+  @override
+  Future<Patient> getPatientById(String id) async =>
+      patients.firstWhere((p) => p.id == id);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -968,6 +990,8 @@ void main() {
       expect(find.text('Odontograma'), findsNothing);
       expect(find.text('Anamnese'), findsNothing);
       expect(find.text('Emitir Receita'), findsNothing);
+      expect(find.text('Exportar PDF'), findsNothing);
+      expect(find.text('Plano e Evolução'), findsNothing);
 
       // Abre e salva o diálogo de Dupla Responsável (StatefulWidget com dispose próprio)
       await tester.tap(find.textContaining('Dupla responsável:'));
@@ -977,6 +1001,360 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Dupla responsável: Dupla 07 — Ana & Pedro'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Third-pass audit fixes: Router RBAC, ProntuarioRepository 403, Auth audit, Attachments & NotificationHandler', () {
+    testWidgets('AppRouter allows Student read-only prescription/certificate, blocks Student history, and updates _ProntuarioRouteResolver on patientId change', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const student = User(
+        id: 'stu-router-1',
+        name: 'Aluno Router',
+        email: 'aluno.router@ufma.br',
+        role: UserRole.aluno,
+      );
+      final patA = Patient(
+        id: 'pat-a',
+        fullName: 'Paciente Alfa',
+        cpf: '52998224725',
+        birthDate: DateTime(1990, 1, 1),
+        createdAt: DateTime(2026, 1, 1),
+      );
+      final patB = Patient(
+        id: 'pat-b',
+        fullName: 'Paciente Beta',
+        cpf: '11144477735',
+        birthDate: DateTime(1992, 2, 2),
+        createdAt: DateTime(2026, 1, 2),
+      );
+
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final storage = StorageService(_MemSecureStorage());
+      final fakeDio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:5000/api/'));
+      fakeDio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: options.path.toLowerCase().contains('stats') ? const <String, dynamic>{} : const [],
+            ),
+          ),
+        ),
+      );
+      final fakeApi = _FakeDioApiClient(storage, fakeDio);
+      final fakeProntRepo = _CapturingTreatmentPlanRepo(const []);
+      late GoRouter router;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            storageServiceProvider.overrideWithValue(storage),
+            apiClientProvider.overrideWithValue(fakeApi),
+            realtimeServiceProvider.overrideWithValue(_NoopRealtime(storage)),
+            dashboardSummaryProvider.overrideWith(
+              (ref) => Stream.value(
+                const DashboardSummary(totalPacientes: 2, agendamentosHoje: 0, atendimentos: 0),
+              ),
+            ),
+            pendingSyncSummaryProvider.overrideWith((ref) async => const PendingSyncSummary()),
+            authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, student)),
+            patientRepositoryProvider.overrideWithValue(_FakePatientRepo([patA, patB])),
+            prontuarioRepositoryProvider.overrideWithValue(fakeProntRepo),
+            allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+            proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepo(const [])),
+            prontuarioSummaryProvider('pat-a').overrideWith((ref) async => const <String, dynamic>{}),
+            prontuarioSummaryProvider('pat-b').overrideWith((ref) async => const <String, dynamic>{}),
+            endodontiaViewModelProvider('anamnese_pat-a').overrideWith((ref) => _FakeSheetNotifier(ref, 'anamnese_pat-a', null)),
+            endodontiaViewModelProvider('odontopediatria_pat-a').overrideWith((ref) => _FakeSheetNotifier(ref, 'odontopediatria_pat-a', null)),
+            endodontiaViewModelProvider('anamnese_pat-b').overrideWith((ref) => _FakeSheetNotifier(ref, 'anamnese_pat-b', null)),
+            endodontiaViewModelProvider('odontopediatria_pat-b').overrideWith((ref) => _FakeSheetNotifier(ref, 'odontopediatria_pat-b', null)),
+          ],
+          child: Consumer(
+            builder: (context, ref, _) {
+              router = ref.watch(routerProvider);
+              return MaterialApp.router(routerConfig: router);
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Aluno consegue abrir Receitas e Atestados em modo somente leitura
+      router.go('/dashboard/patients/prontuario/prescription?patientId=pat-a&patientName=Paciente%20Alfa');
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/dashboard/patients/prontuario/prescription');
+
+      router.go('/dashboard/patients/prontuario/certificate?patientId=pat-a&patientName=Paciente%20Alfa');
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/dashboard/patients/prontuario/certificate');
+
+      // 2. Aluno é bloqueado em /history (403 no backend)
+      router.go('/dashboard/patients/prontuario/history?patientId=pat-a&patientName=Paciente%20Alfa');
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/dashboard/patients');
+
+      // 3. _ProntuarioRouteResolver recarrega ao trocar ?patientId=pat-a -> ?patientId=pat-b
+      router.go('/dashboard/patients/prontuario?patientId=pat-a');
+      await tester.pumpAndSettle();
+      expect(find.text('Paciente Alfa'), findsWidgets);
+
+      router.go('/dashboard/patients/prontuario?patientId=pat-b');
+      await tester.pumpAndSettle();
+      expect(find.text('Paciente Beta'), findsWidgets);
+      expect(find.text('Paciente Alfa'), findsNothing);
+    });
+
+    testWidgets('ProntuarioScreen hides Histórico Cadastral from Student while showing Receitas/Atestados read-only cards', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const student = User(
+        id: 'stu-pront-1',
+        name: 'Aluno Clínica',
+        email: 'aluno@ufma.br',
+        role: UserRole.aluno,
+      );
+      final patient = Patient(
+        id: 'pat-stu-1',
+        fullName: 'Paciente Aluno',
+        cpf: '52998224725',
+        birthDate: DateTime(1995, 1, 1),
+        createdAt: DateTime(2026, 1, 1),
+      );
+      final storage = StorageService(_MemSecureStorage());
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, student)),
+            storageServiceProvider.overrideWithValue(storage),
+            patientRepositoryProvider.overrideWithValue(_FakePatientRepo([patient])),
+            endodontiaViewModelProvider('anamnese_pat-stu-1').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'anamnese_pat-stu-1', null),
+            ),
+            endodontiaViewModelProvider('odontopediatria_pat-stu-1').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'odontopediatria_pat-stu-1', null),
+            ),
+            prontuarioSummaryProvider('pat-stu-1').overrideWith((ref) async => const <String, dynamic>{}),
+            allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+            proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepo(const [])),
+            realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
+          ],
+          child: MaterialApp(home: ProntuarioScreen(patient: patient)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Histórico Cadastral'), findsNothing);
+      expect(find.text('Receitas'), findsOneWidget);
+      expect(find.text('Atestados'), findsOneWidget);
+      expect(find.text('Plano e Evolução'), findsOneWidget);
+    });
+
+    test('ProntuarioRepository rethrows 403 on evolutions/summary/timeline and excludes pendingDeletion attachments in offline summary', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final storage = StorageService(_MemSecureStorage());
+
+      // Popula cache local que NÃO deve vazar em 403
+      await db.into(db.evolutionsLocal).insert(
+        EvolutionsLocalCompanion.insert(
+          id: 'evo-cached-1',
+          patientId: 'pat-403',
+          description: 'Evolução confidencial em cache',
+          createdAt: DateTime(2026, 5, 1),
+          isSynced: const Value(true),
+        ),
+      );
+      await db.into(db.attachmentsLocal).insert(
+        AttachmentsLocalCompanion.insert(
+          id: 'att-active-1',
+          patientId: 'pat-403',
+          localPath: const Value('/Anexos/att-active-1/file'),
+          type: 'document',
+          createdAt: DateTime(2026, 5, 1),
+          isSynced: const Value(true),
+          pendingDeletion: const Value(false),
+        ),
+      );
+      await db.into(db.attachmentsLocal).insert(
+        AttachmentsLocalCompanion.insert(
+          id: 'att-tombstone-1',
+          patientId: 'pat-403',
+          localPath: const Value('/Anexos/att-tombstone-1/file'),
+          type: 'document',
+          createdAt: DateTime(2026, 5, 1),
+          isSynced: const Value(false),
+          pendingDeletion: const Value(true),
+        ),
+      );
+
+      var mode = '403';
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:5000/api/'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (mode == '403') {
+              return handler.reject(
+                DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.badResponse,
+                  response: Response(requestOptions: options, statusCode: 403),
+                ),
+              );
+            }
+            return handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError,
+              ),
+            );
+          },
+        ),
+      );
+
+      final repo = ProntuarioRepository(_FakeDioApiClient(storage, dio), db);
+      await expectLater(repo.getEvolutions('pat-403'), throwsA(isA<DioException>()));
+      await expectLater(repo.getProntuarioSummary('pat-403'), throwsA(isA<DioException>()));
+      await expectLater(repo.getClinicalTimeline('pat-403'), throwsA(isA<DioException>()));
+
+      // Em erro real de conexão (offline), summary exclui anexos com pendingDeletion == true
+      mode = 'offline';
+      final offlineSummary = await repo.getProntuarioSummary('pat-403');
+      expect(offlineSummary['attachmentsCount'], 1);
+      expect(offlineSummary['evolutionsCount'], 1);
+    });
+
+    test('AttachmentRepository handles .xlsx without duplicating extension and treats /Anexos/ paths as remote', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final storage = StorageService(_MemSecureStorage());
+
+      final tempDir = await Directory.systemTemp.createTemp('att_xlsx_test_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final xlsxFile = File('${tempDir.path}/orcamento.xlsx');
+      await xlsxFile.writeAsBytes([0x50, 0x4B, 0x03, 0x04, 0x00, 0x00]);
+
+      String? capturedFilename;
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:5000/api/'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (options.method == 'POST' && options.data is FormData) {
+              final form = options.data as FormData;
+              if (form.files.isNotEmpty) {
+                capturedFilename = form.files.first.value.filename;
+              }
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 201,
+                  data: {
+                    'id': 'att-xlsx-1',
+                    'nome': capturedFilename,
+                    'url': '/api/Anexos/att-xlsx-1/file',
+                  },
+                ),
+              );
+            }
+            return handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError,
+              ),
+            );
+          },
+        ),
+      );
+
+      final repo = AttachmentRepository(_FakeDioApiClient(storage, dio), db);
+      await repo.uploadAttachment(
+        'pat-xlsx',
+        xlsxFile,
+        AttachmentType.document,
+        description: 'Planilha_2026.xlsx',
+      );
+      expect(capturedFilename, 'Planilha_2026.xlsx');
+
+      // Registro em cache com caminho relativo /Anexos/{id}/file deve mapear como remoto (localPath == null)
+      await db.into(db.attachmentsLocal).insert(
+        AttachmentsLocalCompanion.insert(
+          id: 'att-rel-1',
+          patientId: 'pat-rel',
+          localPath: const Value('/Anexos/att-rel-1/file'),
+          type: 'document',
+          description: const Value('Laudo.pdf'),
+          createdAt: DateTime(2026, 5, 1),
+          isSynced: const Value(true),
+          pendingDeletion: const Value(false),
+        ),
+      );
+      final offlineList = await repo.getAttachments('pat-rel');
+      expect(offlineList.length, 1);
+      expect(offlineList.first.localPath, isNull);
+      expect(offlineList.first.remoteUrl, endsWith('/Anexos/att-rel-1/file'));
+    });
+
+    test('AuthViewModel logs allowlisted ACCESS/LOGOUT actions and NotificationHandler guards against post-dispose async ref reads', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final recordedActions = <String>[];
+      const user = User(
+        id: 'u-audit-1',
+        name: 'Prof. Auditoria',
+        email: 'prof.audit@ufma.br',
+        role: UserRole.professor,
+      );
+
+      final delayedReadCompleter = Completer<String?>();
+      final slowStorage = StorageService(_DelayedReadSecureStorage(delayedReadCompleter));
+      final fakeRealtime = _CapturingRealtimeService(slowStorage);
+
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          storageServiceProvider.overrideWithValue(StorageService(_MemSecureStorage())),
+          realtimeServiceProvider.overrideWithValue(fakeRealtime),
+          authRepositoryProvider.overrideWithValue(_FakeAuthRepo(user)),
+          auditRepositoryProvider.overrideWithValue(_RecordingAuditRepo(recordedActions)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(authViewModelProvider.notifier).login('prof.audit@ufma.br', 'Senha@123');
+      await container.read(authViewModelProvider.notifier).logout();
+
+      expect(recordedActions, contains('ACCESS'));
+      expect(recordedActions, contains('LOGOUT'));
+      expect(recordedActions, isNot(contains('USER_LOGIN')));
+      expect(recordedActions, isNot(contains('USER_LOGOUT')));
+
+      // NotificationHandler: dispõe durante o await de getPushNotificationsEnabled sem lançar StateError
+      final notifContainer = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(slowStorage),
+          realtimeServiceProvider.overrideWithValue(fakeRealtime),
+        ],
+      );
+      final handler = notifContainer.read(notificationHandlerProvider);
+      handler.init();
+      fakeRealtime.emit('ReceiveNotification', ['Nova notificação']);
+      notifContainer.dispose();
+      delayedReadCompleter.complete('true');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
     });
   });
 }
@@ -997,6 +1375,97 @@ class _NoopRealtime extends RealtimeService {
 
   @override
   Future<void> stop() async {}
+}
+
+class _CapturingRealtimeService extends RealtimeService {
+  _CapturingRealtimeService(StorageService storage) : super(storage, '127.0.0.1');
+  final Map<String, List<void Function(List<Object?>?)>> _captured = {};
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  void on(String methodName, void Function(List<Object?>?) callback) {
+    _captured.putIfAbsent(methodName, () => []).add(callback);
+  }
+
+  @override
+  void off(String methodName, void Function(List<Object?>?) callback) {
+    _captured[methodName]?.remove(callback);
+  }
+
+  void emit(String methodName, List<Object?>? args) {
+    for (final cb in List.of(_captured[methodName] ?? const [])) {
+      cb(args);
+    }
+  }
+}
+
+class _DelayedReadSecureStorage extends _MemSecureStorage {
+  _DelayedReadSecureStorage(this._completer);
+  final Completer<String?> _completer;
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (key == 'push_notifications_enabled') {
+      return _completer.future;
+    }
+    return super.read(key: key);
+  }
+}
+
+class _FakeAuthRepo implements IAuthRepository {
+  _FakeAuthRepo(this._user);
+  final User _user;
+
+  @override
+  Future<User> login(String email, String password, {bool rememberMe = true}) async => _user;
+
+  @override
+  Future<void> logout() async {}
+
+  @override
+  Future<User?> getCurrentUser() async => _user;
+
+  @override
+  Future<String?> refreshToken() async => 'fake-token';
+}
+
+class _RecordingAuditRepo implements IAuditRepository {
+  _RecordingAuditRepo(this.actions);
+  final List<String> actions;
+
+  @override
+  Future<void> registerAccess(String resourceId, String action) async {
+    actions.add(action);
+  }
+
+  @override
+  Future<List<AuditLog>> getLogs({String? userId, String? action}) async => const [];
+
+  @override
+  Future<AuditLogsPage> getLogsPage({
+    String? userId,
+    String? action,
+    String? resourceId,
+    int page = 1,
+    int pageSize = 50,
+  }) async =>
+      const AuditLogsPage(items: [], total: 0, page: 1, pageSize: 50);
+
+  @override
+  Future<bool> syncPendingAccess(String resourceId, String action, {DateTime? occurredAt}) async => true;
 }
 
 class _FakeAttachmentRepo implements IAttachmentRepository {

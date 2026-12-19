@@ -792,4 +792,44 @@ public class SecurityAndRegressionTests
         var user = User.Create("Secretaria Teste", "sec@ufma.br", "   ", null, null, null, UserRole.Secretary);
         Assert.Null(user.CPF);
     }
+
+    private sealed class ThrowOnceApplicationDbContext : DentalClinic.Infrastructure.Persistence.ApplicationDbContext
+    {
+        private bool _threw;
+        public ThrowOnceApplicationDbContext(
+            DbContextOptions<DentalClinic.Infrastructure.Persistence.ApplicationDbContext> options)
+            : base(options) { }
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            if (!_threw)
+            {
+                _threw = true;
+                throw new DbUpdateException("Simulated transient version conflict");
+            }
+            return base.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task ProntuarioRepository_SaveAnamneseWithSheetAsync_DetachesCreatedAnamneseOnRetry()
+    {
+        var options = new DbContextOptionsBuilder<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>()
+            .UseInMemoryDatabase($"anamnese-retry-{Guid.NewGuid():N}")
+            .Options;
+        using var db = new ThrowOnceApplicationDbContext(options);
+        var repo = new ProntuarioRepository(db);
+        var patientId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        var saved = await repo.SaveAnamneseWithSheetAsync(
+            patientId,
+            "{\"queixa\":\"Dor de dente\"}",
+            userId,
+            "Dupla 01");
+
+        Assert.Equal(1, saved.Version);
+        Assert.Single(await db.Anamneses.Where(a => a.PatientId == patientId).ToListAsync());
+        Assert.Single(await db.ClinicalSheets.Where(s => s.PatientId == patientId && s.SheetType == "anamnese").ToListAsync());
+    }
 }

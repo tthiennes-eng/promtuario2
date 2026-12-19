@@ -24,9 +24,9 @@ class NotificationHandler {
   }
 
   Future<void> _handleNotification(List<Object?>? args) async {
-    if (args == null || args.isEmpty) return;
+    if (!_initialized || args == null || args.isEmpty) return;
     final pushEnabled = await _ref.read(storageServiceProvider).getPushNotificationsEnabled();
-    if (!pushEnabled) return;
+    if (!_initialized || !pushEnabled) return;
 
     final first = args[0];
     String message;
@@ -50,6 +50,7 @@ class NotificationHandler {
   }
 
   void _showTopSnackBar(String message) {
+    if (!_initialized) return;
     final router = _ref.read(routerProvider);
     final context = router.configuration.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
