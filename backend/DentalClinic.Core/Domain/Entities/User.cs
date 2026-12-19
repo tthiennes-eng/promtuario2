@@ -64,7 +64,7 @@ public class User : Entity
             Id = Guid.NewGuid(),
             Name = name,
             EmailAddress = Email.Create(email),
-            CPF = !string.IsNullOrEmpty(cpf) ? CPF.Create(cpf) : null,
+            CPF = !string.IsNullOrWhiteSpace(cpf) ? CPF.Create(cpf.Trim()) : null,
             DateOfBirth = dateOfBirth,
             Phone = phone,
             Role = role,

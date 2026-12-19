@@ -685,4 +685,111 @@ public class SecurityAndRegressionTests
         Assert.Contains(plans, p => p.Id == completedPlan.Id && p.Status == TreatmentPlanStatus.Completed);
         Assert.Contains(plans, p => p.Id == newPlan.Id && p.Status == TreatmentPlanStatus.Draft);
     }
+
+    [Fact]
+    public async Task AnexosController_AllowsAlignedExtensionsAndReceptionistReadWhileBlockingUnlinkedStudent()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sigodonto_anexo_ext_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Storage:LocalPath"] = tempDir
+                })
+                .Build();
+            var storage = new LocalStorageService(cfg, tempDir);
+            using var db = TestHelpers.CreateInMemoryDb();
+            var anexoRepo = new AnexoRepository(db);
+            var apptRepo = new AppointmentRepository(db);
+            var prontRepo = new ProntuarioRepository(db);
+            var planRepo = new TreatmentPlanRepository(db);
+
+            var patient = NewPatient();
+            db.Patients.Add(patient);
+            await db.SaveChangesAsync();
+
+            var receptionistId = Guid.NewGuid();
+            var unlinkedStudentId = Guid.NewGuid();
+            var controller = new AnexosController(
+                storage, anexoRepo, cfg, NullLogger<AnexosController>.Instance,
+                apptRepo, null, prontRepo, planRepo);
+
+            // Recepcionista envia .md e .dcm (extensões antes divergentes entre Controller e LocalStorageService)
+            controller.WithUser("Receptionist", receptionistId);
+            await using var mdStream = new MemoryStream(Encoding.UTF8.GetBytes("# Laudo radiográfico\nSem alterações."));
+            var mdFile = new FormFile(mdStream, 0, mdStream.Length, "file", "laudo.md")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "text/markdown"
+            };
+            var uploadMd = Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, mdFile, "Documento"));
+            var uploadedMd = Assert.IsType<Anexo>(uploadMd.Value);
+
+            await using var dcmStream = new MemoryStream(new byte[140]);
+            var dcmFile = new FormFile(dcmStream, 0, dcmStream.Length, "file", "rx_panoramica.dcm")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/dicom"
+            };
+            Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, dcmFile, "Radiografia"));
+
+            // Recepcionista consegue listar e baixar o exame que enviou
+            var listRes = Assert.IsType<OkObjectResult>(await controller.GetByPaciente(patient.Id));
+            var list = Assert.IsAssignableFrom<IEnumerable<Anexo>>(listRes.Value).ToList();
+            Assert.Equal(2, list.Count);
+            var fileRes = Assert.IsType<PhysicalFileResult>(await controller.GetFile(uploadedMd.Id));
+            Assert.Equal("laudo.md", fileRes.FileDownloadName);
+
+            // Aluno sem vínculo continua bloqueado (IDOR protegido)
+            controller.WithUser("Student", unlinkedStudentId);
+            Assert.IsType<ForbidResult>(await controller.GetByPaciente(patient.Id));
+            Assert.IsType<ForbidResult>(await controller.GetFile(uploadedMd.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TreatmentPlansController_Create_DoesNotCreateEmptyDraftWhenOnlyLegacyCompletedItemsSent()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patientId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        var completedPlan = TreatmentPlan.Create(patientId, userId, "Plano Concluído");
+        completedPlan.AddItem(Guid.NewGuid(), "Profilaxia", 0m, 11, null);
+        completedPlan.Approve();
+        completedPlan.UpdateItemStatus(completedPlan.Items[0].Id, TreatmentItemStatus.Completed);
+
+        var repo = new TreatmentPlanRepository(db);
+        await repo.AddAsync(completedPlan);
+
+        var controller = new TreatmentPlansController(repo, NullLogger<TreatmentPlansController>.Instance, null!)
+            .WithUser("Professor", userId);
+
+        var res = await controller.Create(new CreateTreatmentPlanRequest(
+            patientId,
+            "Reenvio legado",
+            new List<TreatmentPlanItemInput>
+            {
+                new(completedPlan.Items[0].ProcedureId, "Profilaxia", 0m, 11, null, completedPlan.Items[0].Id)
+            }));
+
+        Assert.IsType<OkObjectResult>(res);
+        var allPlans = (await repo.GetAllByPatientIdAsync(patientId)).ToList();
+        Assert.Single(allPlans);
+        Assert.Equal(completedPlan.Id, allPlans[0].Id);
+    }
+
+    [Fact]
+    public void UserCreate_TreatsWhitespaceOnlyCpfAsNull()
+    {
+        var user = User.Create("Secretaria Teste", "sec@ufma.br", "   ", null, null, null, UserRole.Secretary);
+        Assert.Null(user.CPF);
+    }
 }

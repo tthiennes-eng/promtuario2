@@ -13,8 +13,9 @@ public class LocalStorageService : IStorageService
 
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff",
-        ".dcm", ".dicom", ".txt", ".csv", ".doc", ".docx", ".xls", ".xlsx", ".xml"
+        ".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff",
+        ".dcm", ".dicom", ".txt", ".md", ".csv", ".json", ".log", ".rtf",
+        ".doc", ".docx", ".xls", ".xlsx", ".xml"
     };
 
     private readonly string _storagePath;

@@ -105,6 +105,7 @@ class SyncNowButton extends ConsumerWidget {
       return const SizedBox.shrink();
     }
 
+    ref.watch(syncCoordinatorProvider);
     final isSyncing = ref.watch(isSyncingNowProvider);
     final lastSync = ref.watch(lastSyncTimeProvider);
     final pendingSummary =

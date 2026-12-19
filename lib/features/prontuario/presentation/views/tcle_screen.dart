@@ -171,10 +171,10 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
     final asyncData = ref.watch(endodontiaViewModelProvider(_storageKey));
     asyncData.whenData(_hydrateFromData);
     final currentRole = ref.watch(authViewModelProvider).user?.role;
-    final canEdit = currentRole?.canIssueClinicalDocuments ?? false;
+    final canEdit = currentRole?.canManageProntuarioDocuments ?? false;
     final readOnlyBannerText = currentRole == UserRole.aluno
         ? 'Modo somente leitura (Aluno): você pode consultar o Termo de Consentimento e exportar o PDF.'
-        : 'Modo somente leitura: apenas professores, coordenadores ou administradores podem registrar o TCLE.';
+        : 'Modo somente leitura: faça login com perfil autorizado para registrar o TCLE.';
 
     return Scaffold(
       appBar: AppBar(

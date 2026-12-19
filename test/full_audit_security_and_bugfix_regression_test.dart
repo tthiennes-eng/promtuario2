@@ -13,7 +13,9 @@ import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/core/providers/sync_status_provider.dart';
 import 'package:promt/core/security/storage_service.dart';
+import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
 import 'package:promt/features/agenda/presentation/views/add_appointment_screen.dart';
@@ -23,20 +25,25 @@ import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart'
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/domain/repositories/i_patient_repository.dart';
+import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
 import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
+import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
+import 'package:promt/features/prontuario/domain/repositories/i_attachment_repository.dart';
 import 'package:promt/features/prontuario/domain/repositories/i_prontuario_repository.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/documents_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/treatment_plan_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/views/anamnese_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/blood_pressure_history_screen.dart';
+import 'package:promt/features/prontuario/presentation/views/exams_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/pending_approvals_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/prescription_screen.dart';
+import 'package:promt/features/prontuario/presentation/views/prontuario_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/tcle_screen.dart';
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
 
@@ -774,4 +781,241 @@ void main() {
       expect(String.fromCharCodes(headerBytes), '%PDF-');
     });
   });
+
+  group('Re-audit fixes: SyncCoordinator acyclic refresh, /Anexos/ discard, Receptionist RBAC & Dialog lifecycle', () {
+    testWidgets('tapping SyncNowButton while pendingSyncSummaryProvider is watched runs without CircularDependencyError', (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final storage = StorageService(_MemSecureStorage());
+      await storage.saveTokens(access: 'jwt-valid', refresh: 'ref-valid', persist: false);
+
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:5000/api/'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final path = options.path.toLowerCase();
+            if (path.contains('patients')) {
+              return handler.resolve(
+                Response(requestOptions: options, statusCode: 200, data: {'items': const []}),
+              );
+            }
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: const []),
+            );
+          },
+        ),
+      );
+
+      final apiClient = _FakeDioApiClient(storage, dio);
+      final fakeRealtime = _NoopRealtime(storage);
+
+      const user = User(
+        id: 'sync-user-1',
+        name: 'Prof. Sync',
+        email: 'sync@ufma.br',
+        role: UserRole.professor,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            storageServiceProvider.overrideWithValue(storage),
+            apiClientProvider.overrideWithValue(apiClient),
+            realtimeServiceProvider.overrideWithValue(fakeRealtime),
+            authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, user)),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: Center(child: SyncNowButton()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Sincronizar'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Sincronizado em tempo real'), findsOneWidget);
+    });
+
+    test('discardPendingLocalRecords preserves remote /Anexos/{id}/file attachment on pendingDeletion cancel without CircularDependencyError', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final now = DateTime.now();
+      await db.into(db.attachmentsLocal).insert(
+            AttachmentsLocalCompanion.insert(
+              id: 'att-remote-1',
+              patientId: 'pat-1',
+              localPath: const Value('/Anexos/att-remote-1/file'),
+              type: 'Radiografia',
+              description: const Value('rx.png'),
+              createdAt: now,
+              isSynced: const Value(true),
+              pendingDeletion: const Value(true),
+            ),
+          );
+
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          storageServiceProvider.overrideWithValue(StorageService(_MemSecureStorage())),
+          realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
+          authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, null)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Mantém pendingSyncSummaryProvider e syncCoordinatorProvider ativos simultaneamente
+      final sub = container.listen(pendingSyncSummaryProvider, (_, __) {});
+      addTearDown(sub.close);
+      final before = await container.read(pendingSyncSummaryProvider.future);
+      expect(before.attachments, 1);
+
+      await container.read(syncCoordinatorProvider).discardPendingLocalRecords();
+
+      final after = await container.read(pendingSyncSummaryProvider.future);
+      expect(after.attachments, 0);
+
+      final rows = await db.select(db.attachmentsLocal).get();
+      expect(rows, hasLength(1));
+      expect(rows.first.id, 'att-remote-1');
+      expect(rows.first.pendingDeletion, isFalse);
+      expect(rows.first.isSynced, isTrue);
+    });
+
+    testWidgets('Receptionist can edit TCLE, upload exams, and sees administrative-only ProntuarioScreen without clinical cards', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const receptionist = User(
+        id: 'rec-1',
+        name: 'Recepção UFMA',
+        email: 'recepcao@ufma.br',
+        role: UserRole.recepcionista,
+      );
+
+      // 1. TcleScreen editável para Recepcionista
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, receptionist)),
+            endodontiaViewModelProvider('tcle_pat-rec').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'tcle_pat-rec', null),
+            ),
+          ],
+          child: const MaterialApp(
+            home: TcleScreen(patientId: 'pat-rec', patientName: 'Paciente Recepção'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Registrar Consentimento (TCLE)'), findsOneWidget);
+
+      // 2. ExamsScreen exibe FAB de upload para Recepcionista
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, receptionist)),
+            attachmentRepositoryProvider.overrideWithValue(_FakeAttachmentRepo()),
+          ],
+          child: const MaterialApp(
+            home: ExamsScreen(patientId: 'pat-rec', patientName: 'Paciente Recepção'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Anexar Exame / Arquivo'), findsOneWidget);
+
+      // 3. ProntuarioScreen oculta fichas clínicas/receitas e exibe ações administrativas + diálogo seguro
+      final patient = Patient(
+        id: 'pat-rec',
+        fullName: 'Paciente Recepção',
+        cpf: '52998224725',
+        birthDate: DateTime(1995, 1, 1),
+        createdAt: DateTime(2026, 1, 1),
+      );
+      final memStorage = StorageService(_MemSecureStorage());
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, receptionist)),
+            storageServiceProvider.overrideWithValue(memStorage),
+            patientRepositoryProvider.overrideWithValue(_FakePatientRepo([patient])),
+            allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+            proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepo(const [])),
+            realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
+          ],
+          child: MaterialApp(home: ProntuarioScreen(patient: patient)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('TCLE / LGPD'), findsOneWidget);
+      expect(find.text('Exames & Fotos'), findsOneWidget);
+      expect(find.text('Histórico Cadastral'), findsOneWidget);
+      expect(find.text('Encaminhar Clínica'), findsOneWidget);
+      expect(find.text('Odontograma'), findsNothing);
+      expect(find.text('Anamnese'), findsNothing);
+      expect(find.text('Emitir Receita'), findsNothing);
+
+      // Abre e salva o diálogo de Dupla Responsável (StatefulWidget com dispose próprio)
+      await tester.tap(find.textContaining('Dupla responsável:'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Dupla 07 — Ana & Pedro');
+      await tester.tap(find.text('Salvar Dupla'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dupla responsável: Dupla 07 — Ana & Pedro'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
+
+class _FakeDioApiClient extends ApiClient {
+  _FakeDioApiClient(StorageService storage, this._customDio) : super(storage, '127.0.0.1');
+  final Dio _customDio;
+
+  @override
+  Dio get instance => _customDio;
+}
+
+class _NoopRealtime extends RealtimeService {
+  _NoopRealtime(StorageService storage) : super(storage, '127.0.0.1');
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<void> stop() async {}
+}
+
+class _FakeAttachmentRepo implements IAttachmentRepository {
+  @override
+  Future<List<Attachment>> getAttachments(String patientId) async => const [];
+
+  @override
+  Future<Attachment> uploadAttachment(
+    String patientId,
+    File file,
+    AttachmentType type, {
+    String? description,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<bool> syncPendingAttachment(String attachmentId) async => true;
+
+  @override
+  Future<void> deleteAttachment(String attachmentId) async {}
 }

@@ -348,6 +348,14 @@ public class TreatmentPlansController : ControllerBase
                 }
             }
 
+            if (existing != null &&
+                (existing.Status == TreatmentPlanStatus.Completed || existing.Status == TreatmentPlanStatus.Cancelled) &&
+                request.Items != null && request.Items.Count > 0 &&
+                filteredNewItems.Count == 0)
+            {
+                return Ok(existing);
+            }
+
             var plan = TreatmentPlan.Create(request.PatientId, userId, request.Description ?? "Plano de tratamento", responsiblePair);
             var seenNewIds = new HashSet<Guid>();
             foreach (var item in filteredNewItems)

@@ -125,9 +125,25 @@ class ProntuarioScreen extends ConsumerWidget {
       orElse: () => patient,
     );
 
-    final anamneseAsync = ref.watch(endodontiaViewModelProvider('anamnese_${activePatient.id}'));
-    final pedAsync = ref.watch(endodontiaViewModelProvider('odontopediatria_${activePatient.id}'));
-    final summary = ref.watch(prontuarioSummaryProvider(activePatient.id)).valueOrNull ?? const <String, dynamic>{};
+    final currentRole = ref.watch(authViewModelProvider).user?.role;
+    final isAdministrativeOnlyRole =
+        currentRole != null && !currentRole.canEditClinicalSheets;
+    final canManageDocs = currentRole?.canManageProntuarioDocuments ?? false;
+    final canIssueClinicalDocs = currentRole?.canIssueClinicalDocuments ?? false;
+    final isDocsReadOnly = !canManageDocs;
+    final isClinicalDocsReadOnly = !canIssueClinicalDocs;
+    final canManagePatients = currentRole?.canManagePatients ?? false;
+
+    final anamneseData = isAdministrativeOnlyRole
+        ? null
+        : ref.watch(endodontiaViewModelProvider('anamnese_${activePatient.id}')).valueOrNull;
+    final pedData = isAdministrativeOnlyRole
+        ? null
+        : ref.watch(endodontiaViewModelProvider('odontopediatria_${activePatient.id}')).valueOrNull;
+    final summary = isAdministrativeOnlyRole
+        ? const <String, dynamic>{}
+        : (ref.watch(prontuarioSummaryProvider(activePatient.id)).valueOrNull ??
+            const <String, dynamic>{});
     final allAppointments = ref.watch(allAppointmentsProvider).valueOrNull ?? const <Appointment>[];
     final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
 
@@ -159,12 +175,6 @@ class ProntuarioScreen extends ConsumerWidget {
     final planTotal = (summary['treatmentPlanTotalItems'] as num?)?.toInt() ?? 0;
     final planDone = (summary['treatmentPlanCompletedItems'] as num?)?.toInt() ?? 0;
 
-    final anamneseData = anamneseAsync.valueOrNull;
-    final pedData = pedAsync.valueOrNull;
-    final currentRole = ref.watch(authViewModelProvider).user?.role;
-    final canManageDocs = currentRole?.canIssueClinicalDocuments ?? false;
-    final isDocsReadOnly = !canManageDocs;
-    final canManagePatients = currentRole?.canManagePatients ?? false;
     final registrationOrder = activePatient.registrationOrder ??
         computePatientRegistrationOrderMap(patientsList)[activePatient.id];
 
@@ -204,18 +214,20 @@ class ProntuarioScreen extends ConsumerWidget {
               patient: activePatient,
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            tooltip: 'Exportar Prontuário Completo (PDF)',
-            onPressed: () => _exportFullRecord(context, ref, activePatient),
-          ),
+          if (!isAdministrativeOnlyRole)
+            IconButton(
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              tooltip: 'Exportar Prontuário Completo (PDF)',
+              onPressed: () => _exportFullRecord(context, ref, activePatient),
+            ),
           if (canManagePatients)
             IconButton(
               icon: const Icon(Icons.edit_note),
               tooltip: 'Editar Dados Cadastrais',
               onPressed: () => context.push('/dashboard/patients/add', extra: activePatient),
             ),
-          PatientMenuButton(onActionSelected: (id) => _handleMenuAction(context, id, activePatient)),
+          if (!isAdministrativeOnlyRole)
+            PatientMenuButton(onActionSelected: (id) => _handleMenuAction(context, id, activePatient)),
           const SizedBox(width: 8),
         ],
       ),
@@ -240,142 +252,144 @@ class ProntuarioScreen extends ConsumerWidget {
                   registrationOrder: registrationOrder,
                 ),
                 const SizedBox(height: 16),
-                _buildComorbidityAlert(context, anamneseData, pedData),
-                _buildAllergyAlert(context, anamneseData, pedData),
-                const SizedBox(height: 8),
-                _buildSectionTitle(context, 'PRONTUÁRIO E FICHAS CLÍNICAS'),
-                GridView.count(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisCount: gridCols,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 14,
-                  childAspectRatio: aspectRatio,
-                  children: [
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Odontograma',
-                      Icons.medical_services_outlined,
-                      '/dashboard/patients/prontuario/odontogram',
-                      badge: teethCount > 0 ? '$teethCount dente(s)' : 'Pendente',
-                      isFilled: teethCount > 0,
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Plano de Tratamento e Evolução',
-                      Icons.history_edu_outlined,
-                      '/dashboard/patients/prontuario/treatment-plan',
-                      badge: pendingSigs > 0
-                          ? '$pendingSigs pend. assinatura'
-                          : (planTotal > 0 || evoCount > 0
-                              ? '$planDone/$planTotal proc. • $evoCount evol.'
-                              : 'Pendente'),
-                      isFilled: planTotal > 0 || evoCount > 0,
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Anamnese',
-                      Icons.history,
-                      '/dashboard/patients/prontuario/anamnese',
-                      badge: sheetBadge('anamnese'),
-                      isFilled: sheetFilled('anamnese'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Exame Extraoral',
-                      Icons.face_retouching_natural,
-                      '/dashboard/patients/prontuario/extraoral',
-                      badge: sheetBadge('extraoral'),
-                      isFilled: sheetFilled('extraoral'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Exame Intraoral',
-                      Icons.medical_information,
-                      '/dashboard/patients/prontuario/intraoral',
-                      badge: sheetBadge('intraoral'),
-                      isFilled: sheetFilled('intraoral'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Exame Oclusal',
-                      Icons.compare_arrows_outlined,
-                      '/dashboard/patients/prontuario/oclusal',
-                      badge: sheetBadge('oclusal'),
-                      isFilled: sheetFilled('oclusal'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Periograma',
-                      Icons.table_chart_outlined,
-                      '/dashboard/patients/prontuario/periograma',
-                      badge: sheetBadge('periograma'),
-                      isFilled: sheetFilled('periograma'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Endodontia',
-                      Icons.healing,
-                      '/dashboard/patients/prontuario/endodontia',
-                      badge: sheetBadge('endodontia'),
-                      isFilled: sheetFilled('endodontia'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'PPR',
-                      Icons.architecture_outlined,
-                      '/dashboard/patients/prontuario/ppr',
-                      badge: sheetBadge('ppr'),
-                      isFilled: sheetFilled('ppr'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'DTM',
-                      Icons.monitor_heart_outlined,
-                      '/dashboard/patients/prontuario/dtm',
-                      badge: sheetBadge('dtm'),
-                      isFilled: sheetFilled('dtm'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Odontopediatria',
-                      Icons.child_care_outlined,
-                      '/dashboard/patients/prontuario/odontopediatria',
-                      badge: sheetBadge('odontopediatria'),
-                      isFilled: sheetFilled('odontopediatria'),
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Linha do Tempo',
-                      Icons.timeline_outlined,
-                      '/dashboard/patients/prontuario/timeline',
-                      badge: 'Histórico',
-                      isFilled: true,
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      'Histórico Cadastral',
-                      Icons.history_toggle_off,
-                      '/dashboard/patients/prontuario/history',
-                      badge: 'Auditoria',
-                      isFilled: true,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 28),
+                if (!isAdministrativeOnlyRole) ...[
+                  _buildComorbidityAlert(context, anamneseData, pedData),
+                  _buildAllergyAlert(context, anamneseData, pedData),
+                  const SizedBox(height: 8),
+                  _buildSectionTitle(context, 'PRONTUÁRIO E FICHAS CLÍNICAS'),
+                  GridView.count(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisCount: gridCols,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 14,
+                    childAspectRatio: aspectRatio,
+                    children: [
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Odontograma',
+                        Icons.medical_services_outlined,
+                        '/dashboard/patients/prontuario/odontogram',
+                        badge: teethCount > 0 ? '$teethCount dente(s)' : 'Pendente',
+                        isFilled: teethCount > 0,
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Plano de Tratamento e Evolução',
+                        Icons.history_edu_outlined,
+                        '/dashboard/patients/prontuario/treatment-plan',
+                        badge: pendingSigs > 0
+                            ? '$pendingSigs pend. assinatura'
+                            : (planTotal > 0 || evoCount > 0
+                                ? '$planDone/$planTotal proc. • $evoCount evol.'
+                                : 'Pendente'),
+                        isFilled: planTotal > 0 || evoCount > 0,
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Anamnese',
+                        Icons.history,
+                        '/dashboard/patients/prontuario/anamnese',
+                        badge: sheetBadge('anamnese'),
+                        isFilled: sheetFilled('anamnese'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Exame Extraoral',
+                        Icons.face_retouching_natural,
+                        '/dashboard/patients/prontuario/extraoral',
+                        badge: sheetBadge('extraoral'),
+                        isFilled: sheetFilled('extraoral'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Exame Intraoral',
+                        Icons.medical_information,
+                        '/dashboard/patients/prontuario/intraoral',
+                        badge: sheetBadge('intraoral'),
+                        isFilled: sheetFilled('intraoral'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Exame Oclusal',
+                        Icons.compare_arrows_outlined,
+                        '/dashboard/patients/prontuario/oclusal',
+                        badge: sheetBadge('oclusal'),
+                        isFilled: sheetFilled('oclusal'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Periograma',
+                        Icons.table_chart_outlined,
+                        '/dashboard/patients/prontuario/periograma',
+                        badge: sheetBadge('periograma'),
+                        isFilled: sheetFilled('periograma'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Endodontia',
+                        Icons.healing,
+                        '/dashboard/patients/prontuario/endodontia',
+                        badge: sheetBadge('endodontia'),
+                        isFilled: sheetFilled('endodontia'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'PPR',
+                        Icons.architecture_outlined,
+                        '/dashboard/patients/prontuario/ppr',
+                        badge: sheetBadge('ppr'),
+                        isFilled: sheetFilled('ppr'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'DTM',
+                        Icons.monitor_heart_outlined,
+                        '/dashboard/patients/prontuario/dtm',
+                        badge: sheetBadge('dtm'),
+                        isFilled: sheetFilled('dtm'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Odontopediatria',
+                        Icons.child_care_outlined,
+                        '/dashboard/patients/prontuario/odontopediatria',
+                        badge: sheetBadge('odontopediatria'),
+                        isFilled: sheetFilled('odontopediatria'),
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Linha do Tempo',
+                        Icons.timeline_outlined,
+                        '/dashboard/patients/prontuario/timeline',
+                        badge: 'Histórico',
+                        isFilled: true,
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Histórico Cadastral',
+                        Icons.history_toggle_off,
+                        '/dashboard/patients/prontuario/history',
+                        badge: 'Auditoria',
+                        isFilled: true,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 28),
+                ],
                 _buildSectionTitle(
                   context,
                   isDocsReadOnly
@@ -390,6 +404,16 @@ class ProntuarioScreen extends ConsumerWidget {
                   crossAxisSpacing: 14,
                   childAspectRatio: aspectRatio,
                   children: [
+                    if (isAdministrativeOnlyRole)
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        'Histórico Cadastral',
+                        Icons.history_toggle_off,
+                        '/dashboard/patients/prontuario/history',
+                        badge: 'Auditoria',
+                        isFilled: true,
+                      ),
                     _buildMenuCard(
                       context,
                       activePatient,
@@ -398,31 +422,33 @@ class ProntuarioScreen extends ConsumerWidget {
                       '/dashboard/patients/prontuario/exams',
                       badge: isDocsReadOnly
                           ? '$examsCount anexo(s) • Leitura'
-                          : '$examsCount anexo(s)',
-                      isFilled: examsCount > 0,
+                          : (isAdministrativeOnlyRole ? 'Gerenciar anexos' : '$examsCount anexo(s)'),
+                      isFilled: isAdministrativeOnlyRole || examsCount > 0,
                     ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      isDocsReadOnly ? 'Receitas' : 'Emitir Receita',
-                      Icons.description_outlined,
-                      '/dashboard/patients/prontuario/prescription',
-                      badge: isDocsReadOnly
-                          ? '$rxCount emitida(s) • Leitura'
-                          : '$rxCount emitida(s)',
-                      isFilled: rxCount > 0,
-                    ),
-                    _buildMenuCard(
-                      context,
-                      activePatient,
-                      isDocsReadOnly ? 'Atestados' : 'Emitir Atestado',
-                      Icons.article_outlined,
-                      '/dashboard/patients/prontuario/certificate',
-                      badge: isDocsReadOnly
-                          ? '$certCount emitido(s) • Leitura'
-                          : '$certCount emitido(s)',
-                      isFilled: certCount > 0,
-                    ),
+                    if (!isAdministrativeOnlyRole) ...[
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        isClinicalDocsReadOnly ? 'Receitas' : 'Emitir Receita',
+                        Icons.description_outlined,
+                        '/dashboard/patients/prontuario/prescription',
+                        badge: isClinicalDocsReadOnly
+                            ? '$rxCount emitida(s) • Leitura'
+                            : '$rxCount emitida(s)',
+                        isFilled: rxCount > 0,
+                      ),
+                      _buildMenuCard(
+                        context,
+                        activePatient,
+                        isClinicalDocsReadOnly ? 'Atestados' : 'Emitir Atestado',
+                        Icons.article_outlined,
+                        '/dashboard/patients/prontuario/certificate',
+                        badge: isClinicalDocsReadOnly
+                            ? '$certCount emitido(s) • Leitura'
+                            : '$certCount emitido(s)',
+                        isFilled: certCount > 0,
+                      ),
+                    ],
                     _buildMenuCard(
                       context,
                       activePatient,
@@ -431,8 +457,10 @@ class ProntuarioScreen extends ConsumerWidget {
                       '/dashboard/patients/prontuario/tcle',
                       badge: isDocsReadOnly
                           ? '${sheetFilled('tcle') ? 'Assinado' : 'Pendente'} • Leitura'
-                          : (sheetFilled('tcle') ? 'Assinado' : 'Pendente'),
-                      isFilled: sheetFilled('tcle'),
+                          : (isAdministrativeOnlyRole
+                              ? 'Registrar / PDF'
+                              : (sheetFilled('tcle') ? 'Assinado' : 'Pendente')),
+                      isFilled: isAdministrativeOnlyRole || sheetFilled('tcle'),
                     ),
                     _buildActionCard(
                       context,
@@ -461,56 +489,12 @@ class ProntuarioScreen extends ConsumerWidget {
     Patient activePatient,
     String currentPair,
   ) async {
-    final controller = TextEditingController(
-      text: ref.read(activeResponsiblePairOverrideProvider(activePatient.id)) ?? currentPair,
-    );
+    final initialText =
+        ref.read(activeResponsiblePairOverrideProvider(activePatient.id)) ?? currentPair;
     final result = await showDialog<String?>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.groups_outlined, color: Color(0xFF006494)),
-            SizedBox(width: 8),
-            Expanded(child: Text('Dupla Responsável')),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Informe o nome da dupla de alunos responsável pelas alterações registradas neste prontuário. Esse nome aparecerá automaticamente na Linha do Tempo.',
-              style: TextStyle(fontSize: 12.5),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Nome da dupla',
-                hintText: 'Ex.: Ana Paula e Lucas Mendes (Dupla 04)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx, '__AUTO__'),
-            child: const Text('Usar automático'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx, null),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogCtx, controller.text.trim()),
-            child: const Text('Salvar Dupla'),
-          ),
-        ],
-      ),
+      builder: (_) => _ResponsiblePairDialog(initialText: initialText),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
     if (result == null) return;
     if (result == '__AUTO__' || result.isEmpty) {
       ref.read(activeResponsiblePairOverrideProvider(activePatient.id).notifier).state = null;
@@ -1138,6 +1122,78 @@ class ProntuarioScreen extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ResponsiblePairDialog extends StatefulWidget {
+  final String initialText;
+
+  const _ResponsiblePairDialog({required this.initialText});
+
+  @override
+  State<_ResponsiblePairDialog> createState() => _ResponsiblePairDialogState();
+}
+
+class _ResponsiblePairDialogState extends State<_ResponsiblePairDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.groups_outlined, color: Color(0xFF006494)),
+          SizedBox(width: 8),
+          Expanded(child: Text('Dupla Responsável')),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Informe o nome da dupla de alunos responsável pelas alterações registradas neste prontuário. Esse nome aparecerá automaticamente na Linha do Tempo.',
+            style: TextStyle(fontSize: 12.5),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Nome da dupla',
+              hintText: 'Ex.: Ana Paula e Lucas Mendes (Dupla 04)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, '__AUTO__'),
+          child: const Text('Usar automático'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, null),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: const Text('Salvar Dupla'),
+        ),
+      ],
     );
   }
 }

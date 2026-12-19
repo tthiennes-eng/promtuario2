@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:promt/core/network/realtime_service.dart';
+import 'package:promt/core/providers/sync_status_provider.dart';
 import 'package:promt/core/theme/theme_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -209,6 +210,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(syncCoordinatorProvider);
     ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
       _attachArrivalListener(next);
     });

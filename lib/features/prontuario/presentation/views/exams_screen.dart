@@ -237,7 +237,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   Widget build(BuildContext context) {
     final attachmentsAsync = ref.watch(attachmentViewModelProvider(widget.patientId));
     final canManageDocs =
-        ref.watch(authViewModelProvider).user?.role.canIssueClinicalDocuments ?? false;
+        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? false;
 
     return Scaffold(
       appBar: AppBar(

@@ -88,7 +88,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
     setState(() => _isSaving = true);
     try {
       final user = ref.read(authViewModelProvider).user;
-      if (user == null || !user.role.canIssueClinicalDocuments) {
+      if (user == null || !user.role.canManageProntuarioDocuments) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -207,7 +207,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final canManageDocs =
-        ref.watch(authViewModelProvider).user?.role.canIssueClinicalDocuments ?? false;
+        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? false;
     if (!canManageDocs) {
       return _buildReadOnlyHistoryDialog(context, cs);
     }

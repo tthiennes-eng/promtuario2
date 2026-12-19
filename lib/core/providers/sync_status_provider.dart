@@ -7,18 +7,7 @@ import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/sync_service.dart';
 import 'package:promt/core/providers/providers.dart';
-import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
-import 'package:promt/features/audit/presentation/viewmodels/audit_viewmodel.dart';
-import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
-import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
-import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
-import 'package:promt/features/notifications/presentation/viewmodels/notification_viewmodel.dart';
-import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
-import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
-import 'package:promt/features/prontuario/presentation/views/pending_approvals_screen.dart';
-import 'package:promt/features/reports/presentation/viewmodels/reports_viewmodel.dart';
-import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 
 class PendingSyncSummary {
   final int patients;
@@ -82,13 +71,21 @@ final isSyncingNowProvider = StateProvider<bool>((ref) => false);
 /// Horário da última sincronização concluída com sucesso com o servidor.
 final lastSyncTimeProvider = StateProvider<DateTime?>((ref) => null);
 
-/// Detalha os registros pendentes de sincronização (isSynced == false) no SQLite local.
-final pendingSyncSummaryProvider = FutureProvider.autoDispose<PendingSyncSummary>((ref) async {
-  // Garante que o coordenador esteja ativo para escutar ciclos de sync em segundo plano (MED-10).
-  ref.watch(syncCoordinatorProvider);
-  ref.watch(sessionEpochProvider);
+/// Contador incrementado pelo [SyncCoordinator] sempre que pendências locais são alteradas,
+/// permitindo recarregar [pendingSyncSummaryProvider] sem criar dependência circular no Riverpod.
+final pendingSyncEpochProvider = StateProvider<int>((ref) => 0);
 
-  final db = ref.watch(databaseProvider);
+bool _isRemoteAttachmentPath(String path) {
+  final normalized = path.trim().toLowerCase();
+  return normalized.startsWith('http://') ||
+      normalized.startsWith('https://') ||
+      normalized.startsWith('/uploads') ||
+      normalized.startsWith('/anexos/') ||
+      normalized.startsWith('/api/anexos/');
+}
+
+/// Calcula diretamente no SQLite local o resumo de pendências de sincronização.
+Future<PendingSyncSummary> computePendingSyncSummary(AppDatabase db) async {
   final unsyncedPatients = await (db.select(db.patientsLocal)..where((t) => t.isSynced.equals(false))).get();
   final unsyncedAppointments = await (db.select(db.appointmentsLocal)..where((t) => t.isSynced.equals(false))).get();
   final unsyncedEvolutions = await (db.select(db.evolutionsLocal)..where((t) => t.isSynced.equals(false))).get();
@@ -120,6 +117,15 @@ final pendingSyncSummaryProvider = FutureProvider.autoDispose<PendingSyncSummary
     attachments: unsyncedAttachments.length,
     auditLogs: unsyncedAudits.length,
   );
+}
+
+/// Detalha os registros pendentes de sincronização (isSynced == false) no SQLite local.
+final pendingSyncSummaryProvider = FutureProvider.autoDispose<PendingSyncSummary>((ref) async {
+  ref.watch(sessionEpochProvider);
+  ref.watch(pendingSyncEpochProvider);
+
+  final db = ref.watch(databaseProvider);
+  return computePendingSyncSummary(db);
 });
 
 /// Conta o número total de registros pendentes de sincronização (isSynced == false) no SQLite local.
@@ -143,6 +149,10 @@ class SyncCoordinator {
   StreamSubscription<DateTime>? _syncSub;
   Future<SyncNowOutcome>? _inFlightManualSync;
 
+  void _bumpPendingSummary() {
+    _ref.read(pendingSyncEpochProvider.notifier).state++;
+  }
+
   void _attachSyncStream(SyncService service) {
     _syncSub?.cancel();
     _syncSub = service.onSyncCompleted.listen((completedAt) {
@@ -151,8 +161,7 @@ class SyncCoordinator {
           _ref.read(authViewModelProvider).user != null &&
           !OfflineDemoSession.isActive) {
         _ref.read(lastSyncTimeProvider.notifier).state = completedAt;
-        _ref.invalidate(pendingSyncSummaryProvider);
-        _ref.invalidate(pendingSyncCountProvider);
+        _bumpPendingSummary();
       }
     });
   }
@@ -167,9 +176,8 @@ class SyncCoordinator {
       await _ref.read(syncServiceProvider).syncAll();
     } catch (_) {}
 
-    _ref.invalidate(pendingSyncSummaryProvider);
-    _ref.invalidate(pendingSyncCountProvider);
-    return await _ref.read(pendingSyncSummaryProvider.future);
+    _bumpPendingSummary();
+    return computePendingSyncSummary(_ref.read(databaseProvider));
   }
 
   Future<SyncNowOutcome> syncWithServerNow() {
@@ -195,35 +203,13 @@ class SyncCoordinator {
 
       if (result.success) {
         _ref.read(lastSyncTimeProvider.notifier).state = result.syncedAt;
-        // Incrementa a época da sessão para recarregar providers clínicos .autoDispose (HIGH-25).
+        // Incrementar sessionEpochProvider reconstrói todos os ViewModels e providers derivados
+        // de sessão/prontuário de forma acíclica no Riverpod (sem CircularDependencyError).
         _ref.read(sessionEpochProvider.notifier).state++;
-
-        final role = _ref.read(authViewModelProvider).user?.role;
-        final canAccessReports = role == UserRole.admin || role == UserRole.coordenador;
-        final isAdmin = role == UserRole.admin;
-
-        // Invalida caches derivados sem disparar pulls HTTP duplicados para as mesmas tabelas (MED-10).
-        _ref.invalidate(allAppointmentsProvider);
-        _ref.invalidate(agendaRegistrationQueueProvider);
-        _ref.invalidate(dashboardSummaryProvider);
-        _ref.invalidate(statisticalStudiesProvider);
-        _ref.invalidate(pendingApprovalsProvider);
-        _ref.invalidate(patientViewModelProvider);
-        _ref.invalidate(appointmentViewModelProvider);
-        _ref.invalidate(clinicsViewModelProvider);
-        _ref.invalidate(userManagementViewModelProvider);
-        _ref.invalidate(notificationViewModelProvider);
-        if (isAdmin) {
-          _ref.invalidate(auditViewModelProvider);
-        }
-        if (canAccessReports) {
-          _ref.invalidate(reportsViewModelProvider);
-        }
       }
 
-      _ref.invalidate(pendingSyncSummaryProvider);
-      _ref.invalidate(pendingSyncCountProvider);
-      final remaining = await _ref.read(pendingSyncSummaryProvider.future);
+      _bumpPendingSummary();
+      final remaining = await computePendingSyncSummary(_ref.read(databaseProvider));
 
       return SyncNowOutcome(result: result, remainingPending: remaining);
     } finally {
@@ -244,9 +230,7 @@ class SyncCoordinator {
         final localPath = att.localPath;
         if (localPath != null &&
             localPath.isNotEmpty &&
-            !localPath.startsWith('http://') &&
-            !localPath.startsWith('https://') &&
-            !localPath.startsWith('/uploads')) {
+            !_isRemoteAttachmentPath(localPath)) {
           filesToDelete.add(localPath);
         }
       }
@@ -261,13 +245,11 @@ class SyncCoordinator {
       await (db.delete(db.appointmentsLocal)..where((t) => t.isSynced.equals(false))).go();
       await (db.delete(db.waitListLocal)..where((t) => t.isSynced.equals(false))).go();
 
-      // Para anexos marcados para exclusão com URL remota preservada, cancela a exclusão
-      // pendente em vez de apagar o registro do cache; deleta os puramente locais/tombstones vazios.
+      // Para anexos marcados para exclusão com URL remota preservada (/uploads, /Anexos/{id}/file ou http(s)),
+      // cancela a exclusão pendente em vez de apagar o registro do cache; deleta os puramente locais/tombstones vazios.
       for (final att in pendingAttachments) {
         final path = att.localPath ?? '';
-        final hasRemoteUrl = path.startsWith('http://') ||
-            path.startsWith('https://') ||
-            path.startsWith('/uploads');
+        final hasRemoteUrl = _isRemoteAttachmentPath(path);
         if (att.pendingDeletion && hasRemoteUrl && att.patientId.isNotEmpty) {
           await (db.update(db.attachmentsLocal)..where((t) => t.id.equals(att.id)))
               .write(const AttachmentsLocalCompanion(
@@ -310,18 +292,9 @@ class SyncCoordinator {
       ]));
     }
 
-    // Força recarga de todos os ViewModels abertos (HIGH-23 / HIGH-25).
+    // Força recarga acíclica de todos os ViewModels abertos e do resumo de pendências (HIGH-23 / HIGH-25).
     _ref.read(sessionEpochProvider.notifier).state++;
-    _ref.invalidate(pendingSyncSummaryProvider);
-    _ref.invalidate(pendingSyncCountProvider);
-    _ref.invalidate(dashboardSummaryProvider);
-    _ref.invalidate(statisticalStudiesProvider);
-    _ref.invalidate(pendingApprovalsProvider);
-    _ref.invalidate(allAppointmentsProvider);
-    _ref.invalidate(agendaRegistrationQueueProvider);
-    _ref.invalidate(patientViewModelProvider);
-    _ref.invalidate(appointmentViewModelProvider);
-    _ref.invalidate(clinicsViewModelProvider);
+    _bumpPendingSummary();
   }
 }
 

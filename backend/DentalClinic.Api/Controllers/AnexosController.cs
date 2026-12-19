@@ -52,9 +52,10 @@ public class AnexosController : ControllerBase
 
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic",
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff",
+        ".dcm", ".dicom",
         ".txt", ".md", ".csv", ".json", ".xml", ".log", ".rtf",
-        ".pdf", ".doc", ".docx"
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx"
     };
 
     private static bool IsInlineSafeExtension(string ext) =>
@@ -70,6 +71,8 @@ public class AnexosController : ControllerBase
             ".webp" => "image/webp",
             ".bmp" => "image/bmp",
             ".heic" => "image/heic",
+            ".tif" or ".tiff" => "image/tiff",
+            ".dcm" or ".dicom" => "application/dicom",
             ".txt" or ".log" => "text/plain; charset=utf-8",
             ".md" => "text/markdown; charset=utf-8",
             ".csv" => "text/csv; charset=utf-8",
@@ -80,6 +83,8 @@ public class AnexosController : ControllerBase
             ".pdf" => "application/pdf",
             ".doc" => "application/msword",
             ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".xls" => "application/vnd.ms-excel",
+            ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             _ => "application/octet-stream",
         };
     }
@@ -100,10 +105,12 @@ public class AnexosController : ControllerBase
             ".gif" => read >= 6 && header[0] == 0x47 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x38
                                 && (header[4] == 0x37 || header[4] == 0x39) && header[5] == 0x61,
             ".bmp" => read >= 2 && header[0] == 0x42 && header[1] == 0x4D,
+            ".tif" or ".tiff" => read >= 4 && ((header[0] == 0x49 && header[1] == 0x49 && header[2] == 0x2A && header[3] == 0x00)
+                                               || (header[0] == 0x4D && header[1] == 0x4D && header[2] == 0x00 && header[3] == 0x2A)),
             ".webp" => read >= 12 && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46
                                   && header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50,
-            ".docx" => read >= 4 && header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04,
-            ".doc" => read >= 8 && header[0] == 0xD0 && header[1] == 0xCF && header[2] == 0x11 && header[3] == 0xE0,
+            ".docx" or ".xlsx" => read >= 4 && header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04,
+            ".doc" or ".xls" => read >= 8 && header[0] == 0xD0 && header[1] == 0xCF && header[2] == 0x11 && header[3] == 0xE0,
             _ => true
         };
     }
@@ -143,7 +150,7 @@ public class AnexosController : ControllerBase
         var extension = Path.GetExtension(file.FileName);
         if (string.IsNullOrWhiteSpace(extension) || !AllowedExtensions.Contains(extension))
         {
-            return BadRequest("Formato de arquivo não suportado. Envie imagens (JPG, PNG, WEBP, BMP, GIF) ou arquivos de texto/documentos (TXT, MD, CSV, PDF, DOC, DOCX).");
+            return BadRequest("Formato de arquivo não suportado. Envie imagens (JPG, PNG, WEBP, BMP, GIF, HEIC, TIF, TIFF, DCM/DICOM) ou documentos (TXT, MD, CSV, JSON, XML, LOG, RTF, PDF, DOC, DOCX, XLS, XLSX).");
         }
 
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -152,7 +159,7 @@ public class AnexosController : ControllerBase
 
         var normalizedExt = extension.ToLowerInvariant();
         var resolvedTipo = string.IsNullOrWhiteSpace(tipo)
-            ? (normalizedExt is ".txt" or ".md" or ".csv" or ".json" or ".xml" or ".log" or ".rtf" or ".pdf" or ".doc" or ".docx"
+            ? (normalizedExt is ".txt" or ".md" or ".csv" or ".json" or ".xml" or ".log" or ".rtf" or ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx"
                 ? "Documento"
                 : "Foto")
             : tipo.Trim();
@@ -223,11 +230,13 @@ public class AnexosController : ControllerBase
     }
 
     [HttpGet("paciente/{pacienteId}")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> GetByPaciente(Guid pacienteId)
     {
-        if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository))
+        var canAccess = PatientAccessGuard.IsAdministrativeRole(User)
+            || await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
+        if (!canAccess)
         {
             return Forbid();
         }
@@ -240,14 +249,16 @@ public class AnexosController : ControllerBase
     /// Retorna o arquivo físico de um anexo clínico mediante autenticação JWT, RBAC e cabeçalhos anti-XSS (CRIT-05, HIGH-07).
     /// </summary>
     [HttpGet("{id}/file")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> GetFile(Guid id)
     {
         var anexo = await _anexoRepository.GetByIdAsync(id);
         if (anexo == null) return NotFound();
 
-        if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository))
+        var canAccess = PatientAccessGuard.IsAdministrativeRole(User)
+            || await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
+        if (!canAccess)
         {
             return Forbid();
         }
