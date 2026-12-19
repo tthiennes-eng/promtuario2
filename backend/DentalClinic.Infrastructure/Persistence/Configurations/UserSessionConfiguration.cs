@@ -23,8 +23,7 @@ public class UserSessionConfiguration : IEntityTypeConfiguration<UserSession>
             .IsRequired();
 
         builder.Property(s => s.IsRevoked)
-            .IsRequired()
-            .HasDefaultValue(false);
+            .IsRequired();
 
         builder.Property(s => s.CreatedByIp)
             .HasMaxLength(45);

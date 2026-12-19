@@ -832,4 +832,17 @@ public class SecurityAndRegressionTests
         Assert.Single(await db.Anamneses.Where(a => a.PatientId == patientId).ToListAsync());
         Assert.Single(await db.ClinicalSheets.Where(s => s.PatientId == patientId && s.SheetType == "anamnese").ToListAsync());
     }
+
+    [Fact]
+    public void UserSessionConfiguration_IsRevokedIsExplicitlyInsertedNotStoreGenerated()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var entityType = db.Model.FindEntityType(typeof(UserSession));
+        Assert.NotNull(entityType);
+
+        var isRevokedProp = entityType!.FindProperty(nameof(UserSession.IsRevoked));
+        Assert.NotNull(isRevokedProp);
+        Assert.False(isRevokedProp!.IsNullable);
+        Assert.Equal(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.Never, isRevokedProp.ValueGenerated);
+    }
 }

@@ -274,6 +274,7 @@ public static class DatabaseBootstrap
             ALTER TABLE IF EXISTS public.atestados ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
             ALTER TABLE IF EXISTS public.patient_change_logs ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
             ALTER TABLE IF EXISTS public.""TreatmentPlans"" ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
+            ALTER TABLE IF EXISTS public.""UserSessions"" ALTER COLUMN ""IsRevoked"" SET DEFAULT false;
             CREATE UNIQUE INDEX IF NOT EXISTS ix_user_sessions_token ON public.""UserSessions"" (""Token"");
             CREATE INDEX IF NOT EXISTS ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");
             CREATE INDEX IF NOT EXISTS ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);

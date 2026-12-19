@@ -47,7 +47,12 @@ public class ExceptionMiddleware
 
         if (_env.IsDevelopment())
         {
-            var response = new { StatusCode = context.Response.StatusCode, Message = exception.Message, StackTrace = exception.StackTrace };
+            var root = exception;
+            while (root.InnerException != null) root = root.InnerException;
+            var devMessage = ReferenceEquals(root, exception)
+                ? exception.Message
+                : $"{exception.Message} ({root.Message})";
+            var response = new { StatusCode = context.Response.StatusCode, Message = devMessage, StackTrace = exception.StackTrace };
             var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
             var json = JsonSerializer.Serialize(response, options);
             await context.Response.WriteAsync(json);
