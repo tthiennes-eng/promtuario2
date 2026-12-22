@@ -256,7 +256,13 @@ class _ToothTile extends StatelessWidget {
 
     showModalBottomSheet(
       context: context,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 560),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (sheetCtx) => _FaceActionSheet(
         toothNumber: number,
         surface: surface,
@@ -518,70 +524,134 @@ class _FaceActionSheetState extends State<_FaceActionSheet> {
       availableSurfaces.add(_selectedSurface);
     }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(color: Colors.blueGrey.shade50, borderRadius: BorderRadius.circular(10)),
-              child: Text(
-                'Dente ${widget.toothNumber} - Face ${widget.getSurfaceLabel(_selectedSurface)}',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.blueGrey),
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxSheetHeight = MediaQuery.sizeOf(context).height * 0.85;
+
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxSheetHeight),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(24, 4, 24, bottomInset + 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.blueGrey.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'Dente ${widget.toothNumber} - Face ${widget.getSurfaceLabel(_selectedSurface)}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: Colors.blueGrey,
+                    ),
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<ToothSurface>(
-              initialValue: _selectedSurface,
-              items: availableSurfaces
-                  .map((s) => DropdownMenuItem(value: s, child: Text(widget.getSurfaceLabel(s))))
-                  .toList(),
-              onChanged: _isSaving ? null : (v) { if (v != null) _onSurfaceChanged(v); },
-              decoration: const InputDecoration(labelText: 'Face / Região', border: OutlineInputBorder(), isDense: true),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<ConditionType>(
-              initialValue: _type,
-              items: ConditionType.values.map((t) => DropdownMenuItem(value: t, child: Text(widget.getConditionLabel(t)))).toList(),
-              onChanged: _isSaving ? null : (v) => setState(() => _type = v!),
-              decoration: const InputDecoration(labelText: 'Condição Clínica', border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _obs,
-              enabled: !_isSaving,
-              maxLines: 2,
-              decoration: const InputDecoration(labelText: 'Observação da Face', border: OutlineInputBorder(), hintText: 'Opcional'),
-            ),
-            if (_type != ConditionType.healthy) ...[
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                value: _addToTreatmentPlan,
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('Incluir automaticamente no Plano de Tratamento', style: TextStyle(fontSize: 13)),
-                onChanged: _isSaving ? null : (v) => setState(() => _addToTreatmentPlan = v ?? false),
+              const SizedBox(height: 16),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<ToothSurface>(
+                        initialValue: _selectedSurface,
+                        items: availableSurfaces
+                            .map((s) => DropdownMenuItem(value: s, child: Text(widget.getSurfaceLabel(s))))
+                            .toList(),
+                        onChanged: _isSaving ? null : (v) { if (v != null) _onSurfaceChanged(v); },
+                        decoration: const InputDecoration(
+                          labelText: 'Face / Região',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<ConditionType>(
+                        key: ValueKey('condition_$_selectedSurface'),
+                        initialValue: _type,
+                        items: ConditionType.values
+                            .map((t) => DropdownMenuItem(value: t, child: Text(widget.getConditionLabel(t))))
+                            .toList(),
+                        onChanged: _isSaving ? null : (v) => setState(() => _type = v!),
+                        decoration: const InputDecoration(
+                          labelText: 'Condição Clínica',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _obs,
+                        enabled: !_isSaving,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          labelText: 'Observação da Face',
+                          border: OutlineInputBorder(),
+                          hintText: 'Opcional',
+                        ),
+                      ),
+                      if (_type != ConditionType.healthy) ...[
+                        const SizedBox(height: 12),
+                        Material(
+                          color: Colors.blueGrey.shade50.withValues(alpha: 0.5),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            side: BorderSide(color: Colors.blueGrey.shade100),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: CheckboxListTile(
+                            value: _addToTreatmentPlan,
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: const Text(
+                              'Incluir automaticamente no Plano de Tratamento',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                            onChanged: _isSaving
+                                ? null
+                                : (v) => setState(() => _addToTreatmentPlan = v ?? false),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF006494),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: _isSaving ? null : _handleSubmit,
+                  child: _isSaving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text(
+                          'SALVAR ALTERAÇÃO',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                ),
               ),
             ],
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494)),
-                onPressed: _isSaving ? null : _handleSubmit,
-                child: _isSaving
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Text('SALVAR ALTERAÇÃO', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

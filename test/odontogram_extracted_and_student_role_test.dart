@@ -179,6 +179,61 @@ void main() {
       expect(find.text('Extraído'), findsOneWidget);
       expect(find.text('Ausente'), findsOneWidget);
     });
+
+    testWidgets('Botão SALVAR ALTERAÇÃO permanece visível e bem posicionado ao selecionar Endodontia', (tester) async {
+      tester.view.physicalSize = const Size(900, 620);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final odo = Odontogram(
+        id: 'odo-2',
+        patientId: 'pat-2',
+        teeth: const [],
+        updatedAt: DateTime(2026, 12, 21),
+        updatedBy: 'user-1',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            prontuarioViewModelProvider('pat-2').overrideWith(
+              (ref) => _FakeOdontogramNotifier(ref, 'pat-2', odo),
+            ),
+            endodontiaViewModelProvider('odontograma_dentes_pat-2').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'odontograma_dentes_pat-2', null),
+            ),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: OdontogramWidget(patientId: 'pat-2')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Abre o editor da face tocando na área desenhada do primeiro dente
+      await tester.tap(
+        find.byWidgetPredicate((w) => w is CustomPaint && w.painter is ToothPainter).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('SALVAR ALTERAÇÃO'), findsOneWidget);
+
+      // Seleciona condição clínica "Endodontia" (exibe checkbox do plano de tratamento)
+      await tester.tap(find.byType(DropdownButtonFormField<ConditionType>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Endodontia').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incluir automaticamente no Plano de Tratamento'), findsOneWidget);
+
+      final saveButton = find.widgetWithText(FilledButton, 'SALVAR ALTERAÇÃO');
+      expect(saveButton, findsOneWidget);
+      final saveRect = tester.getRect(saveButton);
+      expect(saveRect.top, greaterThanOrEqualTo(0));
+      expect(saveRect.bottom, lessThanOrEqualTo(620));
+      expect(saveRect.height, greaterThanOrEqualTo(44));
+    });
   });
 
   group('Perfil Aluno — permissões e login Demo Offline', () {
