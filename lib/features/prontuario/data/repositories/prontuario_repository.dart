@@ -1832,10 +1832,12 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     }
 
-    // Fallback offline usando o cache SQLite local
+    // Fallback offline usando o cache SQLite local (isolando pendências !isSynced de outro usuário)
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     final sheets = <String, dynamic>{};
     int odontogramTeethCount = 0;
-    final localRows = await _localDb.select(_localDb.odontogramLocal).get();
+    final localRows = (await _localDb.select(_localDb.odontogramLocal).get())
+        .where((r) => r.isSynced || canUseUnsynced);
     for (final row in localRows) {
       if (row.patientId == patientId) {
         try {
@@ -1855,16 +1857,22 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     }
 
-    final evolutions = await (_localDb.select(_localDb.evolutionsLocal)
-          ..where((t) => t.patientId.equals(patientId)))
-        .get();
+    final evolutions = (await (_localDb.select(_localDb.evolutionsLocal)
+              ..where((t) => t.patientId.equals(patientId)))
+            .get())
+        .where((e) => e.isSynced || canUseUnsynced)
+        .toList();
     final pendingSigs = evolutions.where((e) => !e.isSignedByProfessor).length;
-    final attachments = await (_localDb.select(_localDb.attachmentsLocal)
-          ..where((t) => t.patientId.equals(patientId) & t.pendingDeletion.equals(false)))
-        .get();
-    final treatmentItems = await (_localDb.select(_localDb.treatmentItemsLocal)
-          ..where((t) => t.planId.equals(patientId)))
-        .get();
+    final attachments = (await (_localDb.select(_localDb.attachmentsLocal)
+              ..where((t) => t.patientId.equals(patientId) & t.pendingDeletion.equals(false)))
+            .get())
+        .where((a) => a.isSynced || canUseUnsynced)
+        .toList();
+    final treatmentItems = (await (_localDb.select(_localDb.treatmentItemsLocal)
+              ..where((t) => t.planId.equals(patientId)))
+            .get())
+        .where((i) => i.isSynced || canUseUnsynced)
+        .toList();
     final completedItems = treatmentItems
         .where((i) => i.status.toLowerCase() == 'completed')
         .length;
@@ -1925,10 +1933,13 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
 
     // Fallback offline / Modo Demo Offline completo com dupla responsável em cada alteração
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     final events = <Map<String, dynamic>>[];
-    final appts = await (_localDb.select(_localDb.appointmentsLocal)
-          ..where((t) => t.patientId.equals(patientId)))
-        .get();
+    final appts = (await (_localDb.select(_localDb.appointmentsLocal)
+              ..where((t) => t.patientId.equals(patientId)))
+            .get())
+        .where((a) => a.isSynced || canUseUnsynced)
+        .toList();
 
     String resolveOfflinePair(String? stored, DateTime when, {String? fallback}) {
       if (stored != null && stored.trim().isNotEmpty) return stored.trim();
@@ -1949,9 +1960,10 @@ class ProntuarioRepository implements IProntuarioRepository {
       return _resolvedPair(patientId) ?? 'Não informada';
     }
 
-    final evolutions = await (_localDb.select(_localDb.evolutionsLocal)
-          ..where((t) => t.patientId.equals(patientId)))
-        .get();
+    final evolutions = (await (_localDb.select(_localDb.evolutionsLocal)
+              ..where((t) => t.patientId.equals(patientId)))
+            .get())
+        .where((e) => e.isSynced || canUseUnsynced);
     for (final e in evolutions) {
       events.add({
         'id': e.id,
@@ -1965,7 +1977,8 @@ class ProntuarioRepository implements IProntuarioRepository {
       });
     }
 
-    final localRows = await _localDb.select(_localDb.odontogramLocal).get();
+    final localRows = (await _localDb.select(_localDb.odontogramLocal).get())
+        .where((r) => r.isSynced || canUseUnsynced);
     for (final row in localRows) {
       if (row.patientId == patientId) {
         int teethCount = 0;
@@ -2067,7 +2080,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       final localAnam = await (_localDb.select(_localDb.anamneseLocal)
             ..where((t) => t.patientId.equals(patientId)))
           .getSingleOrNull();
-      if (localAnam != null) {
+      if (localAnam != null && (localAnam.isSynced || canUseUnsynced)) {
         events.add({
           'id': 'sheet_anamnese_$patientId',
           'category': 'sheet',
@@ -2081,9 +2094,10 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     }
 
-    final attachments = await (_localDb.select(_localDb.attachmentsLocal)
-          ..where((t) => t.patientId.equals(patientId) & t.pendingDeletion.equals(false)))
-        .get();
+    final attachments = (await (_localDb.select(_localDb.attachmentsLocal)
+              ..where((t) => t.patientId.equals(patientId) & t.pendingDeletion.equals(false)))
+            .get())
+        .where((a) => a.isSynced || canUseUnsynced);
     for (final a in attachments) {
       events.add({
         'id': a.id,

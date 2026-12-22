@@ -934,4 +934,44 @@ public class SecurityAndRegressionTests
         Assert.Equal("Endodontia", saved[0].Observation);
         Assert.False(saved[0].IsResolved);
     }
+
+    [Fact]
+    public async Task AnexosController_Upload_ReturnsNotFoundForMissingOrInactivePatient()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patientRepo = new PatientRepository(db);
+        var anexoRepo = new DentalClinic.Infrastructure.Persistence.Repositories.AnexoRepository(db);
+        var config = new ConfigurationBuilder().Build();
+        var storage = new DentalClinic.Infrastructure.Storage.LocalStorageService(config, Path.GetTempPath());
+        var controller = new AnexosController(
+            storage,
+            anexoRepo,
+            config,
+            NullLogger<AnexosController>.Instance,
+            patientRepository: patientRepo).WithUser("Admin");
+
+        await using var stream = new MemoryStream(new byte[] { 0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34 });
+        var file = new FormFile(stream, 0, stream.Length, "file", "exame.pdf")
+        {
+            Headers = new HeaderDictionary(),
+            ContentType = "application/pdf"
+        };
+
+        var missingRes = await controller.Upload(Guid.NewGuid(), file, "Documento");
+        Assert.IsType<NotFoundObjectResult>(missingRes);
+
+        var inactive = new Patient
+        {
+            FullName = "Paciente Inativo",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = false
+        };
+        db.Patients.Add(inactive);
+        await db.SaveChangesAsync();
+
+        stream.Position = 0;
+        var inactiveRes = await controller.Upload(inactive.Id, file, "Documento");
+        Assert.IsType<NotFoundObjectResult>(inactiveRes);
+    }
 }

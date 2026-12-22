@@ -25,6 +25,7 @@ public class AnexosController : ControllerBase
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
     private readonly IHubContext<ClinicHub>? _hubContext;
     private readonly IWebHostEnvironment? _environment;
+    private readonly IPatientRepository? _patientRepository;
 
     public AnexosController(
         IStorageService storageService,
@@ -36,7 +37,8 @@ public class AnexosController : ControllerBase
         IProntuarioRepository? prontuarioRepository = null,
         ITreatmentPlanRepository? treatmentPlanRepository = null,
         IHubContext<ClinicHub>? hubContext = null,
-        IWebHostEnvironment? environment = null)
+        IWebHostEnvironment? environment = null,
+        IPatientRepository? patientRepository = null)
     {
         _storageService = storageService;
         _anexoRepository = anexoRepository;
@@ -48,6 +50,7 @@ public class AnexosController : ControllerBase
         _treatmentPlanRepository = treatmentPlanRepository;
         _hubContext = hubContext;
         _environment = environment;
+        _patientRepository = patientRepository;
     }
 
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -156,6 +159,13 @@ public class AnexosController : ControllerBase
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var parsedUserId))
             return Unauthorized();
+
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(pacienteId);
+            if (patient == null || !patient.IsActive)
+                return NotFound(new { message = "Paciente não encontrado ou inativo." });
+        }
 
         var normalizedExt = extension.ToLowerInvariant();
         var resolvedTipo = string.IsNullOrWhiteSpace(tipo)

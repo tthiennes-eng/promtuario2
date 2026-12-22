@@ -14,6 +14,7 @@ class AttachmentRepository implements IAttachmentRepository {
   final ApiClient _apiClient;
   final AppDatabase _localDb;
   final String? Function(String patientId)? _resolveResponsiblePair;
+  final Future<bool> Function()? _canUseUnsyncedLocalFn;
   final _logger = Logger('AttachmentRepository');
 
   static const Set<String> _knownExtensions = {
@@ -36,7 +37,15 @@ class AttachmentRepository implements IAttachmentRepository {
     this._apiClient,
     this._localDb, [
     this._resolveResponsiblePair,
+    this._canUseUnsyncedLocalFn,
   ]);
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (OfflineDemoSession.isActive) return true;
+    final fn = _canUseUnsyncedLocalFn;
+    if (fn == null) return true;
+    return await fn();
+  }
 
   String? _resolvedPair(String patientId) {
     final pair = _resolveResponsiblePair?.call(patientId)?.trim();
@@ -153,13 +162,16 @@ class AttachmentRepository implements IAttachmentRepository {
     final remoteIds = remoteAttachments.map((r) => r.id).toSet();
     final pendingDeletionIds = <String>{};
     final localAttachments = <Attachment>[];
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     try {
-      // Inclui tombstones pendentes mesmo que antigos sem patientId para evitar ressurreição (HIGH-30).
-      final allPendingDeletes = await (_localDb.select(_localDb.attachmentsLocal)
-            ..where((t) => t.pendingDeletion.equals(true)))
-          .get();
-      for (final tomb in allPendingDeletes) {
-        pendingDeletionIds.add(tomb.id);
+      // Inclui tombstones pendentes apenas se pertencerem ao usuário atual (evita ocultar anexos reais de outro usuário).
+      if (canUseUnsynced) {
+        final allPendingDeletes = await (_localDb.select(_localDb.attachmentsLocal)
+              ..where((t) => t.pendingDeletion.equals(true)))
+            .get();
+        for (final tomb in allPendingDeletes) {
+          pendingDeletionIds.add(tomb.id);
+        }
       }
 
       final query = _localDb.select(_localDb.attachmentsLocal)
@@ -171,11 +183,16 @@ class AttachmentRepository implements IAttachmentRepository {
 
       for (final row in results) {
         if (row.pendingDeletion) {
-          pendingDeletionIds.add(row.id);
+          if (canUseUnsynced) {
+            pendingDeletionIds.add(row.id);
+          }
           continue;
         }
         if (remoteFetched && row.isSynced && !remoteIds.contains(row.id)) {
           await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(row.id))).go();
+          continue;
+        }
+        if (!row.isSynced && !canUseUnsynced) {
           continue;
         }
         final mapped = _mapSchemaToEntity(row);
@@ -188,7 +205,7 @@ class AttachmentRepository implements IAttachmentRepository {
         for (final att in remoteAttachments) {
           if (pendingDeletionIds.contains(att.id)) continue;
           final existing = existingLocalById[att.id];
-          if (existing != null && !existing.isSynced) continue;
+          if (existing != null && (!existing.isSynced || existing.pendingDeletion)) continue;
           // Preserva caminho local válido em disco em vez de sobrescrever com URL presa ao IP (HIGH-30).
           final existingPath = existing?.localPath;
           final keepLocalPath = existingPath != null &&

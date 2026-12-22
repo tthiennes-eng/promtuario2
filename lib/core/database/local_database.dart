@@ -433,6 +433,15 @@ class AppDatabase extends _$AppDatabase {
         .isNotEmpty) {
       return true;
     }
+    if ((await (select(clinicsLocal)
+              ..where((t) =>
+                  t.metadataJson.like('%"_pendingSync":true%') &
+                  t.id.like(demoLike).not())
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return true;
+    }
     return false;
   }
 }

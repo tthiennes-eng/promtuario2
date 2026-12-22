@@ -45,6 +45,17 @@ final authRepositoryProvider = Provider<IAuthRepository>((ref) {
   return AuthRepository(apiClient, storage);
 });
 
+Future<bool> Function() _buildQueueOwnerCheck(Ref ref, String? currentUserId) {
+  return () async {
+    final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
+    return ownerId != null &&
+        ownerId.isNotEmpty &&
+        currentUserId != null &&
+        currentUserId.isNotEmpty &&
+        ownerId == currentUserId;
+  };
+}
+
 final patientRepositoryProvider = Provider<IPatientRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
@@ -53,21 +64,19 @@ final patientRepositoryProvider = Provider<IPatientRepository>((ref) {
     apiClient,
     localDb,
     (patientId) => ref.read(effectiveResponsiblePairProvider(patientId)),
-    () async {
-      final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
-      return ownerId != null &&
-          ownerId.isNotEmpty &&
-          currentUserId != null &&
-          currentUserId.isNotEmpty &&
-          ownerId == currentUserId;
-    },
+    _buildQueueOwnerCheck(ref, currentUserId),
   );
 });
 
 final appointmentRepositoryProvider = Provider<IAppointmentRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  return AppointmentRepository(apiClient, localDb);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  return AppointmentRepository(
+    apiClient,
+    localDb,
+    _buildQueueOwnerCheck(ref, currentUserId),
+  );
 });
 
 final prontuarioRepositoryProvider = Provider<IProntuarioRepository>((ref) {
@@ -98,10 +107,12 @@ final dashboardRepositoryProvider = Provider<IDashboardRepository>((ref) {
 final attachmentRepositoryProvider = Provider<IAttachmentRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return AttachmentRepository(
     apiClient,
     localDb,
     (patientId) => ref.read(effectiveResponsiblePairProvider(patientId)),
+    _buildQueueOwnerCheck(ref, currentUserId),
   );
 });
 
@@ -123,14 +134,7 @@ final waitListRepositoryProvider = Provider<IWaitListRepository>((ref) {
   return WaitListRepository(
     apiClient,
     localDb,
-    () async {
-      final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
-      return ownerId != null &&
-          ownerId.isNotEmpty &&
-          currentUserId != null &&
-          currentUserId.isNotEmpty &&
-          ownerId == currentUserId;
-    },
+    _buildQueueOwnerCheck(ref, currentUserId),
   );
 });
 

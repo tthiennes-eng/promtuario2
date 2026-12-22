@@ -883,8 +883,12 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                         }
                       }
                     } else {
-                      final target = TreatmentItemStatus.values.firstWhere((s) => s.name == action);
-                      await _changeItemStatus(plan, item, target);
+                      final target = TreatmentItemStatus.values
+                          .cast<TreatmentItemStatus?>()
+                          .firstWhere((s) => s?.name == action, orElse: () => null);
+                      if (target != null) {
+                        await _changeItemStatus(plan, item, target);
+                      }
                     }
                   },
                   itemBuilder: (context) => [

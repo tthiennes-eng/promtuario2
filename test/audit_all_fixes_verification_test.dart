@@ -761,5 +761,107 @@ void main() {
       final dashRepo = DashboardRepository(db, forbiddenApi);
       await expectLater(dashRepo.watchSummary().first, throwsA(isA<DioException>()));
     });
+
+    test('hasUnsyncedLocalData detecta clínica pendente e anexos/agenda/summary/timeline isolam outro proprietário', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      const patientId = '88888888-8888-8888-8888-888888888888';
+      const clinicId = '99999999-9999-9999-9999-999999999999';
+
+      // 1) hasUnsyncedLocalData deve detectar edição offline em clinicsLocal
+      expect(await db.hasUnsyncedLocalData(), isFalse);
+      await db.into(db.clinicsLocal).insert(
+        ClinicsLocalCompanion.insert(
+          id: clinicId,
+          name: 'Clínica Editada Offline',
+          metadataJson: Value(jsonEncode({'_pendingSync': true})),
+        ),
+      );
+      expect(await db.hasUnsyncedLocalData(), isTrue);
+
+      // 2) AttachmentRepository não vaza anexo !isSynced nem aplica tombstone de outro usuário
+      await db.into(db.attachmentsLocal).insert(
+        AttachmentsLocalCompanion.insert(
+          id: 'att-local-a',
+          patientId: patientId,
+          localPath: const Value('/tmp/a.jpg'),
+          type: 'photo',
+          createdAt: DateTime.now(),
+          isSynced: const Value(false),
+        ),
+      );
+      await db.into(db.attachmentsLocal).insert(
+        AttachmentsLocalCompanion.insert(
+          id: 'att-remote-1',
+          patientId: patientId,
+          localPath: const Value('/tmp/r.jpg'),
+          type: 'photo',
+          createdAt: DateTime.now(),
+          isSynced: const Value(true),
+          pendingDeletion: const Value(true),
+        ),
+      );
+      final remoteAttachmentApi = _buildMockApiClient((options, handler) async {
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 200,
+          data: [
+            {
+              'id': 'att-remote-1',
+              'nome': 'Raio-X.jpg',
+              'tipo': 'Foto',
+              'url': '/api/Anexos/att-remote-1/file',
+              'createdAt': DateTime.now().toIso8601String(),
+            }
+          ],
+        ));
+      });
+      final attRepoB = AttachmentRepository(remoteAttachmentApi, db, null, () async => false);
+      final attachmentsB = await attRepoB.getAttachments(patientId);
+      expect(attachmentsB.map((a) => a.id), equals(['att-remote-1']));
+
+      // 3) AppointmentRepository não vaza agendamento !isSynced de outro usuário
+      final now = DateTime.now();
+      await db.into(db.appointmentsLocal).insert(
+        AppointmentsLocalCompanion.insert(
+          id: 'appt-local-a',
+          patientId: const Value(patientId),
+          patientName: 'Paciente Privado',
+          clinicId: const Value(clinicId),
+          startTime: now,
+          endTime: now.add(const Duration(hours: 1)),
+          status: 'scheduled',
+          isSynced: const Value(false),
+        ),
+      );
+      final emptyApi = _buildMockApiClient((options, handler) async {
+        handler.resolve(Response(requestOptions: options, statusCode: 200, data: []));
+      });
+      final apptRepoB = AppointmentRepository(emptyApi, db, () async => false);
+      final apptsB = await apptRepoB.getAppointments(
+        start: now.subtract(const Duration(hours: 1)),
+        end: now.add(const Duration(hours: 2)),
+      );
+      expect(apptsB, isEmpty);
+
+      // 4) ProntuarioRepository summary e timeline offline não incluem !isSynced de outro usuário
+      final offlineApi = _buildMockApiClient((options, handler) async {
+        handler.reject(DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+        ));
+      });
+      const userB = User(
+        id: 'user-b',
+        name: 'Usuário B',
+        email: 'b@sigodonto.local',
+        role: UserRole.aluno,
+      );
+      final prontRepoB = ProntuarioRepository(offlineApi, db, userB, null, () async => 'user-a');
+      final summaryB = await prontRepoB.getProntuarioSummary(patientId);
+      expect(summaryB['attachmentsCount'], 0);
+      final timelineB = await prontRepoB.getClinicalTimeline(patientId);
+      expect(timelineB, isEmpty);
+    });
   });
 }

@@ -15,9 +15,21 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 class AppointmentRepository implements IAppointmentRepository {
   final ApiClient _apiClient;
   final AppDatabase _localDb;
+  final Future<bool> Function()? _canUseUnsyncedLocalFn;
   final _logger = Logger('AppointmentRepository');
 
-  AppointmentRepository(this._apiClient, this._localDb);
+  AppointmentRepository(
+    this._apiClient,
+    this._localDb, [
+    this._canUseUnsyncedLocalFn,
+  ]);
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (OfflineDemoSession.isActive) return true;
+    final fn = _canUseUnsyncedLocalFn;
+    if (fn == null) return true;
+    return await fn();
+  }
 
   Future<({Map<String, int> orderByPatient, Map<String, String> codeByPatient})>
       _loadLocalPatientMeta() async {
@@ -133,6 +145,8 @@ class AppointmentRepository implements IAppointmentRepository {
         ? _expandClinicIds(clinicId, localClinics)
         : null;
 
+    final canUseUnsynced = await _canUseUnsyncedLocal();
+
     if (remoteAppointments != null) {
       final mappedById = <String, Appointment>{};
       for (final app in remoteAppointments) {
@@ -149,28 +163,30 @@ class AppointmentRepository implements IAppointmentRepository {
                       ProntuarioCodeGenerator.fromPatientId(app.patientId)),
         );
       }
-      final unsyncedLocal = await (_localDb.select(_localDb.appointmentsLocal)
-            ..where((t) {
-              var expr = t.isSynced.equals(false) &
-                  t.endTime.isBiggerThanValue(start) &
-                  t.startTime.isSmallerThanValue(end);
-              if (expandedClinicIds != null) {
-                expr = expr & t.clinicId.isIn(expandedClinicIds);
-              }
-              if (OfflineDemoSession.isActive) {
-                expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
-              }
-              return expr;
-            }))
-          .get();
-      for (final row in unsyncedLocal) {
-        mappedById[row.id] = _mapSchemaToEntity(
-          row,
-          clinicName: clinicNamesById[row.clinicId],
-          patientRegistrationOrder: orderByPatient[row.patientId],
-          patientProntuarioCode: codeByPatient[row.patientId] ??
-              ProntuarioCodeGenerator.fromPatientId(row.patientId),
-        );
+      if (canUseUnsynced) {
+        final unsyncedLocal = await (_localDb.select(_localDb.appointmentsLocal)
+              ..where((t) {
+                var expr = t.isSynced.equals(false) &
+                    t.endTime.isBiggerThanValue(start) &
+                    t.startTime.isSmallerThanValue(end);
+                if (expandedClinicIds != null) {
+                  expr = expr & t.clinicId.isIn(expandedClinicIds);
+                }
+                if (OfflineDemoSession.isActive) {
+                  expr = expr & t.id.like('$kDemoOfflineIdPrefix%');
+                }
+                return expr;
+              }))
+            .get();
+        for (final row in unsyncedLocal) {
+          mappedById[row.id] = _mapSchemaToEntity(
+            row,
+            clinicName: clinicNamesById[row.clinicId],
+            patientRegistrationOrder: orderByPatient[row.patientId],
+            patientProntuarioCode: codeByPatient[row.patientId] ??
+                ProntuarioCodeGenerator.fromPatientId(row.patientId),
+          );
+        }
       }
       return mappedById.values.toList();
     }
@@ -190,6 +206,7 @@ class AppointmentRepository implements IAppointmentRepository {
 
     final mappedById = <String, Appointment>{};
     for (final row in results) {
+      if (!row.isSynced && !canUseUnsynced) continue;
       mappedById[row.id] = _mapSchemaToEntity(
         row,
         clinicName: clinicNamesById[row.clinicId],
