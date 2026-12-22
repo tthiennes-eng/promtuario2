@@ -35,7 +35,6 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
 
   DateTime? _selectedBirthDate;
   String _selectedGender = 'M'; // Padrão Masculino
-  bool _lgpdConsent = false;
 
   static final RegExp _emailRegex = RegExp(
     r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$',
@@ -76,7 +75,6 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
       _phoneController.text = p.phone ?? '';
       _selectedBirthDate = p.birthDate;
       _birthDateController.text = DateFormat('dd/MM/yyyy').format(p.birthDate);
-      _lgpdConsent = p.lgpdConsent;
       final normalizedGender = (p.gender ?? '').trim().toLowerCase();
       if (normalizedGender == 'f' ||
           normalizedGender == 'feminino' ||
@@ -181,7 +179,7 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                 )
               : null,
           createdAt: widget.patient?.createdAt ?? DateTime.now(),
-          lgpdConsent: _lgpdConsent,
+          lgpdConsent: widget.patient?.lgpdConsent ?? false,
           isActive: widget.patient?.isActive ?? true,
         );
 
@@ -537,28 +535,6 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                     ),
                   ),
                 ],
-              ),
-
-              const SizedBox(height: 20),
-              Card(
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-                ),
-                child: CheckboxListTile(
-                  value: _lgpdConsent,
-                  onChanged: (v) => setState(() => _lgpdConsent = v ?? false),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text(
-                    'Consentimento LGPD coletado',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                  ),
-                  subtitle: const Text(
-                    'Marque apenas se o paciente/responsável autorizou expressamente o tratamento de seus dados clínicos (ou registre depois no TCLE).',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ),
               ),
 
               const SizedBox(height: 32),
