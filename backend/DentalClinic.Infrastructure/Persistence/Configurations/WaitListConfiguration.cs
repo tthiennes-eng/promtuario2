@@ -22,7 +22,7 @@ public class WaitListConfiguration : IEntityTypeConfiguration<WaitListEntry>
 
         builder.Property(w => w.Priority).HasColumnName("prioridade").HasMaxLength(50);
         builder.Property(w => w.Observation).HasColumnName("observacao");
-        builder.Property(w => w.IsResolved).HasColumnName("resolvido").HasDefaultValue(false);
+        builder.Property(w => w.IsResolved).HasColumnName("resolvido").HasDefaultValue(false).ValueGeneratedNever();
         builder.Property(w => w.CreatedAt).HasColumnName("criado_em");
 
         builder.HasOne(w => w.Patient)

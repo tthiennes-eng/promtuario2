@@ -48,10 +48,19 @@ final authRepositoryProvider = Provider<IAuthRepository>((ref) {
 final patientRepositoryProvider = Provider<IPatientRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return PatientRepository(
     apiClient,
     localDb,
     (patientId) => ref.read(effectiveResponsiblePairProvider(patientId)),
+    () async {
+      final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
+      return ownerId != null &&
+          ownerId.isNotEmpty &&
+          currentUserId != null &&
+          currentUserId.isNotEmpty &&
+          ownerId == currentUserId;
+    },
   );
 });
 
@@ -110,7 +119,19 @@ final auditRepositoryProvider = Provider<IAuditRepository>((ref) {
 final waitListRepositoryProvider = Provider<IWaitListRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  return WaitListRepository(apiClient, localDb);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  return WaitListRepository(
+    apiClient,
+    localDb,
+    () async {
+      final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
+      return ownerId != null &&
+          ownerId.isNotEmpty &&
+          currentUserId != null &&
+          currentUserId.isNotEmpty &&
+          ownerId == currentUserId;
+    },
+  );
 });
 
 final proceduresRepositoryProvider = Provider<IProceduresRepository>((ref) {

@@ -47,7 +47,8 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         // Sincronizado com a nova propriedade IsActive (bool) da entidade User
         builder.Property(u => u.IsActive)
             .HasColumnName("ativo")
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .ValueGeneratedNever();
 
         builder.Property(u => u.FailedLoginAttempts).HasColumnName("tentativas_falhas");
         builder.Property(u => u.LastLoginAt).HasColumnName("ultimo_login");

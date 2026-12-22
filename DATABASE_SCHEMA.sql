@@ -763,6 +763,21 @@ BEGIN
     VALUES ('20261219062306_ConsolidatedInitialSchema', '9.0.0');
     END IF;
 END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261219134629_FixUserSessionIsRevokedInsert') THEN
+    ALTER TABLE "UserSessions" ALTER COLUMN "IsRevoked" DROP DEFAULT;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261219134629_FixUserSessionIsRevokedInsert') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261219134629_FixUserSessionIsRevokedInsert', '9.0.0');
+    END IF;
+END $EF$;
 COMMIT;
 
 

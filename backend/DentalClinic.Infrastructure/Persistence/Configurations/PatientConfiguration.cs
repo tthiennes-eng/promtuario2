@@ -43,7 +43,8 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
 
         builder.Property(p => p.RegistrationOrder)
             .HasColumnName("ordem_cadastro")
-            .HasDefaultValue(0);
+            .HasDefaultValue(0)
+            .ValueGeneratedNever();
 
         builder.HasIndex(p => p.RegistrationOrder)
             .IsUnique()
@@ -75,7 +76,8 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
 
         builder.Property(p => p.LgpdConsent)
             .HasColumnName("consentimento_lgpd")
-            .HasDefaultValue(false);
+            .HasDefaultValue(false)
+            .ValueGeneratedNever();
 
         builder.Property(p => p.CreatedAt).HasColumnName("criado_em");
         builder.Property(p => p.UpdatedAt).HasColumnName("atualizado_em");
@@ -87,7 +89,8 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
 
         builder.Property(p => p.IsActive)
             .HasColumnName("ativo")
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .ValueGeneratedNever();
 
         builder.HasIndex(p => p.FullName);
         builder.HasIndex(p => p.LastModifiedAt);

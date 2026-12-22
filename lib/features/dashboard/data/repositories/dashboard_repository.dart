@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:logging/logging.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
@@ -35,6 +36,13 @@ class DashboardRepository implements IDashboardRepository {
       try {
         final summary = await _readSummary();
         if (!controller.isClosed) controller.add(summary);
+      } on DioException catch (error, stackTrace) {
+        final status = error.response?.statusCode;
+        if (status == 401 || status == 403) {
+          if (!controller.isClosed) controller.addError(error, stackTrace);
+        } else {
+          _logger.severe('Erro no dashboard: $error');
+        }
       } catch (error) {
         _logger.severe('Erro no dashboard: $error');
       } finally {
@@ -85,6 +93,10 @@ class DashboardRepository implements IDashboardRepository {
           Map<String, dynamic>.from(response.data as Map),
         );
       }
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) rethrow;
+      _logger.fine('Usando resumo local do dashboard (falha ao consultar servidor): $e');
     } catch (e) {
       _logger.fine('Usando resumo local do dashboard (falha ao consultar servidor): $e');
     }

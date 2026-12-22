@@ -13,12 +13,15 @@ import 'package:promt/core/providers/sync_status_provider.dart';
 import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/core/widgets/app_shell.dart';
 import 'package:promt/features/agenda/data/repositories/appointment_repository.dart';
+import 'package:promt/features/agenda/data/repositories/wait_list_repository.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:promt/features/patients/data/repositories/patient_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
+import 'package:promt/features/procedures/data/repositories/procedures_repository.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 import 'package:promt/features/prontuario/data/repositories/prontuario_repository.dart';
@@ -645,6 +648,118 @@ void main() {
         repo.getPatientHistory('44444444-4444-4444-4444-444444444444'),
         throwsA(isA<DioException>()),
       );
+    });
+
+    test('getTreatmentPlans, getEvolutions, PatientRepository e WaitListRepository isolam !isSynced de outro usuário', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      const patientId = '55555555-5555-5555-5555-555555555555';
+      const clinicId = '66666666-6666-6666-6666-666666666666';
+
+      final emptyApi = _buildMockApiClient((options, handler) async {
+        handler.resolve(Response(requestOptions: options, statusCode: 200, data: []));
+      });
+
+      await db.into(db.odontogramLocal).insert(
+        OdontogramLocalCompanion.insert(
+          patientId: 'tp_$patientId',
+          dataJson: jsonEncode({
+            'id': 'tp-1',
+            'patientId': patientId,
+            'description': 'Plano privado do Usuário A',
+            'items': [],
+            'createdAt': DateTime.now().toIso8601String(),
+          }),
+          lastUpdated: DateTime.now(),
+          isSynced: const Value(false),
+        ),
+      );
+      await db.into(db.evolutionsLocal).insert(
+        EvolutionsLocalCompanion.insert(
+          id: 'evo-1',
+          patientId: patientId,
+          description: 'Evolução privada do Usuário A',
+          createdAt: DateTime.now(),
+          isSynced: const Value(false),
+        ),
+      );
+      await db.into(db.patientsLocal).insert(
+        PatientsLocalCompanion.insert(
+          id: patientId,
+          fullName: 'Paciente Rascunho Usuário A',
+          cpf: '12345678901',
+          birthDate: DateTime(1990, 1, 1),
+          createdAt: DateTime.now(),
+          isSynced: const Value(false),
+        ),
+      );
+      await db.into(db.waitListLocal).insert(
+        WaitListLocalCompanion.insert(
+          id: 'wl-1',
+          patientId: patientId,
+          patientName: 'Paciente Fila A',
+          clinicId: clinicId,
+          specialty: 'Endodontia',
+          priority: 'Normal',
+          createdAt: DateTime.now(),
+          isSynced: const Value(false),
+        ),
+      );
+
+      const userB = User(
+        id: 'user-b',
+        name: 'Usuário B',
+        email: 'b@sigodonto.local',
+        role: UserRole.aluno,
+      );
+      final prontRepoB = ProntuarioRepository(emptyApi, db, userB, null, () async => 'user-a');
+      expect(await prontRepoB.getTreatmentPlans(patientId), isEmpty);
+      expect(await prontRepoB.getEvolutions(patientId), isEmpty);
+
+      final patientRepoB = PatientRepository(emptyApi, db, null, () async => false);
+      expect(await patientRepoB.getPatients(), isEmpty);
+
+      final waitListRepoB = WaitListRepository(emptyApi, db, () async => false);
+      expect(await waitListRepoB.getWaitListByClinic(clinicId), isEmpty);
+    });
+
+    test('Repositórios de pacientes, agenda, procedimentos e dashboard propagam HTTP 403', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final forbiddenApi = _buildMockApiClient((options, handler) async {
+        handler.reject(
+          DioException(
+            requestOptions: options,
+            response: Response(
+              requestOptions: options,
+              statusCode: 403,
+              data: {'message': 'Forbidden'},
+            ),
+          ),
+        );
+      });
+
+      final patientRepo = PatientRepository(forbiddenApi, db);
+      await expectLater(patientRepo.getPatients(), throwsA(isA<DioException>()));
+      await expectLater(
+        patientRepo.getPatientById('77777777-7777-7777-7777-777777777777'),
+        throwsA(isA<DioException>()),
+      );
+
+      final apptRepo = AppointmentRepository(forbiddenApi, db);
+      await expectLater(
+        apptRepo.getAppointments(start: DateTime(2026, 1, 1), end: DateTime(2026, 1, 2)),
+        throwsA(isA<DioException>()),
+      );
+      await expectLater(apptRepo.getRegistrationQueue(), throwsA(isA<DioException>()));
+
+      final procRepo = ProceduresRepository(forbiddenApi, db);
+      await expectLater(procRepo.getClinics(), throwsA(isA<DioException>()));
+      await expectLater(procRepo.getAllProcedures(), throwsA(isA<DioException>()));
+      await expectLater(procRepo.getProceduresByClinic('clinic-1'), throwsA(isA<DioException>()));
+
+      final dashRepo = DashboardRepository(db, forbiddenApi);
+      await expectLater(dashRepo.watchSummary().first, throwsA(isA<DioException>()));
     });
   });
 }

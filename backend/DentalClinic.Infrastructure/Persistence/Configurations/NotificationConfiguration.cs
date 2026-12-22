@@ -15,7 +15,7 @@ public class NotificationConfiguration : IEntityTypeConfiguration<Notification>
         builder.Property(n => n.UserId).HasColumnName("usuario_id").IsRequired();
         builder.Property(n => n.Title).HasColumnName("titulo").IsRequired().HasMaxLength(200);
         builder.Property(n => n.Message).HasColumnName("mensagem").IsRequired().HasMaxLength(2000);
-        builder.Property(n => n.IsRead).HasColumnName("lida").HasDefaultValue(false);
+        builder.Property(n => n.IsRead).HasColumnName("lida").HasDefaultValue(false).ValueGeneratedNever();
         builder.Property(n => n.Type).HasColumnName("tipo").HasConversion<int>();
         builder.Property(n => n.RelatedEntityId).HasColumnName("entidade_relacionada_id").HasMaxLength(100);
         builder.Property(n => n.CreatedAt).HasColumnName("criado_em");

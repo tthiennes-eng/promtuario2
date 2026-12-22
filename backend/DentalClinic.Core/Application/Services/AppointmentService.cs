@@ -14,11 +14,16 @@ public class AppointmentService : IAppointmentService
 {
     private readonly IAppointmentRepository _appointmentRepository;
     private readonly ILogger<AppointmentService> _logger;
+    private readonly IWaitListRepository? _waitListRepository;
 
-    public AppointmentService(IAppointmentRepository appointmentRepository, ILogger<AppointmentService> logger)
+    public AppointmentService(
+        IAppointmentRepository appointmentRepository,
+        ILogger<AppointmentService> logger,
+        IWaitListRepository? waitListRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _logger = logger;
+        _waitListRepository = waitListRepository;
     }
 
     public async Task<Result<Appointment>> ScheduleAsync(Appointment appointment)
@@ -62,7 +67,54 @@ public class AppointmentService : IAppointmentService
 
     public async Task AddToWaitListAsync(Guid patientId, Guid clinicId, string procedure)
     {
-        await Task.CompletedTask;
+        if (patientId == Guid.Empty)
+            throw new ArgumentException("Paciente inválido.", nameof(patientId));
+        if (clinicId == Guid.Empty)
+            throw new ArgumentException("Clínica inválida.", nameof(clinicId));
+        if (_waitListRepository == null)
+            throw new InvalidOperationException("Repositório de lista de espera não configurado.");
+
+        var activeEntries = await _waitListRepository.GetActiveByClinicAsync(clinicId);
+        if (activeEntries.Any(e => e.PatientId == patientId && !e.IsResolved))
+        {
+            _logger.LogInformation(
+                "Paciente {PatientId} já está ativo na fila de espera da clínica {ClinicId}.",
+                patientId, clinicId);
+            return;
+        }
+
+        var trimmedProcedure = string.IsNullOrWhiteSpace(procedure) ? null : procedure.Trim();
+        var specialty = ParseSpecialty(trimmedProcedure);
+        var entry = WaitListEntry.Create(
+            patientId,
+            clinicId,
+            specialty,
+            "Normal",
+            trimmedProcedure);
+
+        await _waitListRepository.AddAsync(entry);
+        _logger.LogInformation(
+            "Paciente {PatientId} adicionado à fila de espera da clínica {ClinicId} (especialidade: {Specialty}).",
+            patientId, clinicId, specialty);
+    }
+
+    private static Specialty ParseSpecialty(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return Specialty.IntegratedClinic;
+        if (Enum.TryParse<Specialty>(raw, true, out var parsed) && Enum.IsDefined(typeof(Specialty), parsed))
+            return parsed;
+        return raw.ToLowerInvariant() switch
+        {
+            "endodontia" => Specialty.Endodontics,
+            "periodontia" => Specialty.Periodontics,
+            "protese" or "prótese" => Specialty.Prosthodontics,
+            "cirurgia" => Specialty.Surgery,
+            "odontopediatria" => Specialty.PediatricDentistry,
+            "ortodontia" => Specialty.Orthodontics,
+            "implantodontia" => Specialty.Implantology,
+            "dentistica" or "dentística" => Specialty.RestorativeDentistry,
+            _ => Specialty.IntegratedClinic
+        };
     }
 
     public async Task<Result<bool>> CancelAsync(Guid appointmentId, string reason)

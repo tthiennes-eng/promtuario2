@@ -106,6 +106,10 @@ class AppointmentRepository implements IAppointmentRepository {
         end: end,
         clinicId: clinicId,
       );
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) rethrow;
+      _logger.warning('Erro na busca remota: $e');
     } catch (e) {
       _logger.warning('Erro na busca remota: $e');
     }
@@ -213,6 +217,10 @@ class AppointmentRepository implements IAppointmentRepository {
               .map((m) => RegistrationQueueItem.fromJson(Map<String, dynamic>.from(m)))
               .toList();
         }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        _logger.warning('Usando fila local de ordem de cadastro (falha remota): $e');
       } catch (e) {
         _logger.warning('Usando fila local de ordem de cadastro (falha remota): $e');
       }

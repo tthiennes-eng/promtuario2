@@ -14,13 +14,22 @@ class PatientRepository implements IPatientRepository {
   final ApiClient _apiClient;
   final drift_db.AppDatabase _localDb;
   final String? Function(String patientId)? _resolveResponsiblePair;
+  final Future<bool> Function()? _canUseUnsyncedLocalFn;
   final _uuid = const Uuid();
 
   PatientRepository(
     this._apiClient,
     this._localDb, [
     this._resolveResponsiblePair,
+    this._canUseUnsyncedLocalFn,
   ]);
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (OfflineDemoSession.isActive) return true;
+    final fn = _canUseUnsyncedLocalFn;
+    if (fn == null) return true;
+    return await fn();
+  }
 
   Options? _pairOptions(String patientId) {
     final pair = _resolveResponsiblePair?.call(patientId)?.trim();
@@ -164,16 +173,24 @@ class PatientRepository implements IPatientRepository {
       } catch (cacheErr) {
         debugPrint('Aviso ao atualizar cache local de pacientes: $cacheErr');
       }
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status == 401 || status == 403) rethrow;
+      debugPrint('Erro ao buscar pacientes na API: $e');
     } catch (e) {
       debugPrint('Erro ao buscar pacientes na API: $e');
     }
 
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     if (apiPatients != null) {
       if (page > 1) {
         return apiPatients;
       }
+      if (!canUseUnsynced) {
+        return apiPatients;
+      }
       // Preserva exatamente os resultados da API (inclusive busca sem acento do servidor)
-      // e mescla rascunhos locais não sincronizados que satisfaçam o filtro.
+      // e mescla rascunhos locais não sincronizados apenas do proprietário atual.
       try {
         final unsyncedRows = await (_localDb.select(_localDb.patientsLocal)
               ..where((t) => t.isSynced.equals(false)))
@@ -198,7 +215,8 @@ class PatientRepository implements IPatientRepository {
     }
 
     try {
-      return await getLocalPatients(query: query);
+      final local = await getLocalPatients(query: query);
+      return canUseUnsynced ? local : local.where((p) => p.isSynced).toList();
     } catch (e) {
       debugPrint('Erro ao ler cache local de pacientes: $e');
       return const <entity.Patient>[];
@@ -699,12 +717,16 @@ class PatientRepository implements IPatientRepository {
           }
           return remote;
         }
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        debugPrint('Aviso ao buscar paciente $trimmedId na API (usando cache local): $e');
       } catch (e) {
         debugPrint('Aviso ao buscar paciente $trimmedId na API (usando cache local): $e');
       }
     }
 
-    if (localRow != null) {
+    if (localRow != null && (localRow.isSynced || await _canUseUnsyncedLocal())) {
       return _mapSchemaToEntity(localRow);
     }
     throw StateError('Paciente não encontrado: $trimmedId');

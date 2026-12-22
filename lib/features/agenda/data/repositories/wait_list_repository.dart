@@ -11,8 +11,20 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 class WaitListRepository implements IWaitListRepository {
   final ApiClient _apiClient;
   final AppDatabase _localDb;
+  final Future<bool> Function()? _canUseUnsyncedLocalFn;
 
-  WaitListRepository(this._apiClient, this._localDb);
+  WaitListRepository(
+    this._apiClient,
+    this._localDb, [
+    this._canUseUnsyncedLocalFn,
+  ]);
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (OfflineDemoSession.isActive) return true;
+    final fn = _canUseUnsyncedLocalFn;
+    if (fn == null) return true;
+    return await fn();
+  }
 
   Future<Set<String>> _expandClinicIds(String clinicId) async {
     final ids = <String>{clinicId};
@@ -30,6 +42,7 @@ class WaitListRepository implements IWaitListRepository {
   @override
   Future<List<WaitListEntry>> getWaitListByClinic(String clinicId) async {
     final matchingClinicIds = await _expandClinicIds(clinicId);
+    final canUseUnsynced = await _canUseUnsyncedLocal();
 
     if (!OfflineDemoSession.isActive) {
       try {
@@ -48,9 +61,11 @@ class WaitListRepository implements IWaitListRepository {
         await _updateLocalCache(matchingClinicIds, remoteEntries);
 
         final remoteIds = remoteEntries.map((e) => e.id).toSet();
-        final unsyncedLocal = await (_localDb.select(_localDb.waitListLocal)
-              ..where((t) => t.clinicId.isIn(matchingClinicIds) & t.isSynced.equals(false)))
-            .get();
+        final unsyncedLocal = canUseUnsynced
+            ? await (_localDb.select(_localDb.waitListLocal)
+                  ..where((t) => t.clinicId.isIn(matchingClinicIds) & t.isSynced.equals(false)))
+                .get()
+            : const <WaitListLocalData>[];
         final merged = [
           ...remoteEntries,
           ...unsyncedLocal
@@ -84,6 +99,7 @@ class WaitListRepository implements IWaitListRepository {
         .get();
 
     return results
+        .where((row) => row.isSynced || canUseUnsynced)
         .map((row) => WaitListEntry(
               id: row.id,
               patientId: row.patientId,

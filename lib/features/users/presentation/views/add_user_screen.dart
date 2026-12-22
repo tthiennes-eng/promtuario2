@@ -91,20 +91,29 @@ class _AddUserScreenState extends ConsumerState<AddUserScreen> {
               TextFormField(
                 controller: _nameController,
                 enabled: !_isSubmitting,
+                maxLength: 255,
                 decoration: const InputDecoration(
                   labelText: 'Nome Completo',
                   prefixIcon: Icon(Icons.person_outline),
+                  counterText: '',
                 ),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                validator: (v) {
+                  final trimmed = (v ?? '').trim();
+                  if (trimmed.isEmpty) return 'Obrigatório';
+                  if (trimmed.length < 2) return 'Informe pelo menos 2 caracteres';
+                  return null;
+                },
               ),
               const SizedBox(height: 16),
               TextFormField(
                 controller: _emailController,
                 enabled: !_isSubmitting,
+                maxLength: 255,
                 keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(
                   labelText: 'E-mail Institucional',
                   prefixIcon: Icon(Icons.email_outlined),
+                  counterText: '',
                 ),
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Obrigatório';

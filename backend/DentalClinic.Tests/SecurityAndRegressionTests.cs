@@ -866,4 +866,72 @@ public class SecurityAndRegressionTests
         Assert.Equal(0, await db.Notifications.CountAsync(n => n.UserId == userA));
         Assert.Equal(1, await db.Notifications.CountAsync(n => n.UserId == userB));
     }
+
+    [Fact]
+    public void EntityConfigurations_NonNullableDefaultPropertiesAreValueGeneratedNever()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var checks = new (Type EntityType, string PropertyName)[]
+        {
+            (typeof(Evolution), nameof(Evolution.IsSignedByProfessor)),
+            (typeof(WaitListEntry), nameof(WaitListEntry.IsResolved)),
+            (typeof(Notification), nameof(Notification.IsRead)),
+            (typeof(Patient), nameof(Patient.RegistrationOrder)),
+            (typeof(Patient), nameof(Patient.LgpdConsent)),
+            (typeof(Patient), nameof(Patient.IsActive)),
+            (typeof(Procedure), nameof(Procedure.BaseValue)),
+            (typeof(Procedure), nameof(Procedure.EstimatedTimeMinutes)),
+            (typeof(Clinic), nameof(Clinic.Specialty)),
+            (typeof(Clinic), nameof(Clinic.Location)),
+            (typeof(Clinic), nameof(Clinic.MaxCapacity)),
+            (typeof(Clinic), nameof(Clinic.OpeningTime)),
+            (typeof(Clinic), nameof(Clinic.ClosingTime)),
+            (typeof(Clinic), nameof(Clinic.SlotDurationMinutes)),
+            (typeof(Clinic), nameof(Clinic.IsActive)),
+            (typeof(User), nameof(User.IsActive)),
+        };
+
+        foreach (var (type, propName) in checks)
+        {
+            var entityType = db.Model.FindEntityType(type);
+            Assert.NotNull(entityType);
+            var prop = entityType!.FindProperty(propName);
+            Assert.NotNull(prop);
+            Assert.Equal(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.Never, prop!.ValueGenerated);
+        }
+    }
+
+    [Fact]
+    public async Task AppointmentService_AddToWaitListAsync_PersistsAndPreventsDuplicates()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var waitListRepo = new DentalClinic.Infrastructure.Persistence.Repositories.WaitListRepository(db);
+        var apptRepo = new DentalClinic.Infrastructure.Persistence.Repositories.AppointmentRepository(db);
+        var service = new DentalClinic.Core.Application.Services.AppointmentService(
+            apptRepo,
+            NullLogger<DentalClinic.Core.Application.Services.AppointmentService>.Instance,
+            waitListRepo);
+
+        var patient = new Patient
+        {
+            FullName = "Paciente Fila",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var patientId = patient.Id;
+        var clinicId = Guid.NewGuid();
+
+        await service.AddToWaitListAsync(patientId, clinicId, "Endodontia");
+        await service.AddToWaitListAsync(patientId, clinicId, "Endodontia");
+
+        var saved = await db.WaitListEntries.Where(w => w.PatientId == patientId && w.ClinicId == clinicId).ToListAsync();
+        Assert.Single(saved);
+        Assert.Equal(Specialty.Endodontics, saved[0].Specialty);
+        Assert.Equal("Endodontia", saved[0].Observation);
+        Assert.False(saved[0].IsResolved);
+    }
 }

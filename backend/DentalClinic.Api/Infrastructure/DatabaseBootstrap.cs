@@ -275,6 +275,15 @@ public static class DatabaseBootstrap
             ALTER TABLE IF EXISTS public.patient_change_logs ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
             ALTER TABLE IF EXISTS public.""TreatmentPlans"" ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
             ALTER TABLE IF EXISTS public.""UserSessions"" ALTER COLUMN ""IsRevoked"" SET DEFAULT false;
+            ALTER TABLE IF EXISTS public.evolucoes ALTER COLUMN assinatura_professor_digital SET DEFAULT '';
+            ALTER TABLE IF EXISTS public.lista_espera ALTER COLUMN resolvido SET DEFAULT false;
+            ALTER TABLE IF EXISTS public.notificacoes ALTER COLUMN lida SET DEFAULT false;
+            ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN consentimento_lgpd SET DEFAULT false;
+            ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN ordem_cadastro SET DEFAULT 0;
+            ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN ativo SET DEFAULT true;
+            ALTER TABLE IF EXISTS public.procedimentos ALTER COLUMN valor_base SET DEFAULT 0;
+            ALTER TABLE IF EXISTS public.clinicas ALTER COLUMN localizacao SET DEFAULT '';
+            ALTER TABLE IF EXISTS public.usuarios ALTER COLUMN ativo SET DEFAULT true;
             CREATE UNIQUE INDEX IF NOT EXISTS ix_user_sessions_token ON public.""UserSessions"" (""Token"");
             CREATE INDEX IF NOT EXISTS ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");
             CREATE INDEX IF NOT EXISTS ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);

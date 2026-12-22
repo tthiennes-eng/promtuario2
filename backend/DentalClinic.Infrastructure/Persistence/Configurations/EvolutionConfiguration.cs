@@ -32,6 +32,7 @@ public class EvolutionConfiguration : IEntityTypeConfiguration<Evolution>
             .HasColumnName("assinatura_professor_digital")
             .IsRequired()
             .HasDefaultValue(false)
+            .ValueGeneratedNever()
             .HasConversion(
                 v => v ? "ASSINADO" : "",
                 v => !string.IsNullOrWhiteSpace(v)

@@ -1364,10 +1364,13 @@ class ProntuarioRepository implements IProntuarioRepository {
           } catch (_) {}
         }
 
-        // Mescla evoluções locais ainda não sincronizadas para não ocultá-las enquanto online
-        final unsyncedLocal = await (_localDb.select(_localDb.evolutionsLocal)
-              ..where((t) => t.patientId.equals(patientId) & t.isSynced.equals(false)))
-            .get();
+        // Mescla evoluções locais ainda não sincronizadas apenas se pertencerem ao usuário atual
+        final canUseUnsynced = await _canUseUnsyncedLocal();
+        final unsyncedLocal = canUseUnsynced
+            ? await (_localDb.select(_localDb.evolutionsLocal)
+                  ..where((t) => t.patientId.equals(patientId) & t.isSynced.equals(false)))
+                .get()
+            : const <drift_db.EvolutionsLocalData>[];
         final merged = <Evolution>[
           ...evolutions,
           ...unsyncedLocal
@@ -1399,11 +1402,13 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
 
     try {
+      final canUseUnsynced = await _canUseUnsyncedLocal();
       final localRows = await (_localDb.select(_localDb.evolutionsLocal)
             ..where((t) => t.patientId.equals(patientId))
             ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
           .get();
       return localRows
+          .where((r) => r.isSynced || canUseUnsynced)
           .map((r) => Evolution(
                 id: r.id,
                 patientId: r.patientId,
@@ -2157,7 +2162,10 @@ class ProntuarioRepository implements IProntuarioRepository {
     final localRow = await (_localDb.select(_localDb.odontogramLocal)
           ..where((t) => t.patientId.equals('tp_$id')))
         .getSingleOrNull();
-    if (localRow != null && !localRow.isSynced) {
+    final canUseUnsynced = localRow != null && !localRow.isSynced
+        ? await _canUseUnsyncedLocal()
+        : false;
+    if (localRow != null && !localRow.isSynced && canUseUnsynced) {
       try {
         final decoded = jsonDecode(localRow.dataJson);
         if (decoded is Map) {
@@ -2216,6 +2224,9 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     } catch (_) {}
 
+    if (localRow != null && !localRow.isSynced && !canUseUnsynced) {
+      return [];
+    }
     final local = await _getLocalTreatmentPlan(id);
     return local != null ? [local] : [];
   }
