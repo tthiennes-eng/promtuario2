@@ -173,8 +173,8 @@ class OdontogramWidget extends ConsumerWidget {
       ConditionType.restored => Colors.blue.shade600,
       ConditionType.missing => Colors.grey.shade400,
       ConditionType.implant => Colors.purple.shade600,
-      ConditionType.endodontic => Colors.orange.shade600,
-      ConditionType.prosthesis => Colors.amber.shade600,
+      ConditionType.endodontic => Colors.yellow.shade600,
+      ConditionType.prosthesis => Colors.brown.shade600,
       ConditionType.extracted => Colors.teal.shade700,
     };
   }
