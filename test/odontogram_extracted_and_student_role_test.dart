@@ -420,6 +420,7 @@ void main() {
 
       final now = DateTime.now();
       final arrivedStart = DateTime(now.year, now.month, now.day, 9, 0);
+      final unassignedStart = DateTime(now.year, now.month, now.day, 9, 30);
       final inProgressStart = DateTime(now.year, now.month, now.day, 10, 0);
       final repo = _FakeAppointmentRepository([
         Appointment(
@@ -428,6 +429,8 @@ void main() {
           patientName: 'Paciente Aguardando',
           doctorId: 'prof-1',
           doctorName: 'Prof. Ana',
+          studentId: studentUser.id,
+          studentName: studentUser.name,
           clinicId: 'clinic-1',
           clinicName: 'Clínica I',
           startTime: arrivedStart,
@@ -436,11 +439,26 @@ void main() {
           arrivalTime: arrivedStart,
         ),
         Appointment(
+          id: 'appt-unassigned',
+          patientId: samplePatient.id,
+          patientName: 'Paciente Sem Aluno',
+          doctorId: 'prof-1',
+          doctorName: 'Prof. Ana',
+          clinicId: 'clinic-1',
+          clinicName: 'Clínica I',
+          startTime: unassignedStart,
+          endTime: unassignedStart.add(const Duration(hours: 1)),
+          status: AppointmentStatus.arrived,
+          arrivalTime: unassignedStart,
+        ),
+        Appointment(
           id: 'appt-inprogress',
           patientId: samplePatient.id,
           patientName: 'Paciente Em Cadeira',
           doctorId: 'prof-1',
           doctorName: 'Prof. Ana',
+          studentId: studentUser.id,
+          studentName: studentUser.name,
           clinicId: 'clinic-1',
           clinicName: 'Clínica I',
           startTime: inProgressStart,
@@ -465,12 +483,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Sem botão de criar agendamento, mas com aviso do modo aluno e botão Iniciar na sala de espera
+      // Sem botão de criar agendamento, mas com aviso do modo aluno, Iniciar (próprio) e Assumir (sem aluno)
       expect(find.text('NOVO AGENDAMENTO'), findsNothing);
       expect(find.textContaining('Modo Aluno: agenda somente leitura'), findsOneWidget);
       expect(find.text('Iniciar'), findsOneWidget);
+      expect(find.text('Assumir'), findsOneWidget);
 
-      // Abre detalhes do paciente aguardando -> pode Iniciar Atendimento e Abrir Prontuário, mas NÃO reagendar/falta/cancelar
+      // Abre detalhes do paciente aguardando (vinculado ao aluno) -> pode Iniciar Atendimento e Abrir Prontuário, mas NÃO reagendar/falta/cancelar
       await tester.tap(find.text('PACIENTE AGUARDANDO'));
       await tester.pumpAndSettle();
 
@@ -485,6 +504,16 @@ void main() {
       await tester.tap(find.text('Iniciar Atendimento'));
       await tester.pumpAndSettle();
       expect(repo.startedIds, contains('appt-arrived'));
+
+      // Abre detalhes do paciente sem aluno -> vê Assumir Atendimento (e não Iniciar Atendimento ainda)
+      await tester.tap(find.text('PACIENTE SEM ALUNO'));
+      await tester.pumpAndSettle();
+      expect(find.text('Assumir Atendimento'), findsOneWidget);
+      await tester.tap(find.text('Assumir Atendimento'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(repo.claimedIds, contains('appt-unassigned'));
 
       // Abre detalhes do paciente em andamento -> pode Finalizar Atendimento, mas NÃO falta/cancelar
       await tester.tap(find.text('PACIENTE EM CADEIRA'));
@@ -514,6 +543,7 @@ class _FakeAppointmentRepository implements IAppointmentRepository {
   final List<Appointment> store;
   final List<String> startedIds = [];
   final List<String> finishedIds = [];
+  final List<String> claimedIds = [];
 
   _FakeAppointmentRepository(this.store);
 
@@ -545,6 +575,25 @@ class _FakeAppointmentRepository implements IAppointmentRepository {
     for (int i = 0; i < store.length; i++) {
       if (store[i].id == id) {
         store[i] = store[i].copyWith(status: AppointmentStatus.completed);
+      }
+    }
+  }
+
+  @override
+  Future<void> claimAppointment(
+    String id, {
+    String? studentId,
+    String? studentName,
+    bool startImmediately = false,
+  }) async {
+    claimedIds.add(id);
+    for (int i = 0; i < store.length; i++) {
+      if (store[i].id == id) {
+        store[i] = store[i].copyWith(
+          studentId: studentId,
+          studentName: studentName,
+          status: startImmediately ? AppointmentStatus.inProgress : store[i].status,
+        );
       }
     }
   }

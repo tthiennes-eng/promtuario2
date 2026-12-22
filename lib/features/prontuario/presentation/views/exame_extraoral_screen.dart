@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
 
@@ -43,7 +44,7 @@ class _ExameExtraoralScreenState extends ConsumerState<ExameExtraoralScreen> {
           return _buildForm();
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text("Erro: $err")),
+        error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(endodontiaViewModelProvider('extraoral_${widget.patientId}'))),
       ),
     );
   }

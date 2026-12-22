@@ -13,6 +13,7 @@ import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
 import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
+import 'package:promt/features/agenda/presentation/widgets/appointment_student_dialogs.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
@@ -116,7 +117,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Modo Aluno: agenda somente leitura — você pode abrir o prontuário e marcar início ou fim do atendimento.',
+                      'Modo Aluno: agenda somente leitura — após a recepção registrar a chegada do paciente, clique em "Assumir Atendimento" para se vincular, iniciar/finalizar e liberar o prontuário.',
                       style: TextStyle(fontSize: 12, color: cs.onSurface),
                     ),
                   ),
@@ -704,6 +705,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final cs = Theme.of(context).colorScheme;
     const waitingColor = Color(0xFF818CF8);
     final now = DateTime.now();
+    final currentUser = ref.watch(authViewModelProvider).user;
+    final isStudent = currentUser?.role == UserRole.aluno;
 
     return Container(
       width: double.infinity,
@@ -746,6 +749,13 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   clinicName: appt.clinicName,
                   clinics: clinics,
                 );
+                final hasAssignedStudent = appt.studentId != null && appt.studentId!.isNotEmpty;
+                final isAssignedToCurrentStudent =
+                    isStudent && currentUser != null && appt.studentId == currentUser.id;
+                final canClaimWaiting = isStudent && !hasAssignedStudent;
+                final canStartWaiting =
+                    canStartFinish && (!isStudent || isAssignedToCurrentStudent);
+
                 return Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
@@ -765,12 +775,41 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: cs.onSurface),
                           ),
                           Text(
-                            '$clinicLabel • ${waitMins}min de espera',
+                            hasAssignedStudent
+                                ? '$clinicLabel • ${waitMins}min de espera'
+                                : '$clinicLabel • ${waitMins}min • Aguardando aluno',
                             style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
                           ),
                         ],
                       ),
-                      if (canStartFinish) ...[
+                      if (canClaimWaiting) ...[
+                        const SizedBox(width: 8),
+                        FilledButton.tonal(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                            minimumSize: const Size(0, 30),
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: Colors.teal.withValues(alpha: 0.16),
+                            foregroundColor: Colors.teal.shade800,
+                          ),
+                          onPressed: () async {
+                            final claimed = await showClaimAppointmentDialog(
+                              context: context,
+                              ref: ref,
+                              appointment: appt,
+                            );
+                            if (claimed && mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Atendimento de ${appt.patientName} assumido! Prontuário liberado.'),
+                                  backgroundColor: Colors.green,
+                                ),
+                              );
+                            }
+                          },
+                          child: const Text('Assumir', style: TextStyle(fontSize: 11.5)),
+                        ),
+                      ] else if (canStartWaiting) ...[
                         const SizedBox(width: 8),
                         FilledButton.tonal(
                           style: FilledButton.styleFrom(
@@ -1238,9 +1277,17 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     }
 
     final leadColor = isLate ? dangerColor : cs.primary;
+    final currentUser = ref.read(authViewModelProvider).user;
+    final isStudent = currentUser?.role == UserRole.aluno;
+    final isUnassigned = appt.studentId == null || appt.studentId!.isEmpty;
+    final isTerminal = appt.status == AppointmentStatus.completed ||
+        appt.status == AppointmentStatus.cancelled ||
+        appt.status == AppointmentStatus.noShow ||
+        appt.status == AppointmentStatus.missed;
     final canQuickCheckIn = canManageAgenda &&
         appt.arrivalTime == null &&
         (appt.status == AppointmentStatus.scheduled || appt.status == AppointmentStatus.confirmed);
+    final canQuickClaim = isStudent && isUnassigned && appt.status == AppointmentStatus.arrived;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1329,6 +1376,23 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     ),
                   ),
                 ),
+              if (isUnassigned && !isTerminal)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade700.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.amber.shade700.withValues(alpha: 0.4)),
+                  ),
+                  child: Text(
+                    'Aguardando aluno',
+                    style: TextStyle(
+                      color: Colors.amber.shade800,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
               if (absenceSummary != null && absenceSummary.hasAbsences)
                 AbsenceBadge(summary: absenceSummary),
               if (delayMinutes != null && delayMinutes > 0)
@@ -1358,7 +1422,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 style: TextStyle(fontSize: 11.5, color: cs.primary, fontWeight: FontWeight.w700),
               ),
               Text(
-                'Responsável (Dupla): ${appt.studentName ?? "Não inf."}',
+                'Responsável (Dupla): ${appt.studentName ?? "Aguardando aluno"}',
                 style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
               ),
               if (appt.arrivalTime != null)
@@ -1371,6 +1435,26 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (canQuickClaim)
+                IconButton(
+                  tooltip: 'Assumir Atendimento',
+                  icon: const Icon(Icons.assignment_ind_outlined, color: Color(0xFF006494), size: 21),
+                  onPressed: () async {
+                    final claimed = await showClaimAppointmentDialog(
+                      context: context,
+                      ref: ref,
+                      appointment: appt,
+                    );
+                    if (claimed && mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Atendimento de ${appt.patientName} assumido! Prontuário liberado.'),
+                          backgroundColor: Colors.green,
+                        ),
+                      );
+                    }
+                  },
+                ),
               if (canQuickCheckIn)
                 IconButton(
                   tooltip: 'Check-in Recepção (Paciente Chegou)',
@@ -1476,9 +1560,19 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final dangerColor = AppTheme.dangerColor(context);
     final notifier = ref.read(appointmentViewModelProvider.notifier);
     final clinics = ref.read(appointmentViewModelProvider).clinics;
-    final role = ref.read(authViewModelProvider).user?.role;
+    final currentUser = ref.read(authViewModelProvider).user;
+    final role = currentUser?.role;
     final canManageAgenda = role?.canManageAgenda ?? false;
     final canStartFinish = role?.canStartFinishAppointment ?? false;
+    final isStudent = role == UserRole.aluno;
+    final isUnassigned = appt.studentId == null || appt.studentId!.isEmpty;
+    final isAssignedToMe = !isUnassigned && currentUser != null && appt.studentId == currentUser.id;
+    final isTerminal = appt.status == AppointmentStatus.completed ||
+        appt.status == AppointmentStatus.cancelled ||
+        appt.status == AppointmentStatus.noShow ||
+        appt.status == AppointmentStatus.missed;
+    final canStudentClaim = isStudent && isUnassigned && appt.status == AppointmentStatus.arrived;
+    final canActOnStartFinish = canManageAgenda || (canStartFinish && isAssignedToMe);
     final absenceSummary = ref.read(patientAbsenceMapProvider)[appt.patientId];
     final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
     final orderMap = computePatientRegistrationOrderMap(patients);
@@ -1533,7 +1627,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             _infoRow(Icons.local_hospital_outlined, 'Local (Clínica)', clinicLabel),
             _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime)} às ${DateFormat('HH:mm').format(appt.endTime)}'),
             _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
-            _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Não atribuído'),
+            _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Aguardando aluno'),
             _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),
             if (appt.notes != null && appt.notes!.isNotEmpty) _infoRow(Icons.notes, 'Observações', appt.notes!),
             const SizedBox(height: 20),
@@ -1552,6 +1646,50 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     _openPatientProntuario(appt);
                   },
                 ),
+                if (canStudentClaim)
+                  _ActionBtn(
+                    icon: Icons.assignment_ind_outlined,
+                    label: 'Assumir Atendimento',
+                    color: Colors.teal.shade700,
+                    onPressed: () async {
+                      Navigator.pop(context);
+                      final claimed = await showClaimAppointmentDialog(
+                        context: this.context,
+                        ref: ref,
+                        appointment: appt,
+                      );
+                      if (claimed && mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          SnackBar(
+                            content: Text('Atendimento de ${appt.patientName} assumido! Prontuário liberado.'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                if (canManageAgenda && !isTerminal)
+                  _ActionBtn(
+                    icon: Icons.school_outlined,
+                    label: isUnassigned ? 'Atribuir Aluno' : 'Trocar Aluno',
+                    color: const Color(0xFF006494),
+                    onPressed: () async {
+                      Navigator.pop(context);
+                      final assigned = await showAssignStudentDialog(
+                        context: this.context,
+                        ref: ref,
+                        appointment: appt,
+                      );
+                      if (assigned && mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Aluno atribuído ao agendamento com sucesso.'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
+                    },
+                  ),
                 if (canManageAgenda &&
                     _canUseWhatsApp(role) &&
                     appt.status != AppointmentStatus.completed &&
@@ -1579,10 +1717,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   ),
                 if (canManageAgenda &&
                     appt.arrivalTime == null &&
-                    appt.status != AppointmentStatus.completed &&
-                    appt.status != AppointmentStatus.cancelled &&
-                    appt.status != AppointmentStatus.noShow &&
-                    appt.status != AppointmentStatus.missed)
+                    !isTerminal)
                   _ActionBtn(
                     icon: Icons.hail,
                     label: 'Registrar Chegada',
@@ -1593,7 +1728,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Chegada registrada com sucesso.',
                     ),
                   ),
-                if (canStartFinish &&
+                if (canActOnStartFinish &&
                     (appt.status == AppointmentStatus.scheduled ||
                         appt.status == AppointmentStatus.confirmed ||
                         appt.status == AppointmentStatus.arrived))
@@ -1607,7 +1742,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Atendimento iniciado.',
                     ),
                   ),
-                if (canStartFinish && appt.status == AppointmentStatus.inProgress)
+                if (canActOnStartFinish && appt.status == AppointmentStatus.inProgress)
                   _ActionBtn(
                     icon: Icons.done_all,
                     label: 'Finalizar Atendimento',

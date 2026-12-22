@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../data/services/prontuario_pdf_service.dart';
@@ -423,7 +424,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro ao carregar ficha DTM: $err')),
+        error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(endodontiaViewModelProvider('dtm_${widget.patientId}'))),
       ),
     );
   }

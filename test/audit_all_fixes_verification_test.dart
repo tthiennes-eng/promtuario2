@@ -31,6 +31,7 @@ import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/responsible_pair_provider.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class _StubStorage extends StorageService {
   @override
@@ -862,6 +863,85 @@ void main() {
       expect(summaryB['attachmentsCount'], 0);
       final timelineB = await prontRepoB.getClinicalTimeline(patientId);
       expect(timelineB, isEmpty);
+    });
+
+    test('AppointmentRepository.claimAppointment e assignStudent enviam PATCH correto e atualizam SQLite local', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.now();
+      const apptId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+      const patId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+      const clinicId = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+      const studentId = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+
+      await db.into(db.appointmentsLocal).insert(
+        AppointmentsLocalCompanion.insert(
+          id: apptId,
+          patientId: const Value(patId),
+          patientName: 'Paciente Teste',
+          clinicId: const Value(clinicId),
+          startTime: now,
+          endTime: now.add(const Duration(hours: 1)),
+          status: 'arrived',
+          isSynced: const Value(true),
+        ),
+      );
+
+      final recordedPaths = <String>[];
+      final api = _buildMockApiClient((options, handler) async {
+        recordedPaths.add('${options.method} ${options.path}');
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 200,
+          data: {
+            'id': apptId,
+            'patientId': patId,
+            'patientName': 'Paciente Teste',
+            'clinicId': clinicId,
+            'studentId': studentId,
+            'studentName': options.data['studentName'] ?? 'Aluno Teste',
+            'startTime': now.toUtc().toIso8601String(),
+            'endTime': now.add(const Duration(hours: 1)).toUtc().toIso8601String(),
+            'status': options.path.endsWith('/claim') ? 'InProgress' : 'Arrived',
+          },
+        ));
+      });
+
+      final repo = AppointmentRepository(api, db);
+      await repo.claimAppointment(
+        apptId,
+        studentId: studentId,
+        studentName: 'Dupla 01',
+        startImmediately: true,
+      );
+      await repo.assignStudent(
+        apptId,
+        studentId: studentId,
+        studentName: 'Dupla 02',
+      );
+
+      expect(recordedPaths, equals([
+        'PATCH /appointments/$apptId/claim',
+        'PATCH /appointments/$apptId/assign-student',
+      ]));
+
+      final row = await (db.select(db.appointmentsLocal)..where((t) => t.id.equals(apptId))).getSingle();
+      expect(row.studentId, studentId);
+      expect(row.studentName, 'Dupla 02');
+    });
+
+    test('ClinicalSheetErrorView exibe mensagem amigável em português para 403 do perfil Aluno', () {
+      final err = DioException(
+        requestOptions: RequestOptions(path: '/api/Prontuario/1/fichas/endodontia'),
+        response: Response(
+          requestOptions: RequestOptions(path: '/api/Prontuario/1/fichas/endodontia'),
+          statusCode: 403,
+        ),
+      );
+      final info = ClinicalSheetErrorView.describeError(err, UserRole.aluno);
+      expect(info.title, contains('Acesso restrito'));
+      expect(info.message, contains('Assumir Atendimento'));
+      expect(info.showAgendaShortcut, isTrue);
     });
   });
 }

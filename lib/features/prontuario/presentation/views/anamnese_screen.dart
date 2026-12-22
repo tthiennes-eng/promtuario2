@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/entities/anamnese_clinic_schema.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
@@ -276,7 +277,7 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro: $err')),
+        error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(endodontiaViewModelProvider('anamnese_${widget.patientId}'))),
       ),
     );
   }

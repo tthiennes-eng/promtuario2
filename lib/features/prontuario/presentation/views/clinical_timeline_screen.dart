@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -297,7 +298,7 @@ class _ClinicalTimelineScreenState extends ConsumerState<ClinicalTimelineScreen>
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Erro ao carregar linha do tempo: $err')),
+              error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(clinicalTimelineProvider(widget.patientId))),
             ),
           ),
         ],

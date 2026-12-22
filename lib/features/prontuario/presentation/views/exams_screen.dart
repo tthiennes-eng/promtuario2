@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -369,7 +370,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Erro: $err')),
+              error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(attachmentViewModelProvider(widget.patientId))),
             ),
           ),
         ],

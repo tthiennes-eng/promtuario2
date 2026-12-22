@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/demo/offline_demo_seeder.dart';
@@ -63,7 +64,7 @@ class OdontogramWidget extends ConsumerWidget {
     return odontogramAsync.when(
       data: (odontogram) => _buildOdontogramView(context, ref, odontogram),
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, stack) => Center(child: Text('Erro: ${err.toString()}')),
+      error: (err, stack) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(prontuarioViewModelProvider(patientId))),
     );
   }
 
@@ -832,7 +833,7 @@ class _OdontogramTeethQuestionsCardState
             padding: EdgeInsets.symmetric(vertical: 20),
             child: Center(child: CircularProgressIndicator()),
           ),
-          error: (err, _) => Text('Erro ao carregar campos de dentes: $err'),
+          error: (err, _) => ClinicalSheetErrorView(error: err, compact: true),
         ),
       ),
     );

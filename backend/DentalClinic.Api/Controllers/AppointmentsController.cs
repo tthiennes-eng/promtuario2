@@ -893,10 +893,155 @@ public class AppointmentsController : ControllerBase
         await NotifyAppointmentUpdatedAsync(appointment.Id);
         return NoContent();
     }
+
+    /// <summary>
+    /// Permite que um Aluno assuma um agendamento sem aluno atribuído após a recepção registrar a chegada do paciente.
+    /// Usa trava atômica por janela de horário para impedir que dois alunos assumam o mesmo atendimento simultaneamente.
+    /// </summary>
+    [HttpPatch("{id}/claim")]
+    [Authorize(Roles = "Student")]
+    public async Task<IActionResult> Claim(Guid id, [FromBody] ClaimAppointmentRequest? request = null)
+    {
+        var currentUserId = GetCurrentUserId();
+        if (!currentUserId.HasValue || currentUserId.Value == Guid.Empty)
+            return Unauthorized();
+
+        var probe = await _appointmentRepository.GetByIdAsync(id);
+        if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
+
+        Appointment appointment;
+        using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+        {
+            var locked = await _appointmentRepository.GetByIdAsync(id);
+            if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
+            appointment = locked;
+
+            if (appointment.IsTerminalStatus)
+                return Conflict(new { message = "Não é possível assumir um agendamento concluído, cancelado ou com falta." });
+
+            if (appointment.StudentId.HasValue && appointment.StudentId.Value != Guid.Empty)
+            {
+                if (appointment.StudentId.Value != currentUserId.Value)
+                    return Conflict(new { message = "Este atendimento já foi assumido por outro aluno." });
+            }
+            else if (appointment.Status != AppointmentStatus.Arrived)
+            {
+                return Conflict(new { message = "Só é possível assumir o atendimento após a recepção registrar a chegada do paciente." });
+            }
+
+            var overlapping = (await _appointmentRepository.GetByRangeAsync(appointment.StartTime, appointment.EndTime, null))
+                .Where(a => a.Id != id
+                            && IsBlockingStatus(a.Status)
+                            && a.StartTime < appointment.EndTime
+                            && a.EndTime > appointment.StartTime
+                            && a.StudentId.HasValue
+                            && a.StudentId.Value == currentUserId.Value)
+                .ToList();
+            if (overlapping.Count > 0)
+            {
+                return Conflict(new { message = "Você já possui outro atendimento ativo neste mesmo horário." });
+            }
+
+            var resolvedStudentName = request?.StudentName?.Trim();
+            if (string.IsNullOrWhiteSpace(resolvedStudentName))
+            {
+                var studentUser = _userRepository != null
+                    ? await _userRepository.GetByIdAsync(currentUserId.Value)
+                    : null;
+                resolvedStudentName = studentUser?.Name
+                    ?? User.FindFirst(ClaimTypes.Name)?.Value
+                    ?? "Aluno";
+            }
+
+            appointment.AssignStudent(currentUserId.Value, resolvedStudentName);
+            if (request?.StartImmediately == true && appointment.Status == AppointmentStatus.Arrived)
+            {
+                appointment.RegisterStart();
+            }
+
+            await _appointmentRepository.UpdateAsync(appointment);
+        }
+
+        string? clinicName = null;
+        if (_clinicRepository != null)
+        {
+            var clinic = await _clinicRepository.GetByIdAsync(appointment.ClinicId);
+            clinicName = clinic?.Name;
+        }
+
+        await NotifyAppointmentUpdatedAsync(appointment.Id);
+        return Ok(new AppointmentResponse(appointment, clinicName));
+    }
+
+    /// <summary>
+    /// Permite que Professor, Coordenador, Admin, Recepcionista ou Secretária atribua (ou altere)
+    /// o aluno/dupla responsável por um agendamento em qualquer etapa não terminal.
+    /// </summary>
+    [HttpPatch("{id}/assign-student")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
+    public async Task<IActionResult> AssignStudent(Guid id, [FromBody] AssignStudentRequest request)
+    {
+        if (request == null || request.StudentId == Guid.Empty)
+            return BadRequest(new { message = "Selecione um aluno válido." });
+
+        User? studentUser = null;
+        if (_userRepository != null)
+        {
+            studentUser = await _userRepository.GetByIdAsync(request.StudentId);
+            if (studentUser == null || !studentUser.IsActive)
+                return BadRequest(new { message = "Aluno informado não encontrado ou inativo." });
+        }
+
+        var probe = await _appointmentRepository.GetByIdAsync(id);
+        if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
+
+        Appointment appointment;
+        using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+        {
+            var locked = await _appointmentRepository.GetByIdAsync(id);
+            if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
+            appointment = locked;
+
+            if (appointment.IsTerminalStatus)
+                return Conflict(new { message = "Não é possível atribuir aluno a um agendamento concluído, cancelado ou com falta." });
+
+            var overlapping = (await _appointmentRepository.GetByRangeAsync(appointment.StartTime, appointment.EndTime, null))
+                .Where(a => a.Id != id
+                            && IsBlockingStatus(a.Status)
+                            && a.StartTime < appointment.EndTime
+                            && a.EndTime > appointment.StartTime
+                            && a.StudentId.HasValue
+                            && a.StudentId.Value == request.StudentId)
+                .ToList();
+            if (overlapping.Count > 0)
+            {
+                return Conflict(new { message = "Este aluno já possui outro atendimento ativo neste horário." });
+            }
+
+            var resolvedStudentName = !string.IsNullOrWhiteSpace(request.StudentName)
+                ? request.StudentName.Trim()
+                : (studentUser?.Name ?? "Aluno");
+
+            appointment.AssignStudent(request.StudentId, resolvedStudentName);
+            await _appointmentRepository.UpdateAsync(appointment);
+        }
+
+        string? clinicName = null;
+        if (_clinicRepository != null)
+        {
+            var clinic = await _clinicRepository.GetByIdAsync(appointment.ClinicId);
+            clinicName = clinic?.Name;
+        }
+
+        await NotifyAppointmentUpdatedAsync(appointment.Id);
+        return Ok(new AppointmentResponse(appointment, clinicName));
+    }
 }
 
 public record UpdateStatusRequest(JsonElement Status);
 public record RescheduleRequest(DateTime StartTime, DateTime EndTime);
+public record ClaimAppointmentRequest(string? StudentName = null, bool StartImmediately = false);
+public record AssignStudentRequest(Guid StudentId, string? StudentName = null);
 public record CreateAppointmentRequest(
     Guid PatientId,
     Guid? DoctorId,

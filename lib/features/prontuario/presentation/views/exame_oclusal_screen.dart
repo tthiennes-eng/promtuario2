@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
 import '../widgets/sheet_history_dialog.dart';
@@ -361,7 +362,7 @@ class _ExameOclusalScreenState extends ConsumerState<ExameOclusalScreen> {
       body: sheetAsync.when(
         data: (_) => _buildForm(),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro ao carregar Exame Oclusal: $err')),
+        error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(endodontiaViewModelProvider('oclusal_${widget.patientId}'))),
       ),
     );
   }

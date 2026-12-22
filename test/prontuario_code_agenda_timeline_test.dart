@@ -128,6 +128,21 @@ class _LiveQueueAppointmentRepository implements IAppointmentRepository {
   }
 
   @override
+  Future<void> claimAppointment(
+    String id, {
+    String? studentId,
+    String? studentName,
+    bool startImmediately = false,
+  }) async {}
+
+  @override
+  Future<void> assignStudent(
+    String id, {
+    required String studentId,
+    String? studentName,
+  }) async {}
+
+  @override
   Future<void> rescheduleAppointment(String id, DateTime newStart, DateTime newEnd) async {}
 
   @override

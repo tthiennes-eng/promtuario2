@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
@@ -456,7 +457,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           : null,
       body: planAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro ao carregar: $err')),
+        error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(treatmentPlanViewModelProvider(widget.patientId))),
         data: (plans) {
           // Prioriza plano aberto (Draft/Approved/InProgress) como principal; demais ficam no histórico abaixo
           TreatmentPlan? activePlan;

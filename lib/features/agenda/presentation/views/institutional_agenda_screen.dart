@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
+import 'package:promt/features/agenda/presentation/widgets/appointment_student_dialogs.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
@@ -324,9 +326,19 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
 
   void _showAppointmentDetails(Appointment appt) {
     final notifier = ref.read(appointmentViewModelProvider.notifier);
-    final role = ref.read(authViewModelProvider).user?.role;
+    final currentUser = ref.read(authViewModelProvider).user;
+    final role = currentUser?.role;
     final canManageAgenda = role?.canManageAgenda ?? false;
     final canStartFinish = role?.canStartFinishAppointment ?? false;
+    final isStudent = role == UserRole.aluno;
+    final isUnassigned = appt.studentId == null || appt.studentId!.isEmpty;
+    final isAssignedToMe = !isUnassigned && currentUser != null && appt.studentId == currentUser.id;
+    final isTerminal = appt.status == AppointmentStatus.completed ||
+        appt.status == AppointmentStatus.cancelled ||
+        appt.status == AppointmentStatus.noShow ||
+        appt.status == AppointmentStatus.missed;
+    final canStudentClaim = isStudent && isUnassigned && appt.status == AppointmentStatus.arrived;
+    final canActOnStartFinish = canManageAgenda || (canStartFinish && isAssignedToMe);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -357,7 +369,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
               ),
             _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime.toLocal())} às ${DateFormat('HH:mm').format(appt.endTime.toLocal())}'),
             _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
-            _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Não atribuído'),
+            _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Aguardando aluno'),
             _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),
             if (appt.notes != null && appt.notes!.isNotEmpty) _infoRow(Icons.notes, 'Observações', appt.notes!),
             const SizedBox(height: 16),
@@ -374,18 +386,58 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                   icon: const Icon(Icons.folder_shared_outlined, size: 18),
                   label: const Text('Abrir Prontuário'),
                 ),
+                if (canStudentClaim)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.teal.shade700),
+                    onPressed: () async {
+                      Navigator.pop(sheetCtx);
+                      final claimed = await showClaimAppointmentDialog(
+                        context: context,
+                        ref: ref,
+                        appointment: appt,
+                      );
+                      if (claimed && mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Atendimento de ${appt.patientName} assumido! Prontuário liberado.'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.assignment_ind_outlined, size: 18),
+                    label: const Text('Assumir Atendimento'),
+                  ),
+                if (canManageAgenda && !isTerminal)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(sheetCtx);
+                      final assigned = await showAssignStudentDialog(
+                        context: context,
+                        ref: ref,
+                        appointment: appt,
+                      );
+                      if (assigned && mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Aluno atribuído ao agendamento com sucesso.'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.school_outlined, size: 18),
+                    label: Text(isUnassigned ? 'Atribuir Aluno' : 'Trocar Aluno'),
+                  ),
                 if (canManageAgenda &&
                     appt.arrivalTime == null &&
-                    appt.status != AppointmentStatus.completed &&
-                    appt.status != AppointmentStatus.cancelled &&
-                    appt.status != AppointmentStatus.noShow &&
-                    appt.status != AppointmentStatus.missed)
+                    !isTerminal)
                   OutlinedButton.icon(
                     onPressed: () => _runAction(sheetCtx, () => notifier.registerArrival(appt.id), 'Chegada registrada.'),
                     icon: const Icon(Icons.hail, size: 18),
                     label: const Text('Chegada'),
                   ),
-                if (canStartFinish &&
+                if (canActOnStartFinish &&
                     (appt.status == AppointmentStatus.scheduled ||
                         appt.status == AppointmentStatus.confirmed ||
                         appt.status == AppointmentStatus.arrived))
@@ -394,7 +446,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                     icon: const Icon(Icons.play_arrow, size: 18),
                     label: const Text('Iniciar'),
                   ),
-                if (canStartFinish && appt.status == AppointmentStatus.inProgress)
+                if (canActOnStartFinish && appt.status == AppointmentStatus.inProgress)
                   OutlinedButton.icon(
                     onPressed: () => _runAction(sheetCtx, () => notifier.registerFinish(appt.id), 'Atendimento finalizado.'),
                     icon: const Icon(Icons.done_all, size: 18),

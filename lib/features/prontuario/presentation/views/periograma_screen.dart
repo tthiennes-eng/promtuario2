@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../../domain/entities/periograma.dart';
@@ -81,7 +82,7 @@ class _PeriogramaScreenState extends ConsumerState<PeriogramaScreen> {
           return _buildForm();
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text("Erro ao carregar periograma: $err")),
+        error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(periogramaViewModelProvider(widget.patientId))),
       ),
     );
   }

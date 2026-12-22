@@ -974,4 +974,131 @@ public class SecurityAndRegressionTests
         var inactiveRes = await controller.Upload(inactive.Id, file, "Documento");
         Assert.IsType<NotFoundObjectResult>(inactiveRes);
     }
+
+    [Fact]
+    public async Task AppointmentsController_Claim_RequiresArrivedAndUnlocksPatientAccess()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica I", "", 5, 8, 18);
+        db.Clinics.Add(clinic);
+
+        var patient = new Patient
+        {
+            FullName = "Paciente Sala Espera",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1992, 5, 10, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Patients.Add(patient);
+
+        var studentA = User.Create("Aluno A", "alunoa@test.local", "", null, null, null, UserRole.Student);
+        studentA.SetPasswordHash("hash");
+        var studentB = User.Create("Aluno B", "alunob@test.local", "", null, null, null, UserRole.Student);
+        studentB.SetPasswordHash("hash");
+        var receptionist = User.Create("Recepcao", "recep@test.local", "", null, null, null, UserRole.Receptionist);
+        receptionist.SetPasswordHash("hash");
+        db.Users.AddRange(studentA, studentB, receptionist);
+
+        var start = DateTime.UtcNow.AddHours(1);
+        var appt = Appointment.Create(patient.Id, receptionist.Id, start, start.AddHours(1), clinic.Id, "Endodontia");
+        db.Appointments.Add(appt);
+        await db.SaveChangesAsync();
+
+        var apptRepo = new DentalClinic.Infrastructure.Persistence.Repositories.AppointmentRepository(db);
+        var clinicRepo = new DentalClinic.Infrastructure.Persistence.Repositories.ClinicRepository(db);
+        var userRepo = new DentalClinic.Infrastructure.Persistence.Repositories.UserRepository(db);
+        var patientRepo = new PatientRepository(db);
+
+        // 1) Antes de "Chegou", aluno não pode assumir (409 Conflict)
+        var studentAController = new AppointmentsController(
+            apptRepo, userRepo, patientRepo, clinicRepo,
+            NullLogger<AppointmentsController>.Instance, null!)
+            .WithUser("Student", studentA.Id);
+        var earlyClaim = await studentAController.Claim(appt.Id, new ClaimAppointmentRequest("Dupla A", true));
+        Assert.IsType<ConflictObjectResult>(earlyClaim);
+
+        // 2) Antes do vínculo, PatientAccessGuard bloqueia Aluno A
+        Assert.False(await DentalClinic.Api.Infrastructure.PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            studentAController.User, patient.Id, apptRepo, null, null));
+
+        // 3) Recepção registra chegada -> Aluno A assume e inicia atendimento
+        appt.RegisterArrival();
+        await apptRepo.UpdateAsync(appt);
+
+        var claimOk = Assert.IsType<OkObjectResult>(
+            await studentAController.Claim(appt.Id, new ClaimAppointmentRequest("Dupla A", true)));
+        var dto = Assert.IsType<AppointmentResponse>(claimOk.Value);
+        Assert.Equal(studentA.Id, dto.StudentId);
+        Assert.Equal("Dupla A", dto.StudentName);
+        Assert.Equal(AppointmentStatus.InProgress, dto.Status);
+
+        // 4) Agora PatientAccessGuard libera prontuário para Aluno A, mas continua bloqueando Aluno B
+        Assert.True(await DentalClinic.Api.Infrastructure.PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            studentAController.User, patient.Id, apptRepo, null, null));
+
+        var studentBController = new AppointmentsController(
+            apptRepo, userRepo, patientRepo, clinicRepo,
+            NullLogger<AppointmentsController>.Instance, null!)
+            .WithUser("Student", studentB.Id);
+        var duplicateClaim = await studentBController.Claim(appt.Id, new ClaimAppointmentRequest("Dupla B", false));
+        Assert.IsType<ConflictObjectResult>(duplicateClaim);
+        Assert.False(await DentalClinic.Api.Infrastructure.PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            studentBController.User, patient.Id, apptRepo, null, null));
+    }
+
+    [Fact]
+    public async Task AppointmentsController_AssignStudent_AssignsAndPreventsOverlap()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica II", "", 5, 8, 18);
+        db.Clinics.Add(clinic);
+
+        var patient1 = new Patient
+        {
+            FullName = "Paciente Um",
+            CPF = "12345678909",
+            BirthDate = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        var patient2 = new Patient
+        {
+            FullName = "Paciente Dois",
+            CPF = "11144477735",
+            BirthDate = new DateTime(1991, 2, 2, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Patients.AddRange(patient1, patient2);
+
+        var student = User.Create("Aluno Carlos", "carlos@test.local", "", null, null, null, UserRole.Student);
+        student.SetPasswordHash("hash");
+        var prof = User.Create("Prof. Maria", "maria@test.local", "", null, null, null, UserRole.Professor);
+        prof.SetPasswordHash("hash");
+        db.Users.AddRange(student, prof);
+
+        var start = DateTime.UtcNow.AddHours(2);
+        var appt1 = Appointment.Create(patient1.Id, prof.Id, start, start.AddHours(1), clinic.Id, "Restauração");
+        var appt2 = Appointment.Create(patient2.Id, prof.Id, start.AddMinutes(30), start.AddMinutes(90), clinic.Id, "Endodontia");
+        db.Appointments.AddRange(appt1, appt2);
+        await db.SaveChangesAsync();
+
+        var apptRepo = new DentalClinic.Infrastructure.Persistence.Repositories.AppointmentRepository(db);
+        var clinicRepo = new DentalClinic.Infrastructure.Persistence.Repositories.ClinicRepository(db);
+        var userRepo = new DentalClinic.Infrastructure.Persistence.Repositories.UserRepository(db);
+        var patientRepo = new PatientRepository(db);
+
+        var profController = new AppointmentsController(
+            apptRepo, userRepo, patientRepo, clinicRepo,
+            NullLogger<AppointmentsController>.Instance, null!)
+            .WithUser("Professor", prof.Id);
+
+        var assigned = Assert.IsType<OkObjectResult>(
+            await profController.AssignStudent(appt1.Id, new AssignStudentRequest(student.Id, "Carlos / Ana")));
+        var dto = Assert.IsType<AppointmentResponse>(assigned.Value);
+        Assert.Equal(student.Id, dto.StudentId);
+        Assert.Equal("Carlos / Ana", dto.StudentName);
+
+        // Conflito de horário para o mesmo aluno no appt2 -> 409 Conflict
+        var overlap = await profController.AssignStudent(appt2.Id, new AssignStudentRequest(student.Id, "Carlos / Ana"));
+        Assert.IsType<ConflictObjectResult>(overlap);
+    }
 }

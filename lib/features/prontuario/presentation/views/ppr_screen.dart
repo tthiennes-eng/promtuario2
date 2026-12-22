@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/services/prontuario_pdf_service.dart';
@@ -422,7 +423,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
       body: pprAsync.when(
         data: (_) => _buildSheet(),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro ao carregar ficha PPR: $err')),
+        error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(endodontiaViewModelProvider('ppr_${widget.patientId}'))),
       ),
     );
   }

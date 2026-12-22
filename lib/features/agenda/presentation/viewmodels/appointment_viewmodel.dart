@@ -531,6 +531,43 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     await fetchInstitutionalData();
   }
 
+  Future<void> claimAppointment(
+    String id, {
+    String? studentId,
+    String? studentName,
+    bool startImmediately = false,
+  }) async {
+    await ref.read(appointmentRepositoryProvider).claimAppointment(
+          id,
+          studentId: studentId,
+          studentName: studentName,
+          startImmediately: startImmediately,
+        );
+    if (!mounted) return;
+    ref.read(sessionEpochProvider.notifier).state++;
+    _invalidateConsumers();
+    await refresh();
+    if (!mounted) return;
+    await fetchInstitutionalData();
+  }
+
+  Future<void> assignStudent(
+    String id, {
+    required String studentId,
+    String? studentName,
+  }) async {
+    await ref.read(appointmentRepositoryProvider).assignStudent(
+          id,
+          studentId: studentId,
+          studentName: studentName,
+        );
+    if (!mounted) return;
+    _invalidateConsumers();
+    await refresh();
+    if (!mounted) return;
+    await fetchInstitutionalData();
+  }
+
   Map<String, dynamic> getDayStats() {
     final list = state.appointments.valueOrNull ?? [];
     final activeList = list

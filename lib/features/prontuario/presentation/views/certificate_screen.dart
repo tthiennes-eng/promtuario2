@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
@@ -304,7 +305,7 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
                   );
                 },
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (err, _) => Text('Erro ao carregar histórico: $err'),
+                error: (err, _) => ClinicalSheetErrorView(error: err, compact: true),
               ),
             ],
           ),

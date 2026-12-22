@@ -609,6 +609,99 @@ class AppointmentRepository implements IAppointmentRepository {
   }
 
   @override
+  Future<void> claimAppointment(
+    String id, {
+    String? studentId,
+    String? studentName,
+    bool startImmediately = false,
+  }) async {
+    final trimmedName = (studentName ?? '').trim();
+    if (OfflineDemoSession.isActive) {
+      final now = DateTime.now();
+      await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+        AppointmentsLocalCompanion(
+          studentId: studentId != null && studentId.isNotEmpty ? Value(studentId) : const Value.absent(),
+          studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
+          status: startImmediately ? const Value('inProgress') : const Value.absent(),
+          actualStartTime: startImmediately ? Value(now) : const Value.absent(),
+          isSynced: const Value(true),
+        ),
+      );
+      return;
+    }
+
+    try {
+      final response = await _apiClient.instance.patch(
+        '/appointments/$id/claim',
+        data: {
+          if (trimmedName.isNotEmpty) 'studentName': trimmedName,
+          'startImmediately': startImmediately,
+        },
+      );
+      if (response.data is Map) {
+        final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
+        await _saveLocal(updated, true);
+      } else {
+        final now = DateTime.now();
+        await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+          AppointmentsLocalCompanion(
+            studentId: studentId != null && studentId.isNotEmpty ? Value(studentId) : const Value.absent(),
+            studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
+            status: startImmediately ? const Value('inProgress') : const Value.absent(),
+            actualStartTime: startImmediately ? Value(now) : const Value.absent(),
+            isSynced: const Value(true),
+          ),
+        );
+      }
+    } on DioException catch (e) {
+      throw Exception(_extractDioError(e, 'Erro ao assumir atendimento'));
+    }
+  }
+
+  @override
+  Future<void> assignStudent(
+    String id, {
+    required String studentId,
+    String? studentName,
+  }) async {
+    final trimmedName = (studentName ?? '').trim();
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+        AppointmentsLocalCompanion(
+          studentId: Value(studentId),
+          studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
+          isSynced: const Value(true),
+        ),
+      );
+      return;
+    }
+
+    try {
+      final response = await _apiClient.instance.patch(
+        '/appointments/$id/assign-student',
+        data: {
+          'studentId': studentId,
+          if (trimmedName.isNotEmpty) 'studentName': trimmedName,
+        },
+      );
+      if (response.data is Map) {
+        final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
+        await _saveLocal(updated, true);
+      } else {
+        await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+          AppointmentsLocalCompanion(
+            studentId: Value(studentId),
+            studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
+            isSynced: const Value(true),
+          ),
+        );
+      }
+    } on DioException catch (e) {
+      throw Exception(_extractDioError(e, 'Erro ao atribuir aluno'));
+    }
+  }
+
+  @override
   Future<void> rescheduleAppointment(String id, DateTime newStart, DateTime newEnd) async {
     if (OfflineDemoSession.isActive) {
       await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(

@@ -24,6 +24,21 @@ abstract class IAppointmentRepository {
   Future<void> registerStart(String id);
   Future<void> registerFinish(String id);
 
+  /// Permite que o aluno logado assuma um atendimento após a chegada do paciente.
+  Future<void> claimAppointment(
+    String id, {
+    String? studentId,
+    String? studentName,
+    bool startImmediately = false,
+  });
+
+  /// Permite que a equipe (Admin/Coordenador/Professor/Recepção) atribua um aluno/dupla ao agendamento.
+  Future<void> assignStudent(
+    String id, {
+    required String studentId,
+    String? studentName,
+  });
+
   /// Reagenda uma consulta para novo horário.
   Future<void> rescheduleAppointment(String id, DateTime newStart, DateTime newEnd);
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/blood_pressure_record.dart';
@@ -293,7 +294,7 @@ class _BloodPressureHistoryScreenState
       body: sheetAsync.when(
         data: (_) => _buildBody(),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro ao carregar aferições: $err')),
+        error: (err, _) => ClinicalSheetErrorView(error: err, onRetry: () => ref.invalidate(endodontiaViewModelProvider('pressao_arterial_${widget.patientId}'))),
       ),
     );
   }

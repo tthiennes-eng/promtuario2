@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
@@ -332,15 +333,10 @@ class _EndodontiaScreenState extends ConsumerState<EndodontiaScreen> {
           return _buildForm();
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, size: 48, color: Colors.red),
-            const SizedBox(height: 16),
-            Text("Erro: $err"),
-            ElevatedButton(onPressed: () => ref.refresh(endodontiaViewModelProvider(widget.patientId)), child: const Text("Tentar Novamente")),
-          ],
-        )),
+        error: (err, _) => ClinicalSheetErrorView(
+          error: err,
+          onRetry: () => ref.invalidate(endodontiaViewModelProvider(widget.patientId)),
+        ),
       ),
     );
   }

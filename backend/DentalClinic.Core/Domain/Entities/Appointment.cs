@@ -121,6 +121,22 @@ public sealed class Appointment : Entity
         EndTime = newEnd;
         UpdatedAt = DateTime.UtcNow;
     }
+
+    public void AssignStudent(Guid studentId, string? studentName = null)
+    {
+        if (IsTerminalStatus)
+            throw new InvalidOperationException("Não é possível atribuir aluno a um agendamento concluído, cancelado ou com falta.");
+        if (studentId == Guid.Empty)
+            throw new InvalidOperationException("Aluno inválido.");
+
+        StudentId = studentId;
+        var trimmed = string.IsNullOrWhiteSpace(studentName) ? null : studentName.Trim();
+        if (trimmed != null)
+        {
+            StudentName = trimmed.Length > 255 ? trimmed[..255] : trimmed;
+        }
+        UpdatedAt = DateTime.UtcNow;
+    }
 }
 
 public enum AppointmentStatus
