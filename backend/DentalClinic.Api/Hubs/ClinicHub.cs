@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
 using DentalClinic.Api.Infrastructure;
@@ -20,10 +21,64 @@ public class ClinicHub : Hub
     public const string ScheduleGroup = "role_schedule";
     private const int MaxOdontogramPayloadBytes = 65536;
 
+    private static readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, HubCallerContext>> ActiveConnectionsByUser = new();
+    private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> ActiveGroupsByConnection = new();
+
     public static string UserGroup(Guid userId) => $"user_{userId:D}";
     public static string PatientGroup(Guid patientId) => $"patient_{patientId:D}";
     public static IReadOnlyList<string> ProntuarioGroupsForPatient(Guid patientId) =>
         new[] { PatientGroup(patientId), SupervisorsGroup };
+
+    /// <summary>
+    /// Remove imediatamente todas as conexões SignalR ativas de um usuário de todos os grupos
+    /// e encerra suas conexões WebSocket/SSE (usado em logout, desativação ou alteração de papel).
+    /// </summary>
+    public static async Task RevokeUserConnectionsAsync(IHubContext<ClinicHub>? hubContext, Guid userId)
+    {
+        if (userId == Guid.Empty) return;
+        if (!ActiveConnectionsByUser.TryRemove(userId, out var userConnections)) return;
+
+        foreach (var (connectionId, callerContext) in userConnections)
+        {
+            if (ActiveGroupsByConnection.TryRemove(connectionId, out var groups) && hubContext != null)
+            {
+                foreach (var groupName in groups.Keys)
+                {
+                    try
+                    {
+                        await hubContext.Groups.RemoveFromGroupAsync(connectionId, groupName);
+                    }
+                    catch
+                    {
+                        // Ignora conexão já encerrada
+                    }
+                }
+            }
+
+            try
+            {
+                callerContext.Abort();
+            }
+            catch
+            {
+                // Ignora se já abortada
+            }
+        }
+    }
+
+    private static void TrackGroup(string connectionId, string groupName)
+    {
+        var set = ActiveGroupsByConnection.GetOrAdd(connectionId, _ => new ConcurrentDictionary<string, byte>());
+        set[groupName] = 0;
+    }
+
+    private static void UntrackGroup(string connectionId, string groupName)
+    {
+        if (ActiveGroupsByConnection.TryGetValue(connectionId, out var set))
+        {
+            set.TryRemove(groupName, out _);
+        }
+    }
 
     private readonly IAppointmentRepository _appointmentRepository;
     private readonly IProntuarioRepository _prontuarioRepository;
@@ -108,26 +163,49 @@ public class ClinicHub : Hub
         var userIdRaw = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (Guid.TryParse(userIdRaw, out var userId) && userId != Guid.Empty)
         {
-            await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(userId));
+            var userConns = ActiveConnectionsByUser.GetOrAdd(userId, _ => new ConcurrentDictionary<string, HubCallerContext>());
+            userConns[Context.ConnectionId] = Context;
+            var ug = UserGroup(userId);
+            await Groups.AddToGroupAsync(Context.ConnectionId, ug);
+            TrackGroup(Context.ConnectionId, ug);
         }
 
         if (PatientAccessGuard.IsSupervisorOrAdmin(Context.User))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, SupervisorsGroup);
+            TrackGroup(Context.ConnectionId, SupervisorsGroup);
         }
 
         if (PatientAccessGuard.IsClinicalRole(Context.User))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, ClinicalStaffGroup);
+            TrackGroup(Context.ConnectionId, ClinicalStaffGroup);
         }
 
         // Todos os perfis autenticados autorizados na agenda recebem eventos operacionais sem PII sensível
         if (Context.User?.Identity?.IsAuthenticated == true)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, ScheduleGroup);
+            TrackGroup(Context.ConnectionId, ScheduleGroup);
         }
 
         await base.OnConnectedAsync();
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        var userIdRaw = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (Guid.TryParse(userIdRaw, out var userId) && userId != Guid.Empty &&
+            ActiveConnectionsByUser.TryGetValue(userId, out var userConns))
+        {
+            userConns.TryRemove(Context.ConnectionId, out _);
+            if (userConns.IsEmpty)
+            {
+                ActiveConnectionsByUser.TryRemove(userId, out _);
+            }
+        }
+        ActiveGroupsByConnection.TryRemove(Context.ConnectionId, out _);
+        return base.OnDisconnectedAsync(exception);
     }
 
     private async Task<bool> CanAccessPatientAsync(Guid patientId, User? liveUser)
@@ -172,7 +250,9 @@ public class ClinicHub : Hub
         if (!await CanAccessPatientAsync(parsedId, liveUser))
             throw new HubException("Acesso negado ao grupo clínico deste paciente.");
 
-        await Groups.AddToGroupAsync(Context.ConnectionId, PatientGroup(parsedId));
+        var group = PatientGroup(parsedId);
+        await Groups.AddToGroupAsync(Context.ConnectionId, group);
+        TrackGroup(Context.ConnectionId, group);
     }
 
     /// <summary>
@@ -183,7 +263,9 @@ public class ClinicHub : Hub
         if (!Guid.TryParse(patientId, out var parsedId) || parsedId == Guid.Empty)
             return;
 
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, PatientGroup(parsedId));
+        var group = PatientGroup(parsedId);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, group);
+        UntrackGroup(Context.ConnectionId, group);
     }
 
     /// <summary>

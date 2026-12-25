@@ -1215,6 +1215,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               DropdownButtonFormField<String>(
+                key: ValueKey('tp_proc_${safeProcedure ?? ''}'),
                 initialValue: safeProcedure,
                 isExpanded: true,
                 decoration: const InputDecoration(
@@ -1245,6 +1246,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
               if (clinics.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
+                  key: ValueKey('tp_clinic_${safeClinicId ?? ''}'),
                   initialValue: safeClinicId,
                   isExpanded: true,
                   decoration: const InputDecoration(
@@ -1260,6 +1262,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
               if (supervisors.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
+                  key: ValueKey('tp_prof_${safeProfessorId ?? ''}'),
                   initialValue: safeProfessorId,
                   isExpanded: true,
                   decoration: const InputDecoration(

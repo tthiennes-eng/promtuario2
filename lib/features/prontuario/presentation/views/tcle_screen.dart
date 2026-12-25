@@ -190,7 +190,7 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined),
             tooltip: 'Exportar TCLE em PDF',
-            onPressed: _exportPdf,
+            onPressed: _loadedInitial ? _exportPdf : null,
           ),
         ],
       ),

@@ -367,19 +367,27 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                 ),
               if (canEmit) ...[
                 if (clinics.isNotEmpty) ...[
-                  DropdownButtonFormField<String>(
-                    initialValue: _selectedClinicId != null && clinics.any((c) => c.id == _selectedClinicId)
-                        ? _selectedClinicId
-                        : null,
-                    decoration: const InputDecoration(
-                      labelText: 'Clínica de Emissão',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.local_hospital_outlined),
-                    ),
-                    items: clinics
-                        .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                        .toList(),
-                    onChanged: (val) => setState(() => _selectedClinicId = val),
+                  Builder(
+                    builder: (context) {
+                      final safeClinicId =
+                          _selectedClinicId != null && clinics.any((c) => c.id == _selectedClinicId)
+                              ? _selectedClinicId
+                              : null;
+                      return DropdownButtonFormField<String>(
+                        key: ValueKey('rx_clinic_${safeClinicId ?? ''}'),
+                        initialValue: safeClinicId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Clínica de Emissão',
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.local_hospital_outlined),
+                        ),
+                        items: clinics
+                            .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                            .toList(),
+                        onChanged: (val) => setState(() => _selectedClinicId = val),
+                      );
+                    },
                   ),
                   const SizedBox(height: 16),
                 ],

@@ -6,6 +6,7 @@ using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 
 namespace DentalClinic.Api.Controllers;
 
@@ -444,7 +445,7 @@ public class TreatmentPlansController : ControllerBase
         Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     private static SemaphoreSlim AcquirePlanLock(Guid patientId) =>
-        PlanLocks[Math.Abs(patientId.GetHashCode()) % PlanLocks.Length];
+        PlanLocks[(int)((uint)patientId.GetHashCode() % (uint)PlanLocks.Length)];
 
     /// <summary>
     /// Adiciona um item ao plano de tratamento.
@@ -460,37 +461,42 @@ public class TreatmentPlansController : ControllerBase
         if (itemValidation != null)
             return BadRequest(new { message = itemValidation });
 
-        var plan = await _repository.GetByIdAsync(id);
-        if (plan == null) return NotFound();
+        var probePatientId = await _repository.GetPatientIdByPlanIdAsync(id);
+        if (!probePatientId.HasValue) return NotFound();
 
-        if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
+        if (!IsSupervisor() && !await CanAccessPatientAsync(probePatientId.Value))
             return Forbid();
 
-        var patientError = await ValidatePatientWritableAsync(plan.PatientId);
-        if (patientError != null) return patientError;
-
-        // Impede reabrir plano Completed ou alterar plano Cancelled via AddItem (HIGH-02)
-        if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
-        {
-            return Conflict(new { message = "Este plano já está concluído ou cancelado. Crie um novo plano de tratamento para adicionar procedimentos." });
-        }
-
-        if (request.Id.HasValue && request.Id.Value != Guid.Empty)
-        {
-            if (plan.Items.Any(i => i.Id == request.Id.Value))
-            {
-                return Ok(plan);
-            }
-
-            var ownerPlanId = await _repository.GetItemOwnerPlanIdAsync(request.Id.Value);
-            if (ownerPlanId.HasValue && ownerPlanId.Value != plan.Id)
-            {
-                return Conflict(new { message = "Já existe um procedimento com este identificador em outro plano de tratamento." });
-            }
-        }
-
+        var patientLock = AcquirePlanLock(probePatientId.Value);
+        await patientLock.WaitAsync();
         try
         {
+            var plan = await _repository.GetByIdAsync(id);
+            if (plan == null) return NotFound();
+
+            var patientError = await ValidatePatientWritableAsync(plan.PatientId);
+            if (patientError != null) return patientError;
+
+            // Impede reabrir plano Completed ou alterar plano Cancelled via AddItem (HIGH-02)
+            if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
+            {
+                return Conflict(new { message = "Este plano já está concluído ou cancelado. Crie um novo plano de tratamento para adicionar procedimentos." });
+            }
+
+            if (request.Id.HasValue && request.Id.Value != Guid.Empty)
+            {
+                if (plan.Items.Any(i => i.Id == request.Id.Value))
+                {
+                    return Ok(plan);
+                }
+
+                var ownerPlanId = await _repository.GetItemOwnerPlanIdAsync(request.Id.Value);
+                if (ownerPlanId.HasValue && ownerPlanId.Value != plan.Id)
+                {
+                    return Conflict(new { message = "Já existe um procedimento com este identificador em outro plano de tratamento." });
+                }
+            }
+
             var responsiblePair = await ResolveResponsiblePairAsync(plan.PatientId, actorId);
             plan.SetResponsiblePair(responsiblePair);
 
@@ -513,6 +519,15 @@ public class TreatmentPlansController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
+        catch (DbUpdateException ex)
+        {
+            _logger.LogWarning(ex, "Conflito concorrente ao adicionar item ao plano {PlanId}.", id);
+            return Conflict(new { message = "Conflito concorrente ao adicionar procedimento ao plano. Recarregue e tente novamente." });
+        }
+        finally
+        {
+            patientLock.Release();
+        }
     }
 
     /// <summary>
@@ -525,15 +540,6 @@ public class TreatmentPlansController : ControllerBase
         if (!Guid.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actorId) || actorId == Guid.Empty)
             return Unauthorized();
 
-        var plan = await _repository.GetByIdAsync(planId);
-        if (plan == null) return NotFound(new { message = "Plano de tratamento não encontrado." });
-
-        if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
-            return Forbid();
-
-        var patientError = await ValidatePatientWritableAsync(plan.PatientId);
-        if (patientError != null) return patientError;
-
         var raw = request.Status?.Trim() ?? string.Empty;
         TreatmentItemStatus parsedStatus;
         if (string.Equals(raw, "canceled", StringComparison.OrdinalIgnoreCase))
@@ -545,40 +551,69 @@ public class TreatmentPlansController : ControllerBase
             return BadRequest(new { message = $"Status inválido: {request.Status}" });
         }
 
-        var currentItem = plan.Items.FirstOrDefault(i => i.Id == itemId);
-        if (currentItem == null)
-            return NotFound(new { message = "Item não encontrado no plano." });
+        var probePatientId = await _repository.GetPatientIdByPlanIdAsync(planId);
+        if (!probePatientId.HasValue) return NotFound(new { message = "Plano de tratamento não encontrado." });
 
-        // Concluir, cancelar ou alterar/reverter procedimentos já concluídos/cancelados exige supervisão docente
-        if ((parsedStatus == TreatmentItemStatus.Completed ||
-             parsedStatus == TreatmentItemStatus.Cancelled ||
-             currentItem.Status == TreatmentItemStatus.Completed ||
-             currentItem.Status == TreatmentItemStatus.Cancelled) && !IsSupervisor())
-        {
+        if (!IsSupervisor() && !await CanAccessPatientAsync(probePatientId.Value))
             return Forbid();
+
+        TreatmentPlan? updatedPlan = null;
+        var patientLock = AcquirePlanLock(probePatientId.Value);
+        await patientLock.WaitAsync();
+        try
+        {
+            var plan = await _repository.GetByIdAsync(planId);
+            if (plan == null) return NotFound(new { message = "Plano de tratamento não encontrado." });
+
+            var patientError = await ValidatePatientWritableAsync(plan.PatientId);
+            if (patientError != null) return patientError;
+
+            var currentItem = plan.Items.FirstOrDefault(i => i.Id == itemId);
+            if (currentItem == null)
+                return NotFound(new { message = "Item não encontrado no plano." });
+
+            // Concluir, cancelar ou alterar/reverter procedimentos já concluídos/cancelados exige supervisão docente
+            if ((parsedStatus == TreatmentItemStatus.Completed ||
+                 parsedStatus == TreatmentItemStatus.Cancelled ||
+                 currentItem.Status == TreatmentItemStatus.Completed ||
+                 currentItem.Status == TreatmentItemStatus.Cancelled) && !IsSupervisor())
+            {
+                return Forbid();
+            }
+
+            // Aluno não pode iniciar procedimento em plano ainda em rascunho (aguardando aprovação do professor)
+            if (plan.Status == TreatmentPlanStatus.Draft &&
+                parsedStatus == TreatmentItemStatus.InProgress &&
+                !IsSupervisor())
+            {
+                return Forbid();
+            }
+
+            if (!plan.UpdateItemStatus(itemId, parsedStatus))
+                return NotFound(new { message = "Item não encontrado no plano." });
+
+            var responsiblePair = await ResolveResponsiblePairAsync(plan.PatientId, actorId);
+            plan.SetResponsiblePair(responsiblePair);
+
+            await _repository.UpdateAsync(plan);
+            updatedPlan = plan;
+        }
+        catch (DbUpdateException ex)
+        {
+            _logger.LogWarning(ex, "Conflito concorrente ao atualizar status do item {ItemId} no plano {PlanId}.", itemId, planId);
+            return Conflict(new { message = "Conflito concorrente ao atualizar procedimento. Recarregue e tente novamente." });
+        }
+        finally
+        {
+            patientLock.Release();
         }
 
-        // Aluno não pode iniciar procedimento em plano ainda em rascunho (aguardando aprovação do professor)
-        if (plan.Status == TreatmentPlanStatus.Draft &&
-            parsedStatus == TreatmentItemStatus.InProgress &&
-            !IsSupervisor())
-        {
-            return Forbid();
-        }
-
-        if (!plan.UpdateItemStatus(itemId, parsedStatus))
-            return NotFound(new { message = "Item não encontrado no plano." });
-
-        var responsiblePair = await ResolveResponsiblePairAsync(plan.PatientId, actorId);
-        plan.SetResponsiblePair(responsiblePair);
-
-        await _repository.UpdateAsync(plan);
-        await NotifyProntuarioUpdatedAsync(plan.PatientId);
+        await NotifyProntuarioUpdatedAsync(updatedPlan.PatientId);
         if (parsedStatus == TreatmentItemStatus.Completed)
         {
-            await SyncAgendaAfterProcedureCompletedAsync(plan, itemId);
+            await SyncAgendaAfterProcedureCompletedAsync(updatedPlan, itemId);
         }
-        return Ok(plan);
+        return Ok(updatedPlan);
     }
 
     /// <summary>
@@ -588,27 +623,44 @@ public class TreatmentPlansController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> DeleteItem(Guid planId, Guid itemId)
     {
-        var plan = await _repository.GetByIdAsync(planId);
-        if (plan == null) return NotFound();
+        var probePatientId = await _repository.GetPatientIdByPlanIdAsync(planId);
+        if (!probePatientId.HasValue) return NotFound();
 
-        if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
+        if (!IsSupervisor() && !await CanAccessPatientAsync(probePatientId.Value))
             return Forbid();
 
-        var patientError = await ValidatePatientWritableAsync(plan.PatientId);
-        if (patientError != null) return patientError;
+        var patientLock = AcquirePlanLock(probePatientId.Value);
+        await patientLock.WaitAsync();
+        try
+        {
+            var plan = await _repository.GetByIdAsync(planId);
+            if (plan == null) return NotFound();
 
-        if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
-            return Conflict(new { message = "Não é possível remover itens de um plano já concluído ou cancelado." });
+            var patientError = await ValidatePatientWritableAsync(plan.PatientId);
+            if (patientError != null) return patientError;
 
-        // Após aprovado/em andamento, somente Professor, Coordenador ou Admin podem remover itens
-        if (plan.Status != TreatmentPlanStatus.Draft && !IsSupervisor())
-            return Forbid();
+            if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
+                return Conflict(new { message = "Não é possível remover itens de um plano já concluído ou cancelado." });
 
-        if (!plan.RemoveItem(itemId)) return NotFound();
+            // Após aprovado/em andamento, somente Professor, Coordenador ou Admin podem remover itens
+            if (plan.Status != TreatmentPlanStatus.Draft && !IsSupervisor())
+                return Forbid();
 
-        await _repository.UpdateAsync(plan);
-        await NotifyProntuarioUpdatedAsync(plan.PatientId);
-        return Ok(plan);
+            if (!plan.RemoveItem(itemId)) return NotFound();
+
+            await _repository.UpdateAsync(plan);
+            await NotifyProntuarioUpdatedAsync(plan.PatientId);
+            return Ok(plan);
+        }
+        catch (DbUpdateException ex)
+        {
+            _logger.LogWarning(ex, "Conflito concorrente ao remover item {ItemId} do plano {PlanId}.", itemId, planId);
+            return Conflict(new { message = "Conflito concorrente ao remover procedimento do plano. Recarregue e tente novamente." });
+        }
+        finally
+        {
+            patientLock.Release();
+        }
     }
 
     /// <summary>
@@ -618,20 +670,37 @@ public class TreatmentPlansController : ControllerBase
     [Authorize(Roles = "Professor,Admin,Coordinator")]
     public async Task<IActionResult> Approve(Guid id)
     {
-        var plan = await _repository.GetByIdAsync(id);
-        if (plan == null) return NotFound();
+        var probePatientId = await _repository.GetPatientIdByPlanIdAsync(id);
+        if (!probePatientId.HasValue) return NotFound();
 
-        var patientError = await ValidatePatientWritableAsync(plan.PatientId);
-        if (patientError != null) return patientError;
+        var patientLock = AcquirePlanLock(probePatientId.Value);
+        await patientLock.WaitAsync();
+        try
+        {
+            var plan = await _repository.GetByIdAsync(id);
+            if (plan == null) return NotFound();
 
-        if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
-            return BadRequest(new { message = "Não é possível aprovar um plano já concluído ou cancelado." });
+            var patientError = await ValidatePatientWritableAsync(plan.PatientId);
+            if (patientError != null) return patientError;
 
-        plan.Approve();
-        await _repository.UpdateAsync(plan);
-        await NotifyProntuarioUpdatedAsync(plan.PatientId);
+            if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
+                return BadRequest(new { message = "Não é possível aprovar um plano já concluído ou cancelado." });
 
-        return Ok(plan);
+            plan.Approve();
+            await _repository.UpdateAsync(plan);
+            await NotifyProntuarioUpdatedAsync(plan.PatientId);
+
+            return Ok(plan);
+        }
+        catch (DbUpdateException ex)
+        {
+            _logger.LogWarning(ex, "Conflito concorrente ao aprovar plano {PlanId}.", id);
+            return Conflict(new { message = "Conflito concorrente ao aprovar o plano. Recarregue e tente novamente." });
+        }
+        finally
+        {
+            patientLock.Release();
+        }
     }
 }
 

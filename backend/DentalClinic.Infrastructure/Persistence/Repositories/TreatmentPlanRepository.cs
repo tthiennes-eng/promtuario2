@@ -44,6 +44,19 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
             .ToListAsync();
     }
 
+    public async Task<IEnumerable<TreatmentPlan>> GetByPatientIdsAsync(IReadOnlyCollection<Guid> patientIds)
+    {
+        if (patientIds == null || patientIds.Count == 0)
+            return Array.Empty<TreatmentPlan>();
+
+        return await _context.Set<TreatmentPlan>()
+            .AsNoTracking()
+            .Include(p => p.Items)
+            .Where(p => patientIds.Contains(p.PatientId))
+            .OrderByDescending(p => p.UpdatedAt ?? p.CreatedAt)
+            .ToListAsync();
+    }
+
     public async Task<IEnumerable<TreatmentPlan>> GetAllPlansAsync()
     {
         return await _context.Set<TreatmentPlan>()
@@ -70,6 +83,16 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
         return await _context.Set<TreatmentPlan>()
             .Include(p => p.Items)
             .FirstOrDefaultAsync(p => p.Id == id);
+    }
+
+    public async Task<Guid?> GetPatientIdByPlanIdAsync(Guid planId)
+    {
+        if (planId == Guid.Empty) return null;
+        return await _context.Set<TreatmentPlan>()
+            .AsNoTracking()
+            .Where(p => p.Id == planId)
+            .Select(p => (Guid?)p.PatientId)
+            .FirstOrDefaultAsync();
     }
 
     public async Task<Guid?> GetItemOwnerPlanIdAsync(Guid itemId)

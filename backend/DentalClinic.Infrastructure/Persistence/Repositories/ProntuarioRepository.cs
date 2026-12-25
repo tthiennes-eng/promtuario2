@@ -256,56 +256,72 @@ public class ProntuarioRepository : IProntuarioRepository
         await gate.WaitAsync();
         try
         {
+            var isRelational = _context.Database.IsRelational();
+            var strategy = _context.Database.CreateExecutionStrategy();
+
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                await using var tx = _context.Database.IsRelational()
-                    ? await _context.Database.BeginTransactionAsync()
-                    : null;
-                Anamnese? existingAnamnese = null;
-                Anamnese? createdAnamnese = null;
-                ClinicalSheetRecord? record = null;
                 try
                 {
-                    existingAnamnese = await GetAnamneseByPatientIdAsync(patientId);
-                    if (existingAnamnese == null)
+                    return await strategy.ExecuteAsync(async () =>
                     {
-                        createdAnamnese = Anamnese.Create(patientId, respostasJson, userId);
-                        _context.Anamneses.Add(createdAnamnese);
-                    }
-                    else
-                    {
-                        existingAnamnese.Update(respostasJson, userId);
-                    }
+                        await using var tx = isRelational
+                            ? await _context.Database.BeginTransactionAsync()
+                            : null;
+                        Anamnese? existingAnamnese = null;
+                        Anamnese? createdAnamnese = null;
+                        ClinicalSheetRecord? record = null;
+                        try
+                        {
+                            existingAnamnese = await GetAnamneseByPatientIdAsync(patientId);
+                            if (existingAnamnese == null)
+                            {
+                                createdAnamnese = Anamnese.Create(patientId, respostasJson, userId);
+                                _context.Anamneses.Add(createdAnamnese);
+                            }
+                            else
+                            {
+                                existingAnamnese.Update(respostasJson, userId);
+                            }
 
-                    var latestVersion = await _context.ClinicalSheets
-                        .Where(s => s.PatientId == patientId && s.SheetType == "anamnese")
-                        .Select(s => (int?)s.Version)
-                        .MaxAsync() ?? 0;
+                            var latestVersion = await _context.ClinicalSheets
+                                .Where(s => s.PatientId == patientId && s.SheetType == "anamnese")
+                                .Select(s => (int?)s.Version)
+                                .MaxAsync() ?? 0;
 
-                    record = ClinicalSheetRecord.Create(
-                        patientId,
-                        "anamnese",
-                        respostasJson,
-                        latestVersion + 1,
-                        userId,
-                        responsiblePair);
-                    _context.ClinicalSheets.Add(record);
+                            record = ClinicalSheetRecord.Create(
+                                patientId,
+                                "anamnese",
+                                respostasJson,
+                                latestVersion + 1,
+                                userId,
+                                responsiblePair);
+                            _context.ClinicalSheets.Add(record);
 
-                    await _context.SaveChangesAsync();
-                    if (tx != null)
-                        await tx.CommitAsync();
-                    return record;
+                            await _context.SaveChangesAsync();
+                            if (tx != null)
+                                await tx.CommitAsync();
+                            return record;
+                        }
+                        catch
+                        {
+                            if (tx != null)
+                            {
+                                try { await tx.RollbackAsync(); } catch { }
+                            }
+                            if (record != null)
+                                _context.Entry(record).State = EntityState.Detached;
+                            if (createdAnamnese != null)
+                                _context.Entry(createdAnamnese).State = EntityState.Detached;
+                            if (existingAnamnese != null)
+                                _context.Entry(existingAnamnese).State = EntityState.Detached;
+                            throw;
+                        }
+                    });
                 }
                 catch (DbUpdateException ex) when (IsUniqueViolation(ex) && attempt < 2)
                 {
-                    if (tx != null)
-                        await tx.RollbackAsync();
-                    if (record != null)
-                        _context.Entry(record).State = EntityState.Detached;
-                    if (createdAnamnese != null)
-                        _context.Entry(createdAnamnese).State = EntityState.Detached;
-                    if (existingAnamnese != null)
-                        _context.Entry(existingAnamnese).State = EntityState.Detached;
+                    // Conflito de versão concorrente: tenta novamente com nova leitura de latestVersion
                 }
             }
 

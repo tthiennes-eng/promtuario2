@@ -1420,9 +1420,11 @@ public class SecurityAndRegressionTests
 
         var start = new DateTime(2026, 12, 26, 9, 0, 0, DateTimeKind.Utc);
         var ownAppt = Appointment.Create(p1.Id, prof.Id, start, start.AddHours(1), clinic.Id, "Restauração", "Nota privada própria", studentName: studentA.Name, studentId: studentA.Id);
-        var openAppt = Appointment.Create(p2.Id, prof.Id, start.AddHours(1), start.AddHours(2), clinic.Id, "Triagem", "Nota confidencial aberta");
+        var openArrivedAppt = Appointment.Create(p2.Id, prof.Id, start.AddHours(1), start.AddHours(2), clinic.Id, "Triagem", "Nota confidencial aberta");
+        openArrivedAppt.RegisterArrival();
+        var openScheduledAppt = Appointment.Create(p2.Id, prof.Id, start.AddHours(3), start.AddHours(4), clinic.Id, "Triagem futura", "Ainda não chegou");
         var otherAppt = Appointment.Create(p3.Id, prof.Id, start.AddHours(2), start.AddHours(3), clinic.Id, "Endo", "Nota de outro aluno", studentName: studentB.Name, studentId: studentB.Id);
-        db.Appointments.AddRange(ownAppt, openAppt, otherAppt);
+        db.Appointments.AddRange(ownAppt, openArrivedAppt, openScheduledAppt, otherAppt);
         await db.SaveChangesAsync();
 
         var ctrl = new AppointmentsController(
@@ -1435,13 +1437,21 @@ public class SecurityAndRegressionTests
 
         // end < start -> 400
         Assert.IsType<BadRequestObjectResult>(await ctrl.GetByRange(start.AddHours(2), start, null));
+        // intervalo > 730 dias -> 400
+        Assert.IsType<BadRequestObjectResult>(await ctrl.GetByRange(start, start.AddDays(800), null));
 
-        var ok = Assert.IsType<OkObjectResult>(await ctrl.GetByRange(start.AddHours(-1), start.AddHours(5), null));
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.GetByRange(start.AddHours(-1), start.AddHours(6), null));
         var list = Assert.IsAssignableFrom<IEnumerable<AppointmentResponse>>(ok.Value).ToList();
         Assert.Equal(2, list.Count);
         Assert.Contains(list, a => a.Id == ownAppt.Id && a.Notes == "Nota privada própria");
-        Assert.Contains(list, a => a.Id == openAppt.Id && a.Notes == null);
+        Assert.Contains(list, a => a.Id == openArrivedAppt.Id && a.Notes == null);
+        Assert.DoesNotContain(list, a => a.Id == openScheduledAppt.Id);
         Assert.DoesNotContain(list, a => a.Id == otherAppt.Id);
+
+        // GetById consistente: permite ler aberto Arrived sanitizado (Notes == null), bloqueia Scheduled aberto
+        var getOpenOk = Assert.IsType<OkObjectResult>(await ctrl.GetById(openArrivedAppt.Id));
+        Assert.Null(Assert.IsType<AppointmentResponse>(getOpenOk.Value).Notes);
+        Assert.IsType<ForbidResult>(await ctrl.GetById(openScheduledAppt.Id));
     }
 
     [Fact]
@@ -1526,6 +1536,9 @@ public class SecurityAndRegressionTests
 
         var arrJson = JsonDocument.Parse("[1,2,3]").RootElement;
         Assert.IsType<BadRequestObjectResult>(await ctrl.SaveClinicalSheet(patient.Id, "endodontia", arrJson));
+        Assert.IsType<BadRequestObjectResult>(await ctrl.SaveAnamnese(patient.Id, arrJson));
+        Assert.IsType<BadRequestObjectResult>(await ctrl.SaveEndodontia(patient.Id, arrJson));
+        Assert.IsType<BadRequestObjectResult>(await ctrl.SavePeriograma(patient.Id, arrJson));
     }
 
     [Fact]
@@ -1589,5 +1602,85 @@ public class SecurityAndRegressionTests
 
         var impersonation = await ctrlA.Claim(appt.Id, new ClaimAppointmentRequest("João Pedro", false));
         Assert.IsType<BadRequestObjectResult>(impersonation);
+    }
+
+    [Fact]
+    public async Task AppointmentsController_UpdateStatus_BlocksInactivePatientOnActiveTransition()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Status", "", 5, 8, 18);
+        var patient = NewPatient("Paciente Inativo Status", "52998224725");
+        patient.IsActive = false;
+        var prof = NewUser("Prof. Status", "profstatus@ufma.br", UserRole.Professor, "hash");
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        db.Users.Add(prof);
+
+        var start = DateTime.UtcNow.AddHours(2);
+        var appt = Appointment.Create(patient.Id, prof.Id, start, start.AddHours(1), clinic.Id, "Consulta");
+        db.Appointments.Add(appt);
+        await db.SaveChangesAsync();
+
+        var ctrl = new AppointmentsController(
+            new AppointmentRepository(db),
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            null!).WithUser("Receptionist", Guid.NewGuid());
+
+        Assert.IsType<BadRequestObjectResult>(
+            await ctrl.UpdateStatus(appt.Id, new UpdateStatusRequest(JsonSerializer.SerializeToElement("Confirmed"))));
+    }
+
+    [Fact]
+    public async Task PatientsController_StudentCpfSearch_DoesNotLeakUnlinkedTotalInSql()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica CPF", "", 5, 8, 18);
+        var prof = NewUser("Prof. CPF", "profcpf@ufma.br", UserRole.Professor, "hash");
+        var student = NewUser("Aluno CPF", "alunocpf@ufma.br", UserRole.Student, "hash");
+        var linked = NewPatient("Maria Vinculada", "52998224725");
+        var unlinked1 = NewPatient("João Não Vinculado", "52998224700");
+        var unlinked2 = NewPatient("Pedro Não Vinculado", "52998224711");
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, student);
+        db.Patients.AddRange(linked, unlinked1, unlinked2);
+        var start = DateTime.UtcNow.AddHours(1);
+        db.Appointments.Add(Appointment.Create(linked.Id, prof.Id, start, start.AddHours(1), clinic.Id, "Limpeza", studentName: student.Name, studentId: student.Id));
+        await db.SaveChangesAsync();
+
+        var ctrl = new PatientsController(
+            new PatientRepository(db),
+            new PatientChangeLogRepository(db),
+            NullLogger<PatientsController>.Instance,
+            null!,
+            new AppointmentRepository(db),
+            new ProntuarioRepository(db),
+            new TreatmentPlanRepository(db)).WithUser("Student", student.Id);
+
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.Get(page: 1, pageSize: 1, searchTerm: "529982247"));
+        var json = JsonSerializer.Serialize(ok.Value);
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal(1, doc.RootElement.GetProperty("Total").GetInt32());
+        Assert.Equal(1, doc.RootElement.GetProperty("Items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task UsersController_Create_RejectsPasswordExceeding256Chars()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var ctrl = new UsersController(
+            new UserRepository(db),
+            new StubHasher(),
+            NullLogger<UsersController>.Instance,
+            new UserSessionRepository(db)).WithUser("Admin", Guid.NewGuid());
+
+        var res = await ctrl.Create(new CreateUserRequest(
+            "Usuário Longo",
+            "longo@ufma.br",
+            new string('A', 257),
+            "Student"));
+        Assert.IsType<BadRequestObjectResult>(res);
     }
 }

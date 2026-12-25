@@ -1,10 +1,12 @@
 using System.Security.Claims;
+using DentalClinic.Api.Hubs;
 using DentalClinic.Core.Application.DTOs;
 using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 
 namespace DentalClinic.Api.Controllers;
 
@@ -22,17 +24,20 @@ public class UsersController : ControllerBase
     private readonly IPasswordHasher _passwordHasher;
     private readonly ILogger<UsersController> _logger;
     private readonly IUserSessionRepository? _userSessionRepository;
+    private readonly IHubContext<ClinicHub>? _hubContext;
 
     public UsersController(
         IUserRepository userRepository,
         IPasswordHasher passwordHasher,
         ILogger<UsersController> logger,
-        IUserSessionRepository? userSessionRepository = null)
+        IUserSessionRepository? userSessionRepository = null,
+        IHubContext<ClinicHub>? hubContext = null)
     {
         _userRepository = userRepository;
         _passwordHasher = passwordHasher;
         _logger = logger;
         _userSessionRepository = userSessionRepository;
+        _hubContext = hubContext;
     }
 
     private bool IsCoordinatorOnly =>
@@ -161,9 +166,9 @@ public class UsersController : ControllerBase
             return BadRequest(new { message = "E-mail deve ter no máximo 255 caracteres." });
         }
 
-        if (request.Password.Length < 8)
+        if (request.Password.Length < 8 || request.Password.Length > 256)
         {
-            return BadRequest(new { message = "A senha deve ter no mínimo 8 caracteres." });
+            return BadRequest(new { message = "A senha deve ter entre 8 e 256 caracteres." });
         }
 
         var trimmedPhone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
@@ -269,9 +274,13 @@ public class UsersController : ControllerBase
         else user.Deactivate();
 
         await _userRepository.UpdateAsync(user);
-        if (!request.Active && _userSessionRepository != null)
+        if (!request.Active)
         {
-            await _userSessionRepository.RevokeAllUserSessionsAsync(id);
+            if (_userSessionRepository != null)
+            {
+                await _userSessionRepository.RevokeAllUserSessionsAsync(id);
+            }
+            await ClinicHub.RevokeUserConnectionsAsync(_hubContext, id);
         }
         return NoContent();
     }
@@ -303,9 +312,13 @@ public class UsersController : ControllerBase
         var roleChanged = !previousRoles.SetEquals(new[] { newRole });
         user.UpdateRole(newRole);
         await _userRepository.UpdateAsync(user);
-        if (roleChanged && _userSessionRepository != null)
+        if (roleChanged)
         {
-            await _userSessionRepository.RevokeAllUserSessionsAsync(id);
+            if (_userSessionRepository != null)
+            {
+                await _userSessionRepository.RevokeAllUserSessionsAsync(id);
+            }
+            await ClinicHub.RevokeUserConnectionsAsync(_hubContext, id);
         }
         return NoContent();
     }

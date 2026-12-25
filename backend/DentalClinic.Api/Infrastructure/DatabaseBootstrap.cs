@@ -24,11 +24,44 @@ public static class DatabaseBootstrap
         var env = services.GetRequiredService<IWebHostEnvironment>();
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseBootstrap");
 
+    Npgsql.NpgsqlConnection? advisoryLockConnection = null;
+    var advisoryLocked = false;
     try {
         // Verifica conectividade básica antes de iniciar bootstrap (MED-01: não silenciar falhas fatais de conexão)
         if (!await context.Database.CanConnectAsync())
         {
             throw new InvalidOperationException("Não foi possível conectar ao banco de dados PostgreSQL na inicialização.");
+        }
+
+        // Mantém uma conexão dedicada aberta durante todo o bootstrap (migrations + DDL + backfill + seed)
+        // para que o pg_advisory_lock de sessão permaneça ativo entre réplicas concorrentes.
+        if (context.Database.IsNpgsql())
+        {
+            try
+            {
+                var dataSource = services.GetService<Npgsql.NpgsqlDataSource>();
+                advisoryLockConnection = dataSource != null
+                    ? await dataSource.OpenConnectionAsync()
+                    : new Npgsql.NpgsqlConnection(context.Database.GetConnectionString());
+                if (advisoryLockConnection.State != ConnectionState.Open)
+                {
+                    await advisoryLockConnection.OpenAsync();
+                }
+                await using var lockCmd = advisoryLockConnection.CreateCommand();
+                lockCmd.CommandText = "SELECT pg_advisory_lock(728391045);";
+                lockCmd.CommandTimeout = 60;
+                await lockCmd.ExecuteNonQueryAsync();
+                advisoryLocked = true;
+            }
+            catch (Exception lockEx)
+            {
+                logger.LogWarning(lockEx, "Aviso ao adquirir pg_advisory_lock dedicado no bootstrap; prosseguindo.");
+                if (advisoryLockConnection != null)
+                {
+                    await advisoryLockConnection.DisposeAsync();
+                    advisoryLockConnection = null;
+                }
+            }
         }
 
         try
@@ -66,31 +99,8 @@ public static class DatabaseBootstrap
             logger.LogWarning(migrationsHistoryEx, "Aviso ao preparar __EFMigrationsHistory; prosseguindo.");
         }
 
-        // Em bancos novos, aplica a migration consolidada completa com pg_advisory_lock para multi-réplica (CRIT-04)
-        var advisoryLocked = false;
-        if (context.Database.IsNpgsql())
-        {
-            try
-            {
-                await context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_lock(728391045);");
-                advisoryLocked = true;
-            }
-            catch (Exception lockEx)
-            {
-                logger.LogWarning(lockEx, "Aviso ao adquirir pg_advisory_lock no bootstrap; prosseguindo.");
-            }
-        }
-        try
-        {
-            context.Database.Migrate();
-        }
-        finally
-        {
-            if (advisoryLocked)
-            {
-                try { await context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_unlock(728391045);"); } catch { }
-            }
-        }
+        // Em bancos novos, aplica a migration consolidada completa sob o pg_advisory_lock dedicado acima
+        context.Database.Migrate();
 
         // Executa DDL bruto via ADO.NET (DbCommand) para evitar que ExecuteSqlRaw tente aplicar
         // string.Format sobre chaves literais como '{}'::jsonb.
@@ -1004,8 +1014,15 @@ public static class DatabaseBootstrap
                 {
                     student.SetPasswordHash(hasher.HashPassword(studentPassword));
                     student.Activate();
+                    var activeStudentSessions = await context.UserSessions
+                        .Where(s => s.UserId == student.Id && !s.IsRevoked)
+                        .ToListAsync();
+                    foreach (var s in activeStudentSessions)
+                    {
+                        s.Revoke();
+                    }
                     await context.SaveChangesAsync();
-                    logger.LogInformation("Senha do aluno padrão redefinida via configuração: {Email}", studentEmail);
+                    logger.LogInformation("Senha do aluno padrão redefinida e sessões anteriores revogadas via configuração: {Email}", studentEmail);
                 }
             }
         }
@@ -1016,6 +1033,23 @@ public static class DatabaseBootstrap
     {
         logger.LogCritical(ex, "Erro crítico durante a inicialização do banco de dados.");
         throw;
+    }
+    finally
+    {
+        if (advisoryLockConnection != null)
+        {
+            if (advisoryLocked && advisoryLockConnection.State == ConnectionState.Open)
+            {
+                try
+                {
+                    await using var unlockCmd = advisoryLockConnection.CreateCommand();
+                    unlockCmd.CommandText = "SELECT pg_advisory_unlock(728391045);";
+                    await unlockCmd.ExecuteNonQueryAsync();
+                }
+                catch { }
+            }
+            await advisoryLockConnection.DisposeAsync();
+        }
     }
     }
 }

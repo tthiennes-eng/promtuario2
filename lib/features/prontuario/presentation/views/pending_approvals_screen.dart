@@ -484,6 +484,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
                       Expanded(
                         flex: 1,
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('pending_clinic_$_selectedClinic'),
                           initialValue: _selectedClinic,
                           isExpanded: true,
                           decoration: const InputDecoration(

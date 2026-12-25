@@ -219,7 +219,15 @@ public class ProntuarioController : ControllerBase
         var responsiblePair = await ResolveResponsiblePairAsync(request.PatientId, userId, request.ResponsiblePair);
         var odontogram = Odontogram.Create(request.PatientId, userId, responsiblePair);
         odontogram.ReplaceTeeth(teeth, userId, responsiblePair);
-        await _prontuarioRepository.SaveOdontogramAsync(odontogram);
+        try
+        {
+            await _prontuarioRepository.SaveOdontogramAsync(odontogram);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            _logger?.LogWarning(ex, "Conflito concorrente ao salvar odontograma para o paciente {PatientId}.", request.PatientId);
+            return Conflict(new { message = "Conflito concorrente ao salvar odontograma. Recarregue e tente novamente." });
+        }
         var persisted = await _prontuarioRepository.GetOdontogramByPatientIdAsync(request.PatientId) ?? odontogram;
         await NotifyProntuarioUpdatedAsync(request.PatientId, "odontogram");
 
@@ -246,6 +254,8 @@ public class ProntuarioController : ControllerBase
             return Unauthorized();
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
+        if (responses.ValueKind != JsonValueKind.Object)
+            return BadRequest(new { message = "Os dados da anamnese devem ser um objeto JSON válido." });
 
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
@@ -255,7 +265,15 @@ public class ProntuarioController : ControllerBase
 
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var json = responses.GetRawText();
-        await _prontuarioRepository.SaveAnamneseWithSheetAsync(patientId, json, userId, responsiblePair);
+        try
+        {
+            await _prontuarioRepository.SaveAnamneseWithSheetAsync(patientId, json, userId, responsiblePair);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            _logger?.LogWarning(ex, "Conflito concorrente ao salvar anamnese para o paciente {PatientId}.", patientId);
+            return Conflict(new { message = "Conflito concorrente ao salvar anamnese. Tente novamente." });
+        }
         await NotifyProntuarioUpdatedAsync(patientId, "anamnese");
         return Ok();
     }
@@ -281,6 +299,8 @@ public class ProntuarioController : ControllerBase
             return Unauthorized();
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
+        if (data.ValueKind != JsonValueKind.Object)
+            return BadRequest(new { message = "Os dados da ficha de endodontia devem ser um objeto JSON válido." });
 
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
@@ -289,7 +309,16 @@ public class ProntuarioController : ControllerBase
         if (patientError != null) return patientError;
 
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
-        var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "endodontia", data.GetRawText(), userId, responsiblePair);
+        ClinicalSheetRecord saved;
+        try
+        {
+            saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "endodontia", data.GetRawText(), userId, responsiblePair);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            _logger?.LogWarning(ex, "Conflito concorrente ao salvar ficha de endodontia para o paciente {PatientId}.", patientId);
+            return Conflict(new { message = "Conflito concorrente ao salvar ficha de endodontia. Tente novamente." });
+        }
         await NotifyProntuarioUpdatedAsync(patientId, "endodontia");
         return Ok(new { id = saved.Id, version = saved.Version, updatedAt = saved.CreatedAt, responsiblePair = saved.ResponsiblePair });
     }
@@ -315,6 +344,8 @@ public class ProntuarioController : ControllerBase
             return Unauthorized();
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
+        if (data.ValueKind != JsonValueKind.Object)
+            return BadRequest(new { message = "Os dados do periograma devem ser um objeto JSON válido." });
 
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
@@ -323,7 +354,16 @@ public class ProntuarioController : ControllerBase
         if (patientError != null) return patientError;
 
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
-        var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "periograma", data.GetRawText(), userId, responsiblePair);
+        ClinicalSheetRecord saved;
+        try
+        {
+            saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "periograma", data.GetRawText(), userId, responsiblePair);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            _logger?.LogWarning(ex, "Conflito concorrente ao salvar periograma para o paciente {PatientId}.", patientId);
+            return Conflict(new { message = "Conflito concorrente ao salvar periograma. Tente novamente." });
+        }
         await NotifyProntuarioUpdatedAsync(patientId, "periograma");
         return Ok(new { id = saved.Id, version = saved.Version, updatedAt = saved.CreatedAt, responsiblePair = saved.ResponsiblePair });
     }

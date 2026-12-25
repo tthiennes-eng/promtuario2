@@ -883,12 +883,21 @@ void main() {
             ),
           );
 
+      const ownerUser = User(
+        id: 'u-att-1',
+        name: 'Prof. Teste',
+        email: 'prof@ufma.br',
+        role: UserRole.professor,
+      );
+      final storage = StorageService(_MemSecureStorage());
+      await storage.savePendingQueueOwnerId(ownerUser.id);
+
       final container = ProviderContainer(
         overrides: [
           databaseProvider.overrideWithValue(db),
-          storageServiceProvider.overrideWithValue(StorageService(_MemSecureStorage())),
+          storageServiceProvider.overrideWithValue(storage),
           realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
-          authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, null)),
+          authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, ownerUser)),
         ],
       );
       addTearDown(container.dispose);

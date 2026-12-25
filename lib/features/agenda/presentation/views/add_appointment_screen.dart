@@ -214,6 +214,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                     ..sort(Clinic.compareNames);
 
                   return DropdownButtonFormField<String>(
+                    key: ValueKey('appt_clinic_${effectiveSelected ?? ''}'),
                     initialValue: effectiveSelected,
                     isExpanded: true,
                     hint: const Text('Selecione a Clínica'),
@@ -556,11 +557,13 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
 
               TextFormField(
                 controller: _pairNameController,
+                maxLength: 200,
                 decoration: const InputDecoration(
                   labelText: 'Nome da Dupla (Opcional)',
                   hintText: 'Ex.: João Silva / Maria Souza (exibido na Agenda e Linha do Tempo)',
                   border: OutlineInputBorder(),
                   prefixIcon: Icon(Icons.group_outlined),
+                  counterText: '',
                 ),
                 onChanged: (_) => setState(() {}),
               ),

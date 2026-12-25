@@ -131,10 +131,17 @@ public class PatientsController : ControllerBase
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 500);
 
-        var patients = (await _patientRepository.GetAllAsync(safePage, safePageSize, searchTerm)).ToList();
-        var total = await _patientRepository.CountAsync(searchTerm);
-        var items = await SanitizeForCallerAsync(patients, searchTerm);
+        HashSet<Guid>? cpfAllowedIds = null;
         if (IsStudentOnly() && !string.IsNullOrWhiteSpace(searchTerm))
+        {
+            cpfAllowedIds = await DentalClinic.Api.Infrastructure.PatientAccessGuard.GetLinkedPatientIdsForStudentAsync(
+                User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
+        }
+
+        var patients = (await _patientRepository.GetAllWithCpfScopeAsync(safePage, safePageSize, searchTerm, cpfAllowedIds)).ToList();
+        var total = await _patientRepository.CountWithCpfScopeAsync(searchTerm, cpfAllowedIds);
+        var items = await SanitizeForCallerAsync(patients, searchTerm);
+        if (IsStudentOnly() && !string.IsNullOrWhiteSpace(searchTerm) && cpfAllowedIds == null)
         {
             var removedOnPage = patients.Count - items.Count;
             if (removedOnPage > 0)

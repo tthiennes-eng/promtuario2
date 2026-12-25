@@ -140,7 +140,40 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     ),
                   ),
                 ),
-                data: (payload) => _buildTabBody(payload),
+                data: (payload) {
+                  final isSuppressed = payload['kAnonymitySuppressed'] == true;
+                  final threshold = payload['kAnonymityThreshold'] ?? 5;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (isSuppressed) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 16),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.amber.shade700.withValues(alpha: 0.45)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.privacy_tip_outlined, color: Colors.amber.shade800, size: 20),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Proteção LGPD (k-anonimato): amostra inferior a $threshold pacientes no filtro atual. Blocos clínicos, epidemiológicos e de completude sensíveis foram ocultados para impedir reidentificação.',
+                                  style: TextStyle(fontSize: 12.5, color: cs.onSurface),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      _buildTabBody(payload),
+                    ],
+                  );
+                },
               ),
             ),
           ],

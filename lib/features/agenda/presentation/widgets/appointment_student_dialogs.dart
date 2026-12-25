@@ -89,7 +89,7 @@ class _ClaimAppointmentDialogState
               TextField(
                 controller: _pairController,
                 enabled: !_isSubmitting,
-                maxLength: 255,
+                maxLength: 200,
                 decoration: const InputDecoration(
                   labelText: 'Nome do Aluno / Dupla',
                   hintText: 'Ex.: Ana Silva / João Souza',
@@ -311,7 +311,7 @@ class _AssignStudentDialogState extends ConsumerState<_AssignStudentDialog> {
                 TextField(
                   controller: _pairController,
                   enabled: !_isSubmitting,
-                  maxLength: 255,
+                  maxLength: 200,
                   decoration: const InputDecoration(
                     labelText: 'Nome da Dupla / Exibição (opcional)',
                     hintText: 'Ex.: Ana Silva / João Souza',

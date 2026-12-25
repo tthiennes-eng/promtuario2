@@ -550,6 +550,20 @@ class ProntuarioRepository implements IProntuarioRepository {
               );
             }
             _logger.info('Pendência órfã/inválida removida do cache local: ${row.patientId} (HTTP $status)');
+          } else if (status == 409 && row.patientId.startsWith('tp_')) {
+            final realId = row.patientId.substring('tp_'.length);
+            await (_localDb.delete(_localDb.odontogramLocal)
+                  ..where((t) => t.patientId.equals(row.patientId)))
+                .go();
+            await (_localDb.delete(_localDb.treatmentItemsLocal)
+                  ..where((t) => t.planId.equals(realId) & t.isSynced.equals(false)))
+                .go();
+            if (_isValidGuid(realId)) {
+              try {
+                await getTreatmentPlans(realId);
+              } catch (_) {}
+            }
+            _logger.info('Plano de tratamento pendente conflitante (HTTP 409) reconciliado com o servidor: $realId');
           } else {
             _logger.warning('Falha de sincronização/leitura no prontuário: $e');
           }
@@ -1086,8 +1100,6 @@ class ProntuarioRepository implements IProntuarioRepository {
             isSynced: const Value(false),
           ),
         );
-        final existing = await _getLocalPrescriptions(prescription.patientId);
-        await _saveLocalPrescriptions(prescription.patientId, [offlineRx, ...existing]);
         return offlineRx;
       }
       rethrow;
@@ -1158,8 +1170,6 @@ class ProntuarioRepository implements IProntuarioRepository {
             isSynced: const Value(false),
           ),
         );
-        final existing = await _getLocalCertificates(certificate.patientId);
-        await _saveLocalCertificates(certificate.patientId, [offlineCert, ...existing]);
         return offlineCert;
       }
       rethrow;
@@ -2056,7 +2066,16 @@ class ProntuarioRepository implements IProntuarioRepository {
         .length;
 
     final prescriptions = await _getLocalPrescriptions(patientId);
+    final pendingPrescriptions = await _getPendingLocalPrescriptions(patientId);
+    final rxIds = prescriptions.map((e) => e.id).toSet();
+    final totalPrescriptions =
+        prescriptions.length + pendingPrescriptions.where((p) => !rxIds.contains(p.id)).length;
+
     final certificates = await _getLocalCertificates(patientId);
+    final pendingCertificates = await _getPendingLocalCertificates(patientId);
+    final certIds = certificates.map((e) => e.id).toSet();
+    final totalCertificates =
+        certificates.length + pendingCertificates.where((c) => !certIds.contains(c.id)).length;
 
     return {
       'sheets': sheets,
@@ -2064,8 +2083,8 @@ class ProntuarioRepository implements IProntuarioRepository {
       'pendingSignaturesCount': pendingSigs,
       'odontogramTeethCount': odontogramTeethCount,
       'attachmentsCount': attachments.length,
-      'prescriptionsCount': prescriptions.length,
-      'certificatesCount': certificates.length,
+      'prescriptionsCount': totalPrescriptions,
+      'certificatesCount': totalCertificates,
       'treatmentPlanTotalItems': treatmentItems.length,
       'treatmentPlanCompletedItems': completedItems,
     };
@@ -2155,6 +2174,8 @@ class ProntuarioRepository implements IProntuarioRepository {
       });
     }
 
+    final addedRxIds = <String>{};
+    final addedCertIds = <String>{};
     final localRows = (await _localDb.select(_localDb.odontogramLocal).get())
         .where((r) => r.isSynced || canUseUnsynced);
     for (final row in localRows) {
@@ -2199,6 +2220,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       } else if (row.patientId == 'rx_$patientId') {
         final rxList = await _getLocalPrescriptions(patientId);
         for (final rx in rxList) {
+          if (!addedRxIds.add(rx.id)) continue;
           final meds = rx.items.map((i) => i.medicineName).join(', ');
           events.add({
             'id': rx.id,
@@ -2214,6 +2236,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       } else if (row.patientId == 'cert_$patientId') {
         final certList = await _getLocalCertificates(patientId);
         for (final c in certList) {
+          if (!addedCertIds.add(c.id)) continue;
           events.add({
             'id': c.id,
             'category': 'certificate',
@@ -2252,6 +2275,37 @@ class ProntuarioRepository implements IProntuarioRepository {
           });
         }
       }
+    }
+
+    // Inclui receitas e atestados pendentes de sincronização apenas para o proprietário da fila offline
+    final pendingRx = await _getPendingLocalPrescriptions(patientId);
+    for (final rx in pendingRx) {
+      if (!addedRxIds.add(rx.id)) continue;
+      final meds = rx.items.map((i) => i.medicineName).join(', ');
+      events.add({
+        'id': rx.id,
+        'category': 'prescription',
+        'title': 'Receita Emitida (Pendente)',
+        'description': meds.isEmpty ? (rx.observations ?? 'Receita odontológica') : meds,
+        'date': rx.createdAt.toIso8601String(),
+        'badge': '${rx.items.length} item(ns)',
+        'metadata': 'Profissional: ${rx.doctorName}',
+        'responsiblePair': resolveOfflinePair(null, rx.createdAt, fallback: rx.doctorName),
+      });
+    }
+    final pendingCert = await _getPendingLocalCertificates(patientId);
+    for (final c in pendingCert) {
+      if (!addedCertIds.add(c.id)) continue;
+      events.add({
+        'id': c.id,
+        'category': 'certificate',
+        'title': 'Atestado (${c.daysOfRest} dia(s)) (Pendente)',
+        'description': c.content,
+        'date': c.createdAt.toIso8601String(),
+        'badge': (c.cid != null && c.cid!.isNotEmpty) ? 'CID ${c.cid}' : 'Sem CID',
+        'metadata': 'Profissional: ${c.doctorName}',
+        'responsiblePair': resolveOfflinePair(null, c.createdAt, fallback: c.doctorName),
+      });
     }
 
     if (!events.any((e) => e['sheetType'] == 'anamnese')) {

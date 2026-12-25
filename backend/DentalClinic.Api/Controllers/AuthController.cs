@@ -252,7 +252,7 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Login([FromBody] LoginDto loginDto)
     {
         var rawEmail = (loginDto.Email ?? string.Empty).Trim();
-        if (rawEmail.Length > 254)
+        if (rawEmail.Length > 254 || (loginDto.Password != null && loginDto.Password.Length > 256))
         {
             return Unauthorized(new { message = "Credenciais inválidas." });
         }
@@ -323,6 +323,7 @@ public class AuthController : ControllerBase
             await _authService.RevokeTokenAsync(userId);
             if (Guid.TryParse(userId, out var parsedId))
             {
+                await ClinicHub.RevokeUserConnectionsAsync(_hubContext, parsedId);
                 await TryWriteAuthAuditAsync(parsedId, "LOGOUT", JsonSerializer.Serialize(new { userId = parsedId }));
             }
         }

@@ -77,6 +77,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 builder.Services.AddSignalR();
+builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, SecurityAuditAuthorizationHandler>();
 
 builder.Services.AddControllers(options =>
 {

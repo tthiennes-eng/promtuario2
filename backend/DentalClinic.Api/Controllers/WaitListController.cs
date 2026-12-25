@@ -120,7 +120,7 @@ public class WaitListController : ControllerBase
             return BadRequest(new { message = "A clínica informada não existe ou está inativa." });
 
         var lockKey = HashCode.Combine(request.PatientId, clinic.Id);
-        var waitListLock = WaitListLocks[Math.Abs(lockKey) % WaitListLocks.Length];
+        var waitListLock = WaitListLocks[(int)((uint)lockKey % (uint)WaitListLocks.Length)];
         WaitListEntry entry;
         await waitListLock.WaitAsync();
         try

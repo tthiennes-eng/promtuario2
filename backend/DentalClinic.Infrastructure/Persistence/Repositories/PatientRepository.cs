@@ -39,19 +39,42 @@ public class PatientRepository : IPatientRepository
 
     private static readonly SemaphoreSlim RegistrationOrderLock = new(1, 1);
 
-    public async Task<IEnumerable<Patient>> GetAllAsync(int page, int pageSize, string? searchTerm)
+    public Task<IEnumerable<Patient>> GetAllAsync(int page, int pageSize, string? searchTerm) =>
+        GetAllWithCpfScopeAsync(page, pageSize, searchTerm, null);
+
+    public async Task<IEnumerable<Patient>> GetAllWithCpfScopeAsync(
+        int page,
+        int pageSize,
+        string? searchTerm,
+        IReadOnlyCollection<Guid>? cpfAllowedPatientIds)
     {
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 500);
-        var query = _context.Patients.AsNoTracking().Where(p => p.IsActive);
+        var query = ApplySearchFilter(_context.Patients.AsNoTracking().Where(p => p.IsActive), searchTerm, cpfAllowedPatientIds);
 
-        if (!string.IsNullOrWhiteSpace(searchTerm))
+        return await query
+            .OrderByDescending(p => p.CreatedAt) // Mostra os mais recentes primeiro
+            .Skip((safePage - 1) * safePageSize)
+            .Take(safePageSize)
+            .ToListAsync();
+    }
+
+    private static IQueryable<Patient> ApplySearchFilter(
+        IQueryable<Patient> query,
+        string? searchTerm,
+        IReadOnlyCollection<Guid>? cpfAllowedPatientIds)
+    {
+        if (string.IsNullOrWhiteSpace(searchTerm))
+            return query;
+
+        var term = searchTerm.Trim().ToLowerInvariant();
+        var hasLetters = term.Any(char.IsLetter);
+        var digits = hasLetters ? string.Empty : new string(term.Where(char.IsDigit).ToArray());
+        var alnum = new string(term.Where(char.IsLetterOrDigit).ToArray());
+
+        if (cpfAllowedPatientIds == null)
         {
-            var term = searchTerm.Trim().ToLowerInvariant();
-            var hasLetters = term.Any(char.IsLetter);
-            var digits = hasLetters ? string.Empty : new string(term.Where(char.IsDigit).ToArray());
-            var alnum = new string(term.Where(char.IsLetterOrDigit).ToArray());
-            query = query.Where(p =>
+            return query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||
                 (p.SocialName != null && p.SocialName.ToLower().Contains(term)) ||
                 (p.ProntuarioCode != null && p.ProntuarioCode.ToLower().Contains(term)) ||
@@ -60,11 +83,21 @@ public class PatientRepository : IPatientRepository
                 (digits.Length > 0 && p.CPF.Contains(digits)));
         }
 
-        return await query
-            .OrderByDescending(p => p.CreatedAt) // Mostra os mais recentes primeiro
-            .Skip((safePage - 1) * safePageSize)
-            .Take(safePageSize)
-            .ToListAsync();
+        if (cpfAllowedPatientIds.Count == 0)
+        {
+            return query.Where(p =>
+                p.FullName.ToLower().Contains(term) ||
+                (p.SocialName != null && p.SocialName.ToLower().Contains(term)) ||
+                (p.ProntuarioCode != null && p.ProntuarioCode.ToLower().Contains(term)) ||
+                (alnum.Length > 0 && p.ProntuarioCode != null && p.ProntuarioCode.Replace("-", "").ToLower().Contains(alnum)));
+        }
+
+        return query.Where(p =>
+            p.FullName.ToLower().Contains(term) ||
+            (p.SocialName != null && p.SocialName.ToLower().Contains(term)) ||
+            (p.ProntuarioCode != null && p.ProntuarioCode.ToLower().Contains(term)) ||
+            (alnum.Length > 0 && p.ProntuarioCode != null && p.ProntuarioCode.Replace("-", "").ToLower().Contains(alnum)) ||
+            (cpfAllowedPatientIds.Contains(p.Id) && (p.CPF.Contains(term) || (digits.Length > 0 && p.CPF.Contains(digits)))));
     }
 
     private async Task<int> AllocateNextRegistrationOrderAsync()
@@ -246,58 +279,62 @@ public class PatientRepository : IPatientRepository
             return;
         }
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-        var connection = _context.Database.GetDbConnection();
-        if (connection.State != ConnectionState.Open)
+        var strategy = _context.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
         {
-            await connection.OpenAsync();
-        }
-        var dbTransaction = transaction.GetDbTransaction();
-
-        var edges = await LoadForeignKeyEdgesAsync(connection, dbTransaction);
-        var directPatientColumns = await LoadDirectPatientColumnsAsync(connection, dbTransaction);
-
-        foreach (var (tableName, columnName) in directPatientColumns)
-        {
-            var alreadyTracked = edges.Any(e =>
-                e.ChildTable == tableName &&
-                e.ChildColumn == columnName &&
-                e.ParentTable == "pacientes");
-
-            if (!alreadyTracked)
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            var connection = _context.Database.GetDbConnection();
+            if (connection.State != ConnectionState.Open)
             {
-                edges.Add(new ForeignKeyEdge(tableName, columnName, "pacientes", "id"));
+                await connection.OpenAsync();
             }
-        }
+            var dbTransaction = transaction.GetDbTransaction();
 
-        // Garante remoção de TreatmentItems mesmo em bancos criados pelo bootstrap sem FK explícita para TreatmentPlans
-        var hasTreatmentItemsEdge = edges.Any(e =>
-            e.ChildTable == "TreatmentItems" &&
-            e.ChildColumn == "TreatmentPlanId" &&
-            e.ParentTable == "TreatmentPlans");
-        if (!hasTreatmentItemsEdge &&
-            await TableColumnExistsAsync(connection, dbTransaction, "TreatmentItems", "TreatmentPlanId") &&
-            await TableColumnExistsAsync(connection, dbTransaction, "TreatmentPlans", "Id"))
-        {
-            edges.Add(new ForeignKeyEdge("TreatmentItems", "TreatmentPlanId", "TreatmentPlans", "Id"));
-        }
+            var edges = await LoadForeignKeyEdgesAsync(connection, dbTransaction);
+            var directPatientColumns = await LoadDirectPatientColumnsAsync(connection, dbTransaction);
 
-        var edgesByParent = edges
-            .GroupBy(e => e.ParentTable)
-            .ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var (tableName, columnName) in directPatientColumns)
+            {
+                var alreadyTracked = edges.Any(e =>
+                    e.ChildTable == tableName &&
+                    e.ChildColumn == columnName &&
+                    e.ParentTable == "pacientes");
 
-        await DeleteRowsMatchingColumnAsync(
-            connection,
-            dbTransaction,
-            tableName: "pacientes",
-            filterColumn: "id",
-            filterValues: new List<object> { id },
-            edgesByParent: edgesByParent,
-            activePath: new HashSet<string>(),
-            depth: 0);
+                if (!alreadyTracked)
+                {
+                    edges.Add(new ForeignKeyEdge(tableName, columnName, "pacientes", "id"));
+                }
+            }
 
-        await transaction.CommitAsync();
-        _context.ChangeTracker.Clear();
+            // Garante remoção de TreatmentItems mesmo em bancos criados pelo bootstrap sem FK explícita para TreatmentPlans
+            var hasTreatmentItemsEdge = edges.Any(e =>
+                e.ChildTable == "TreatmentItems" &&
+                e.ChildColumn == "TreatmentPlanId" &&
+                e.ParentTable == "TreatmentPlans");
+            if (!hasTreatmentItemsEdge &&
+                await TableColumnExistsAsync(connection, dbTransaction, "TreatmentItems", "TreatmentPlanId") &&
+                await TableColumnExistsAsync(connection, dbTransaction, "TreatmentPlans", "Id"))
+            {
+                edges.Add(new ForeignKeyEdge("TreatmentItems", "TreatmentPlanId", "TreatmentPlans", "Id"));
+            }
+
+            var edgesByParent = edges
+                .GroupBy(e => e.ParentTable)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            await DeleteRowsMatchingColumnAsync(
+                connection,
+                dbTransaction,
+                tableName: "pacientes",
+                filterColumn: "id",
+                filterValues: new List<object> { id },
+                edgesByParent: edgesByParent,
+                activePath: new HashSet<string>(),
+                depth: 0);
+
+            await transaction.CommitAsync();
+            _context.ChangeTracker.Clear();
+        });
 
         await DeletePhysicalFilesAsync(id, fileUrls);
     }
@@ -587,25 +624,12 @@ public class PatientRepository : IPatientRepository
     private static string QuoteIdentifier(string identifier) =>
         "\"" + identifier.Replace("\"", "\"\"") + "\"";
 
-    public async Task<int> CountAsync(string? searchTerm)
+    public Task<int> CountAsync(string? searchTerm) =>
+        CountWithCpfScopeAsync(searchTerm, null);
+
+    public async Task<int> CountWithCpfScopeAsync(string? searchTerm, IReadOnlyCollection<Guid>? cpfAllowedPatientIds)
     {
-        var query = _context.Patients.AsNoTracking().Where(p => p.IsActive);
-
-        if (!string.IsNullOrWhiteSpace(searchTerm))
-        {
-            var term = searchTerm.Trim().ToLowerInvariant();
-            var hasLetters = term.Any(char.IsLetter);
-            var digits = hasLetters ? string.Empty : new string(term.Where(char.IsDigit).ToArray());
-            var alnum = new string(term.Where(char.IsLetterOrDigit).ToArray());
-            query = query.Where(p =>
-                p.FullName.ToLower().Contains(term) ||
-                (p.SocialName != null && p.SocialName.ToLower().Contains(term)) ||
-                (p.ProntuarioCode != null && p.ProntuarioCode.ToLower().Contains(term)) ||
-                (alnum.Length > 0 && p.ProntuarioCode != null && p.ProntuarioCode.Replace("-", "").ToLower().Contains(alnum)) ||
-                p.CPF.Contains(term) ||
-                (digits.Length > 0 && p.CPF.Contains(digits)));
-        }
-
+        var query = ApplySearchFilter(_context.Patients.AsNoTracking().Where(p => p.IsActive), searchTerm, cpfAllowedPatientIds);
         return await query.CountAsync();
     }
 

@@ -162,9 +162,10 @@ class SyncService {
       pullFailures.add('pacientes');
     }
     try {
+      final now = DateTime.now();
       final appointments = await _ref.read(appointmentRepositoryProvider).getAppointments(
-            start: DateTime(2000),
-            end: DateTime(2100),
+            start: now.subtract(const Duration(days: 365)),
+            end: now.add(const Duration(days: 180)),
           );
       appointmentsCount = appointments.length;
     } catch (e) {

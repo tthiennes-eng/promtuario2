@@ -34,10 +34,10 @@ final allAppointmentsProvider = FutureProvider<List<Appointment>>((ref) async {
     return const [];
   }
   final repository = ref.watch(appointmentRepositoryProvider);
-  // Busca histórico amplo para garantir que todos os atendimentos apareçam
+  final now = DateTime.now();
   return await repository.getAppointments(
-    start: DateTime(2000), 
-    end: DateTime(2100),
+    start: now.subtract(const Duration(days: 365)),
+    end: now.add(const Duration(days: 180)),
   );
 });
 

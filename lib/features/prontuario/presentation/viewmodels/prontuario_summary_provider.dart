@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
@@ -24,7 +25,11 @@ final prontuarioSummaryProvider =
   }
 
   realtime.on('ProntuarioUpdated', onProntuarioUpdated);
-  ref.onDispose(() => realtime.off('ProntuarioUpdated', onProntuarioUpdated));
+  unawaited(realtime.joinPatientGroup(patientId));
+  ref.onDispose(() {
+    realtime.off('ProntuarioUpdated', onProntuarioUpdated);
+    unawaited(realtime.leavePatientGroup(patientId));
+  });
 
   return repo.getProntuarioSummary(patientId);
 });
@@ -42,7 +47,11 @@ final clinicalTimelineProvider =
   }
 
   realtime.on('ProntuarioUpdated', onProntuarioUpdated);
-  ref.onDispose(() => realtime.off('ProntuarioUpdated', onProntuarioUpdated));
+  unawaited(realtime.joinPatientGroup(patientId));
+  ref.onDispose(() {
+    realtime.off('ProntuarioUpdated', onProntuarioUpdated);
+    unawaited(realtime.leavePatientGroup(patientId));
+  });
 
   return repo.getClinicalTimeline(patientId);
 });

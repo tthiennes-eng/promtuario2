@@ -15,7 +15,9 @@ class RealtimeService {
   final Future<String?> Function()? _onRefreshToken;
   HubConnection? _hubConnection;
   Completer<void>? _initCompleter;
+  int _generation = 0;
   final Map<String, List<void Function(List<Object?>?)>> _listeners = {};
+  final Map<String, int> _patientGroupRefCounts = {};
   final _logger = Logger('RealtimeService');
 
   RealtimeService(
@@ -59,6 +61,56 @@ class RealtimeService {
     return token ?? '';
   }
 
+  Future<void> _rejoinActivePatientGroups(HubConnection connection) async {
+    if (connection.state != HubConnectionState.Connected) return;
+    final activeIds = List<String>.from(_patientGroupRefCounts.keys);
+    for (final pid in activeIds) {
+      if ((_patientGroupRefCounts[pid] ?? 0) <= 0) continue;
+      try {
+        await connection.invoke('JoinPatientGroup', args: [pid]);
+      } catch (e) {
+        _logger.fine('Aviso ao ingressar no grupo clínico do paciente $pid: $e');
+      }
+    }
+  }
+
+  /// Inscreve a conexão SignalR no grupo do paciente (com contagem de referências),
+  /// permitindo que Alunos recebam `ProntuarioUpdated` em tempo real.
+  Future<void> joinPatientGroup(String patientId) async {
+    final normalized = patientId.trim();
+    if (normalized.isEmpty) return;
+    final prev = _patientGroupRefCounts[normalized] ?? 0;
+    _patientGroupRefCounts[normalized] = prev + 1;
+    if (prev > 0) return;
+
+    final conn = _hubConnection;
+    if (conn != null && conn.state == HubConnectionState.Connected) {
+      try {
+        await conn.invoke('JoinPatientGroup', args: [normalized]);
+      } catch (e) {
+        _logger.fine('Aviso ao entrar em JoinPatientGroup($normalized): $e');
+      }
+    }
+  }
+
+  /// Remove a inscrição do grupo do paciente quando não houver mais telas/providers observando.
+  Future<void> leavePatientGroup(String patientId) async {
+    final normalized = patientId.trim();
+    if (normalized.isEmpty) return;
+    final prev = _patientGroupRefCounts[normalized] ?? 0;
+    if (prev <= 1) {
+      _patientGroupRefCounts.remove(normalized);
+      final conn = _hubConnection;
+      if (conn != null && conn.state == HubConnectionState.Connected) {
+        try {
+          await conn.invoke('LeavePatientGroup', args: [normalized]);
+        } catch (_) {}
+      }
+    } else {
+      _patientGroupRefCounts[normalized] = prev - 1;
+    }
+  }
+
   /// Inicializa a conexão autenticada com o Hub do SignalR.
   Future<void> init() async {
     final currentState = _hubConnection?.state;
@@ -72,11 +124,13 @@ class RealtimeService {
       return _initCompleter!.future;
     }
 
+    final gen = ++_generation;
     final completer = Completer<void>();
     _initCompleter = completer;
 
     try {
       final initialToken = await _resolveValidAccessToken();
+      if (gen != _generation) return;
       if (initialToken.isEmpty) {
         _logger.warning('Tentativa de conexão SignalR sem token de acesso.');
         return;
@@ -90,6 +144,7 @@ class RealtimeService {
           await previous.stop();
         } catch (_) {}
       }
+      if (gen != _generation) return;
 
       final httpOptions = HttpConnectionOptions(
         // Busca sempre o token válido mais recente, renovando se estiver expirado
@@ -112,11 +167,28 @@ class RealtimeService {
         }
       });
 
+      connection.onreconnected(({connectionId}) {
+        if (gen == _generation && identical(_hubConnection, connection)) {
+          unawaited(_rejoinActivePatientGroups(connection));
+        }
+      });
+
+      if (gen != _generation) return;
       _hubConnection = connection;
 
       try {
         await connection.start();
+        if (gen != _generation) {
+          if (identical(_hubConnection, connection)) {
+            _hubConnection = null;
+          }
+          try {
+            await connection.stop();
+          } catch (_) {}
+          return;
+        }
         _logger.info('Conexão SignalR estabelecida com sucesso.');
+        await _rejoinActivePatientGroups(connection);
       } catch (e) {
         _logger.severe('Falha ao conectar no SignalR: $e');
       }
@@ -149,8 +221,9 @@ class RealtimeService {
     _hubConnection?.off(methodName, method: callback);
   }
 
-  /// Encerra a conexão atual.
+  /// Encerra a conexão atual e invalida qualquer init() concorrente em andamento.
   Future<void> stop() async {
+    _generation++;
     final conn = _hubConnection;
     _hubConnection = null;
     if (conn != null) {

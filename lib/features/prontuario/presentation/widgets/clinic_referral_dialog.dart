@@ -246,6 +246,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
+                  key: ValueKey('ref_origin_${safeOrigin ?? ''}'),
                   initialValue: safeOrigin,
                   isExpanded: true,
                   decoration: const InputDecoration(
@@ -260,6 +261,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<Clinic>(
+                  key: ValueKey('ref_dest_${safeDest?.id ?? ''}'),
                   initialValue: safeDest,
                   isExpanded: true,
                   decoration: const InputDecoration(

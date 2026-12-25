@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
@@ -16,6 +17,37 @@ class AttachmentRepository implements IAttachmentRepository {
   final String? Function(String patientId)? _resolveResponsiblePair;
   final Future<bool> Function()? _canUseUnsyncedLocalFn;
   final _logger = Logger('AttachmentRepository');
+
+  static const String stagingFolderName = 'pending_uploads';
+
+  /// Retorna o diretório privado do aplicativo usado para cópias de anexos pendentes offline.
+  static Future<Directory> resolveStagingDirectory() async {
+    Directory baseDir;
+    try {
+      baseDir = await getApplicationSupportDirectory();
+    } catch (_) {
+      baseDir = Directory(p.join(Directory.systemTemp.path, 'sigodonto_support'));
+    }
+    final stagingDir = Directory(p.join(baseDir.path, stagingFolderName));
+    if (!await stagingDir.exists()) {
+      await stagingDir.create(recursive: true);
+    }
+    return stagingDir;
+  }
+
+  /// Verifica se [filePath] aponta estritamente para um arquivo dentro do diretório privado
+  /// de staging do aplicativo (evita excluir arquivos originais do usuário ao descartar pendências).
+  static Future<bool> isInsideStagingDir(String filePath) async {
+    if (filePath.trim().isEmpty || _isRemotePath(filePath)) return false;
+    try {
+      final stagingDir = await resolveStagingDirectory();
+      final canonicalRoot = p.canonicalize(stagingDir.path);
+      final canonicalTarget = p.canonicalize(filePath);
+      return p.isWithin(canonicalRoot, canonicalTarget);
+    } catch (_) {
+      return false;
+    }
+  }
 
   static const Set<String> _knownExtensions = {
     '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic',
@@ -336,10 +368,24 @@ class AttachmentRepository implements IAttachmentRepository {
       _logger.warning('Upload remoto de anexo falhou, salvando localmente: $e');
     }
 
+    final attachmentId = const Uuid().v4();
+    var stagedPath = file.path;
+    try {
+      if (await file.exists()) {
+        final stagingDir = await resolveStagingDirectory();
+        final baseName = p.basename(file.path).replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+        final targetPath = p.join(stagingDir.path, '${attachmentId}_$baseName');
+        await file.copy(targetPath);
+        stagedPath = targetPath;
+      }
+    } catch (copyErr) {
+      _logger.warning('Aviso ao copiar anexo offline para diretório privado de staging: $copyErr');
+    }
+
     final attachment = Attachment(
-      id: const Uuid().v4(),
+      id: attachmentId,
       patientId: patientId,
-      localPath: file.path,
+      localPath: stagedPath,
       type: type,
       description: displayTitle,
       createdAt: DateTime.now(),

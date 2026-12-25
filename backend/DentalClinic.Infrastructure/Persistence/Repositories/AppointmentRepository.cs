@@ -115,7 +115,7 @@ public class AppointmentRepository : IAppointmentRepository
             query = query.Where(a => a.ClinicId == clinicId.Value);
         }
 
-        return await query.OrderBy(a => a.StartTime).ToListAsync();
+        return await query.OrderBy(a => a.StartTime).Take(5000).ToListAsync();
     }
 
     public async Task<IEnumerable<Appointment>> GetByPatientIdAsync(Guid patientId)
@@ -127,6 +127,59 @@ public class AppointmentRepository : IAppointmentRepository
             .Where(a => a.PatientId == patientId)
             .OrderByDescending(a => a.StartTime)
             .ToListAsync();
+    }
+
+    public async Task<IEnumerable<Appointment>> GetByPatientIdsAsync(IReadOnlyCollection<Guid> patientIds)
+    {
+        if (patientIds == null || patientIds.Count == 0)
+            return Array.Empty<Appointment>();
+
+        return await _context.Appointments
+            .AsNoTracking()
+            .Where(a => patientIds.Contains(a.PatientId))
+            .OrderBy(a => a.StartTime)
+            .ToListAsync();
+    }
+
+    public async Task<HashSet<Guid>> GetUnassignedArrivedPatientIdsAsync(Guid? clinicId = null)
+    {
+        var query = _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.Status == AppointmentStatus.Arrived &&
+                        (a.StudentId == null || a.StudentId == Guid.Empty));
+        if (clinicId.HasValue)
+        {
+            query = query.Where(a => a.ClinicId == clinicId.Value);
+        }
+        var ids = await query.Select(a => a.PatientId).Distinct().ToListAsync();
+        return ids.ToHashSet();
+    }
+
+    public async Task<HashSet<Guid>> GetPatientIdsOnlyInOtherClinicsAsync(Guid clinicId)
+    {
+        var inThisClinic = (await _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.ClinicId == clinicId)
+            .Select(a => a.PatientId)
+            .Distinct()
+            .ToListAsync()).ToHashSet();
+
+        var elsewhereNonCancelled = await _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.ClinicId != clinicId && a.Status != AppointmentStatus.Cancelled)
+            .Select(a => a.PatientId)
+            .Distinct()
+            .ToListAsync();
+
+        var excluded = new HashSet<Guid>();
+        foreach (var pid in elsewhereNonCancelled)
+        {
+            if (!inThisClinic.Contains(pid))
+            {
+                excluded.Add(pid);
+            }
+        }
+        return excluded;
     }
 
     public async Task<HashSet<Guid>> GetLinkedPatientIdsByStudentAsync(Guid studentId)

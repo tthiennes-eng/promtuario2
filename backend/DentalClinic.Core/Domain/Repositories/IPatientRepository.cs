@@ -9,10 +9,14 @@ public interface IPatientRepository
 {
     Task<Patient?> GetByIdAsync(Guid id);
     Task<IEnumerable<Patient>> GetAllAsync(int page, int pageSize, string? searchTerm);
+    Task<IEnumerable<Patient>> GetAllWithCpfScopeAsync(int page, int pageSize, string? searchTerm, IReadOnlyCollection<Guid>? cpfAllowedPatientIds)
+        => GetAllAsync(page, pageSize, searchTerm);
     Task AddAsync(Patient patient);
     Task UpdateAsync(Patient patient);
     Task DeleteAsync(Guid id);
     Task<int> CountAsync(string? searchTerm);
+    Task<int> CountWithCpfScopeAsync(string? searchTerm, IReadOnlyCollection<Guid>? cpfAllowedPatientIds)
+        => CountAsync(searchTerm);
 
     /// <summary>
     /// Anonimiza os dados pessoais do paciente conforme a LGPD.

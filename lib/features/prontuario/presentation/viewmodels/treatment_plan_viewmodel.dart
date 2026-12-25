@@ -114,59 +114,74 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
   }
 
   Future<void> updateItemStatus(String planId, String itemId, TreatmentItemStatus status) async {
-    final currentState = state.valueOrNull ?? [];
-    final apiStatus = switch (status) {
-      TreatmentItemStatus.pending => 'Pending',
-      TreatmentItemStatus.inProgress => 'InProgress',
-      TreatmentItemStatus.completed => 'Completed',
-      TreatmentItemStatus.canceled => 'Cancelled',
-    };
-    final result = await AsyncValue.guard(() async {
+    final link = _keepAlive?.call();
+    try {
+      final currentState = state.valueOrNull ?? [];
+      final apiStatus = switch (status) {
+        TreatmentItemStatus.pending => 'Pending',
+        TreatmentItemStatus.inProgress => 'InProgress',
+        TreatmentItemStatus.completed => 'Completed',
+        TreatmentItemStatus.canceled => 'Cancelled',
+      };
       final repo = _ref.read(prontuarioRepositoryProvider);
-      await repo.updateTreatmentItemStatus(planId, itemId, apiStatus);
-      return repo.getTreatmentPlans(_patientId);
-    });
-    if (result is AsyncError) {
-      if (mounted) state = AsyncValue.data(currentState);
-      throw result.error!;
-    }
-    if (mounted) {
-      state = result;
-      _invalidateSummary();
+      final result = await AsyncValue.guard(() async {
+        await repo.updateTreatmentItemStatus(planId, itemId, apiStatus);
+        return repo.getTreatmentPlans(_patientId);
+      });
+      if (result is AsyncError) {
+        if (mounted) state = AsyncValue.data(currentState);
+        throw result.error!;
+      }
+      if (mounted) {
+        state = result;
+        _invalidateSummary();
+      }
+    } finally {
+      link?.close();
     }
   }
 
   Future<void> approvePlan(String planId) async {
-    final currentState = state.valueOrNull ?? [];
-    final result = await AsyncValue.guard(() async {
+    final link = _keepAlive?.call();
+    try {
+      final currentState = state.valueOrNull ?? [];
       final repo = _ref.read(prontuarioRepositoryProvider);
-      await repo.approveTreatmentPlan(planId);
-      return repo.getTreatmentPlans(_patientId);
-    });
-    if (result is AsyncError) {
-      if (mounted) state = AsyncValue.data(currentState);
-      throw result.error!;
-    }
-    if (mounted) {
-      state = result;
-      _invalidateSummary();
+      final result = await AsyncValue.guard(() async {
+        await repo.approveTreatmentPlan(planId);
+        return repo.getTreatmentPlans(_patientId);
+      });
+      if (result is AsyncError) {
+        if (mounted) state = AsyncValue.data(currentState);
+        throw result.error!;
+      }
+      if (mounted) {
+        state = result;
+        _invalidateSummary();
+      }
+    } finally {
+      link?.close();
     }
   }
 
   Future<void> removeItem(String planId, String itemId) async {
-    final currentState = state.valueOrNull ?? [];
-    final result = await AsyncValue.guard(() async {
+    final link = _keepAlive?.call();
+    try {
+      final currentState = state.valueOrNull ?? [];
       final repo = _ref.read(prontuarioRepositoryProvider);
-      await repo.removeTreatmentItem(planId, itemId);
-      return repo.getTreatmentPlans(_patientId);
-    });
-    if (result is AsyncError) {
-      if (mounted) state = AsyncValue.data(currentState);
-      throw result.error!;
-    }
-    if (mounted) {
-      state = result;
-      _invalidateSummary();
+      final result = await AsyncValue.guard(() async {
+        await repo.removeTreatmentItem(planId, itemId);
+        return repo.getTreatmentPlans(_patientId);
+      });
+      if (result is AsyncError) {
+        if (mounted) state = AsyncValue.data(currentState);
+        throw result.error!;
+      }
+      if (mounted) {
+        state = result;
+        _invalidateSummary();
+      }
+    } finally {
+      link?.close();
     }
   }
 }

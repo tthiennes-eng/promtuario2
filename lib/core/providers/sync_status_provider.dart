@@ -9,6 +9,7 @@ import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/sync_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 
 class PendingSyncSummary {
   final int patients;
@@ -148,7 +149,10 @@ final pendingSyncSummaryProvider = FutureProvider.autoDispose<PendingSyncSummary
   ref.watch(pendingSyncEpochProvider);
 
   final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
-  if (!OfflineDemoSession.isActive && currentUserId != null && currentUserId.isNotEmpty) {
+  if (!OfflineDemoSession.isActive) {
+    if (currentUserId == null || currentUserId.isEmpty) {
+      return const PendingSyncSummary();
+    }
     final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
     if (ownerId != null && ownerId.isNotEmpty && ownerId != currentUserId) {
       return const PendingSyncSummary();
@@ -251,12 +255,11 @@ class SyncCoordinator {
   Future<void> discardPendingLocalRecords() async {
     if (!OfflineDemoSession.isActive) {
       final currentUserId = _ref.read(authViewModelProvider).user?.id;
+      if (currentUserId == null || currentUserId.isEmpty) {
+        return;
+      }
       final ownerId = await _ref.read(storageServiceProvider).getPendingQueueOwnerId();
-      if (ownerId != null &&
-          ownerId.isNotEmpty &&
-          currentUserId != null &&
-          currentUserId.isNotEmpty &&
-          ownerId != currentUserId) {
+      if (ownerId != null && ownerId.isNotEmpty && ownerId != currentUserId) {
         return;
       }
     }
@@ -351,9 +354,11 @@ class SyncCoordinator {
       await (db.delete(db.auditLocal)..where((t) => t.isSynced.equals(false))).go();
     });
 
+    // Nunca exclui arquivos originais do usuário: apenas cópias dentro do diretório privado de staging.
     if (!kIsWeb) {
       for (final path in filesToDelete) {
         try {
+          if (!await AttachmentRepository.isInsideStagingDir(path)) continue;
           final file = File(path);
           if (await file.exists()) {
             await file.delete();
@@ -370,6 +375,7 @@ class SyncCoordinator {
 
     // Re-baixa silenciosamente registros já existentes no servidor caso tenham sido editados offline.
     if (!OfflineDemoSession.isActive && _ref.read(authViewModelProvider).user != null) {
+      final now = DateTime.now();
       unawaited(Future.wait<void>([
         _ref
             .read(proceduresRepositoryProvider)
@@ -381,7 +387,10 @@ class SyncCoordinator {
             .then<void>((_) {}, onError: (_) {}),
         _ref
             .read(appointmentRepositoryProvider)
-            .getAppointments(start: DateTime(2000), end: DateTime(2100))
+            .getAppointments(
+              start: now.subtract(const Duration(days: 365)),
+              end: now.add(const Duration(days: 180)),
+            )
             .then<void>((_) {}, onError: (_) {}),
       ]));
     }

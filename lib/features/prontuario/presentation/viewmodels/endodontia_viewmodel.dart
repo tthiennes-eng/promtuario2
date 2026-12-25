@@ -6,8 +6,11 @@ import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_sum
 class EndodontiaViewModel extends StateNotifier<AsyncValue<Map<String, dynamic>?>> {
   final Ref ref;
   final String patientId;
+  final KeepAliveLink Function()? _keepAlive;
 
-  EndodontiaViewModel(this.ref, this.patientId) : super(const AsyncValue.loading()) {
+  EndodontiaViewModel(this.ref, this.patientId, {KeepAliveLink Function()? keepAlive})
+      : _keepAlive = keepAlive,
+        super(const AsyncValue.loading()) {
     load();
   }
 
@@ -37,21 +40,26 @@ class EndodontiaViewModel extends StateNotifier<AsyncValue<Map<String, dynamic>?
 
   Future<void> load() async {
     if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
     state = const AsyncValue.loading();
-    final result = await AsyncValue.guard(() =>
-      ref.read(prontuarioRepositoryProvider).getEndodontia(patientId)
-    );
+    final result = await AsyncValue.guard(() => repo.getEndodontia(patientId));
     if (!mounted) return;
     state = result;
   }
 
   Future<void> save(Map<String, dynamic> data) async {
-    await ref.read(prontuarioRepositoryProvider).saveEndodontia(patientId, data);
-    if (!mounted) return;
-    state = AsyncValue.data(data);
-    final baseId = basePatientId;
-    ref.invalidate(prontuarioSummaryProvider(baseId));
-    ref.invalidate(clinicalTimelineProvider(baseId));
+    final link = _keepAlive?.call();
+    try {
+      final repo = ref.read(prontuarioRepositoryProvider);
+      await repo.saveEndodontia(patientId, data);
+      if (!mounted) return;
+      state = AsyncValue.data(data);
+      final baseId = basePatientId;
+      ref.invalidate(prontuarioSummaryProvider(baseId));
+      ref.invalidate(clinicalTimelineProvider(baseId));
+    } finally {
+      link?.close();
+    }
   }
 }
 
@@ -61,7 +69,7 @@ final endodontiaViewModelProvider = StateNotifierProvider.autoDispose
   ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
-  final notifier = EndodontiaViewModel(ref, patientId);
+  final notifier = EndodontiaViewModel(ref, patientId, keepAlive: ref.keepAlive);
   final baseId = notifier.basePatientId;
 
   void onProntuarioUpdated(List<Object?>? args) {

@@ -350,12 +350,25 @@ class ProceduresRepository implements IProceduresRepository {
                     ?.toString()
                     .trim()
                 : null;
-            await (_localDb.delete(_localDb.clinicsLocal)
-                  ..where((t) => t.id.equals(row.id)))
-                .go();
-            if (serverId != null && serverId.isNotEmpty) {
-              await _upsertLocalClinic(clinic, id: serverId);
-            }
+            await _localDb.transaction(() async {
+              if (serverId != null && serverId.isNotEmpty && serverId != row.id) {
+                await (_localDb.update(_localDb.appointmentsLocal)
+                      ..where((t) => t.clinicId.equals(row.id)))
+                    .write(drift_db.AppointmentsLocalCompanion(clinicId: Value(serverId)));
+                await (_localDb.update(_localDb.waitListLocal)
+                      ..where((t) => t.clinicId.equals(row.id)))
+                    .write(drift_db.WaitListLocalCompanion(clinicId: Value(serverId)));
+                await (_localDb.update(_localDb.evolutionsLocal)
+                      ..where((t) => t.clinicId.equals(row.id)))
+                    .write(drift_db.EvolutionsLocalCompanion(clinicId: Value(serverId)));
+              }
+              await (_localDb.delete(_localDb.clinicsLocal)
+                    ..where((t) => t.id.equals(row.id)))
+                  .go();
+              if (serverId != null && serverId.isNotEmpty) {
+                await _upsertLocalClinic(clinic, id: serverId);
+              }
+            });
           } else {
             await _apiClient.instance.put(
               '/clinics/${row.id}',
@@ -368,6 +381,16 @@ class ProceduresRepository implements IProceduresRepository {
           // Nunca apaga edição pendente em 403/5xx/rede; mantém pendente para usuário autorizado.
           if (status == 403 || status == null || status >= 500) {
             continue;
+          }
+          // Rejeição permanente (400/404/409): desbloqueia fila local e reconcilia com o servidor ao final.
+          if (status == 400 || status == 404 || status == 409) {
+            if (pendingCreate) {
+              await (_localDb.delete(_localDb.clinicsLocal)
+                    ..where((t) => t.id.equals(row.id)))
+                  .go();
+            } else {
+              await _upsertLocalClinic(clinic, id: row.id, pendingSync: false, pendingCreate: false);
+            }
           }
           debugPrint('Aviso ao sincronizar clínica ${row.id} (HTTP $status): ${e.message}');
         } catch (e) {
