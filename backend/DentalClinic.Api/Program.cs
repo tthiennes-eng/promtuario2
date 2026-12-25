@@ -30,11 +30,12 @@ if (string.IsNullOrWhiteSpace(connectionString))
 var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
 dataSourceBuilder.EnableDynamicJson();
 var dataSource = dataSourceBuilder.Build();
+builder.Services.AddSingleton(dataSource);
 
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseNpgsql(dataSource));
+    options.UseNpgsql(dataSource, npgsql => npgsql.EnableRetryOnFailure(maxRetryCount: 3)));
 
-builder.Services.AddMemoryCache();
+builder.Services.AddMemoryCache(options => options.SizeLimit = 32);
 
 // 2. Injeção de Dependências
 builder.Services.AddScoped<IUserRepository, UserRepository>();
@@ -272,8 +273,10 @@ if (app.Environment.IsDevelopment())
 }
 
 // Garante existência da pasta de uploads, servida apenas via endpoint autenticado /api/Anexos/{id}/file
-var uploadsDir = builder.Configuration["Storage:LocalPath"]
-    ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "uploads");
+var configuredUploadsDir = builder.Configuration["Storage:LocalPath"];
+var uploadsDir = string.IsNullOrWhiteSpace(configuredUploadsDir)
+    ? Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "uploads")
+    : configuredUploadsDir.Trim();
 Directory.CreateDirectory(uploadsDir);
 
 app.UseCors("AllowFlutter");

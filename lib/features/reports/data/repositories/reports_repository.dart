@@ -9,8 +9,16 @@ import '../../domain/repositories/i_reports_repository.dart';
 class ReportsRepository implements IReportsRepository {
   final ApiClient _apiClient;
   final AppDatabase? _localDb;
+  final Future<bool> Function()? _canUseUnsyncedLocalFn;
 
-  ReportsRepository(this._apiClient, [this._localDb]);
+  ReportsRepository(this._apiClient, [this._localDb, this._canUseUnsyncedLocalFn]);
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (OfflineDemoSession.isActive) return true;
+    final fn = _canUseUnsyncedLocalFn;
+    if (fn == null) return true;
+    return await fn();
+  }
 
   DateTime _endOfDayIfMidnight(DateTime end) {
     if (end.hour == 0 && end.minute == 0 && end.second == 0 && end.millisecond == 0) {
@@ -100,13 +108,16 @@ class ReportsRepository implements IReportsRepository {
       );
     }
 
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     final endInclusive = DateTime(end.year, end.month, end.day, 23, 59, 59);
     final clinics = await db.select(db.clinicsLocal).get();
     final clinicNames = <String, String>{for (final c in clinics) c.id: c.name};
     final allAppointments = await db.select(db.appointmentsLocal).get();
-    final appointments = OfflineDemoSession.isActive
-        ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
-        : allAppointments.where((a) => !OfflineDemoSession.isDemoId(a.id)).toList();
+    final appointments = (OfflineDemoSession.isActive
+            ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id))
+            : allAppointments.where((a) => !OfflineDemoSession.isDemoId(a.id)))
+        .where((a) => a.isSynced || canUseUnsynced)
+        .toList();
 
     final filtered = appointments.where((a) {
       final localStart = a.startTime.toLocal();
@@ -197,6 +208,7 @@ class ReportsRepository implements IReportsRepository {
     final db = _localDb;
     if (db == null) return const [];
 
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     final endInclusive = DateTime(end.year, end.month, end.day, 23, 59, 59);
     final clinics = await db.select(db.clinicsLocal).get();
     final clinicNameFilter = (clinicId != null && clinicId.isNotEmpty)
@@ -207,6 +219,7 @@ class ReportsRepository implements IReportsRepository {
     final appts = (OfflineDemoSession.isActive
             ? allAppts.where((a) => OfflineDemoSession.isDemoId(a.id))
             : allAppts.where((a) => !OfflineDemoSession.isDemoId(a.id)))
+        .where((a) => a.isSynced || canUseUnsynced)
         .where((a) {
       final localStart = a.startTime.toLocal();
       if (localStart.isBefore(start) || localStart.isAfter(endInclusive)) return false;
@@ -218,6 +231,7 @@ class ReportsRepository implements IReportsRepository {
     final evos = (OfflineDemoSession.isActive
             ? allEvos.where((e) => OfflineDemoSession.isDemoId(e.patientId))
             : allEvos.where((e) => !OfflineDemoSession.isDemoId(e.patientId)))
+        .where((e) => e.isSynced || canUseUnsynced)
         .where((e) {
       final localCreated = e.createdAt.toLocal();
       if (localCreated.isBefore(start) || localCreated.isAfter(endInclusive)) return false;

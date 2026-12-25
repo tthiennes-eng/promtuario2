@@ -91,7 +91,7 @@ public class DocumentosController : ControllerBase
         }
 
         var validItems = request.Items?
-            .Where(i => !string.IsNullOrWhiteSpace(i.MedicineName))
+            .Where(i => i != null && !string.IsNullOrWhiteSpace(i.MedicineName))
             .ToList() ?? new List<PrescriptionItemDto>();
         if (validItems.Count == 0)
             return BadRequest(new { message = "Adicione pelo menos um medicamento válido à receita." });

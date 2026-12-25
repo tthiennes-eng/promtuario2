@@ -37,6 +37,17 @@ public class ClinicRepository : IClinicRepository
         _context = context;
     }
 
+    private static bool IsMissingColumnError(Exception ex)
+    {
+        for (var cur = ex; cur != null; cur = cur.InnerException)
+        {
+            if (cur is OperationCanceledException) return false;
+            if (cur.Message.Contains("42703", StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
     public async Task<IEnumerable<Clinic>> GetAllAsync(bool includeInactive = false)
     {
         List<Clinic> clinics;
@@ -50,9 +61,9 @@ public class ClinicRepository : IClinicRepository
 
             clinics = await query.ToListAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsMissingColumnError(ex))
         {
-            Console.WriteLine($">>> AVISO em ClinicRepository.GetAllAsync (auto-corrigindo schema): {ex.Message}");
+            Console.WriteLine($">>> AVISO em ClinicRepository.GetAllAsync (auto-corrigindo schema 42703): {ex.Message}");
             await EnsureClinicColumnsAsync();
             try
             {
@@ -248,9 +259,9 @@ public class ClinicRepository : IClinicRepository
         {
             return await _context.Set<Clinic>().FindAsync(id);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsMissingColumnError(ex))
         {
-            Console.WriteLine($">>> AVISO em ClinicRepository.GetByIdAsync (auto-corrigindo schema): {ex.Message}");
+            Console.WriteLine($">>> AVISO em ClinicRepository.GetByIdAsync (auto-corrigindo schema 42703): {ex.Message}");
             await EnsureClinicColumnsAsync();
             try
             {
@@ -271,7 +282,7 @@ public class ClinicRepository : IClinicRepository
             await _context.Set<Clinic>().AddAsync(clinic);
             await _context.SaveChangesAsync();
         }
-        catch (Exception ex) when (ex.Message.Contains("42703", StringComparison.Ordinal) || (ex.InnerException?.Message.Contains("42703", StringComparison.Ordinal) ?? false))
+        catch (Exception ex) when (IsMissingColumnError(ex))
         {
             await EnsureClinicColumnsAsync();
             await _context.SaveChangesAsync();
@@ -289,7 +300,7 @@ public class ClinicRepository : IClinicRepository
             }
             await _context.SaveChangesAsync();
         }
-        catch (Exception ex) when (ex.Message.Contains("42703", StringComparison.Ordinal) || (ex.InnerException?.Message.Contains("42703", StringComparison.Ordinal) ?? false))
+        catch (Exception ex) when (IsMissingColumnError(ex))
         {
             await EnsureClinicColumnsAsync();
             await _context.SaveChangesAsync();

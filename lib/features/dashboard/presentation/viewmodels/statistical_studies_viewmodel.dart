@@ -73,10 +73,19 @@ class StatisticalFilter {
 final statisticalStudiesRepositoryProvider = Provider<StatisticalStudiesRepository>((ref) {
   final api = ref.watch(apiClientProvider);
   final db = ref.watch(databaseProvider);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return StatisticalStudiesRepository(
     api,
     db,
     getCurrentRole: () => ref.read(authViewModelProvider).user?.role,
+    canUseUnsyncedLocal: () async {
+      final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
+      return ownerId != null &&
+          ownerId.isNotEmpty &&
+          currentUserId != null &&
+          currentUserId.isNotEmpty &&
+          ownerId == currentUserId;
+    },
   );
 });
 

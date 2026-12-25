@@ -9,6 +9,7 @@ namespace DentalClinic.Infrastructure.Security;
 public class PasswordHasher : IPasswordHasher
 {
     private const int WorkFactor = 12;
+    private const string EnhancedPrefix = "enh$";
 
     public string HashPassword(string password)
     {
@@ -17,7 +18,7 @@ public class PasswordHasher : IPasswordHasher
             throw new ArgumentException("A senha não pode ser vazia.", nameof(password));
         }
 
-        return BCrypt.Net.BCrypt.EnhancedHashPassword(password, WorkFactor);
+        return EnhancedPrefix + BCrypt.Net.BCrypt.EnhancedHashPassword(password, WorkFactor);
     }
 
     public bool VerifyPassword(string password, string passwordHash)
@@ -29,6 +30,11 @@ public class PasswordHasher : IPasswordHasher
 
         try
         {
+            if (passwordHash.StartsWith(EnhancedPrefix, StringComparison.Ordinal))
+            {
+                return BCrypt.Net.BCrypt.EnhancedVerify(password, passwordHash[EnhancedPrefix.Length..]);
+            }
+
             if (BCrypt.Net.BCrypt.EnhancedVerify(password, passwordHash))
             {
                 return true;

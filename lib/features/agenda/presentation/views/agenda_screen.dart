@@ -789,13 +789,15 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             children: [
               const Icon(Icons.hail_rounded, size: 17, color: waitingColor),
               const SizedBox(width: 8),
-              Text(
-                'SALA DE ESPERA — ${waiting.length} paciente(s) aguardando na recepção',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 12,
-                  color: waitingColor,
-                  letterSpacing: 0.3,
+              Expanded(
+                child: Text(
+                  'SALA DE ESPERA — ${waiting.length} paciente(s) aguardando na recepção',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
+                    color: waitingColor,
+                    letterSpacing: 0.3,
+                  ),
                 ),
               ),
             ],
@@ -1213,22 +1215,26 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
           icon: const Icon(Icons.arrow_back_ios_new, size: 18),
           onPressed: () => notifier.selectDate(selectedDate.subtract(Duration(days: stepDays))),
         ),
-        InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => _selectDate(context, selectedDate, notifier),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Column(
-              children: [
-                Text(
-                  formattedDate,
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: cs.onSurface),
-                ),
-                Text(
-                  'Toque para escolher outra data',
-                  style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
-                ),
-              ],
+        Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _selectDate(context, selectedDate, notifier),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Column(
+                children: [
+                  Text(
+                    formattedDate,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: cs.onSurface),
+                  ),
+                  Text(
+                    'Toque para escolher outra data',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

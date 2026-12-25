@@ -105,7 +105,8 @@ final userManagementRepositoryProvider = Provider<IUserManagementRepository>((re
 final dashboardRepositoryProvider = Provider<IDashboardRepository>((ref) {
   final localDb = ref.watch(databaseProvider);
   final apiClient = ref.watch(apiClientProvider);
-  return DashboardRepository(localDb, apiClient);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  return DashboardRepository(localDb, apiClient, _buildQueueOwnerCheck(ref, currentUserId));
 });
 
 final attachmentRepositoryProvider = Provider<IAttachmentRepository>((ref) {
@@ -151,5 +152,6 @@ final proceduresRepositoryProvider = Provider<IProceduresRepository>((ref) {
 final reportsRepositoryProvider = Provider<IReportsRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  return ReportsRepository(apiClient, localDb);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  return ReportsRepository(apiClient, localDb, _buildQueueOwnerCheck(ref, currentUserId));
 });

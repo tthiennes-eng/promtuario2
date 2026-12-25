@@ -226,6 +226,13 @@ public class EvolutionsController : ControllerBase
         var evolution = await _prontuarioRepository.GetEvolutionByIdAsync(id);
         if (evolution == null) return NotFound(new { message = "Evolução não encontrada." });
 
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(evolution.PatientId);
+            if (patient == null || !patient.IsActive)
+                return BadRequest(new { message = "Não é possível assinar evoluções de paciente inativo ou anonimizado." });
+        }
+
         if (evolution.IsSignedByProfessor)
             return Conflict(new { message = "Esta evolução já foi assinada digitalmente e não pode ser assinada novamente." });
 
@@ -269,6 +276,13 @@ public class EvolutionsController : ControllerBase
 
         var evolution = await _prontuarioRepository.GetEvolutionByIdAsync(id);
         if (evolution == null) return NotFound(new { message = "Evolução não encontrada." });
+
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(evolution.PatientId);
+            if (patient == null || !patient.IsActive)
+                return BadRequest(new { message = "Não é possível excluir evoluções de paciente inativo ou anonimizado." });
+        }
 
         var isAdminOrCoord = User.IsInRole("Admin") || User.IsInRole("Coordinator");
         if (evolution.IsSignedByProfessor && !isAdminOrCoord)

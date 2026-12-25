@@ -251,7 +251,12 @@ public class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Login([FromBody] LoginDto loginDto)
     {
-        var normalizedEmail = (loginDto.Email ?? string.Empty).Trim().ToLowerInvariant();
+        var rawEmail = (loginDto.Email ?? string.Empty).Trim();
+        if (rawEmail.Length > 254)
+        {
+            return Unauthorized(new { message = "Credenciais inválidas." });
+        }
+        var normalizedEmail = rawEmail.ToLowerInvariant();
         var clientIp = ResolveClientIp() ?? string.Empty;
 
         if (!TryConsumeLoginQuota(normalizedEmail, clientIp))
@@ -332,12 +337,13 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Email) || !request.Email.Contains('@'))
+        var rawEmail = request?.Email?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(rawEmail) || rawEmail.Length > 254 || !rawEmail.Contains('@'))
         {
             return BadRequest(new { message = "Informe um e-mail institucional válido." });
         }
 
-        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var normalizedEmail = rawEmail.ToLowerInvariant();
         var clientIp = ResolveClientIp() ?? string.Empty;
         var allowed = TryConsumeForgotPasswordQuota(normalizedEmail, clientIp);
 
@@ -354,32 +360,36 @@ public class AuthController : ControllerBase
                 "FORGOT_PASSWORD_REQUESTED",
                 JsonSerializer.Serialize(new { email = normalizedEmail, userFound = user != null }));
 
-            if (user != null && _notificationRepository != null)
+            if (_notificationRepository != null)
             {
                 try
                 {
+                    // Consulta destinatários em ambos os casos para reduzir discrepância de latência (timing oracle)
                     var admins = await _userRepository.GetAllAsync(UserRole.Admin);
                     var coordinators = await _userRepository.GetAllAsync(UserRole.Coordinator);
-                    var recipients = admins
-                        .Concat(coordinators)
-                        .Where(u => u.IsActive && u.Id != user.Id)
-                        .GroupBy(u => u.Id)
-                        .Select(g => g.First());
-
-                    foreach (var recipient in recipients)
+                    if (user != null)
                     {
-                        var notification = Notification.Create(
-                            recipient.Id,
-                            "Solicitação de Redefinição de Senha",
-                            $"O usuário {user.Name} ({user.EmailAddress.Value}) solicitou redefinição de senha.",
-                            NotificationType.SystemAlert,
-                            user.Id.ToString());
-                        await _notificationRepository.AddAsync(notification);
-                        if (_hubContext != null)
+                        var recipients = admins
+                            .Concat(coordinators)
+                            .Where(u => u.IsActive && u.Id != user.Id)
+                            .GroupBy(u => u.Id)
+                            .Select(g => g.First());
+
+                        foreach (var recipient in recipients)
                         {
-                            await _hubContext.Clients
-                                .Group(ClinicHub.UserGroup(recipient.Id))
-                                .SendAsync("ReceiveNotification", notification);
+                            var notification = Notification.Create(
+                                recipient.Id,
+                                "Solicitação de Redefinição de Senha",
+                                $"O usuário {user.Name} ({user.EmailAddress.Value}) solicitou redefinição de senha.",
+                                NotificationType.SystemAlert,
+                                user.Id.ToString());
+                            await _notificationRepository.AddAsync(notification);
+                            if (_hubContext != null)
+                            {
+                                await _hubContext.Clients
+                                    .Group(ClinicHub.UserGroup(recipient.Id))
+                                    .SendAsync("ReceiveNotification", notification);
+                            }
                         }
                     }
                 }

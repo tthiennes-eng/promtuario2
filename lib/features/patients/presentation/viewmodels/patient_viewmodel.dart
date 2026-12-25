@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
@@ -7,6 +8,12 @@ import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/network/realtime_service.dart';
 
 import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
+
+bool _isConfirmedLoggedOut(Ref ref) {
+  final auth = ref.read(authViewModelProvider);
+  return (auth.isLoggingOut || (auth.isInitialized && auth.user == null)) &&
+      !OfflineDemoSession.isActive;
+}
 
 /// Estado que combina a lista de pacientes com o histórico global de agendamentos.
 class PatientListState {
@@ -23,6 +30,9 @@ class PatientListState {
 final allAppointmentsProvider = FutureProvider<List<Appointment>>((ref) async {
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
   ref.watch(sessionEpochProvider);
+  if (_isConfirmedLoggedOut(ref)) {
+    return const [];
+  }
   final repository = ref.watch(appointmentRepositoryProvider);
   // Busca histórico amplo para garantir que todos os atendimentos apareçam
   return await repository.getAppointments(
@@ -89,6 +99,11 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
 
   Future<void> refresh() async {
     if (!mounted) return;
+    if (_isConfirmedLoggedOut(ref)) {
+      _fullRegistrationOrderMap = const {};
+      state = const AsyncValue.data([]);
+      return;
+    }
     _activeQuery = '';
     final seq = ++_requestSeq;
     state = const AsyncValue.loading();

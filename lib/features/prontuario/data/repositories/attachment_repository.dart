@@ -502,6 +502,15 @@ class AttachmentRepository implements IAttachmentRepository {
         orElse: () => AttachmentType.other,
       );
       final fileName = _buildUploadFileName(file, row.description);
+      // Aguarda o paciente ser sincronizado antes de enviar o anexo, evitando deleção por HTTP 404 transitório.
+      final unsyncedPatient = await (_localDb.select(_localDb.patientsLocal)
+            ..where((t) => t.id.equals(row.patientId) & t.isSynced.equals(false)))
+          .getSingleOrNull();
+      if (unsyncedPatient != null) {
+        _logger.info('Anexo pendente ($id) aguardando sincronização do paciente ${row.patientId}.');
+        return false;
+      }
+
       try {
         final uploaded = await _tryUploadRemote(
           row.patientId,

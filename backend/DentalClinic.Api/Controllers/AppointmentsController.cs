@@ -243,14 +243,48 @@ public class AppointmentsController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetByRange([FromQuery] DateTime start, [FromQuery] DateTime end, [FromQuery] Guid? clinicId = null)
     {
+        if (end < start)
+            return BadRequest(new { message = "A data final deve ser posterior à data inicial." });
+
         var clinics = (await _clinicRepository.GetAllAsync(includeInactive: true)).ToList();
         var effectiveClinicId = await ResolveClinicFilterAsync(clinicId, clinics);
 
         var appointments = await _appointmentRepository.GetByRangeAsync(start, end, effectiveClinicId);
         var clinicNamesById = clinics.ToDictionary(c => c.Id, c => c.Name);
 
-        var responses = appointments.Select(a =>
-            new AppointmentResponse(a, clinicNamesById.TryGetValue(a.ClinicId, out var name) ? name : null));
+        var isStudentOnly = User?.Identity?.IsAuthenticated == true &&
+                            User.IsInRole("Student") &&
+                            !CanManageSchedule();
+        var currentUserId = GetCurrentUserId();
+
+        var responses = new List<AppointmentResponse>();
+        foreach (var a in appointments)
+        {
+            var cName = clinicNamesById.TryGetValue(a.ClinicId, out var name) ? name : null;
+            if (!isStudentOnly)
+            {
+                responses.Add(new AppointmentResponse(a, cName));
+                continue;
+            }
+
+            // Aluno só vê seus próprios agendamentos (completos) ou agendamentos em aberto sem aluno
+            // (para poder clicar em "Assumir Atendimento" quando o paciente chegar), sem expor notas clínicas.
+            var isOwn = currentUserId.HasValue && a.StudentId == currentUserId.Value;
+            if (isOwn)
+            {
+                responses.Add(new AppointmentResponse(a, cName));
+                continue;
+            }
+
+            var isOpenForClaim = !a.StudentId.HasValue &&
+                (a.Status == AppointmentStatus.Scheduled ||
+                 a.Status == AppointmentStatus.Confirmed ||
+                 a.Status == AppointmentStatus.Arrived);
+            if (isOpenForClaim)
+            {
+                responses.Add(new AppointmentResponse(a, cName) { Notes = null });
+            }
+        }
         return Ok(responses);
     }
 
@@ -481,9 +515,25 @@ public class AppointmentsController : ControllerBase
             if (User?.IsInRole("Admin") != true)
                 return BadRequest("A clínica selecionada não existe no servidor.");
 
-            clinic = Clinic.CreateBasic(clinicName ?? "Clínica selecionada", "Clínica Escola", 1, 8, 18);
-            clinic.Id = request.ClinicId;
-            await _clinicRepository.AddAsync(clinic);
+            try
+            {
+                var safeName = string.IsNullOrWhiteSpace(clinicName) ? "Clínica selecionada" : clinicName.Trim();
+                if (safeName.Length < 3 || safeName.Length > 255)
+                    return BadRequest("O nome da clínica deve ter entre 3 e 255 caracteres.");
+                clinic = Clinic.CreateBasic(safeName, "Clínica Escola", 1, 8, 18);
+                clinic.Id = request.ClinicId;
+                await _clinicRepository.AddAsync(clinic);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateException)
+            {
+                clinic = await _clinicRepository.GetByIdAsync(request.ClinicId);
+                if (clinic == null)
+                    return Conflict(new { message = "Conflito ao criar clínica simultaneamente. Tente novamente." });
+            }
         }
 
         if (!clinic.IsActive)
@@ -525,7 +575,7 @@ public class AppointmentsController : ControllerBase
                 continue;
 
             var selectedUser = await _userRepository.GetByIdAsync(candidate.Value);
-            if (selectedUser != null)
+            if (selectedUser != null && selectedUser.IsActive)
             {
                 doctorId = selectedUser.Id;
                 break;
@@ -732,33 +782,32 @@ public class AppointmentsController : ControllerBase
             return Conflict(new { message = "Não é possível alterar o status de um agendamento já concluído." });
 
         Appointment appointment;
-        var isReactivating = !IsBlockingStatus(probe.Status) && IsBlockingStatus(status);
-        if (isReactivating)
+        using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
         {
-            var clinic = _clinicRepository != null
-                ? await _clinicRepository.GetByIdAsync(probe.ClinicId)
-                : null;
-            if (clinic != null && !clinic.IsActive)
-                return BadRequest(new { message = "Não é possível reativar um agendamento em uma clínica inativa." });
+            var locked = await _appointmentRepository.ReloadByIdAsync(id);
+            if (locked == null) return NotFound();
+            appointment = locked;
 
-            if (_patientRepository != null)
+            if (appointment.Status == AppointmentStatus.Completed && status != AppointmentStatus.Completed)
+                return Conflict(new { message = "Não é possível alterar o status de um agendamento já concluído." });
+
+            var isReactivating = !IsBlockingStatus(appointment.Status) && IsBlockingStatus(status);
+            if (isReactivating)
             {
-                var patient = await _patientRepository.GetByIdAsync(probe.PatientId);
-                if (patient != null && !patient.IsActive)
-                    return BadRequest(new { message = "Não é possível reativar um agendamento para um paciente inativo." });
-            }
+                var clinic = _clinicRepository != null
+                    ? await _clinicRepository.GetByIdAsync(appointment.ClinicId)
+                    : null;
+                if (clinic != null && !clinic.IsActive)
+                    return BadRequest(new { message = "Não é possível reativar um agendamento em uma clínica inativa." });
 
-            var clinicCapacity = Math.Max(1, clinic?.MaxCapacity ?? 1);
+                if (_patientRepository != null)
+                {
+                    var patient = await _patientRepository.GetByIdAsync(appointment.PatientId);
+                    if (patient != null && !patient.IsActive)
+                        return BadRequest(new { message = "Não é possível reativar um agendamento para um paciente inativo." });
+                }
 
-            using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
-            {
-                var locked = await _appointmentRepository.ReloadByIdAsync(id);
-                if (locked == null) return NotFound();
-                appointment = locked;
-
-                if (appointment.Status == AppointmentStatus.Completed && status != AppointmentStatus.Completed)
-                    return Conflict(new { message = "Não é possível alterar o status de um agendamento já concluído." });
-
+                var clinicCapacity = Math.Max(1, clinic?.MaxCapacity ?? 1);
                 var conflict = await CheckSchedulingConflictAsync(
                     appointment.ClinicId,
                     clinicCapacity,
@@ -772,19 +821,7 @@ public class AppointmentsController : ControllerBase
                     excludeAppointmentId: id);
                 if (conflict != null)
                     return Conflict(conflict);
-
-                appointment.UpdateStatus(status);
-                await _appointmentRepository.UpdateAsync(appointment);
             }
-        }
-        else
-        {
-            var locked = await _appointmentRepository.ReloadByIdAsync(id);
-            if (locked == null) return NotFound();
-            appointment = locked;
-
-            if (appointment.Status == AppointmentStatus.Completed && status != AppointmentStatus.Completed)
-                return Conflict(new { message = "Não é possível alterar o status de um agendamento já concluído." });
 
             try
             {
@@ -832,17 +869,47 @@ public class AppointmentsController : ControllerBase
         }
     }
 
+    private async Task<IActionResult?> ValidateActivePatientAndClinicAsync(Guid patientId, Guid clinicId, string actionLabel)
+    {
+        if (_clinicRepository != null)
+        {
+            var clinicCheck = await _clinicRepository.GetByIdAsync(clinicId);
+            if (clinicCheck != null && !clinicCheck.IsActive)
+                return BadRequest(new { message = $"Não é possível {actionLabel} em uma clínica inativa." });
+        }
+        if (_patientRepository != null)
+        {
+            var patientCheck = await _patientRepository.GetByIdAsync(patientId);
+            if (patientCheck != null && !patientCheck.IsActive)
+                return BadRequest(new { message = $"Não é possível {actionLabel} para um paciente inativo ou anonimizado." });
+        }
+        return null;
+    }
+
     [HttpPatch("{id}/arrival")]
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> RegisterArrival(Guid id)
     {
-        var appointment = await _appointmentRepository.GetByIdAsync(id);
-        if (appointment == null) return NotFound();
-        if (appointment.IsTerminalStatus)
-            return Conflict(new { message = "Não é possível registrar chegada para um agendamento concluído, cancelado ou com falta." });
+        var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
+        if (probe == null) return NotFound();
 
-        appointment.RegisterArrival();
-        await _appointmentRepository.UpdateAsync(appointment);
+        Appointment appointment;
+        using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+        {
+            var locked = await _appointmentRepository.ReloadByIdAsync(id);
+            if (locked == null) return NotFound();
+            appointment = locked;
+
+            if (appointment.IsTerminalStatus)
+                return Conflict(new { message = "Não é possível registrar chegada para um agendamento concluído, cancelado ou com falta." });
+
+            var inactiveErr = await ValidateActivePatientAndClinicAsync(appointment.PatientId, appointment.ClinicId, "registrar chegada");
+            if (inactiveErr != null) return inactiveErr;
+
+            appointment.RegisterArrival();
+            await _appointmentRepository.UpdateAsync(appointment);
+        }
+
         await NotifyAppointmentUpdatedAsync(appointment.Id);
         try
         {
@@ -872,15 +939,28 @@ public class AppointmentsController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary,Student")]
     public async Task<IActionResult> RegisterStart(Guid id)
     {
-        var appointment = await _appointmentRepository.GetByIdAsync(id);
-        if (appointment == null) return NotFound();
-        if (appointment.IsTerminalStatus)
-            return Conflict(new { message = "Não é possível iniciar um agendamento concluído, cancelado ou com falta." });
-        if (!IsStudentAllowedForAppointment(appointment))
-            return Forbid();
+        var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
+        if (probe == null) return NotFound();
 
-        appointment.RegisterStart();
-        await _appointmentRepository.UpdateAsync(appointment);
+        Appointment appointment;
+        using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+        {
+            var locked = await _appointmentRepository.ReloadByIdAsync(id);
+            if (locked == null) return NotFound();
+            appointment = locked;
+
+            if (appointment.IsTerminalStatus)
+                return Conflict(new { message = "Não é possível iniciar um agendamento concluído, cancelado ou com falta." });
+            if (!IsStudentAllowedForAppointment(appointment))
+                return Forbid();
+
+            var inactiveErr = await ValidateActivePatientAndClinicAsync(appointment.PatientId, appointment.ClinicId, "iniciar atendimento");
+            if (inactiveErr != null) return inactiveErr;
+
+            appointment.RegisterStart();
+            await _appointmentRepository.UpdateAsync(appointment);
+        }
+
         await NotifyAppointmentUpdatedAsync(appointment.Id);
         return NoContent();
     }
@@ -889,15 +969,28 @@ public class AppointmentsController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary,Student")]
     public async Task<IActionResult> RegisterFinish(Guid id)
     {
-        var appointment = await _appointmentRepository.GetByIdAsync(id);
-        if (appointment == null) return NotFound();
-        if (appointment.IsTerminalStatus)
-            return Conflict(new { message = "Não é possível finalizar um agendamento concluído, cancelado ou com falta." });
-        if (!IsStudentAllowedForAppointment(appointment))
-            return Forbid();
+        var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
+        if (probe == null) return NotFound();
 
-        appointment.RegisterFinish();
-        await _appointmentRepository.UpdateAsync(appointment);
+        Appointment appointment;
+        using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+        {
+            var locked = await _appointmentRepository.ReloadByIdAsync(id);
+            if (locked == null) return NotFound();
+            appointment = locked;
+
+            if (appointment.IsTerminalStatus)
+                return Conflict(new { message = "Não é possível finalizar um agendamento concluído, cancelado ou com falta." });
+            if (!IsStudentAllowedForAppointment(appointment))
+                return Forbid();
+
+            var inactiveErr = await ValidateActivePatientAndClinicAsync(appointment.PatientId, appointment.ClinicId, "finalizar atendimento");
+            if (inactiveErr != null) return inactiveErr;
+
+            appointment.RegisterFinish();
+            await _appointmentRepository.UpdateAsync(appointment);
+        }
+
         await ResolvePatientWaitListAsync(appointment.PatientId, appointment.ClinicId);
         await NotifyAppointmentUpdatedAsync(appointment.Id);
         return NoContent();
@@ -1008,84 +1101,105 @@ public class AppointmentsController : ControllerBase
         if (!currentUserId.HasValue || currentUserId.Value == Guid.Empty)
             return Unauthorized();
 
-        var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
-        if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
+        var requestedName = request?.StudentName?.Trim();
+        if (!string.IsNullOrEmpty(requestedName) && requestedName.Length > 200)
+            return BadRequest(new { message = "O nome da dupla deve ter no máximo 200 caracteres." });
 
-        Appointment appointment;
-        using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+        User? studentUser = _userRepository != null
+            ? await _userRepository.GetByIdAsync(currentUserId.Value)
+            : null;
+        if (!string.IsNullOrWhiteSpace(requestedName) && _userRepository != null)
         {
-            var locked = await _appointmentRepository.ReloadByIdAsync(id);
-            if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
-            appointment = locked;
-
-            if (appointment.IsTerminalStatus)
-                return Conflict(new { message = "Não é possível assumir um agendamento concluído, cancelado ou com falta." });
-
-            if (_clinicRepository != null)
+            var normRequested = NormalizeName(requestedName);
+            var normOwn = NormalizeName(studentUser?.Name);
+            if (!string.IsNullOrEmpty(normRequested) && normRequested != normOwn)
             {
-                var clinicCheck = await _clinicRepository.GetByIdAsync(appointment.ClinicId);
-                if (clinicCheck != null && !clinicCheck.IsActive)
-                    return BadRequest(new { message = "Não é possível assumir atendimento em uma clínica inativa." });
-            }
-
-            if (_patientRepository != null)
-            {
-                var patientCheck = await _patientRepository.GetByIdAsync(appointment.PatientId);
-                if (patientCheck != null && !patientCheck.IsActive)
-                    return BadRequest(new { message = "Não é possível assumir atendimento para um paciente inativo." });
-            }
-
-            var alreadyAssignedToCurrent = appointment.StudentId.HasValue && appointment.StudentId.Value == currentUserId.Value;
-            if (appointment.StudentId.HasValue && appointment.StudentId.Value != Guid.Empty)
-            {
-                if (!alreadyAssignedToCurrent)
-                    return Conflict(new { message = "Este atendimento já foi assumido por outro aluno." });
-                if (appointment.Status != AppointmentStatus.Arrived)
-                    return Conflict(new { message = "Este atendimento já foi iniciado ou está vinculado a você." });
-            }
-            else if (appointment.Status != AppointmentStatus.Arrived)
-            {
-                return Conflict(new { message = "Só é possível assumir o atendimento após a recepção registrar a chegada do paciente." });
-            }
-
-            var resolvedStudentName = request?.StudentName?.Trim();
-            if (string.IsNullOrWhiteSpace(resolvedStudentName))
-            {
-                var studentUser = _userRepository != null
-                    ? await _userRepository.GetByIdAsync(currentUserId.Value)
-                    : null;
-                resolvedStudentName = studentUser?.Name
-                    ?? User.FindFirst(ClaimTypes.Name)?.Value
-                    ?? "Aluno";
-            }
-
-            if (await HasStudentTimeConflictAsync(id, appointment.StartTime, appointment.EndTime, currentUserId.Value, resolvedStudentName))
-            {
-                return Conflict(new { message = "Você ou sua dupla já possui outro atendimento ativo neste mesmo horário." });
-            }
-
-            if (alreadyAssignedToCurrent)
-            {
-                if (request?.StartImmediately == true && appointment.Status == AppointmentStatus.Arrived)
+                var otherStudents = await _userRepository.GetAllAsync(UserRole.Student);
+                var impersonatesOther = otherStudents.Any(u =>
+                    u.Id != currentUserId.Value &&
+                    u.IsActive &&
+                    NormalizeName(u.Name) == normRequested);
+                if (impersonatesOther)
                 {
-                    appointment.RegisterStart();
-                    await _appointmentRepository.UpdateAsync(appointment);
+                    return BadRequest(new { message = "Não é permitido informar exclusivamente o nome de outro aluno como responsável." });
                 }
             }
-            else
-            {
-                var claimedAtomically = await _appointmentRepository.TryClaimAtomicAsync(
-                    id,
-                    currentUserId.Value,
-                    resolvedStudentName,
-                    request?.StartImmediately == true,
-                    DateTime.UtcNow);
-                if (!claimedAtomically)
-                    return Conflict(new { message = "Este atendimento já foi assumido por outro aluno ou não está mais aguardando." });
+        }
 
-                appointment = (await _appointmentRepository.GetByIdNoTrackingAsync(id)) ?? appointment;
+        Appointment? appointment = null;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
+            if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
+
+            using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+            {
+                var locked = await _appointmentRepository.ReloadByIdAsync(id);
+                if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
+
+                // Se um Reschedule concorrente moveu a data após o probe, re-adquire o lock da nova janela
+                if (attempt == 0 && (locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime))
+                    continue;
+
+                appointment = locked;
+
+                if (appointment.IsTerminalStatus)
+                    return Conflict(new { message = "Não é possível assumir um agendamento concluído, cancelado ou com falta." });
+
+                var inactiveErr = await ValidateActivePatientAndClinicAsync(appointment.PatientId, appointment.ClinicId, "assumir atendimento");
+                if (inactiveErr != null) return inactiveErr;
+
+                var alreadyAssignedToCurrent = appointment.StudentId.HasValue && appointment.StudentId.Value == currentUserId.Value;
+                if (appointment.StudentId.HasValue && appointment.StudentId.Value != Guid.Empty)
+                {
+                    if (!alreadyAssignedToCurrent)
+                        return Conflict(new { message = "Este atendimento já foi assumido por outro aluno." });
+                    if (appointment.Status != AppointmentStatus.Arrived)
+                        return Conflict(new { message = "Este atendimento já foi iniciado ou está vinculado a você." });
+                }
+                else if (appointment.Status != AppointmentStatus.Arrived)
+                {
+                    return Conflict(new { message = "Só é possível assumir o atendimento após a recepção registrar a chegada do paciente." });
+                }
+
+                var resolvedStudentName = !string.IsNullOrWhiteSpace(requestedName)
+                    ? requestedName
+                    : (studentUser?.Name
+                        ?? User.FindFirst(ClaimTypes.Name)?.Value
+                        ?? "Aluno");
+
+                if (await HasStudentTimeConflictAsync(id, appointment.StartTime, appointment.EndTime, currentUserId.Value, resolvedStudentName))
+                {
+                    return Conflict(new { message = "Você ou sua dupla já possui outro atendimento ativo neste mesmo horário." });
+                }
+
+                if (alreadyAssignedToCurrent)
+                {
+                    if (request?.StartImmediately == true && appointment.Status == AppointmentStatus.Arrived)
+                    {
+                        appointment.RegisterStart();
+                        await _appointmentRepository.UpdateAsync(appointment);
+                    }
+                }
+                else
+                {
+                    var claimedAtomically = await _appointmentRepository.TryClaimAtomicAsync(
+                        id,
+                        currentUserId.Value,
+                        resolvedStudentName,
+                        request?.StartImmediately == true,
+                        DateTime.UtcNow);
+                    if (!claimedAtomically)
+                        return Conflict(new { message = "Este atendimento já foi assumido por outro aluno ou não está mais aguardando." });
+
+                    appointment = (await _appointmentRepository.GetByIdNoTrackingAsync(id)) ?? appointment;
+                }
+                break;
             }
         }
+
+        if (appointment == null)
+            return Conflict(new { message = "O agendamento foi alterado concorrentemente. Tente novamente." });
 
         string? clinicName = null;
         if (_clinicRepository != null)
@@ -1109,6 +1223,9 @@ public class AppointmentsController : ControllerBase
         if (request == null || request.StudentId == Guid.Empty)
             return BadRequest(new { message = "Selecione um aluno válido." });
 
+        if (!string.IsNullOrWhiteSpace(request.StudentName) && request.StudentName.Trim().Length > 200)
+            return BadRequest(new { message = "O nome da dupla deve ter no máximo 200 caracteres." });
+
         User? studentUser = null;
         if (_userRepository != null)
         {
@@ -1119,31 +1236,45 @@ public class AppointmentsController : ControllerBase
                 return BadRequest(new { message = "O usuário selecionado não possui perfil de Aluno." });
         }
 
-        var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
-        if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
-
-        Appointment appointment;
-        using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+        Appointment? appointment = null;
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var locked = await _appointmentRepository.ReloadByIdAsync(id);
-            if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
-            appointment = locked;
+            var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
+            if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
 
-            if (appointment.IsTerminalStatus)
-                return Conflict(new { message = "Não é possível atribuir aluno a um agendamento concluído, cancelado ou com falta." });
-
-            var resolvedStudentName = !string.IsNullOrWhiteSpace(request.StudentName)
-                ? request.StudentName.Trim()
-                : (studentUser?.Name ?? "Aluno");
-
-            if (await HasStudentTimeConflictAsync(id, appointment.StartTime, appointment.EndTime, request.StudentId, resolvedStudentName))
+            using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
             {
-                return Conflict(new { message = "Este aluno ou dupla já possui outro atendimento ativo neste horário." });
-            }
+                var locked = await _appointmentRepository.ReloadByIdAsync(id);
+                if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
 
-            appointment.AssignStudent(request.StudentId, resolvedStudentName);
-            await _appointmentRepository.UpdateAsync(appointment);
+                if (attempt == 0 && (locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime))
+                    continue;
+
+                appointment = locked;
+
+                if (appointment.IsTerminalStatus)
+                    return Conflict(new { message = "Não é possível atribuir aluno a um agendamento concluído, cancelado ou com falta." });
+
+                var inactiveErr = await ValidateActivePatientAndClinicAsync(appointment.PatientId, appointment.ClinicId, "atribuir aluno");
+                if (inactiveErr != null) return inactiveErr;
+
+                var resolvedStudentName = !string.IsNullOrWhiteSpace(request.StudentName)
+                    ? request.StudentName.Trim()
+                    : (studentUser?.Name ?? "Aluno");
+
+                if (await HasStudentTimeConflictAsync(id, appointment.StartTime, appointment.EndTime, request.StudentId, resolvedStudentName))
+                {
+                    return Conflict(new { message = "Este aluno ou dupla já possui outro atendimento ativo neste horário." });
+                }
+
+                appointment.AssignStudent(request.StudentId, resolvedStudentName);
+                await _appointmentRepository.UpdateAsync(appointment);
+                break;
+            }
         }
+
+        if (appointment == null)
+            return Conflict(new { message = "O agendamento foi alterado concorrentemente. Tente novamente." });
 
         string? clinicName = null;
         if (_clinicRepository != null)

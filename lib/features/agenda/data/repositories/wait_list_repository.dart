@@ -69,7 +69,9 @@ class WaitListRepository implements IWaitListRepository {
         final merged = [
           ...remoteEntries,
           ...unsyncedLocal
-              .where((r) => !remoteIds.contains(r.id))
+              .where((r) =>
+                  !remoteIds.contains(r.id) &&
+                  (OfflineDemoSession.isActive || !OfflineDemoSession.isDemoId(r.id)))
               .map((row) => WaitListEntry(
                     id: row.id,
                     patientId: row.patientId,
@@ -99,7 +101,9 @@ class WaitListRepository implements IWaitListRepository {
         .get();
 
     return results
-        .where((row) => row.isSynced || canUseUnsynced)
+        .where((row) =>
+            (OfflineDemoSession.isActive || !OfflineDemoSession.isDemoId(row.id)) &&
+            (row.isSynced || canUseUnsynced))
         .map((row) => WaitListEntry(
               id: row.id,
               patientId: row.patientId,
@@ -169,11 +173,19 @@ class WaitListRepository implements IWaitListRepository {
 
   @override
   Future<void> syncWaitList() async {
+    final unsyncedPatientIds = (await (_localDb.select(_localDb.patientsLocal)
+              ..where((t) => t.isSynced.equals(false)))
+            .get())
+        .map((p) => p.id)
+        .toSet();
     final unsynced = await (_localDb.select(_localDb.waitListLocal)
           ..where((t) => t.isSynced.equals(false)))
         .get();
 
     for (final row in unsynced) {
+      if (unsyncedPatientIds.contains(row.patientId)) {
+        continue;
+      }
       try {
         final entry = WaitListEntry(
           id: row.id,

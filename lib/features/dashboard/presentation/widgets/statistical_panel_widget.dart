@@ -190,25 +190,27 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
                     child: const Icon(Icons.query_stats, color: Color(0xFF99F6E4), size: 22),
                   ),
                   const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Painel Estatístico de Estudos Clínicos',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Painel Estatístico de Estudos Clínicos',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
-                      Text(
-                        'Epidemiologia • Associações 2×2 • Longitudinal • Gestão • Qualidade/LGPD',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.80),
-                          fontSize: 11.5,
+                        Text(
+                          'Epidemiologia • Associações 2×2 • Longitudinal • Gestão • Qualidade/LGPD',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.80),
+                            fontSize: 11.5,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -739,12 +741,18 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: cs.onSurface)),
-                Text('Baixo: $baixo • Mod: $mod • Alto: $alto', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-              ],
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: cs.onSurface)),
+                  Text('Baixo: $baixo • Mod: $mod • Alto: $alto', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                ],
+              ),
             ),
             const SizedBox(height: 5),
             ClipRRect(
@@ -1273,52 +1281,105 @@ class _StatisticalPanelWidgetState extends ConsumerState<StatisticalPanelWidget>
         .map((m) => _asNum(m['appointments']).toInt())
         .fold<int>(1, (a, b) => a > b ? a : b);
 
-    return Column(
-      children: [
-        for (final m in monthly)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 68,
-                  child: Text(
-                    (m['month'] ?? '').toString(),
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurface),
-                  ),
-                ),
-                Expanded(
-                  child: Stack(
-                    children: [
-                      Container(
-                        height: 16,
-                        decoration: BoxDecoration(
-                          color: cs.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      FractionallySizedBox(
-                        widthFactor: (_asNum(m['appointments']) / maxAppts).clamp(0.0, 1.0),
-                        child: Container(
-                          height: 16,
-                          decoration: BoxDecoration(
-                            color: primary,
-                            borderRadius: BorderRadius.circular(8),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 560;
+        return Column(
+          children: [
+            for (final m in monthly)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: isCompact
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              SizedBox(
+                                width: 68,
+                                child: Text(
+                                  (m['month'] ?? '').toString(),
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurface),
+                                ),
+                              ),
+                              Expanded(
+                                child: Stack(
+                                  children: [
+                                    Container(
+                                      height: 16,
+                                      decoration: BoxDecoration(
+                                        color: cs.surfaceContainerHigh,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    FractionallySizedBox(
+                                      widthFactor: (_asNum(m['appointments']) / maxAppts).clamp(0.0, 1.0),
+                                      child: Container(
+                                        height: 16,
+                                        decoration: BoxDecoration(
+                                          color: primary,
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
+                          const SizedBox(height: 4),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 68),
+                            child: Text(
+                              'Ag: ${m['appointments']} • Concl: ${m['completed']} • Faltas: ${m['missed']} • Evol: ${m['evolutions']}',
+                              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                            ),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          SizedBox(
+                            width: 68,
+                            child: Text(
+                              (m['month'] ?? '').toString(),
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.onSurface),
+                            ),
+                          ),
+                          Expanded(
+                            child: Stack(
+                              children: [
+                                Container(
+                                  height: 16,
+                                  decoration: BoxDecoration(
+                                    color: cs.surfaceContainerHigh,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                ),
+                                FractionallySizedBox(
+                                  widthFactor: (_asNum(m['appointments']) / maxAppts).clamp(0.0, 1.0),
+                                  child: Container(
+                                    height: 16,
+                                    decoration: BoxDecoration(
+                                      color: primary,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            'Ag: ${m['appointments']} • Concl: ${m['completed']} • Faltas: ${m['missed']} • Evol: ${m['evolutions']}',
+                            style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Ag: ${m['appointments']} • Concl: ${m['completed']} • Faltas: ${m['missed']} • Evol: ${m['evolutions']}',
-                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-      ],
+              ),
+          ],
+        );
+      },
     );
   }
 

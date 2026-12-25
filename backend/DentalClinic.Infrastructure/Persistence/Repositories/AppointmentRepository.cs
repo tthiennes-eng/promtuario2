@@ -129,6 +129,20 @@ public class AppointmentRepository : IAppointmentRepository
             .ToListAsync();
     }
 
+    public async Task<HashSet<Guid>> GetLinkedPatientIdsByStudentAsync(Guid studentId)
+    {
+        var ids = await _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.StudentId == studentId &&
+                        a.Status != AppointmentStatus.Cancelled &&
+                        a.Status != AppointmentStatus.NoShow &&
+                        a.Status != AppointmentStatus.Missed)
+            .Select(a => a.PatientId)
+            .Distinct()
+            .ToListAsync();
+        return ids.ToHashSet();
+    }
+
     public async Task AddAsync(Appointment appointment)
     {
         await _context.Appointments.AddAsync(appointment);

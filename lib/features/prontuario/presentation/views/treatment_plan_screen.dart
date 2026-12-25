@@ -1122,6 +1122,22 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
       return;
     }
 
+    final toothText = _toothController.text.trim();
+    int? parsedTooth;
+    if (toothText.isNotEmpty) {
+      parsedTooth = int.tryParse(toothText);
+      if (parsedTooth == null || parsedTooth < 1 || parsedTooth > 99) {
+        setState(() => _errorMessage = 'Número do dente inválido (informe entre 1 e 99).');
+        return;
+      }
+    }
+
+    final obsText = _obsController.text.trim();
+    if (obsText.length > 1000) {
+      setState(() => _errorMessage = 'Observações devem ter no máximo 1000 caracteres.');
+      return;
+    }
+
     setState(() {
       _isSaving = true;
       _errorMessage = null;
@@ -1145,8 +1161,8 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
         id: isDemo ? OfflineDemoSession.newDemoUuid() : const Uuid().v4(),
         procedureId: resolvedProcedureId,
         procedureName: _selectedProcedure!,
-        toothNumber: int.tryParse(_toothController.text.trim()),
-        observation: _obsController.text.trim(),
+        toothNumber: parsedTooth,
+        observation: obsText,
         status: TreatmentItemStatus.pending,
       );
       await widget.onSave(newItem, _selectedProfessorId, _selectedClinicId);
@@ -1176,6 +1192,19 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
             u.role == UserRole.coordenador)
         .toList();
 
+    final safeProcedure =
+        (_selectedProcedure != null && widget.options.contains(_selectedProcedure))
+            ? _selectedProcedure
+            : null;
+    final safeClinicId =
+        (_selectedClinicId != null && clinics.any((c) => c.id == _selectedClinicId))
+            ? _selectedClinicId
+            : null;
+    final safeProfessorId =
+        (_selectedProfessorId != null && supervisors.any((p) => p.id == _selectedProfessorId))
+            ? _selectedProfessorId
+            : null;
+
     return AlertDialog(
       title: const Text('Novo Procedimento / Evolução'),
       content: SizedBox(
@@ -1186,7 +1215,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               DropdownButtonFormField<String>(
-                initialValue: _selectedProcedure,
+                initialValue: safeProcedure,
                 isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Procedimento',
@@ -1216,7 +1245,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
               if (clinics.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
-                  initialValue: _selectedClinicId,
+                  initialValue: safeClinicId,
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Clínica do Atendimento (Opcional)',
@@ -1231,7 +1260,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
               if (supervisors.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
-                  initialValue: _selectedProfessorId,
+                  initialValue: safeProfessorId,
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Professor Supervisor para Assinatura (Opcional)',
@@ -1248,6 +1277,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
                 controller: _obsController,
                 enabled: !_isSaving,
                 maxLines: 3,
+                maxLength: 1000,
                 decoration: const InputDecoration(
                   labelText: 'Observações Técnicas',
                   hintText: 'Descreva a indicação clínica ou evolução do procedimento...',

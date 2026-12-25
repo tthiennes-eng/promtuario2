@@ -15,8 +15,9 @@ class DocumentsViewModel extends StateNotifier<AsyncValue<List<dynamic>>> {
 
   Future<void> _fetchDocuments() async {
     if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
     state = const AsyncValue.loading();
-    final result = await AsyncValue.guard(_fetchDocumentsInternal);
+    final result = await AsyncValue.guard(() => _fetchDocumentsInternal(repo));
     if (!mounted) return;
     state = result;
   }
@@ -30,23 +31,28 @@ class DocumentsViewModel extends StateNotifier<AsyncValue<List<dynamic>>> {
   }
 
   Future<void> emitPrescription(Prescription prescription) async {
-    await ref.read(prontuarioRepositoryProvider).createPrescription(prescription);
-    final result = await AsyncValue.guard(_fetchDocumentsInternal);
+    if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
+    await repo.createPrescription(prescription);
+    if (!mounted) return;
+    final result = await AsyncValue.guard(() => _fetchDocumentsInternal(repo));
     if (!mounted) return;
     state = result;
     _invalidateSummary();
   }
 
   Future<void> emitCertificate(MedicalCertificate certificate) async {
-    await ref.read(prontuarioRepositoryProvider).createCertificate(certificate);
-    final result = await AsyncValue.guard(_fetchDocumentsInternal);
+    if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
+    await repo.createCertificate(certificate);
+    if (!mounted) return;
+    final result = await AsyncValue.guard(() => _fetchDocumentsInternal(repo));
     if (!mounted) return;
     state = result;
     _invalidateSummary();
   }
 
-  Future<List<dynamic>> _fetchDocumentsInternal() async {
-    final repo = ref.read(prontuarioRepositoryProvider);
+  Future<List<dynamic>> _fetchDocumentsInternal(dynamic repo) async {
     final p = await repo.getPrescriptionHistory(patientId);
     final c = await repo.getCertificateHistory(patientId);
     return [...p, ...c];

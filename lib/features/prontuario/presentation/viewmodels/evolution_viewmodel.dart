@@ -14,9 +14,9 @@ class EvolutionViewModel extends StateNotifier<AsyncValue<List<Evolution>>> {
   }
 
   Future<void> _init() async {
-    final result = await AsyncValue.guard(() =>
-      ref.read(prontuarioRepositoryProvider).getEvolutions(patientId)
-    );
+    if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
+    final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
     if (!mounted) return;
     state = result;
   }
@@ -34,35 +34,38 @@ class EvolutionViewModel extends StateNotifier<AsyncValue<List<Evolution>>> {
     String professorId, {
     String? clinicId,
   }) async {
-    await ref.read(prontuarioRepositoryProvider).addEvolution(
+    if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
+    await repo.addEvolution(
       patientId,
       description,
       professorId,
       clinicId: clinicId,
     );
-    final result = await AsyncValue.guard(() =>
-      ref.read(prontuarioRepositoryProvider).getEvolutions(patientId)
-    );
+    if (!mounted) return;
+    final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
     if (!mounted) return;
     state = result;
     _invalidateSummary();
   }
 
   Future<void> signEvolution(String evolutionId) async {
-    await ref.read(prontuarioRepositoryProvider).signEvolution(evolutionId);
-    final result = await AsyncValue.guard(() =>
-      ref.read(prontuarioRepositoryProvider).getEvolutions(patientId)
-    );
+    if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
+    await repo.signEvolution(evolutionId);
+    if (!mounted) return;
+    final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
     if (!mounted) return;
     state = result;
     _invalidateSummary();
   }
 
   Future<void> deleteEvolution(String evolutionId) async {
-    await ref.read(prontuarioRepositoryProvider).deleteEvolution(evolutionId);
-    final result = await AsyncValue.guard(() =>
-      ref.read(prontuarioRepositoryProvider).getEvolutions(patientId)
-    );
+    if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
+    await repo.deleteEvolution(evolutionId);
+    if (!mounted) return;
+    final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
     if (!mounted) return;
     state = result;
     _invalidateSummary();

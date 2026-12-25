@@ -259,9 +259,16 @@ class SyncService {
       allOk &= await _syncProntuario();
       allOk &= await _syncAttachments();
       allOk &= await _syncAuditLogs();
-      _logger.info('Sincronização concluída (allOk=$allOk).');
 
-      if (allOk && !await _db.hasUnsyncedLocalData()) {
+      // Nunca reporta sucesso total se ainda restarem registros locais não sincronizados
+      // (ex.: paciente offline que falhou por 5xx/rede/403 impedindo o envio dos filhos).
+      final stillHasPending = await _db.hasUnsyncedLocalData();
+      if (stillHasPending) {
+        allOk = false;
+      }
+      _logger.info('Sincronização concluída (allOk=$allOk, stillHasPending=$stillHasPending).');
+
+      if (allOk && !stillHasPending) {
         final currentUserId = _ref.read(authViewModelProvider).user?.id;
         await _ref.read(storageServiceProvider).savePendingQueueOwnerId(currentUserId);
       }

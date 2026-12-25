@@ -329,14 +329,69 @@ class ProntuarioRepository implements IProntuarioRepository {
   bool _isValidGuid(String id) =>
       id.isNotEmpty && id != _emptyGuid && _uuidRegex.hasMatch(id);
 
+  String? _extractPendingRowPatientId(String key, String dataJson) {
+    if (key.startsWith('rx_pending_') || key.startsWith('cert_pending_')) {
+      try {
+        final decoded = jsonDecode(dataJson);
+        if (decoded is Map) return decoded['patientId']?.toString();
+      } catch (_) {}
+      return null;
+    }
+    if (key.startsWith('endo_')) {
+      final rawKey = key.substring('endo_'.length);
+      final (_, realId) = _parseSheetKey(rawKey);
+      return realId;
+    }
+    if (key.startsWith('peri_')) return key.substring('peri_'.length);
+    if (key.startsWith('tp_')) return key.substring('tp_'.length);
+    return key;
+  }
+
+  Future<void> _removeFromConsolidatedDocCache(String cacheKey, String itemId) async {
+    try {
+      final row = await (_localDb.select(_localDb.odontogramLocal)
+            ..where((t) => t.patientId.equals(cacheKey)))
+          .getSingleOrNull();
+      if (row == null) return;
+      final decoded = jsonDecode(row.dataJson);
+      if (decoded is! List) return;
+      final filtered = decoded.where((e) {
+        if (e is Map) {
+          final id = (e['id'] ?? e['Id'])?.toString();
+          return id != itemId;
+        }
+        return true;
+      }).toList();
+      if (filtered.length != decoded.length) {
+        await (_localDb.update(_localDb.odontogramLocal)
+              ..where((t) => t.patientId.equals(cacheKey)))
+            .write(drift_db.OdontogramLocalCompanion(
+          dataJson: Value(jsonEncode(filtered)),
+          lastUpdated: Value(DateTime.now()),
+        ));
+      }
+    } catch (_) {}
+  }
+
   @override
   Future<void> syncPendingData() async {
     try {
+      final unsyncedPatientIds = (await (_localDb.select(_localDb.patientsLocal)
+                ..where((t) => t.isSynced.equals(false)))
+              .get())
+          .map((p) => p.id)
+          .toSet();
+
       final pendingRows = await (_localDb.select(_localDb.odontogramLocal)
             ..where((t) => t.isSynced.equals(false)))
           .get();
 
       for (final row in pendingRows) {
+        final targetPatientId = _extractPendingRowPatientId(row.patientId, row.dataJson);
+        if (targetPatientId != null && unsyncedPatientIds.contains(targetPatientId)) {
+          _logger.info('Pendência clínica ${row.patientId} aguardando sincronização do paciente $targetPatientId.');
+          continue;
+        }
         try {
           if (row.patientId.startsWith('endo_')) {
             final rawKey = row.patientId.substring('endo_'.length);
@@ -479,6 +534,20 @@ class ProntuarioRepository implements IProntuarioRepository {
               await (_localDb.delete(_localDb.treatmentItemsLocal)
                     ..where((t) => t.planId.equals(realId)))
                   .go();
+            } else if (row.patientId.startsWith('rx_pending_') &&
+                targetPatientId != null &&
+                targetPatientId.isNotEmpty) {
+              await _removeFromConsolidatedDocCache(
+                'rx_$targetPatientId',
+                row.patientId.substring('rx_pending_'.length),
+              );
+            } else if (row.patientId.startsWith('cert_pending_') &&
+                targetPatientId != null &&
+                targetPatientId.isNotEmpty) {
+              await _removeFromConsolidatedDocCache(
+                'cert_$targetPatientId',
+                row.patientId.substring('cert_pending_'.length),
+              );
             }
             _logger.info('Pendência órfã/inválida removida do cache local: ${row.patientId} (HTTP $status)');
           } else {
@@ -494,6 +563,10 @@ class ProntuarioRepository implements IProntuarioRepository {
           .get();
 
       for (final anam in pendingAnamneses) {
+        if (unsyncedPatientIds.contains(anam.patientId)) {
+          _logger.info('Anamnese pendente aguardando sincronização do paciente ${anam.patientId}.');
+          continue;
+        }
         try {
           if (!_isValidGuid(anam.patientId)) {
             await (_localDb.delete(_localDb.anamneseLocal)
@@ -536,6 +609,10 @@ class ProntuarioRepository implements IProntuarioRepository {
           .get();
 
       for (final evo in pendingEvolutions) {
+        if (unsyncedPatientIds.contains(evo.patientId)) {
+          _logger.info('Evolução pendente (${evo.id}) aguardando sincronização do paciente ${evo.patientId}.');
+          continue;
+        }
         try {
           if (!_isValidGuid(evo.patientId)) {
             await (_localDb.delete(_localDb.evolutionsLocal)

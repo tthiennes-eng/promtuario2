@@ -202,8 +202,9 @@ public class ReportsController : ControllerBase
                     ["patientDataset"] = new List<Dictionary<string, object?>>()
                 };
 
-                // k-anonimato LGPD: suprime blocos clínicos/diagnósticos sensíveis quando a amostra < 5 pacientes
-                if (totalPatients < StatisticalKAnonymityThreshold)
+                // k-anonimato LGPD: suprime blocos clínicos/diagnósticos/completude/encaminhamentos sensíveis quando a amostra < 5 pacientes
+                var isKAnonSuppressed = totalPatients < StatisticalKAnonymityThreshold;
+                if (isKAnonSuppressed)
                 {
                     redacted["kAnonymitySuppressed"] = true;
                     redacted["kAnonymityThreshold"] = StatisticalKAnonymityThreshold;
@@ -213,13 +214,9 @@ public class ReportsController : ControllerBase
                         ["suppressed"] = true,
                         ["comorbidities"] = new Dictionary<string, int>()
                     };
-                    if (redacted.ContainsKey("associations"))
+                    if (redacted.ContainsKey("clinicalAssociations"))
                     {
-                        redacted["associations"] = new Dictionary<string, object> { ["suppressed"] = true };
-                    }
-                    if (redacted.ContainsKey("riskAssociations"))
-                    {
-                        redacted["riskAssociations"] = new Dictionary<string, object> { ["suppressed"] = true };
+                        redacted["clinicalAssociations"] = new Dictionary<string, object> { ["suppressed"] = true };
                     }
                     if (redacted.ContainsKey("longitudinal"))
                     {
@@ -230,17 +227,31 @@ public class ReportsController : ControllerBase
                 if (redacted.TryGetValue("management", out var rawMgmt) &&
                     rawMgmt is Dictionary<string, object> mgmt)
                 {
-                    redacted["management"] = new Dictionary<string, object>(mgmt)
+                    var mgmtCopy = new Dictionary<string, object>(mgmt)
                     {
                         ["productivityByStudent"] = new List<Dictionary<string, object>>(),
                         ["productivityByProfessor"] = new List<Dictionary<string, object>>()
                     };
+                    if (isKAnonSuppressed && mgmtCopy.ContainsKey("referrals"))
+                    {
+                        mgmtCopy["referrals"] = new Dictionary<string, object> { ["suppressed"] = true };
+                    }
+                    redacted["management"] = mgmtCopy;
                 }
 
                 if (redacted.TryGetValue("quality", out var rawQuality) &&
                     rawQuality is Dictionary<string, object> quality)
                 {
                     var qualityCopy = new Dictionary<string, object>(quality);
+                    if (isKAnonSuppressed)
+                    {
+                        if (qualityCopy.ContainsKey("completeness"))
+                            qualityCopy["completeness"] = new Dictionary<string, object> { ["suppressed"] = true };
+                        if (qualityCopy.ContainsKey("lgpd"))
+                            qualityCopy["lgpd"] = new Dictionary<string, object> { ["suppressed"] = true };
+                        if (qualityCopy.ContainsKey("attachments"))
+                            qualityCopy["attachments"] = new Dictionary<string, object> { ["suppressed"] = true };
+                    }
                     if (qualityCopy.TryGetValue("audit", out var rawAudit) &&
                         rawAudit is Dictionary<string, object> audit)
                     {

@@ -11,12 +11,21 @@ class StatisticalStudiesRepository {
   final ApiClient _apiClient;
   final AppDatabase _localDb;
   final UserRole? Function()? getCurrentRole;
+  final Future<bool> Function()? canUseUnsyncedLocal;
 
   StatisticalStudiesRepository(
     this._apiClient,
     this._localDb, {
     this.getCurrentRole,
+    this.canUseUnsyncedLocal,
   });
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (OfflineDemoSession.isActive) return true;
+    final fn = canUseUnsyncedLocal;
+    if (fn == null) return true;
+    return await fn();
+  }
 
   bool _canAccessSensitiveStudies() {
     // Em testes unitários diretos (sem getCurrentRole injetado), mantém comportamento completo.
@@ -85,37 +94,61 @@ class StatisticalStudiesRepository {
   }) async {
     final isDemo = OfflineDemoSession.isActive;
     final canSeeSensitive = _canAccessSensitiveStudies();
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     final allPatients = await _localDb.select(_localDb.patientsLocal).get();
-    final patients = isDemo
-        ? allPatients.where((p) => OfflineDemoSession.isDemoId(p.id)).toList()
-        : allPatients.where((p) => !OfflineDemoSession.isDemoId(p.id)).toList();
+    final patients = (isDemo
+            ? allPatients.where((p) => OfflineDemoSession.isDemoId(p.id))
+            : allPatients.where((p) => !OfflineDemoSession.isDemoId(p.id)))
+        .where((p) => p.isSynced || canUseUnsynced)
+        .toList();
     final clinics = await _localDb.select(_localDb.clinicsLocal).get();
     final allAppointments = await _localDb.select(_localDb.appointmentsLocal).get();
-    final appointments = isDemo
-        ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
-        : allAppointments.where((a) => !OfflineDemoSession.isDemoId(a.id)).toList();
+    final appointments = (isDemo
+            ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id))
+            : allAppointments.where((a) => !OfflineDemoSession.isDemoId(a.id)))
+        .where((a) => a.isSynced || canUseUnsynced)
+        .toList();
     final allEvolutions = await _localDb.select(_localDb.evolutionsLocal).get();
-    final evolutions = isDemo
-        ? allEvolutions.where((e) => OfflineDemoSession.isDemoId(e.id)).toList()
-        : allEvolutions.where((e) => !OfflineDemoSession.isDemoId(e.id)).toList();
-    final allOdontograms = await _localDb.select(_localDb.odontogramLocal).get();
-    final allAnamneses = await _localDb.select(_localDb.anamneseLocal).get();
+    final evolutions = (isDemo
+            ? allEvolutions.where((e) => OfflineDemoSession.isDemoId(e.id))
+            : allEvolutions.where((e) => !OfflineDemoSession.isDemoId(e.id)))
+        .where((e) => e.isSynced || canUseUnsynced)
+        .toList();
+    final rawOdontograms = await _localDb.select(_localDb.odontogramLocal).get();
+    final allOdontograms = rawOdontograms
+        .where((row) => row.isSynced || canUseUnsynced)
+        .toList();
+    final rawAnamneses = await _localDb.select(_localDb.anamneseLocal).get();
+    final allAnamneses = rawAnamneses
+        .where((a) => (isDemo
+                ? OfflineDemoSession.isDemoId(a.patientId)
+                : !OfflineDemoSession.isDemoId(a.patientId)) &&
+            (a.isSynced || canUseUnsynced))
+        .toList();
     final allWaitList = await _localDb.select(_localDb.waitListLocal).get();
-    final waitList = isDemo
-        ? allWaitList.where((w) => OfflineDemoSession.isDemoId(w.id)).toList()
-        : allWaitList.where((w) => !OfflineDemoSession.isDemoId(w.id)).toList();
+    final waitList = (isDemo
+            ? allWaitList.where((w) => OfflineDemoSession.isDemoId(w.id))
+            : allWaitList.where((w) => !OfflineDemoSession.isDemoId(w.id)))
+        .where((w) => w.isSynced || canUseUnsynced)
+        .toList();
     final allTreatmentItems = await _localDb.select(_localDb.treatmentItemsLocal).get();
-    final treatmentItems = isDemo
-        ? allTreatmentItems.where((ti) => OfflineDemoSession.isDemoId(ti.id)).toList()
-        : allTreatmentItems.where((ti) => !OfflineDemoSession.isDemoId(ti.id)).toList();
+    final treatmentItems = (isDemo
+            ? allTreatmentItems.where((ti) => OfflineDemoSession.isDemoId(ti.id))
+            : allTreatmentItems.where((ti) => !OfflineDemoSession.isDemoId(ti.id)))
+        .where((ti) => ti.isSynced || canUseUnsynced)
+        .toList();
     final allAttachments = await _localDb.select(_localDb.attachmentsLocal).get();
-    final attachments = isDemo
-        ? allAttachments.where((a) => OfflineDemoSession.isDemoId(a.patientId)).toList()
-        : allAttachments.where((a) => !OfflineDemoSession.isDemoId(a.patientId)).toList();
+    final attachments = (isDemo
+            ? allAttachments.where((a) => OfflineDemoSession.isDemoId(a.patientId))
+            : allAttachments.where((a) => !OfflineDemoSession.isDemoId(a.patientId)))
+        .where((a) => a.isSynced || canUseUnsynced)
+        .toList();
     // Modo Demo nunca lê logs reais de auditoria do dispositivo (HIGH-24).
     final allAuditLogs = isDemo
         ? const <AuditLocalData>[]
-        : await _localDb.select(_localDb.auditLocal).get();
+        : (await _localDb.select(_localDb.auditLocal).get())
+            .where((l) => l.isSynced || canUseUnsynced)
+            .toList();
 
     final clinicNames = <String, String>{for (final c in clinics) c.id: c.name};
 
@@ -178,6 +211,14 @@ class StatisticalStudiesRepository {
     }
 
     for (final row in allOdontograms) {
+      if (row.patientId.startsWith('rx_pending_') || row.patientId.startsWith('cert_pending_')) {
+        continue;
+      }
+      final pidFromKey = extractPatientIdFromSheetKey(row.patientId);
+      if (pidFromKey != null && pidFromKey.isNotEmpty) {
+        final isDemoRow = OfflineDemoSession.isDemoId(pidFromKey);
+        if (isDemo ? !isDemoRow : isDemoRow) continue;
+      }
       final isListCache = row.patientId.startsWith('rx_') || row.patientId.startsWith('cert_');
       if (!isListCache && !_inPeriod(row.lastUpdated, start, end)) continue;
       try {
@@ -185,8 +226,7 @@ class StatisticalStudiesRepository {
         if (decoded is Map) {
           sheetsByKey[row.patientId] = Map<String, dynamic>.from(decoded);
           sheetUpdatedAtByKey[row.patientId] = row.lastUpdated;
-          final pid = extractPatientIdFromSheetKey(row.patientId);
-          if (pid != null && pid.isNotEmpty) periodSheetPatientIds.add(pid);
+          if (pidFromKey != null && pidFromKey.isNotEmpty) periodSheetPatientIds.add(pidFromKey);
         } else if (decoded is List) {
           final list = decoded.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
           listDataByKey[row.patientId] = list;

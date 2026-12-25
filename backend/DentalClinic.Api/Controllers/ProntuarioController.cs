@@ -179,14 +179,24 @@ public class ProntuarioController : ControllerBase
         var teeth = new List<ToothCondition>();
         if (request.Teeth != null)
         {
+            if (request.Teeth.Count > 256)
+                return BadRequest(new { message = "O odontograma não pode conter mais de 256 registros de dentes." });
+
             foreach (var item in request.Teeth)
             {
+                if (item == null) continue;
+                if (item.ToothNumber < 1 || item.ToothNumber > 99)
+                    return BadRequest(new { message = $"Número do dente inválido: {item.ToothNumber}." });
+                if (item.Observation != null && item.Observation.Trim().Length > 1000)
+                    return BadRequest(new { message = "A observação do dente deve ter no máximo 1000 caracteres." });
+
                 var surfaces = new List<ToothSurface>();
                 if (item.Surfaces != null)
                 {
                     foreach (var s in item.Surfaces)
                     {
-                        if (!Enum.TryParse<ToothSurface>(s, true, out var parsedSurface) ||
+                        if (string.IsNullOrWhiteSpace(s) ||
+                            !Enum.TryParse<ToothSurface>(s, true, out var parsedSurface) ||
                             !Enum.IsDefined(typeof(ToothSurface), parsedSurface))
                         {
                             return BadRequest(new { message = $"Face dentária inválida: '{s}'." });
@@ -195,13 +205,14 @@ public class ProntuarioController : ControllerBase
                     }
                 }
 
-                if (!Enum.TryParse<ConditionType>(item.Condition, true, out var parsedCondition) ||
+                if (string.IsNullOrWhiteSpace(item.Condition) ||
+                    !Enum.TryParse<ConditionType>(item.Condition, true, out var parsedCondition) ||
                     !Enum.IsDefined(typeof(ConditionType), parsedCondition))
                 {
                     return BadRequest(new { message = $"Condição odontológica inválida: '{item.Condition}'." });
                 }
 
-                teeth.Add(new ToothCondition(item.ToothNumber, surfaces, parsedCondition, item.Observation));
+                teeth.Add(new ToothCondition(item.ToothNumber, surfaces, parsedCondition, item.Observation?.Trim()));
             }
         }
 
@@ -343,6 +354,23 @@ public class ProntuarioController : ControllerBase
         return Content(sheet.DataJson, "application/json");
     }
 
+    private static readonly HashSet<string> AllowedClinicalSheetTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "anamnese",
+        "extraoral",
+        "intraoral",
+        "oclusal",
+        "periograma",
+        "endodontia",
+        "ppr",
+        "dtm",
+        "odontopediatria",
+        "pressao_arterial",
+        "odontograma_dentes",
+        "encaminhamentos",
+        "tcle"
+    };
+
     [HttpPost("{patientId}/fichas/{sheetType}")]
     [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> SaveClinicalSheet(Guid patientId, string sheetType, [FromBody] JsonElement data)
@@ -352,9 +380,14 @@ public class ProntuarioController : ControllerBase
             return Unauthorized();
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
-        var trimmedSheetType = sheetType?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(trimmedSheetType) || trimmedSheetType.Length > 64)
-            return BadRequest(new { message = "Tipo de ficha clínica inválido." });
+        var trimmedSheetType = sheetType?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedSheetType) ||
+            trimmedSheetType.Length > 64 ||
+            !AllowedClinicalSheetTypes.Contains(trimmedSheetType))
+            return BadRequest(new { message = "Tipo de ficha clínica inválido ou não suportado." });
+
+        if (data.ValueKind != JsonValueKind.Object)
+            return BadRequest(new { message = "Os dados da ficha clínica devem ser um objeto JSON válido." });
 
         if (IsAdministrativeSheetType(trimmedSheetType))
         {
@@ -378,13 +411,21 @@ public class ProntuarioController : ControllerBase
         var rawJson = data.GetRawText();
 
         ClinicalSheetRecord saved;
-        if (string.Equals(trimmedSheetType, "anamnese", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            saved = await _prontuarioRepository.SaveAnamneseWithSheetAsync(patientId, rawJson, userId, responsiblePair);
+            if (string.Equals(trimmedSheetType, "anamnese", StringComparison.OrdinalIgnoreCase))
+            {
+                saved = await _prontuarioRepository.SaveAnamneseWithSheetAsync(patientId, rawJson, userId, responsiblePair);
+            }
+            else
+            {
+                saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, trimmedSheetType, rawJson, userId, responsiblePair);
+            }
         }
-        else
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
         {
-            saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, trimmedSheetType, rawJson, userId, responsiblePair);
+            _logger?.LogWarning(ex, "Conflito concorrente ao salvar ficha {SheetType} do paciente {PatientId}.", trimmedSheetType, patientId);
+            return Conflict(new { message = "Conflito de versão ao salvar a ficha clínica. Recarregue e tente novamente." });
         }
 
         await NotifyProntuarioUpdatedAsync(patientId, trimmedSheetType);
@@ -447,13 +488,20 @@ public class ProntuarioController : ControllerBase
             JsonElement parsedData;
             try
             {
-                parsedData = string.IsNullOrWhiteSpace(v.DataJson)
-                    ? JsonDocument.Parse("{}").RootElement.Clone()
-                    : JsonSerializer.Deserialize<JsonElement>(v.DataJson);
+                if (string.IsNullOrWhiteSpace(v.DataJson))
+                {
+                    using var emptyDoc = JsonDocument.Parse("{}");
+                    parsedData = emptyDoc.RootElement.Clone();
+                }
+                else
+                {
+                    parsedData = JsonSerializer.Deserialize<JsonElement>(v.DataJson);
+                }
             }
             catch
             {
-                parsedData = JsonDocument.Parse("{}").RootElement.Clone();
+                using var fallbackDoc = JsonDocument.Parse("{}");
+                parsedData = fallbackDoc.RootElement.Clone();
             }
 
             return new
@@ -553,7 +601,7 @@ public class ProntuarioController : ControllerBase
         var prescriptions = (await _prontuarioRepository.GetPrescriptionHistoryAsync(patientId)).ToList();
         var certificates = (await _prontuarioRepository.GetCertificateHistoryAsync(patientId)).ToList();
         var attachments = (await _anexoRepository.GetByPacienteIdAsync(patientId)).ToList();
-        var sheetVersions = (await _prontuarioRepository.GetAllClinicalSheetVersionsAsync(patientId)).ToList();
+        var sheetVersions = (await _prontuarioRepository.GetAllClinicalSheetVersionMetadataAsync(patientId)).ToList();
 
         var plans = new List<TreatmentPlan>();
         try

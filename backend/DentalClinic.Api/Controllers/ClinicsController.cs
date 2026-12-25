@@ -143,11 +143,24 @@ public class ClinicsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(request.Description) && request.Description.Trim().Length > 1000)
             return "Descrição da clínica deve ter no máximo 1000 caracteres.";
 
+        if (request.Capacity <= 0)
+            return "A capacidade de cadeiras da clínica deve ser maior que zero.";
+
         if (startHour < 0 || startHour > 23 || endHour < 0 || endHour > 23)
             return "Horários de abertura e fechamento devem estar entre 0 e 23.";
 
-        if (endHour <= startHour)
+        if (!string.IsNullOrWhiteSpace(request.OpeningTime) &&
+            !string.IsNullOrWhiteSpace(request.ClosingTime) &&
+            TimeSpan.TryParse(request.OpeningTime.Trim(), out var parsedOpen) &&
+            TimeSpan.TryParse(request.ClosingTime.Trim(), out var parsedClose))
+        {
+            if (parsedClose <= parsedOpen)
+                return "O horário de fechamento deve ser posterior ao horário de abertura.";
+        }
+        else if (endHour <= startHour)
+        {
             return "O horário de fechamento deve ser posterior ao horário de abertura.";
+        }
 
         if (!string.IsNullOrWhiteSpace(request.MetadataJson))
         {

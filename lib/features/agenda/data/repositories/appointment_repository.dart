@@ -179,6 +179,7 @@ class AppointmentRepository implements IAppointmentRepository {
               }))
             .get();
         for (final row in unsyncedLocal) {
+          if (!OfflineDemoSession.isActive && OfflineDemoSession.isDemoId(row.id)) continue;
           mappedById[row.id] = _mapSchemaToEntity(
             row,
             clinicName: clinicNamesById[row.clinicId],
@@ -206,6 +207,7 @@ class AppointmentRepository implements IAppointmentRepository {
 
     final mappedById = <String, Appointment>{};
     for (final row in results) {
+      if (!OfflineDemoSession.isActive && OfflineDemoSession.isDemoId(row.id)) continue;
       if (!row.isSynced && !canUseUnsynced) continue;
       mappedById[row.id] = _mapSchemaToEntity(
         row,
@@ -438,8 +440,17 @@ class AppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<void> syncAppointments() async {
+    final unsyncedPatientIds = (await (_localDb.select(_localDb.patientsLocal)
+              ..where((t) => t.isSynced.equals(false)))
+            .get())
+        .map((p) => p.id)
+        .toSet();
     final unsynced = await (_localDb.select(_localDb.appointmentsLocal)..where((t) => t.isSynced.equals(false))).get();
     for (final row in unsynced) {
+      if (unsyncedPatientIds.contains(row.patientId)) {
+        _logger.info('Agendamento pendente (${row.id}) aguardando sincronização do paciente ${row.patientId}.');
+        continue;
+      }
       final entity = _mapSchemaToEntity(row);
       try {
         final isActiveStatus = entity.status != AppointmentStatus.cancelled &&

@@ -12,7 +12,7 @@ public class AuthService : IAuthService
 {
     // Hash BCrypt WorkFactor 12 pré-computado para equalização de tempo quando usuário não existe (HIGH-05)
     private static readonly Lazy<string> DummyPasswordHash = new(
-        () => BCrypt.Net.BCrypt.EnhancedHashPassword("DummyTimingParityPassword!@#2026", 12));
+        () => "enh$" + BCrypt.Net.BCrypt.EnhancedHashPassword("DummyTimingParityPassword!@#2026", 12));
 
     private readonly IUserRepository _userRepository;
     private readonly IUserSessionRepository _sessionRepository;
@@ -52,7 +52,7 @@ public class AuthService : IAuthService
 
         if (string.IsNullOrWhiteSpace(normalizedEmail) || string.IsNullOrEmpty(loginDto.Password))
         {
-            _passwordHasher.VerifyPassword(loginDto.Password ?? string.Empty, DummyPasswordHash.Value);
+            _passwordHasher.VerifyPassword(string.IsNullOrEmpty(loginDto.Password) ? "__dummy__" : loginDto.Password, DummyPasswordHash.Value);
             return Result<TokenDto>.Failure("Credenciais inválidas.");
         }
 

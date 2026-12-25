@@ -82,6 +82,17 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
             .FirstOrDefaultAsync();
     }
 
+    public async Task<HashSet<Guid>> GetLinkedPatientIdsByStudentAsync(Guid studentId)
+    {
+        var ids = await _context.Set<TreatmentPlan>()
+            .AsNoTracking()
+            .Where(p => p.CreatedByUserId == studentId)
+            .Select(p => p.PatientId)
+            .Distinct()
+            .ToListAsync();
+        return ids.ToHashSet();
+    }
+
     public async Task AddAsync(TreatmentPlan plan)
     {
         await _context.Set<TreatmentPlan>().AddAsync(plan);

@@ -76,10 +76,13 @@ class AuditLogScreen extends ConsumerWidget {
           local.year == agora.year;
     }).length;
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(16),
       color: Colors.blue.withValues(alpha: 0.05),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
+      child: Wrap(
+        spacing: 20,
+        runSpacing: 12,
+        alignment: WrapAlignment.spaceAround,
         children: [
           _buildStatItem('Total de Registros', totalCount.toString()),
           _buildStatItem('Carregados', logs.length.toString()),
@@ -91,9 +94,10 @@ class AuditLogScreen extends ConsumerWidget {
 
   Widget _buildStatItem(String label, String value) {
     return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF006494))),
-        Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: Colors.grey)),
       ],
     );
   }

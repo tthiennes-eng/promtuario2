@@ -206,6 +206,7 @@ class PatientRepository implements IPatientRepository {
           for (final p in apiPatients) p.id: p,
         };
         for (final row in unsyncedRows) {
+          if (!OfflineDemoSession.isActive && OfflineDemoSession.isDemoId(row.id)) continue;
           final localEntity = _mapSchemaToEntity(row);
           if (query == null ||
               query.trim().isEmpty ||
@@ -238,7 +239,10 @@ class PatientRepository implements IPatientRepository {
     }
     selectQuery.orderBy([(t) => OrderingTerm(expression: t.fullName)]);
     final results = await selectQuery.get();
-    final entities = results.map(_mapSchemaToEntity);
+    final filteredRows = OfflineDemoSession.isActive
+        ? results
+        : results.where((r) => !OfflineDemoSession.isDemoId(r.id));
+    final entities = filteredRows.map(_mapSchemaToEntity);
     if (query != null && query.trim().isNotEmpty) {
       return entities.where((p) => _matchesPatientQuery(p, query)).toList();
     }

@@ -17,7 +17,7 @@ public class WaitListRepository : IWaitListRepository
     {
         return await _context.WaitListEntries
             .Include(w => w.Patient)
-            .Where(w => w.ClinicId == clinicId && !w.IsResolved)
+            .Where(w => w.ClinicId == clinicId && !w.IsResolved && (w.Patient == null || w.Patient.IsActive))
             .OrderBy(w => w.CreatedAt)
             .ToListAsync();
     }
@@ -26,7 +26,7 @@ public class WaitListRepository : IWaitListRepository
     {
         return await _context.WaitListEntries
             .Include(w => w.Patient)
-            .Where(w => w.Specialty == specialty && !w.IsResolved)
+            .Where(w => w.Specialty == specialty && !w.IsResolved && (w.Patient == null || w.Patient.IsActive))
             .OrderBy(w => w.CreatedAt)
             .ToListAsync();
     }

@@ -9,11 +9,19 @@ import 'package:promt/features/dashboard/domain/models/dashboard_summary.dart';
 import 'package:promt/features/dashboard/domain/repositories/i_dashboard_repository.dart';
 
 class DashboardRepository implements IDashboardRepository {
-  DashboardRepository(this._localDb, [this._apiClient]);
+  DashboardRepository(this._localDb, [this._apiClient, this._canUseUnsyncedLocalFn]);
 
   final AppDatabase _localDb;
   final ApiClient? _apiClient;
+  final Future<bool> Function()? _canUseUnsyncedLocalFn;
   final _logger = Logger('DashboardRepository');
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (OfflineDemoSession.isActive) return true;
+    final fn = _canUseUnsyncedLocalFn;
+    if (fn == null) return true;
+    return await fn();
+  }
 
   /// Converte dinamicamente qualquer valor para DateTime usando o parser seguro (LOW-03).
   DateTime _safeParse(dynamic v) => SafeDateParser.parse(v).toLocal();
@@ -111,15 +119,20 @@ class DashboardRepository implements IDashboardRepository {
     final startOfDay = DateTime(now.year, now.month, now.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
     final isDemo = OfflineDemoSession.isActive;
+    final canUseUnsynced = await _canUseUnsyncedLocal();
 
     final allPatients = await _localDb.select(_localDb.patientsLocal).get();
-    final patients = isDemo
-        ? allPatients.where((p) => OfflineDemoSession.isDemoId(p.id)).toList()
-        : allPatients.where((p) => !OfflineDemoSession.isDemoId(p.id)).toList();
+    final patients = (isDemo
+            ? allPatients.where((p) => OfflineDemoSession.isDemoId(p.id))
+            : allPatients.where((p) => !OfflineDemoSession.isDemoId(p.id)))
+        .where((p) => p.isSynced || canUseUnsynced)
+        .toList();
     final allAppointments = await _localDb.select(_localDb.appointmentsLocal).get();
-    final appointmentRows = isDemo
-        ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id)).toList()
-        : allAppointments.where((a) => !OfflineDemoSession.isDemoId(a.id)).toList();
+    final appointmentRows = (isDemo
+            ? allAppointments.where((a) => OfflineDemoSession.isDemoId(a.id))
+            : allAppointments.where((a) => !OfflineDemoSession.isDemoId(a.id)))
+        .where((a) => a.isSynced || canUseUnsynced)
+        .toList();
 
     int agendamentosHoje = 0;
     final startOfMonth = DateTime(now.year, now.month);
@@ -148,9 +161,11 @@ class DashboardRepository implements IDashboardRepository {
     // Alinha o contador local de atendimentos/procedimentos no mês (MED-09):
     // contabiliza evoluções registradas no mês e, na ausência delas, agendamentos concluídos no mês.
     final allEvolutions = await _localDb.select(_localDb.evolutionsLocal).get();
-    final evolutionRows = isDemo
-        ? allEvolutions.where((e) => OfflineDemoSession.isDemoId(e.id)).toList()
-        : allEvolutions.where((e) => !OfflineDemoSession.isDemoId(e.id)).toList();
+    final evolutionRows = (isDemo
+            ? allEvolutions.where((e) => OfflineDemoSession.isDemoId(e.id))
+            : allEvolutions.where((e) => !OfflineDemoSession.isDemoId(e.id)))
+        .where((e) => e.isSynced || canUseUnsynced)
+        .toList();
     int attendanceThisMonth = 0;
     for (final row in evolutionRows) {
       final createdAt = _safeParse(row.createdAt);

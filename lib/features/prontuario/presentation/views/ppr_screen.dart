@@ -378,27 +378,29 @@ class _PprScreenState extends ConsumerState<PprScreen> {
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined),
             tooltip: 'Exportar Ficha PPR em PDF',
-            onPressed: () async {
-              try {
-                final file = await ProntuarioPdfService.generatePprPdf(
-                  patientName: widget.patientName,
-                  pprData: _model.toMap(),
-                );
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('PDF da ficha PPR salvo em: ${file.path}'),
-                    backgroundColor: Colors.green,
-                    duration: const Duration(seconds: 5),
-                  ),
-                );
-              } catch (e) {
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Erro ao gerar PDF: $e'), backgroundColor: Colors.red),
-                );
-              }
-            },
+            onPressed: !_initialized
+                ? null
+                : () async {
+                    try {
+                      final file = await ProntuarioPdfService.generatePprPdf(
+                        patientName: widget.patientName,
+                        pprData: _model.toMap(),
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('PDF da ficha PPR salvo em: ${file.path}'),
+                          backgroundColor: Colors.green,
+                          duration: const Duration(seconds: 5),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Erro ao gerar PDF: $e'), backgroundColor: Colors.red),
+                      );
+                    }
+                  },
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12),

@@ -11,6 +11,7 @@ public interface IAppointmentRepository
         => Task.FromResult(false);
     Task<IEnumerable<Appointment>> GetByRangeAsync(DateTime start, DateTime end, Guid? clinicId);
     Task<IEnumerable<Appointment>> GetByPatientIdAsync(Guid patientId);
+    Task<HashSet<Guid>> GetLinkedPatientIdsByStudentAsync(Guid studentId) => Task.FromResult(new HashSet<Guid>());
     Task AddAsync(Appointment appointment);
     Task UpdateAsync(Appointment appointment);
 }

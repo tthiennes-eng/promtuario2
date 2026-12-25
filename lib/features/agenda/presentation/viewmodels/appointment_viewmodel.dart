@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
@@ -305,7 +306,17 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     super.dispose();
   }
 
+  bool _isConfirmedLoggedOut() {
+    final auth = ref.read(authViewModelProvider);
+    return (auth.isLoggingOut || (auth.isInitialized && auth.user == null)) &&
+        !OfflineDemoSession.isActive;
+  }
+
   Future<void> _loadInitialData() async {
+    if (_isConfirmedLoggedOut()) {
+      state = state.copyWith(appointments: const AsyncValue.data([]));
+      return;
+    }
     try {
       final clinics = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
       if (!mounted) return;
@@ -322,15 +333,18 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   }
 
   Future<void> reloadClinics() async {
-    if (!mounted) return;
+    if (!mounted || _isConfirmedLoggedOut()) return;
     try {
       final clinics = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
       if (!mounted) return;
-      final keepSelected = state.selectedClinic != null && clinics.contains(state.selectedClinic);
+      final selectedId = state.selectedClinic?.id;
+      final refreshedSelected = selectedId == null
+          ? null
+          : clinics.where((c) => c.id == selectedId).firstOrNull;
       state = state.copyWith(
         clinics: clinics,
-        selectedClinic: keepSelected ? state.selectedClinic : null,
-        clearClinic: !keepSelected,
+        selectedClinic: refreshedSelected,
+        clearClinic: refreshedSelected == null,
       );
       await refresh();
     } catch (_) {}
@@ -365,6 +379,10 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
 
   Future<void> refresh() async {
     if (!mounted) return;
+    if (_isConfirmedLoggedOut()) {
+      state = state.copyWith(appointments: const AsyncValue.data([]));
+      return;
+    }
     final seq = ++_refreshSeq;
     state = state.copyWith(appointments: const AsyncValue.loading());
     if (state.clinics.isEmpty) {
@@ -372,10 +390,13 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
         final clinics = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
         if (!mounted || seq != _refreshSeq) return;
         if (clinics.isNotEmpty) {
-          final keepSelected = state.selectedClinic != null && clinics.contains(state.selectedClinic);
+          final selectedId = state.selectedClinic?.id;
+          final refreshedSelected = selectedId == null
+              ? null
+              : clinics.where((c) => c.id == selectedId).firstOrNull;
           state = state.copyWith(
             clinics: clinics,
-            selectedClinic: keepSelected ? state.selectedClinic : clinics.first,
+            selectedClinic: refreshedSelected ?? clinics.first,
           );
         }
       } catch (_) {}
@@ -620,6 +641,11 @@ final agendaRegistrationQueueProvider =
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
   ref.watch(sessionEpochProvider);
+  final auth = ref.read(authViewModelProvider);
+  if ((auth.isLoggingOut || (auth.isInitialized && auth.user == null)) &&
+      !OfflineDemoSession.isActive) {
+    return const [];
+  }
   ref.watch(patientViewModelProvider);
   ref.watch(allAppointmentsProvider);
   final repository = ref.watch(appointmentRepositoryProvider);

@@ -16,9 +16,9 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
   }
 
   Future<void> _fetchOdontogram() async {
-    final result = await AsyncValue.guard(() =>
-      ref.read(prontuarioRepositoryProvider).getOdontogram(patientId)
-    );
+    if (!mounted) return;
+    final repo = ref.read(prontuarioRepositoryProvider);
+    final result = await AsyncValue.guard(() => repo.getOdontogram(patientId));
     if (!mounted) return;
     state = result;
   }
@@ -28,9 +28,11 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
   /// Atualiza a condição das faces especificadas preservando as demais condições do dente.
   /// Aplica atualização otimista imediata e serializa gravações para evitar sobrescrita em cliques rápidos.
   Future<void> updateToothCondition(ToothCondition newCondition) async {
+    if (!mounted) return;
     final current = state.valueOrNull;
     if (current == null || newCondition.surfaces.isEmpty) return;
 
+    final repo = ref.read(prontuarioRepositoryProvider);
     final List<ToothCondition> updatedTeeth = List.from(current.teeth);
     final surfacesToUpdate = newCondition.surfaces.toSet();
 
@@ -71,7 +73,7 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
     Future<void> runSave() async {
       await prevQueue.catchError((_) {});
       try {
-        await ref.read(prontuarioRepositoryProvider).saveOdontogram(updated);
+        await repo.saveOdontogram(updated);
         if (!mounted) return;
         ref.invalidate(prontuarioSummaryProvider(patientId));
         ref.invalidate(clinicalTimelineProvider(patientId));

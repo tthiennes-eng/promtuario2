@@ -218,6 +218,10 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
     final safeDest = _destinationClinic != null && clinics.contains(_destinationClinic)
         ? _destinationClinic
         : null;
+    final safeOrigin = (_originClinicName != null &&
+            clinics.any((c) => c.name == _originClinicName))
+        ? _originClinicName
+        : null;
 
     return AlertDialog(
       title: Row(
@@ -242,7 +246,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
-                  initialValue: _originClinicName,
+                  initialValue: safeOrigin,
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Clínica de Origem (opcional)',

@@ -1402,4 +1402,192 @@ public class SecurityAndRegressionTests
         Assert.Equal(p2.Id, byCodeWithoutHyphen[0].Id);
         Assert.Equal(1, await repo.CountAsync("prt4b8n"));
     }
+
+    [Fact]
+    public async Task AppointmentsController_GetByRange_ScopesStudentAndRedactsOpenNotes()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica I", "", 5, 8, 18);
+        var p1 = NewPatient("Paciente Próprio", "52998224725");
+        var p2 = NewPatient("Paciente Aberto", "11144477735");
+        var p3 = NewPatient("Paciente Outro Aluno", "39053344705");
+        var prof = NewUser("Prof. Ana", "prof@ufma.br", UserRole.Professor, "hash");
+        var studentA = NewUser("Aluno A", "a@ufma.br", UserRole.Student, "hash");
+        var studentB = NewUser("Aluno B", "b@ufma.br", UserRole.Student, "hash");
+        db.Clinics.Add(clinic);
+        db.Patients.AddRange(p1, p2, p3);
+        db.Users.AddRange(prof, studentA, studentB);
+
+        var start = new DateTime(2026, 12, 26, 9, 0, 0, DateTimeKind.Utc);
+        var ownAppt = Appointment.Create(p1.Id, prof.Id, start, start.AddHours(1), clinic.Id, "Restauração", "Nota privada própria", studentName: studentA.Name, studentId: studentA.Id);
+        var openAppt = Appointment.Create(p2.Id, prof.Id, start.AddHours(1), start.AddHours(2), clinic.Id, "Triagem", "Nota confidencial aberta");
+        var otherAppt = Appointment.Create(p3.Id, prof.Id, start.AddHours(2), start.AddHours(3), clinic.Id, "Endo", "Nota de outro aluno", studentName: studentB.Name, studentId: studentB.Id);
+        db.Appointments.AddRange(ownAppt, openAppt, otherAppt);
+        await db.SaveChangesAsync();
+
+        var ctrl = new AppointmentsController(
+            new AppointmentRepository(db),
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            null!).WithUser("Student", studentA.Id);
+
+        // end < start -> 400
+        Assert.IsType<BadRequestObjectResult>(await ctrl.GetByRange(start.AddHours(2), start, null));
+
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.GetByRange(start.AddHours(-1), start.AddHours(5), null));
+        var list = Assert.IsAssignableFrom<IEnumerable<AppointmentResponse>>(ok.Value).ToList();
+        Assert.Equal(2, list.Count);
+        Assert.Contains(list, a => a.Id == ownAppt.Id && a.Notes == "Nota privada própria");
+        Assert.Contains(list, a => a.Id == openAppt.Id && a.Notes == null);
+        Assert.DoesNotContain(list, a => a.Id == otherAppt.Id);
+    }
+
+    [Fact]
+    public async Task PatientRepository_AnonymizeAsync_CancelsAppointmentsAndResolvesWaitList()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica LGPD", "", 5, 8, 18);
+        var patient = NewPatient("Paciente LGPD", "52998224725");
+        var prof = NewUser("Prof. LGPD", "proflgpd@ufma.br", UserRole.Professor, "hash");
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        db.Users.Add(prof);
+
+        var start = DateTime.UtcNow.AddDays(1);
+        var appt = Appointment.Create(patient.Id, prof.Id, start, start.AddHours(1), clinic.Id, "Consulta");
+        var waitEntry = WaitListEntry.Create(patient.Id, clinic.Id, Specialty.Endodontics, "Urgente", "Dor");
+        db.Appointments.Add(appt);
+        db.WaitListEntries.Add(waitEntry);
+        await db.SaveChangesAsync();
+
+        var patientRepo = new PatientRepository(db);
+        await patientRepo.AnonymizeAsync(patient.Id);
+
+        var reloadedAppt = await db.Appointments.AsNoTracking().FirstAsync(a => a.Id == appt.Id);
+        Assert.Equal(AppointmentStatus.Cancelled, reloadedAppt.Status);
+
+        var reloadedWait = await db.WaitListEntries.AsNoTracking().FirstAsync(w => w.Id == waitEntry.Id);
+        Assert.True(reloadedWait.IsResolved);
+
+        var waitRepo = new WaitListRepository(db);
+        Assert.Empty(await waitRepo.GetActiveByClinicAsync(clinic.Id));
+    }
+
+    [Fact]
+    public async Task ReportsController_StatisticalStudies_KAnonymitySuppressesSecondaryBlocks()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica I", "", 5, 8, 18);
+        var patient = NewPatient("Paciente Único K", "52998224725");
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var reportRepo = new ReportRepository(db, null, NullLogger<ReportRepository>.Instance);
+        var clinicRepo = new ClinicRepository(db);
+        var studentCtrl = new ReportsController(reportRepo, clinicRepo, NullLogger<ReportsController>.Instance)
+            .WithUser("Student", Guid.NewGuid());
+
+        var res = Assert.IsType<OkObjectResult>(await studentCtrl.GetStatisticalStudies(null, null, null));
+        var payload = Assert.IsAssignableFrom<IDictionary<string, object>>(res.Value);
+        Assert.True(payload["kAnonymitySuppressed"] is true);
+        var longitudinal = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["longitudinal"]);
+        Assert.True(longitudinal["suppressed"] is true);
+        var mgmt = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["management"]);
+        var referrals = Assert.IsAssignableFrom<IDictionary<string, object>>(mgmt["referrals"]);
+        Assert.True(referrals["suppressed"] is true);
+        var quality = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["quality"]);
+        Assert.True(Assert.IsAssignableFrom<IDictionary<string, object>>(quality["completeness"])["suppressed"] is true);
+        Assert.True(Assert.IsAssignableFrom<IDictionary<string, object>>(quality["lgpd"])["suppressed"] is true);
+        Assert.True(Assert.IsAssignableFrom<IDictionary<string, object>>(quality["attachments"])["suppressed"] is true);
+    }
+
+    [Fact]
+    public async Task ProntuarioController_SaveClinicalSheet_RejectsInvalidSheetTypeAndNonObjectJson()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patient = NewPatient("Paciente Ficha", "52998224725");
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var ctrl = new ProntuarioController(
+            new ProntuarioRepository(db),
+            new TreatmentPlanRepository(db),
+            new AnexoRepository(db),
+            new AppointmentRepository(db),
+            null!,
+            logger: NullLogger<ProntuarioController>.Instance,
+            patientRepository: new PatientRepository(db)).WithUser("Professor", Guid.NewGuid());
+
+        var objJson = JsonDocument.Parse("{\"obs\":\"ok\"}").RootElement;
+        Assert.IsType<BadRequestObjectResult>(await ctrl.SaveClinicalSheet(patient.Id, "malicious_type", objJson));
+
+        var arrJson = JsonDocument.Parse("[1,2,3]").RootElement;
+        Assert.IsType<BadRequestObjectResult>(await ctrl.SaveClinicalSheet(patient.Id, "endodontia", arrJson));
+    }
+
+    [Fact]
+    public void PasswordHasher_UsesEnhPrefixAndSupportsLegacyHashes()
+    {
+        var hasher = new PasswordHasher();
+        var enhanced = hasher.HashPassword("SenhaForte#2026");
+        Assert.StartsWith("enh$", enhanced);
+        Assert.True(hasher.VerifyPassword("SenhaForte#2026", enhanced));
+        Assert.False(hasher.VerifyPassword("SenhaErrada#2026", enhanced));
+
+        // Legacy unprefixed BCrypt hash still verifies
+        var legacyHash = BCrypt.Net.BCrypt.HashPassword("Legado@123", workFactor: 4);
+        Assert.True(hasher.VerifyPassword("Legado@123", legacyHash));
+        Assert.False(hasher.VerifyPassword("Errado", legacyHash));
+    }
+
+    [Fact]
+    public async Task ClinicsController_ValidatesCapacityAndSubHourTimeSpan()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var ctrl = new ClinicsController(new ClinicRepository(db))
+            .WithUser("Admin", Guid.NewGuid());
+
+        // Capacidade <= 0 -> 400
+        Assert.IsType<BadRequestObjectResult>(await ctrl.Create(
+            new CreateClinicRequest(null, "Clínica Zero", "", "", Capacity: 0, OpeningTime: "08:00", ClosingTime: "12:00")));
+
+        // 08:00–08:30 (mesma hora, minuto posterior) -> 201 Created
+        var created = Assert.IsType<ObjectResult>(await ctrl.Create(
+            new CreateClinicRequest(null, "Clínica Curta", "", "", Capacity: 2, SlotDurationMinutes: 30, OpeningTime: "08:00", ClosingTime: "08:30")));
+        Assert.Equal(201, created.StatusCode);
+        Assert.NotNull(created.Value);
+    }
+
+    [Fact]
+    public async Task AppointmentsController_Claim_BlocksImpersonatingAnotherActiveStudentName()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Claim", "", 5, 8, 18);
+        var patient = NewPatient("Paciente Claim", "52998224725");
+        var prof = NewUser("Prof. Claim", "profclaim@ufma.br", UserRole.Professor, "hash");
+        var studentA = NewUser("Maria Clara", "maria@ufma.br", UserRole.Student, "hash");
+        var studentB = NewUser("João Pedro", "joao@ufma.br", UserRole.Student, "hash");
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        db.Users.AddRange(prof, studentA, studentB);
+
+        var start = DateTime.UtcNow.AddHours(1);
+        var appt = Appointment.Create(patient.Id, prof.Id, start, start.AddHours(1), clinic.Id, "Restauração");
+        db.Appointments.Add(appt);
+        await db.SaveChangesAsync();
+
+        var ctrlA = new AppointmentsController(
+            new AppointmentRepository(db),
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            null!).WithUser("Student", studentA.Id);
+
+        var impersonation = await ctrlA.Claim(appt.Id, new ClaimAppointmentRequest("João Pedro", false));
+        Assert.IsType<BadRequestObjectResult>(impersonation);
+    }
 }

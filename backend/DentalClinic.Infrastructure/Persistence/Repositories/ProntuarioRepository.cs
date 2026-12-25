@@ -410,4 +410,32 @@ public class ProntuarioRepository : IProntuarioRepository
             .OrderByDescending(s => s.CreatedAt)
             .ToListAsync();
     }
+
+    public async Task<IEnumerable<ClinicalSheetVersionMetadata>> GetAllClinicalSheetVersionMetadataAsync(Guid patientId)
+    {
+        return await _context.ClinicalSheets
+            .AsNoTracking()
+            .Where(s => s.PatientId == patientId)
+            .OrderByDescending(s => s.CreatedAt)
+            .Select(s => new ClinicalSheetVersionMetadata(
+                s.Id,
+                s.PatientId,
+                s.SheetType,
+                s.Version,
+                s.CreatedByUserId,
+                s.ResponsiblePair,
+                s.CreatedAt))
+            .ToListAsync();
+    }
+
+    public async Task<HashSet<Guid>> GetLinkedPatientIdsByStudentAsync(Guid studentId)
+    {
+        var ids = await _context.Evolutions
+            .AsNoTracking()
+            .Where(e => e.StudentId == studentId)
+            .Select(e => e.PatientId)
+            .Distinct()
+            .ToListAsync();
+        return ids.ToHashSet();
+    }
 }

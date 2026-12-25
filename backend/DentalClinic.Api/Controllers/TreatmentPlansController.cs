@@ -286,9 +286,10 @@ public class TreatmentPlansController : ControllerBase
         if (request.Description != null && request.Description.Trim().Length > 500)
             return BadRequest(new { message = "A descrição do plano de tratamento deve ter no máximo 500 caracteres." });
 
-        if (request.Items != null)
+        var nonNullItems = request.Items?.Where(i => i != null).ToList();
+        if (nonNullItems != null)
         {
-            foreach (var item in request.Items)
+            foreach (var item in nonNullItems)
             {
                 if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
                 var itemError = ValidateItemInput(item.ProcedureName, item.Value, item.ToothNumber, item.Observation);
@@ -298,17 +299,19 @@ public class TreatmentPlansController : ControllerBase
 
         var responsiblePair = await ResolveResponsiblePairAsync(request.PatientId, userId);
 
-        var existing = await _repository.GetActivePlanByPatientIdAsync(request.PatientId);
-        var canAppendToExisting = existing != null &&
-            (existing.Status == TreatmentPlanStatus.Draft ||
-             existing.Status == TreatmentPlanStatus.Approved ||
-             existing.Status == TreatmentPlanStatus.InProgress);
-
+        var patientLock = AcquirePlanLock(request.PatientId);
+        await patientLock.WaitAsync();
         try
         {
+            var existing = await _repository.GetActivePlanByPatientIdAsync(request.PatientId);
+            var canAppendToExisting = existing != null &&
+                (existing.Status == TreatmentPlanStatus.Draft ||
+                 existing.Status == TreatmentPlanStatus.Approved ||
+                 existing.Status == TreatmentPlanStatus.InProgress);
+
             if (canAppendToExisting && existing != null)
             {
-                if (request.Items != null && request.Items.Count > 0)
+                if (nonNullItems != null && nonNullItems.Count > 0)
                 {
                     var existingIds = existing.Items.Select(i => i.Id).ToHashSet();
                     var existingKeys = existing.Items
@@ -316,7 +319,7 @@ public class TreatmentPlansController : ControllerBase
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                     // Valida antecipadamente se algum item.Id pertence a outro plano para evitar erro 500 (23505)
-                    foreach (var item in request.Items)
+                    foreach (var item in nonNullItems)
                     {
                         if (item.Id.HasValue && item.Id.Value != Guid.Empty && !existingIds.Contains(item.Id.Value))
                         {
@@ -329,24 +332,25 @@ public class TreatmentPlansController : ControllerBase
                     }
 
                     var addedAny = false;
-                    foreach (var item in request.Items)
+                    foreach (var item in nonNullItems)
                     {
                         if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
                         var procName = item.ProcedureName.Trim();
+                        var cleanObs = string.IsNullOrWhiteSpace(item.Observation) ? null : item.Observation.Trim();
                         var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
 
                         if (item.Id.HasValue && item.Id.Value != Guid.Empty)
                         {
                             if (existingIds.Contains(item.Id.Value)) continue;
-                            existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation, item.Id.Value);
+                            existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, cleanObs, item.Id.Value);
                             existingIds.Add(item.Id.Value);
                             addedAny = true;
                         }
                         else
                         {
-                            var key = $"{procName}|{item.ToothNumber}|{item.Observation}";
+                            var key = $"{procName}|{item.ToothNumber}|{cleanObs}";
                             if (existingKeys.Contains(key)) continue;
-                            existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, item.Observation);
+                            existing.AddItem(procId, procName, item.Value ?? 0, item.ToothNumber, cleanObs);
                             existingKeys.Add(key);
                             addedAny = true;
                         }
@@ -375,9 +379,9 @@ public class TreatmentPlansController : ControllerBase
                 : new HashSet<Guid>();
 
             var filteredNewItems = new List<TreatmentPlanItemInput>();
-            if (request.Items != null && request.Items.Count > 0)
+            if (nonNullItems != null && nonNullItems.Count > 0)
             {
-                foreach (var item in request.Items)
+                foreach (var item in nonNullItems)
                 {
                     if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
                     if (item.Id.HasValue && item.Id.Value != Guid.Empty)
@@ -397,13 +401,13 @@ public class TreatmentPlansController : ControllerBase
 
             if (existing != null &&
                 (existing.Status == TreatmentPlanStatus.Completed || existing.Status == TreatmentPlanStatus.Cancelled) &&
-                request.Items != null && request.Items.Count > 0 &&
+                nonNullItems != null && nonNullItems.Count > 0 &&
                 filteredNewItems.Count == 0)
             {
                 return Ok(existing);
             }
 
-            var plan = TreatmentPlan.Create(request.PatientId, userId, request.Description ?? "Plano de tratamento", responsiblePair);
+            var plan = TreatmentPlan.Create(request.PatientId, userId, request.Description?.Trim() ?? "Plano de tratamento", responsiblePair);
             var seenNewIds = new HashSet<Guid>();
             foreach (var item in filteredNewItems)
             {
@@ -412,7 +416,8 @@ public class TreatmentPlansController : ControllerBase
                     continue;
                 }
                 var procId = item.ProcedureId == Guid.Empty ? Guid.NewGuid() : item.ProcedureId;
-                plan.AddItem(procId, item.ProcedureName.Trim(), item.Value ?? 0, item.ToothNumber, item.Observation, item.Id);
+                var cleanObs = string.IsNullOrWhiteSpace(item.Observation) ? null : item.Observation.Trim();
+                plan.AddItem(procId, item.ProcedureName.Trim(), item.Value ?? 0, item.ToothNumber, cleanObs, item.Id);
             }
 
             await _repository.AddAsync(plan);
@@ -424,7 +429,22 @@ public class TreatmentPlansController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException ex)
+        {
+            _logger.LogWarning(ex, "Conflito de persistência ao salvar plano de tratamento do paciente {PatientId}.", request.PatientId);
+            return Conflict(new { message = "Conflito concorrente ao salvar o plano de tratamento. Recarregue e tente novamente." });
+        }
+        finally
+        {
+            patientLock.Release();
+        }
     }
+
+    private static readonly SemaphoreSlim[] PlanLocks =
+        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim AcquirePlanLock(Guid patientId) =>
+        PlanLocks[Math.Abs(patientId.GetHashCode()) % PlanLocks.Length];
 
     /// <summary>
     /// Adiciona um item ao plano de tratamento.

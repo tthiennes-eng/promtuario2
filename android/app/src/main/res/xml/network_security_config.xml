@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Configuração de segurança de rede Android.
+  - Em release, confia apenas nas autoridades certificadoras do sistema (bloqueia CAs de usuário/MITM).
+  - cleartextTrafficPermitted="true" permanece habilitado para permitir conexão HTTP com o servidor
+    local da clínica-escola na rede Wi-Fi interna (ex.: http://192.168.x.x:5000).
+    Ao migrar o servidor da clínica para HTTPS com certificado válido, altere para "false".
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

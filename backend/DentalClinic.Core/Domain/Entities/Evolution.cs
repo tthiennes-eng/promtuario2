@@ -58,9 +58,10 @@ public sealed class Evolution : Entity
         if (IsSignedByProfessor) return false;
         if (ProfessorId == Guid.Empty) return true;
         if (StudentId == Guid.Empty || ProfessorId != StudentId) return false;
-        // Se o autor carregado tem papel docente/gestor, a evolução pertence a ele (não está "sem vínculo")
+        // Se o autor carregado tem papel docente/gestor (inclusive em conta multi-perfil), a evolução pertence a ele
         if (Student != null &&
-            (Student.Role == UserRole.Professor || Student.Role == UserRole.Coordinator || Student.Role == UserRole.Admin))
+            (Student.Role is UserRole.Professor or UserRole.Coordinator or UserRole.Admin ||
+             Student.Roles.Any(r => r is UserRole.Professor or UserRole.Coordinator or UserRole.Admin)))
         {
             return false;
         }

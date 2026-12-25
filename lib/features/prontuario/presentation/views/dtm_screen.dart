@@ -370,7 +370,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined),
             tooltip: 'Exportar Ficha DTM em PDF',
-            onPressed: _exportPdf,
+            onPressed: _initialized ? _exportPdf : null,
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
@@ -699,8 +699,11 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
               'TRATAMENTO REALIZADO',

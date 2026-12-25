@@ -141,10 +141,19 @@ Future<PendingSyncSummary> computePendingSyncSummary(AppDatabase db) async {
   );
 }
 
-/// Detalha os registros pendentes de sincronização (isSynced == false) no SQLite local.
+/// Detalha os registros pendentes de sincronização (isSynced == false) no SQLite local
+/// visíveis ao usuário atual (oculta detalhes da fila offline pertencente a outro usuário).
 final pendingSyncSummaryProvider = FutureProvider.autoDispose<PendingSyncSummary>((ref) async {
   ref.watch(sessionEpochProvider);
   ref.watch(pendingSyncEpochProvider);
+
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  if (!OfflineDemoSession.isActive && currentUserId != null && currentUserId.isNotEmpty) {
+    final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
+    if (ownerId != null && ownerId.isNotEmpty && ownerId != currentUserId) {
+      return const PendingSyncSummary();
+    }
+  }
 
   final db = ref.watch(databaseProvider);
   return computePendingSyncSummary(db);
@@ -240,6 +249,18 @@ class SyncCoordinator {
   }
 
   Future<void> discardPendingLocalRecords() async {
+    if (!OfflineDemoSession.isActive) {
+      final currentUserId = _ref.read(authViewModelProvider).user?.id;
+      final ownerId = await _ref.read(storageServiceProvider).getPendingQueueOwnerId();
+      if (ownerId != null &&
+          ownerId.isNotEmpty &&
+          currentUserId != null &&
+          currentUserId.isNotEmpty &&
+          ownerId != currentUserId) {
+        return;
+      }
+    }
+
     final db = _ref.read(databaseProvider);
 
     // 1. Remove arquivos locais órfãos de anexos ainda não enviados ao servidor (HIGH-23).

@@ -10,6 +10,7 @@ public interface ITreatmentPlanRepository
     Task<IEnumerable<TreatmentPlan>> GetPendingApprovalPlansAsync();
     Task<TreatmentPlan?> GetByIdAsync(Guid id);
     Task<Guid?> GetItemOwnerPlanIdAsync(Guid itemId) => Task.FromResult<Guid?>(null);
+    Task<HashSet<Guid>> GetLinkedPatientIdsByStudentAsync(Guid studentId) => Task.FromResult(new HashSet<Guid>());
     Task AddAsync(TreatmentPlan plan);
     Task UpdateAsync(TreatmentPlan plan);
 }

@@ -84,12 +84,16 @@ class _DenteSondagemWidgetState extends State<DenteSondagemWidget> {
     final cs = Theme.of(context).colorScheme;
     final dente = widget.dente;
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: cs.primary.withValues(alpha: 0.10),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
       ),
-      child: Row(
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           CircleAvatar(
             backgroundColor: cs.primary,
@@ -99,7 +103,6 @@ class _DenteSondagemWidgetState extends State<DenteSondagemWidget> {
               style: TextStyle(color: cs.onPrimary, fontSize: 12, fontWeight: FontWeight.bold),
             ),
           ),
-          const SizedBox(width: 24),
           _buildDropdown<int>(
             context: context,
             label: "Mobilidade:",
@@ -110,7 +113,6 @@ class _DenteSondagemWidgetState extends State<DenteSondagemWidget> {
               widget.onChanged();
             },
           ),
-          const SizedBox(width: 24),
           _buildDropdown<String>(
             context: context,
             label: "Envolv. Furca:",

@@ -83,26 +83,36 @@ public class PatientsController : ControllerBase
     private async Task<List<Patient>> SanitizeForCallerAsync(IEnumerable<Patient> patients, string? searchTerm = null)
     {
         var list = patients.ToList();
-        if (!IsStudentOnly()) return list;
+        if (!IsStudentOnly() || list.Count == 0) return list;
+
+        var linkedIds = await PatientAccessGuard.GetLinkedPatientIdsForStudentAsync(
+            User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
 
         var trimmedSearch = searchTerm?.Trim().ToLowerInvariant() ?? string.Empty;
         var hasSearch = trimmedSearch.Length > 0;
+        var alnumSearch = hasSearch
+            ? new string(trimmedSearch.Where(char.IsLetterOrDigit).ToArray())
+            : string.Empty;
+
         var result = new List<Patient>(list.Count);
         foreach (var p in list)
         {
-            if (await IsLinkedToCurrentStudentAsync(p.Id))
+            if (linkedIds.Contains(p.Id))
             {
                 result.Add(p);
             }
             else
             {
-                // Impede oráculo de enumeração por CPF em pacientes não vinculados ao aluno
+                // Impede oráculo de enumeração por CPF em pacientes não vinculados ao aluno,
+                // mantendo busca por nome, nome social e código de prontuário (com ou sem hífen)
                 if (hasSearch)
                 {
                     var matchesPublicFields =
                         p.FullName.ToLowerInvariant().Contains(trimmedSearch) ||
                         (p.SocialName != null && p.SocialName.ToLowerInvariant().Contains(trimmedSearch)) ||
-                        (p.ProntuarioCode != null && p.ProntuarioCode.ToLowerInvariant().Contains(trimmedSearch));
+                        (p.ProntuarioCode != null && p.ProntuarioCode.ToLowerInvariant().Contains(trimmedSearch)) ||
+                        (alnumSearch.Length > 0 && p.ProntuarioCode != null &&
+                         p.ProntuarioCode.Replace("-", "").ToLowerInvariant().Contains(alnumSearch));
                     if (!matchesPublicFields)
                         continue;
                 }
@@ -121,12 +131,16 @@ public class PatientsController : ControllerBase
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 500);
 
-        var patients = await _patientRepository.GetAllAsync(safePage, safePageSize, searchTerm);
+        var patients = (await _patientRepository.GetAllAsync(safePage, safePageSize, searchTerm)).ToList();
         var total = await _patientRepository.CountAsync(searchTerm);
         var items = await SanitizeForCallerAsync(patients, searchTerm);
         if (IsStudentOnly() && !string.IsNullOrWhiteSpace(searchTerm))
         {
-            total = items.Count;
+            var removedOnPage = patients.Count - items.Count;
+            if (removedOnPage > 0)
+            {
+                total = Math.Max(items.Count, total - removedOnPage);
+            }
         }
 
         return Ok(new
@@ -180,7 +194,10 @@ public class PatientsController : ControllerBase
             patient.SusNumber = susDigits;
         }
 
-        if (NormalizeUtc(patient.BirthDate) > DateTime.UtcNow.AddDays(1))
+        var birthUtc = NormalizeUtc(patient.BirthDate);
+        if (birthUtc < new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+            return "Data de nascimento inválida.";
+        if (birthUtc > DateTime.UtcNow.AddDays(1))
             return "A data de nascimento não pode ser no futuro.";
 
         var trimmedName = patient.FullName.Trim();
@@ -192,8 +209,21 @@ public class PatientsController : ControllerBase
             return "Nome social deve ter no máximo 255 caracteres.";
 
         var trimmedEmail = string.IsNullOrWhiteSpace(patient.Email) ? null : patient.Email.Trim();
-        if (trimmedEmail != null && trimmedEmail.Length > 255)
-            return "E-mail deve ter no máximo 255 caracteres.";
+        if (trimmedEmail != null)
+        {
+            if (trimmedEmail.Length > 255)
+                return "E-mail deve ter no máximo 255 caracteres.";
+            try
+            {
+                var addr = new System.Net.Mail.MailAddress(trimmedEmail);
+                if (!string.Equals(addr.Address, trimmedEmail, StringComparison.OrdinalIgnoreCase) || !trimmedEmail.Contains('.'))
+                    return "E-mail inválido.";
+            }
+            catch
+            {
+                return "E-mail inválido.";
+            }
+        }
 
         var trimmedPhone = string.IsNullOrWhiteSpace(patient.Phone) ? null : patient.Phone.Trim();
         if (trimmedPhone != null && trimmedPhone.Length > 20)

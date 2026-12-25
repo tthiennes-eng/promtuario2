@@ -33,4 +33,18 @@ public interface IProntuarioRepository
     Task<IEnumerable<ClinicalSheetRecord>> GetClinicalSheetHistoryAsync(Guid patientId, string sheetType);
     Task<IEnumerable<ClinicalSheetRecord>> GetAllLatestClinicalSheetsAsync(Guid patientId);
     Task<IEnumerable<ClinicalSheetRecord>> GetAllClinicalSheetVersionsAsync(Guid patientId);
+    Task<IEnumerable<ClinicalSheetVersionMetadata>> GetAllClinicalSheetVersionMetadataAsync(Guid patientId) =>
+        GetAllClinicalSheetVersionsAsync(patientId).ContinueWith(t =>
+            t.Result.Select(s => new ClinicalSheetVersionMetadata(
+                s.Id, s.PatientId, s.SheetType, s.Version, s.CreatedByUserId, s.ResponsiblePair, s.CreatedAt)));
+    Task<HashSet<Guid>> GetLinkedPatientIdsByStudentAsync(Guid studentId) => Task.FromResult(new HashSet<Guid>());
 }
+
+public record ClinicalSheetVersionMetadata(
+    Guid Id,
+    Guid PatientId,
+    string SheetType,
+    int Version,
+    Guid CreatedByUserId,
+    string? ResponsiblePair,
+    DateTime CreatedAt);

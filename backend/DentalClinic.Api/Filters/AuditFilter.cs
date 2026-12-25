@@ -68,6 +68,7 @@ public class AuditFilter : IAsyncActionFilter
                 var rawIp = context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
                 var safeIp = rawIp.Length > 45 ? rawIp[..45] : rawIp;
 
+                var sanitizedQuery = SanitizeQueryString(context.HttpContext.Request.Query);
                 var auditLog = new LogAuditoria
                 {
                     UsuarioId = userId,
@@ -80,7 +81,7 @@ public class AuditFilter : IAsyncActionFilter
                     {
                         StatusCode = statusCode,
                         Path = path,
-                        Query = context.HttpContext.Request.QueryString.ToString()
+                        Query = sanitizedQuery
                     })
                 };
 
@@ -94,5 +95,25 @@ public class AuditFilter : IAsyncActionFilter
                 _logger.LogWarning("Falha silenciosa na auditoria: {Message}", ex.Message);
             }
         }
+    }
+
+    private static readonly HashSet<string> SensitiveQueryKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "search", "cpf", "email", "phone", "sus", "token", "access_token", "password", "query", "q"
+    };
+
+    private static string SanitizeQueryString(IQueryCollection query)
+    {
+        if (query == null || query.Count == 0) return string.Empty;
+        var parts = new List<string>(query.Count);
+        foreach (var kv in query)
+        {
+            var key = kv.Key;
+            var value = SensitiveQueryKeys.Contains(key)
+                ? "[REDACTED]"
+                : kv.Value.ToString();
+            parts.Add($"{key}={value}");
+        }
+        return "?" + string.Join("&", parts);
     }
 }

@@ -342,26 +342,28 @@ class _BloodPressureHistoryScreenState
                           ),
                         ),
                         const SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Aferições de Pressão Arterial por Consulta',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
-                                color: cs.onSurface,
+                        Flexible(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Aferições de Pressão Arterial por Consulta',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                  color: cs.onSurface,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${_entries.length} campo(s) na tela • ${filledEntries.length} aferição(ões) preenchida(s)',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: cs.onSurfaceVariant,
+                              const SizedBox(height: 2),
+                              Text(
+                                '${_entries.length} campo(s) na tela • ${filledEntries.length} aferição(ões) preenchida(s)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.onSurfaceVariant,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -461,69 +463,84 @@ class _BloodPressureHistoryScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 13,
-                  backgroundColor: cs.primary.withValues(alpha: 0.14),
-                  child: Text(
-                    '${index + 1}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: cs.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Aferição #${index + 1}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-                if (classification != null && badgeColor != null) ...[
-                  const SizedBox(width: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: badgeColor.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      classification,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: badgeColor,
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      CircleAvatar(
+                        radius: 13,
+                        backgroundColor: cs.primary.withValues(alpha: 0.14),
+                        child: Text(
+                          '${index + 1}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: cs.primary,
+                          ),
+                        ),
                       ),
-                    ),
+                      Text(
+                        'Aferição #${index + 1}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                      ),
+                      if (classification != null && badgeColor != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            classification,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: badgeColor,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton.icon(
+                        key: Key('bp_now_button_$index'),
+                        onPressed: () => _stampNow(index),
+                        icon: const Icon(Icons.schedule, size: 16),
+                        label: const Text('Data/Hora atual', style: TextStyle(fontSize: 12)),
+                      ),
+                      IconButton(
+                        key: Key('bp_remove_button_$index'),
+                        tooltip: _entries.length > 1 ? 'Remover aferição' : 'Limpar campo',
+                        onPressed: () => _removeEntry(index),
+                        icon: Icon(
+                          _entries.length > 1 ? Icons.delete_outline : Icons.clear,
+                          size: 20,
+                          color: _entries.length > 1
+                              ? Colors.red.shade600
+                              : Colors.grey.shade600,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
-                const Spacer(),
-                TextButton.icon(
-                  key: Key('bp_now_button_$index'),
-                  onPressed: () => _stampNow(index),
-                  icon: const Icon(Icons.schedule, size: 16),
-                  label: const Text('Data/Hora atual', style: TextStyle(fontSize: 12)),
-                ),
-                IconButton(
-                  key: Key('bp_remove_button_$index'),
-                  tooltip: _entries.length > 1 ? 'Remover aferição' : 'Limpar campo',
-                  onPressed: () => _removeEntry(index),
-                  icon: Icon(
-                    _entries.length > 1 ? Icons.delete_outline : Icons.clear,
-                    size: 20,
-                    color: _entries.length > 1
-                        ? Colors.red.shade600
-                        : Colors.grey.shade600,
-                  ),
-                ),
-              ],
+              ),
             ),
             const SizedBox(height: 12),
             LayoutBuilder(

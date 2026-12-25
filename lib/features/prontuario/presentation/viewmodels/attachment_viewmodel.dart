@@ -16,9 +16,8 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
 
   Future<void> _init() async {
     if (!mounted) return;
-    final result = await AsyncValue.guard(() =>
-      ref.read(attachmentRepositoryProvider).getAttachments(patientId)
-    );
+    final repo = ref.read(attachmentRepositoryProvider);
+    final result = await AsyncValue.guard(() => repo.getAttachments(patientId));
     if (!mounted) return;
     state = result;
   }
@@ -32,15 +31,18 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
   }
 
   Future<void> uploadFile(File file, AttachmentType type, {String? description}) async {
+    if (!mounted) return;
+    final repo = ref.read(attachmentRepositoryProvider);
     final previous = state;
     try {
-      await ref.read(attachmentRepositoryProvider).uploadAttachment(
+      await repo.uploadAttachment(
         patientId,
         file,
         type,
         description: description,
       );
-      final updated = await ref.read(attachmentRepositoryProvider).getAttachments(patientId);
+      if (!mounted) return;
+      final updated = await repo.getAttachments(patientId);
       if (mounted) {
         state = AsyncValue.data(updated);
         _invalidateSummary();
@@ -52,10 +54,13 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
   }
 
   Future<void> removeAttachment(String id) async {
+    if (!mounted) return;
+    final repo = ref.read(attachmentRepositoryProvider);
     final previous = state;
     try {
-      await ref.read(attachmentRepositoryProvider).deleteAttachment(id);
-      final updated = await ref.read(attachmentRepositoryProvider).getAttachments(patientId);
+      await repo.deleteAttachment(id);
+      if (!mounted) return;
+      final updated = await repo.getAttachments(patientId);
       if (mounted) {
         state = AsyncValue.data(updated);
         _invalidateSummary();

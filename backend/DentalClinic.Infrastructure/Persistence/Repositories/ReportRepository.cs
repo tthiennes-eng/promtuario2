@@ -326,7 +326,7 @@ public class ReportRepository : IReportRepository
             }
         }
 
-        var cacheKey = $"stats:v4:{startUtc?.ToString("yyyyMMddHH") ?? "all"}:{endUtc?.ToString("yyyyMMddHH") ?? "all"}:{clinicId?.ToString() ?? "all"}";
+        var cacheKey = $"stats:v4:{startUtc?.ToString("yyyyMMdd") ?? "all"}:{endUtc?.ToString("yyyyMMdd") ?? "all"}:{clinicId?.ToString() ?? "all"}";
         if (_cache != null && _cache.TryGetValue(cacheKey, out Dictionary<string, object>? cached) && cached != null)
         {
             return cached;
@@ -1723,7 +1723,11 @@ public class ReportRepository : IReportRepository
 
         if (!hadLoadError)
         {
-            _cache?.Set(cacheKey, payload, TimeSpan.FromSeconds(30));
+            _cache?.Set(cacheKey, payload, new MemoryCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30),
+                Size = 1
+            });
         }
         return payload;
     }

@@ -75,11 +75,14 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
       final proceduresRepo = ref.read(proceduresRepositoryProvider);
       final clinics = await proceduresRepo.getClinics(onlyActive: false);
       if (!mounted) return;
-      final keepSelected = state.selectedClinic != null && clinics.contains(state.selectedClinic);
+      final selectedId = state.selectedClinic?.id;
+      final refreshedSelected = selectedId == null
+          ? null
+          : clinics.where((c) => c.id == selectedId).firstOrNull;
       state = state.copyWith(
         clinics: clinics,
-        selectedClinic: keepSelected ? state.selectedClinic : null,
-        clearClinic: !keepSelected,
+        selectedClinic: refreshedSelected,
+        clearClinic: refreshedSelected == null,
       );
     } catch (_) {
       // Prossegue para carregar métricas mesmo se a listagem de clínicas falhar

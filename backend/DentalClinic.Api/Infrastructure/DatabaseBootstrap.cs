@@ -66,8 +66,31 @@ public static class DatabaseBootstrap
             logger.LogWarning(migrationsHistoryEx, "Aviso ao preparar __EFMigrationsHistory; prosseguindo.");
         }
 
-        // Em bancos novos, aplica a migration consolidada completa (CRIT-04)
-        context.Database.Migrate();
+        // Em bancos novos, aplica a migration consolidada completa com pg_advisory_lock para multi-réplica (CRIT-04)
+        var advisoryLocked = false;
+        if (context.Database.IsNpgsql())
+        {
+            try
+            {
+                await context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_lock(728391045);");
+                advisoryLocked = true;
+            }
+            catch (Exception lockEx)
+            {
+                logger.LogWarning(lockEx, "Aviso ao adquirir pg_advisory_lock no bootstrap; prosseguindo.");
+            }
+        }
+        try
+        {
+            context.Database.Migrate();
+        }
+        finally
+        {
+            if (advisoryLocked)
+            {
+                try { await context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_unlock(728391045);"); } catch { }
+            }
+        }
 
         // Executa DDL bruto via ADO.NET (DbCommand) para evitar que ExecuteSqlRaw tente aplicar
         // string.Format sobre chaves literais como '{}'::jsonb.
@@ -551,10 +574,16 @@ public static class DatabaseBootstrap
                 .ThenBy(p => p.Id)
                 .ToListAsync();
 
+            var allExistingCodes = await context.Patients
+                .AsNoTracking()
+                .Where(p => p.ProntuarioCode != null)
+                .Select(p => p.ProntuarioCode!)
+                .ToListAsync();
+
             var usedCodes = new HashSet<string>(
-                allPatientsOrdered
-                    .Where(p => DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid(p.ProntuarioCode))
-                    .Select(p => DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(p.ProntuarioCode!)),
+                allExistingCodes
+                    .Where(DentalClinic.Core.Common.ProntuarioCodeGenerator.IsValid)
+                    .Select(DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize),
                 StringComparer.OrdinalIgnoreCase);
 
             var maxExistingOrder = await context.Patients
@@ -924,8 +953,15 @@ public static class DatabaseBootstrap
                 {
                     user.SetPasswordHash(hasher.HashPassword(adminPassword));
                     user.Activate();
+                    var activeSessions = await context.UserSessions
+                        .Where(s => s.UserId == user.Id && !s.IsRevoked)
+                        .ToListAsync();
+                    foreach (var s in activeSessions)
+                    {
+                        s.Revoke();
+                    }
                     await context.SaveChangesAsync();
-                    logger.LogInformation("Senha do administrador redefinida via configuração: {Email}", adminEmail);
+                    logger.LogInformation("Senha do administrador redefinida e sessões anteriores revogadas via configuração: {Email}", adminEmail);
                 }
             }
         }

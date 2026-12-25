@@ -49,7 +49,17 @@ android {
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
-                // Fallback local quando android/key.properties não está configurado.
+                val requireReleaseSigning =
+                    System.getenv("CI").equals("true", ignoreCase = true) ||
+                        (project.findProperty("requireReleaseSigning")?.toString()?.equals("true", ignoreCase = true) == true)
+                if (requireReleaseSigning) {
+                    throw GradleException(
+                        "android/key.properties ausente: assinatura de release é obrigatória em builds de CI/produção."
+                    )
+                }
+                logger.warn(
+                    "AVISO: android/key.properties não encontrado — usando assinatura de debug apenas para build local."
+                )
                 signingConfigs.getByName("debug")
             }
         }

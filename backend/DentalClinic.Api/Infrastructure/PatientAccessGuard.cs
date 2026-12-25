@@ -71,4 +71,42 @@ public static class PatientAccessGuard
 
         return false;
     }
+
+    /// <summary>
+    /// Retorna em lote todos os PatientIds vinculados ao aluno autenticado (3 queries SELECT DISTINCT),
+    /// evitando explosão N+1 em listagens paginadas de pacientes.
+    /// </summary>
+    public static async Task<HashSet<Guid>> GetLinkedPatientIdsForStudentAsync(
+        ClaimsPrincipal? user,
+        IAppointmentRepository? appointmentRepository,
+        IProntuarioRepository? prontuarioRepository,
+        ITreatmentPlanRepository? treatmentPlanRepository)
+    {
+        var linked = new HashSet<Guid>();
+        if (user?.Identity?.IsAuthenticated != true || !user.IsInRole("Student"))
+            return linked;
+
+        var studentId = GetUserId(user);
+        if (studentId == Guid.Empty) return linked;
+
+        if (appointmentRepository != null)
+        {
+            foreach (var id in await appointmentRepository.GetLinkedPatientIdsByStudentAsync(studentId))
+                linked.Add(id);
+        }
+
+        if (prontuarioRepository != null)
+        {
+            foreach (var id in await prontuarioRepository.GetLinkedPatientIdsByStudentAsync(studentId))
+                linked.Add(id);
+        }
+
+        if (treatmentPlanRepository != null)
+        {
+            foreach (var id in await treatmentPlanRepository.GetLinkedPatientIdsByStudentAsync(studentId))
+                linked.Add(id);
+        }
+
+        return linked;
+    }
 }

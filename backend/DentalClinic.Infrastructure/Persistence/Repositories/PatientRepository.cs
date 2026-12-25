@@ -663,6 +663,28 @@ public class PatientRepository : IPatientRepository
                 _context.PatientChangeLogs.RemoveRange(changeLogs);
             }
 
+            // Cancela agendamentos ativos/futuros para não bloquear cadeiras nem conceder acesso clínico após anonimização
+            var activeAppointments = await _context.Appointments
+                .Where(a => a.PatientId == id &&
+                            (a.Status == AppointmentStatus.Scheduled ||
+                             a.Status == AppointmentStatus.Confirmed ||
+                             a.Status == AppointmentStatus.Arrived ||
+                             a.Status == AppointmentStatus.InProgress))
+                .ToListAsync();
+            foreach (var appt in activeAppointments)
+            {
+                appt.UpdateStatus(AppointmentStatus.Cancelled);
+            }
+
+            // Encerra entradas pendentes na fila de espera do paciente anonimizado
+            var activeWaitList = await _context.WaitListEntries
+                .Where(w => w.PatientId == id && !w.IsResolved)
+                .ToListAsync();
+            foreach (var entry in activeWaitList)
+            {
+                entry.Resolve();
+            }
+
             await UpdateAsync(patient);
         }
     }

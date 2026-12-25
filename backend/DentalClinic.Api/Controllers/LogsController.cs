@@ -88,6 +88,7 @@ public class LogsController : ControllerBase
         }
 
         var rawResource = string.IsNullOrWhiteSpace(request.ResourceId) ? "APP" : request.ResourceId.Trim();
+        var safeResource = rawResource.Length > 100 ? rawResource[..100] : rawResource;
         var nowUtc = DateTime.UtcNow;
         var eventTimeUtc = nowUtc;
         if (request.OccurredAt.HasValue)
@@ -112,13 +113,13 @@ public class LogsController : ControllerBase
         {
             UsuarioId = userId,
             Acao = rawAction.Length > 100 ? rawAction[..100] : rawAction,
-            Recurso = rawResource.Length > 100 ? rawResource[..100] : rawResource,
+            Recurso = safeResource,
             IpAddress = safeIp,
             UserAgent = string.IsNullOrWhiteSpace(ua) ? null : (ua.Length > 500 ? ua[..500] : ua),
             DataHora = eventTimeUtc,
             Detalhes = System.Text.Json.JsonSerializer.Serialize(new
             {
-                resourceId = rawResource,
+                resourceId = safeResource,
                 syncedAtUtc = nowUtc
             })
         };

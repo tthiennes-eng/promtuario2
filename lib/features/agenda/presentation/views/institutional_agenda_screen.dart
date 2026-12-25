@@ -101,27 +101,37 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
               notifier.fetchInstitutionalData();
             },
           ),
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: selectedDate,
-                firstDate: DateTime(2020),
-                lastDate: DateTime(2100),
-              );
-              if (picked != null && mounted) {
-                notifier.selectDate(picked);
-                notifier.fetchInstitutionalData();
-              }
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-              child: Column(
-                children: [
-                  Text(formattedDate, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: cs.primary)),
-                  Text('Clique para alterar a data', style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant)),
-                ],
+          Flexible(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: selectedDate,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime(2100),
+                );
+                if (picked != null && mounted) {
+                  notifier.selectDate(picked);
+                  notifier.fetchInstitutionalData();
+                }
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: Column(
+                  children: [
+                    Text(
+                      formattedDate,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: cs.primary),
+                    ),
+                    Text(
+                      'Clique para alterar a data',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

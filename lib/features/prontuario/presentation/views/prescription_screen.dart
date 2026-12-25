@@ -472,6 +472,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                 TextFormField(
                   controller: _observationsController,
                   maxLines: 3,
+                  maxLength: 1000,
                   decoration: const InputDecoration(
                     labelText: 'Observações / Recomendações Gerais',
                     border: OutlineInputBorder(),

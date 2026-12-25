@@ -278,8 +278,10 @@ public class AnexosController : ControllerBase
         if (string.IsNullOrWhiteSpace(safeFileName)) return NotFound();
 
         var baseDir = _environment?.ContentRootPath ?? Directory.GetCurrentDirectory();
-        var uploadsDir = _configuration["Storage:LocalPath"]
-            ?? Path.Combine(baseDir, "wwwroot", "uploads");
+        var configuredUploadsDir = _configuration["Storage:LocalPath"];
+        var uploadsDir = string.IsNullOrWhiteSpace(configuredUploadsDir)
+            ? Path.Combine(baseDir, "wwwroot", "uploads")
+            : configuredUploadsDir.Trim();
         var fullPath = Path.GetFullPath(Path.Combine(uploadsDir, safeFileName));
         var normalizedRoot = Path.GetFullPath(uploadsDir)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -311,6 +313,13 @@ public class AnexosController : ControllerBase
     {
         var anexo = await _anexoRepository.GetByIdAsync(id);
         if (anexo == null) return NotFound();
+
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(anexo.PacienteId);
+            if (patient == null || !patient.IsActive)
+                return BadRequest(new { message = "Não é possível excluir anexos de paciente inativo ou anonimizado." });
+        }
 
         try
         {
