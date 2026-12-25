@@ -44,8 +44,11 @@ class _FakePatientRepository implements IPatientRepository {
 }
 
 class _FakeUserRepository implements IUserManagementRepository {
+  final List<User> users;
+  _FakeUserRepository([this.users = const []]);
+
   @override
-  Future<List<User>> getUsers({UserRole? role, String? query}) async => const [];
+  Future<List<User>> getUsers({UserRole? role, String? query}) async => users;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -425,5 +428,179 @@ void main() {
     await tester.tap(find.text('Maria Oliveira'));
     await tester.pumpAndSettle();
     expect(find.text('Maria Oliveira'), findsOneWidget);
+  });
+
+  testWidgets('AddAppointmentScreen allows scheduling with no student/pair assigned', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const clinic = Clinic(
+      id: '11111111-1111-4111-8111-111111111110',
+      name: 'Clinica I',
+      description: '',
+      location: 'Bloco A',
+      capacity: 4,
+      isActive: true,
+    );
+    final patient = Patient(
+      id: '22222222-2222-4222-8222-222222222220',
+      fullName: 'Carlos Teste',
+      cpf: '10020030088',
+      prontuarioCode: 'PRT-8A2C4E',
+      birthDate: DateTime(1992, 3, 15),
+      createdAt: DateTime(2026, 1, 1),
+    );
+    const studentUser = User(
+      id: '33333333-3333-4333-8333-333333333330',
+      name: 'João Aluno',
+      email: 'joao.aluno@ufma.br',
+      role: UserRole.aluno,
+    );
+    const profUser = User(
+      id: '44444444-4444-4444-8444-444444444440',
+      name: 'Prof. Ana',
+      email: 'ana.prof@ufma.br',
+      role: UserRole.professor,
+    );
+
+    final store = <Appointment>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, _testAdminUser)),
+          realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
+          patientRepositoryProvider.overrideWithValue(_FakePatientRepository([patient])),
+          userManagementRepositoryProvider.overrideWithValue(_FakeUserRepository([studentUser, profUser])),
+          proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
+          appointmentRepositoryProvider.overrideWithValue(_InMemoryAppointmentRepository(store)),
+        ],
+        child: MaterialApp(
+          home: AddAppointmentScreen(
+            initialClinic: clinic,
+            initialDateTime: DateTime(2026, 12, 26, 9, 0),
+            initialPatientId: patient.id,
+            initialPatientName: patient.fullName,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final profField = find.widgetWithText(TextFormField, 'Professor Supervisor');
+    await tester.tap(profField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Prof. Ana').last);
+    await tester.pumpAndSettle();
+
+    final procDropdown = find.byType(DropdownButtonFormField<String>).last;
+    await tester.ensureVisible(procDropdown);
+    await tester.tap(procDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Avaliação Geral').last);
+    await tester.pumpAndSettle();
+
+    final submitBtn = find.text('Salvar Agendamento');
+    await tester.ensureVisible(submitBtn);
+    await tester.tap(submitBtn);
+    await tester.pumpAndSettle();
+
+    expect(store, hasLength(1));
+    expect(store.first.studentId, isNull);
+    expect(store.first.studentName, isNull);
+    expect(store.first.professorId, profUser.id);
+  });
+
+  testWidgets('AddAppointmentScreen preserves studentId when editing Nome da Dupla', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const clinic = Clinic(
+      id: '11111111-1111-4111-8111-111111111110',
+      name: 'Clinica I',
+      description: '',
+      location: 'Bloco A',
+      capacity: 4,
+      isActive: true,
+    );
+    final patient = Patient(
+      id: '22222222-2222-4222-8222-222222222220',
+      fullName: 'Carlos Teste',
+      cpf: '10020030088',
+      prontuarioCode: 'PRT-8A2C4E',
+      birthDate: DateTime(1992, 3, 15),
+      createdAt: DateTime(2026, 1, 1),
+    );
+    const studentUser = User(
+      id: '33333333-3333-4333-8333-333333333330',
+      name: 'João Aluno',
+      email: 'joao.aluno@ufma.br',
+      role: UserRole.aluno,
+    );
+    const profUser = User(
+      id: '44444444-4444-4444-8444-444444444440',
+      name: 'Prof. Ana',
+      email: 'ana.prof@ufma.br',
+      role: UserRole.professor,
+    );
+
+    final store = <Appointment>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, _testAdminUser)),
+          realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
+          patientRepositoryProvider.overrideWithValue(_FakePatientRepository([patient])),
+          userManagementRepositoryProvider.overrideWithValue(_FakeUserRepository([studentUser, profUser])),
+          proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
+          appointmentRepositoryProvider.overrideWithValue(_InMemoryAppointmentRepository(store)),
+        ],
+        child: MaterialApp(
+          home: AddAppointmentScreen(
+            initialClinic: clinic,
+            initialDateTime: DateTime(2026, 12, 26, 10, 0),
+            initialPatientId: patient.id,
+            initialPatientName: patient.fullName,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final studentField = find.widgetWithText(TextFormField, 'Aluno Responsável (Opcional)');
+    await tester.tap(studentField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('João Aluno').last);
+    await tester.pumpAndSettle();
+
+    final pairField = find.widgetWithText(TextFormField, 'Nome da Dupla (Opcional)');
+    expect(find.text('João Aluno'), findsAtLeastNWidgets(1));
+    await tester.enterText(pairField, 'João Aluno / Maria Parceira');
+    await tester.pumpAndSettle();
+
+    final profField = find.widgetWithText(TextFormField, 'Professor Supervisor');
+    await tester.tap(profField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Prof. Ana').last);
+    await tester.pumpAndSettle();
+
+    final procDropdown = find.byType(DropdownButtonFormField<String>).last;
+    await tester.ensureVisible(procDropdown);
+    await tester.tap(procDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Avaliação Geral').last);
+    await tester.pumpAndSettle();
+
+    final submitBtn = find.text('Salvar Agendamento');
+    await tester.ensureVisible(submitBtn);
+    await tester.tap(submitBtn);
+    await tester.pumpAndSettle();
+
+    expect(store, hasLength(1));
+    expect(store.first.studentId, studentUser.id);
+    expect(store.first.studentName, 'João Aluno / Maria Parceira');
   });
 }

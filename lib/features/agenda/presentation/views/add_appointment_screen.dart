@@ -41,7 +41,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
   String? _selectedPatientId;
   String? _selectedPatientName;
   String? _selectedStudentId;
-  String? _selectedStudentName;
+  String? _selectedStudentUserName;
   String? _selectedProfessorId;
   String? _selectedProfessorName;
   String? _selectedClinicId;
@@ -50,6 +50,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
 
   late DateTime _selectedDate;
   late TimeOfDay _startTime;
+  final _pairNameController = TextEditingController();
   final _notesController = TextEditingController();
   bool _isSaving = false;
 
@@ -158,8 +159,17 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
     ).hasMatch(value);
   }
 
+  String? get _effectiveStudentName {
+    final pairText = _pairNameController.text.trim();
+    if (pairText.isNotEmpty) return pairText;
+    final userName = _selectedStudentUserName?.trim();
+    if (userName != null && userName.isNotEmpty) return userName;
+    return null;
+  }
+
   @override
   void dispose() {
+    _pairNameController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -452,11 +462,19 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
 
               const SizedBox(height: 32),
               const Text(
-                'Responsáveis (Campos Editáveis)',
+                'Responsáveis',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
                   color: Colors.blueGrey,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Opcional: você pode deixar o aluno em aberto para que ele clique em "Assumir Atendimento" na Agenda quando o paciente chegar.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 16),
@@ -465,22 +483,29 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                 builder: (context) {
                   final users = usersAsync.valueOrNull ?? const <User>[];
                   final students = users
-                      .where((u) => u.role == UserRole.aluno)
+                      .where((u) => u.role == UserRole.aluno && u.isActive)
                       .toList();
                   return Autocomplete<User>(
-                    initialValue: TextEditingValue(text: _selectedStudentName ?? ''),
+                    initialValue: TextEditingValue(text: _selectedStudentUserName ?? ''),
                     displayStringForOption: (u) => u.name,
                     optionsBuilder: (textEditingValue) {
                       final raw = textEditingValue.text.trim();
                       if (raw.isEmpty) return students;
                       final q = _normalizeSearch(raw);
                       return students.where(
-                        (u) => _normalizeSearch(u.name).contains(q),
+                        (u) =>
+                            _normalizeSearch(u.name).contains(q) ||
+                            _normalizeSearch(u.email).contains(q),
                       );
                     },
                     onSelected: (u) => setState(() {
+                      final previousName = _selectedStudentUserName?.trim() ?? '';
+                      final currentPair = _pairNameController.text.trim();
                       _selectedStudentId = u.id;
-                      _selectedStudentName = u.name;
+                      _selectedStudentUserName = u.name;
+                      if (currentPair.isEmpty || currentPair == previousName) {
+                        _pairNameController.text = u.name;
+                      }
                     }),
                     fieldViewBuilder:
                         (context, controller, focusNode, onFieldSubmitted) {
@@ -488,12 +513,15 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                             controller: controller,
                             focusNode: focusNode,
                             decoration: InputDecoration(
-                              labelText: 'Dupla Responsável',
+                              labelText: 'Aluno Responsável (Opcional)',
                               hintText: usersAsync.isLoading
                                   ? 'Carregando alunos...'
-                                  : 'Digite o nome da dupla',
+                                  : 'Selecione o login do aluno (ou deixe em branco)',
+                              helperText: _selectedStudentId != null
+                                  ? 'Prontuário será liberado automaticamente para este aluno.'
+                                  : 'Sem aluno vinculado: poderá ser assumido na chegada do paciente.',
                               border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.group_outlined),
+                              prefixIcon: const Icon(Icons.school_outlined),
                               suffixIcon: usersAsync.isLoading
                                   ? const Padding(
                                       padding: EdgeInsets.all(12),
@@ -503,19 +531,48 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                                         child: CircularProgressIndicator(strokeWidth: 2),
                                       ),
                                     )
-                                  : null,
+                                  : (controller.text.isNotEmpty || _selectedStudentId != null
+                                      ? IconButton(
+                                          tooltip: 'Limpar aluno selecionado',
+                                          icon: const Icon(Icons.close, size: 18),
+                                          onPressed: () {
+                                            final prevName = _selectedStudentUserName?.trim() ?? '';
+                                            controller.clear();
+                                            setState(() {
+                                              _selectedStudentId = null;
+                                              _selectedStudentUserName = null;
+                                              if (_pairNameController.text.trim() == prevName) {
+                                                _pairNameController.clear();
+                                              }
+                                            });
+                                          },
+                                        )
+                                      : null),
                             ),
-                            onChanged: (val) => setState(() {
-                              _selectedStudentName = val;
-                              _selectedStudentId = null;
-                            }),
-                            validator: (v) => (v == null || v.trim().isEmpty)
-                                ? 'Informe a dupla'
-                                : null,
+                            onChanged: (val) {
+                              if (val.trim() != (_selectedStudentUserName ?? '').trim()) {
+                                setState(() {
+                                  _selectedStudentId = null;
+                                  _selectedStudentUserName = null;
+                                });
+                              }
+                            },
                           );
                         },
                   );
                 },
+              ),
+              const SizedBox(height: 16),
+
+              TextFormField(
+                controller: _pairNameController,
+                decoration: const InputDecoration(
+                  labelText: 'Nome da Dupla (Opcional)',
+                  hintText: 'Ex.: João Silva / Maria Souza (exibido na Agenda e Linha do Tempo)',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.group_outlined),
+                ),
+                onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 16),
 
@@ -821,7 +878,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
       existingAppointments: allAppts,
       patientId: _selectedPatientId,
       studentId: _selectedStudentId,
-      studentName: _selectedStudentName,
+      studentName: _effectiveStudentName,
       professorId: _selectedProfessorId,
       professorName: _selectedProfessorName,
     );
@@ -913,14 +970,15 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
           ? _selectedPatientName!.trim()
           : (loadedPatients.where((p) => p.id == _selectedPatientId).firstOrNull?.fullName ?? 'Paciente');
 
+      final effectiveStudentName = _effectiveStudentName;
       final appointment = Appointment(
         id: const Uuid().v4(),
         patientId: _selectedPatientId!,
         patientName: resolvedPatientName,
         doctorId: finalDoctorId,
-        doctorName: _selectedStudentName ?? 'Não informado',
+        doctorName: effectiveStudentName ?? _selectedProfessorName ?? 'Aguardando aluno',
         studentId: _selectedStudentId,
-        studentName: _selectedStudentName,
+        studentName: effectiveStudentName,
         professorId: _selectedProfessorId,
         professorName: _selectedProfessorName,
         startTime: start,
