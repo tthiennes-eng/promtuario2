@@ -5,6 +5,10 @@ namespace DentalClinic.Core.Domain.Repositories;
 public interface IAppointmentRepository
 {
     Task<Appointment?> GetByIdAsync(Guid id);
+    Task<Appointment?> GetByIdNoTrackingAsync(Guid id) => GetByIdAsync(id);
+    Task<Appointment?> ReloadByIdAsync(Guid id) => GetByIdAsync(id);
+    Task<bool> TryClaimAtomicAsync(Guid id, Guid studentId, string studentName, bool startImmediately, DateTime nowUtc)
+        => Task.FromResult(false);
     Task<IEnumerable<Appointment>> GetByRangeAsync(DateTime start, DateTime end, Guid? clinicId);
     Task<IEnumerable<Appointment>> GetByPatientIdAsync(Guid patientId);
     Task AddAsync(Appointment appointment);

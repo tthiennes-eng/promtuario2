@@ -111,7 +111,8 @@ class PatientRepository implements IPatientRepository {
     if (p.email != null && _normalizeSearch(p.email!).contains(norm)) return true;
     if (p.phone != null && _normalizeSearch(p.phone!).contains(norm)) return true;
     if (p.address != null && _normalizeSearch(p.address!.city).contains(norm)) return true;
-    if (digits.isNotEmpty) {
+    final hasLetters = RegExp(r'[A-Za-zÀ-ÿ]').hasMatch(trimmed);
+    if (!hasLetters && digits.isNotEmpty) {
       final cpfDigits = p.cpf.replaceAll(RegExp(r'[^\d]'), '');
       if (cpfDigits.contains(digits)) return true;
       final phoneDigits = (p.phone ?? '').replaceAll(RegExp(r'[^\d]'), '');

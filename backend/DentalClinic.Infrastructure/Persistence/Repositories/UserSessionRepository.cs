@@ -35,6 +35,15 @@ public class UserSessionRepository : IUserSessionRepository
             .AnyAsync(s => s.UserId == userId && !s.IsRevoked && s.ExpiryDate > now);
     }
 
+    public async Task<bool> IsSessionActiveAsync(Guid sessionId, Guid userId)
+    {
+        if (sessionId == Guid.Empty) return false;
+        var now = DateTime.UtcNow;
+        return await _context.UserSessions
+            .AsNoTracking()
+            .AnyAsync(s => s.Id == sessionId && s.UserId == userId && !s.IsRevoked && s.ExpiryDate > now);
+    }
+
     public async Task AddAsync(UserSession session)
     {
         await _context.UserSessions.AddAsync(session);

@@ -116,6 +116,27 @@ public class ReportsController : ControllerBase
         return Ok(metrics.SpecialtyProduction);
     }
 
+    private static DateTime CurrentBrazilMonthStartUtc()
+    {
+        var nowBrt = DentalClinic.Core.Common.BrazilTimeHelper.ToBrazilTime(DateTime.UtcNow);
+        return DentalClinic.Core.Common.BrazilTimeHelper.BrazilDateToUtcStart(new DateTime(nowBrt.Year, nowBrt.Month, 1));
+    }
+
+    private const int StatisticalKAnonymityThreshold = 5;
+
+    private static int ExtractTotalPatients(Dictionary<string, object> payload)
+    {
+        if (payload.TryGetValue("epidemiological", out var rawEpi) &&
+            rawEpi is Dictionary<string, object> epi &&
+            epi.TryGetValue("totalPatients", out var rawTotal))
+        {
+            if (rawTotal is int i) return i;
+            if (rawTotal is long l) return (int)l;
+            if (int.TryParse(rawTotal?.ToString(), out var parsed)) return parsed;
+        }
+        return 0;
+    }
+
     /// <summary>
     /// Obtém métricas gerenciais de ocupação, absenteísmo e produção por clínica/especialidade.
     /// </summary>
@@ -128,7 +149,7 @@ public class ReportsController : ControllerBase
         [FromQuery] DateTime? end,
         [FromQuery] Guid? clinicId)
     {
-        var effectiveStart = startDate ?? start ?? new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var effectiveStart = startDate ?? start ?? CurrentBrazilMonthStartUtc();
         var effectiveEnd = endDate ?? end ?? DateTime.UtcNow;
         var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
         var metrics = await _reportRepository.GetClinicMetricsAsync(effectiveStart, effectiveEnd, resolvedClinicId);
@@ -147,7 +168,7 @@ public class ReportsController : ControllerBase
         [FromQuery] DateTime? end,
         [FromQuery] Guid? clinicId)
     {
-        var effectiveStart = startDate ?? start ?? new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var effectiveStart = startDate ?? start ?? CurrentBrazilMonthStartUtc();
         var effectiveEnd = endDate ?? end ?? DateTime.UtcNow;
         var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
         var items = await _reportRepository.GetAcademicProductionAsync(effectiveStart, effectiveEnd, resolvedClinicId);
@@ -175,10 +196,36 @@ public class ReportsController : ControllerBase
                                 User.IsInRole("Professor"));
             if (!isPrivileged && payload != null)
             {
+                var totalPatients = ExtractTotalPatients(payload);
                 var redacted = new Dictionary<string, object>(payload)
                 {
                     ["patientDataset"] = new List<Dictionary<string, object?>>()
                 };
+
+                // k-anonimato LGPD: suprime blocos clínicos/diagnósticos sensíveis quando a amostra < 5 pacientes
+                if (totalPatients < StatisticalKAnonymityThreshold)
+                {
+                    redacted["kAnonymitySuppressed"] = true;
+                    redacted["kAnonymityThreshold"] = StatisticalKAnonymityThreshold;
+                    redacted["epidemiological"] = new Dictionary<string, object>
+                    {
+                        ["totalPatients"] = totalPatients,
+                        ["suppressed"] = true,
+                        ["comorbidities"] = new Dictionary<string, int>()
+                    };
+                    if (redacted.ContainsKey("associations"))
+                    {
+                        redacted["associations"] = new Dictionary<string, object> { ["suppressed"] = true };
+                    }
+                    if (redacted.ContainsKey("riskAssociations"))
+                    {
+                        redacted["riskAssociations"] = new Dictionary<string, object> { ["suppressed"] = true };
+                    }
+                    if (redacted.ContainsKey("longitudinal"))
+                    {
+                        redacted["longitudinal"] = new Dictionary<string, object> { ["suppressed"] = true };
+                    }
+                }
 
                 if (redacted.TryGetValue("management", out var rawMgmt) &&
                     rawMgmt is Dictionary<string, object> mgmt)

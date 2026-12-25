@@ -145,6 +145,7 @@ final patientViewModelProvider = StateNotifierProvider<PatientViewModel, AsyncVa
   ref.watch(serverIpProvider);
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   return PatientViewModel(ref);
 });
 

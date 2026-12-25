@@ -92,7 +92,6 @@ public class AuthService : IAuthService
             return Result<TokenDto>.Failure($"Conta temporariamente bloqueada por excesso de tentativas. Tente novamente em {remaining} minuto(s).");
         }
 
-        var accessToken = _tokenService.GenerateAccessToken(user);
         var refreshToken = _tokenService.GenerateRefreshToken();
 
         var effectiveIp = string.IsNullOrWhiteSpace(ipAddress) ? "127.0.0.1" : ipAddress.Trim();
@@ -102,6 +101,8 @@ public class AuthService : IAuthService
         // UserSession.Create armazena o hash SHA-256 do refreshToken (HIGH-04)
         var session = UserSession.Create(user.Id, refreshToken, refreshDays, effectiveIp);
         await _sessionRepository.AddAsync(session);
+
+        var accessToken = _tokenService.GenerateAccessToken(user, session.Id);
 
         try
         {
@@ -158,12 +159,13 @@ public class AuthService : IAuthService
             return Result<TokenDto>.Failure("Sessão inválida ou já utilizada.");
         }
 
-        var newAccessToken = _tokenService.GenerateAccessToken(user);
         var newRefreshToken = _tokenService.GenerateRefreshToken();
         var refreshDays = ResolveRefreshTokenExpirationDays();
 
         var newSession = UserSession.Create(user.Id, newRefreshToken, refreshDays, session.CreatedByIp);
         await _sessionRepository.AddAsync(newSession);
+
+        var newAccessToken = _tokenService.GenerateAccessToken(user, newSession.Id);
 
         try
         {

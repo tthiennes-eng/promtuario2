@@ -105,6 +105,15 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   bool _isSubmitting = false;
 
   @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(patientViewModelProvider.notifier).refresh();
+    });
+  }
+
+  @override
   void dispose() {
     _obsController.dispose();
     super.dispose();
@@ -119,21 +128,33 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           livePatientsAsync.when(
-            data: (patients) => DropdownButtonFormField<String>(
-              initialValue: _selectedPatientId,
-              decoration: const InputDecoration(labelText: 'Paciente'),
-              items: patients
-                  .map((p) => DropdownMenuItem(value: p.id, child: Text(p.fullName)))
-                  .toList(),
-              onChanged: (val) {
-                if (val == null) return;
-                final match = patients.where((p) => p.id == val).firstOrNull;
-                setState(() {
-                  _selectedPatientId = val;
-                  _selectedPatientName = match?.fullName ?? 'Paciente';
-                });
-              },
-            ),
+            data: (patients) {
+              final safeSelectedId = patients.any((p) => p.id == _selectedPatientId)
+                  ? _selectedPatientId
+                  : null;
+              return DropdownButtonFormField<String>(
+                key: ValueKey('waitlist_patient_$safeSelectedId'),
+                initialValue: safeSelectedId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Paciente'),
+                items: patients
+                    .map(
+                      (p) => DropdownMenuItem(
+                        value: p.id,
+                        child: Text(p.fullName, overflow: TextOverflow.ellipsis),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val == null) return;
+                  final match = patients.where((p) => p.id == val).firstOrNull;
+                  setState(() {
+                    _selectedPatientId = val;
+                    _selectedPatientName = match?.fullName ?? 'Paciente';
+                  });
+                },
+              );
+            },
             loading: () => const LinearProgressIndicator(),
             error: (err, _) => Row(
               children: [
@@ -153,6 +174,7 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             initialValue: _selectedPriority,
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Prioridade'),
             items: ['Normal', 'Prioritário', 'Urgente']
                 .map((p) => DropdownMenuItem(value: p, child: Text(p)))

@@ -223,8 +223,34 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
       appBar: AppBar(
         title: Text(isEditing ? 'Editar Paciente' : 'Admitir Novo Paciente'),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 520;
+          Widget responsiveRow(List<({Widget child, int flex})> items, {double gap = 16}) {
+            if (isNarrow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    items[i].child,
+                    if (i < items.length - 1) const SizedBox(height: 16),
+                  ],
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  Expanded(flex: items[i].flex, child: items[i].child),
+                  if (i < items.length - 1) SizedBox(width: gap),
+                ],
+              ],
+            );
+          }
+
+          return SingleChildScrollView(
+        padding: EdgeInsets.all(isNarrow ? 16 : 24),
         child: Form(
           key: _formKey,
           child: Column(
@@ -240,163 +266,158 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
               ),
               const SizedBox(height: 24),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _nameController,
-                      maxLength: 200,
-                      decoration: const InputDecoration(
-                        labelText: 'Nome Completo',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.person),
-                        counterText: '',
-                      ),
-                      validator: (v) {
-                        final trimmed = (v ?? '').trim();
-                        if (trimmed.isEmpty) return 'Obrigatório';
-                        if (trimmed.length < 2) return 'Informe pelo menos 2 caracteres';
-                        return null;
-                      },
+              responsiveRow([
+                (
+                  flex: 1,
+                  child: TextFormField(
+                    controller: _nameController,
+                    maxLength: 200,
+                    decoration: const InputDecoration(
+                      labelText: 'Nome Completo',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.person),
+                      counterText: '',
+                    ),
+                    validator: (v) {
+                      final trimmed = (v ?? '').trim();
+                      if (trimmed.isEmpty) return 'Obrigatório';
+                      if (trimmed.length < 2) return 'Informe pelo menos 2 caracteres';
+                      return null;
+                    },
+                  ),
+                ),
+                (
+                  flex: 1,
+                  child: TextFormField(
+                    controller: _socialNameController,
+                    maxLength: 200,
+                    decoration: const InputDecoration(
+                      labelText: 'Nome Social',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.person_outline),
+                      counterText: '',
                     ),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _socialNameController,
-                      maxLength: 200,
-                      decoration: const InputDecoration(
-                        labelText: 'Nome Social',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.person_outline),
-                        counterText: '',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ]),
               const SizedBox(height: 16),
 
-              Row(
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: TextFormField(
-                      controller: _cpfController,
-                      maxLength: 14,
-                      decoration: const InputDecoration(
-                        labelText: 'CPF',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.badge),
-                        counterText: '',
-                      ),
-                      validator: (v) {
-                        final text = (v ?? '').trim();
-                        final digits = text.replaceAll(RegExp(r'[^\d]'), '');
-                        if (digits.length != 11) {
-                          return 'CPF inválido (11 dígitos)';
-                        }
-                        if (!_isValidCpf(digits)) {
-                          return 'CPF com dígitos verificadores inválidos';
-                        }
-                        return null;
-                      },
+              responsiveRow([
+                (
+                  flex: 2,
+                  child: TextFormField(
+                    controller: _cpfController,
+                    maxLength: 14,
+                    decoration: const InputDecoration(
+                      labelText: 'CPF',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.badge),
+                      counterText: '',
                     ),
+                    validator: (v) {
+                      final text = (v ?? '').trim();
+                      final digits = text.replaceAll(RegExp(r'[^\d]'), '');
+                      if (digits.length != 11) {
+                        return 'CPF inválido (11 dígitos)';
+                      }
+                      if (!_isValidCpf(digits)) {
+                        return 'CPF com dígitos verificadores inválidos';
+                      }
+                      return null;
+                    },
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    flex: 2,
-                    child: TextFormField(
-                      controller: _susNumberController,
-                      keyboardType: TextInputType.number,
-                      maxLength: 20,
-                      decoration: const InputDecoration(
-                        labelText: 'Número do SUS',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.credit_card),
-                        counterText: '',
-                      ),
-                      validator: (v) {
-                        final digits =
-                            v?.replaceAll(RegExp(r'[^\d]'), '') ?? '';
-                        return digits.isEmpty || digits.length == 15
-                            ? null
-                            : 'O SUS deve conter 15 dígitos';
-                      },
+                ),
+                (
+                  flex: 2,
+                  child: TextFormField(
+                    controller: _susNumberController,
+                    keyboardType: TextInputType.number,
+                    maxLength: 20,
+                    decoration: const InputDecoration(
+                      labelText: 'Número do SUS',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.credit_card),
+                      counterText: '',
                     ),
+                    validator: (v) {
+                      final digits =
+                          v?.replaceAll(RegExp(r'[^\d]'), '') ?? '';
+                      return digits.isEmpty || digits.length == 15
+                          ? null
+                          : 'O SUS deve conter 15 dígitos';
+                    },
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    flex: 1,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _selectedGender,
-                      decoration: const InputDecoration(
-                        labelText: 'Sexo',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'M', child: Text('Masc.')),
-                        DropdownMenuItem(value: 'F', child: Text('Fem.')),
-                        DropdownMenuItem(value: 'O', child: Text('Outro')),
-                      ],
-                      onChanged: (v) => setState(() => _selectedGender = v!),
+                ),
+                (
+                  flex: 1,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _selectedGender,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Sexo',
+                      border: OutlineInputBorder(),
                     ),
+                    items: const [
+                      DropdownMenuItem(value: 'M', child: Text('Masc.', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'F', child: Text('Fem.', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'O', child: Text('Outro', overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (v) => setState(() => _selectedGender = v!),
                   ),
-                ],
-              ),
+                ),
+              ]),
               const SizedBox(height: 16),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _birthDateController,
-                      readOnly: true,
-                      onTap: () async {
-                        final now = DateTime.now();
-                        final initial = _selectedBirthDate != null &&
-                                !_selectedBirthDate!.isAfter(now) &&
-                                !_selectedBirthDate!.isBefore(DateTime(1900))
-                            ? _selectedBirthDate!
-                            : now.subtract(const Duration(days: 365 * 20));
-                        final date = await showDatePicker(
-                          context: context,
-                          initialDate: initial,
-                          firstDate: DateTime(1900),
-                          lastDate: now,
-                        );
-                        if (date != null && mounted) {
-                          setState(() {
-                            _selectedBirthDate = date;
-                            _birthDateController.text = DateFormat(
-                              'dd/MM/yyyy',
-                            ).format(date);
-                          });
-                        }
-                      },
-                      decoration: const InputDecoration(
-                        labelText: 'Nascimento',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.cake),
-                      ),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Obrigatório' : null,
+              responsiveRow([
+                (
+                  flex: 1,
+                  child: TextFormField(
+                    controller: _birthDateController,
+                    readOnly: true,
+                    onTap: () async {
+                      final now = DateTime.now();
+                      final initial = _selectedBirthDate != null &&
+                              !_selectedBirthDate!.isAfter(now) &&
+                              !_selectedBirthDate!.isBefore(DateTime(1900))
+                          ? _selectedBirthDate!
+                          : now.subtract(const Duration(days: 365 * 20));
+                      final date = await showDatePicker(
+                        context: context,
+                        initialDate: initial,
+                        firstDate: DateTime(1900),
+                        lastDate: now,
+                      );
+                      if (date != null && mounted) {
+                        setState(() {
+                          _selectedBirthDate = date;
+                          _birthDateController.text = DateFormat(
+                            'dd/MM/yyyy',
+                          ).format(date);
+                        });
+                      }
+                    },
+                    decoration: const InputDecoration(
+                      labelText: 'Nascimento',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.cake),
+                    ),
+                    validator: (v) => (v == null || v.isEmpty) ? 'Obrigatório' : null,
+                  ),
+                ),
+                (
+                  flex: 1,
+                  child: TextFormField(
+                    controller: _phoneController,
+                    maxLength: 20,
+                    decoration: const InputDecoration(
+                      labelText: 'Celular/WhatsApp',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.phone),
+                      counterText: '',
                     ),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _phoneController,
-                      maxLength: 20,
-                      decoration: const InputDecoration(
-                        labelText: 'Celular/WhatsApp',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.phone),
-                        counterText: '',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ]),
               const SizedBox(height: 16),
 
               TextFormField(
@@ -424,36 +445,33 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
               const SizedBox(height: 16),
 
               // Endereço integrado agora
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextFormField(
-                      controller: _streetController,
-                      maxLength: 200,
-                      decoration: const InputDecoration(
-                        labelText: 'Logradouro (Rua/Av)',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.map),
-                        counterText: '',
-                      ),
+              responsiveRow([
+                (
+                  flex: 3,
+                  child: TextFormField(
+                    controller: _streetController,
+                    maxLength: 200,
+                    decoration: const InputDecoration(
+                      labelText: 'Logradouro (Rua/Av)',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.map),
+                      counterText: '',
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 1,
-                    child: TextFormField(
-                      controller: _numberController,
-                      maxLength: 20,
-                      decoration: const InputDecoration(
-                        labelText: 'Nº',
-                        border: OutlineInputBorder(),
-                        counterText: '',
-                      ),
+                ),
+                (
+                  flex: 1,
+                  child: TextFormField(
+                    controller: _numberController,
+                    maxLength: 20,
+                    decoration: const InputDecoration(
+                      labelText: 'Nº',
+                      border: OutlineInputBorder(),
+                      counterText: '',
                     ),
                   ),
-                ],
-              ),
+                ),
+              ], gap: 8),
               const SizedBox(height: 16),
 
               TextFormField(
@@ -467,75 +485,71 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
               ),
               const SizedBox(height: 16),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _neighborhoodController,
-                      maxLength: 100,
-                      decoration: const InputDecoration(
-                        labelText: 'Bairro',
-                        border: OutlineInputBorder(),
-                        counterText: '',
-                      ),
+              responsiveRow([
+                (
+                  flex: 1,
+                  child: TextFormField(
+                    controller: _neighborhoodController,
+                    maxLength: 100,
+                    decoration: const InputDecoration(
+                      labelText: 'Bairro',
+                      border: OutlineInputBorder(),
+                      counterText: '',
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _zipCodeController,
-                      maxLength: 10,
-                      decoration: const InputDecoration(
-                        labelText: 'CEP',
-                        border: OutlineInputBorder(),
-                        counterText: '',
-                      ),
+                ),
+                (
+                  flex: 1,
+                  child: TextFormField(
+                    controller: _zipCodeController,
+                    maxLength: 10,
+                    decoration: const InputDecoration(
+                      labelText: 'CEP',
+                      border: OutlineInputBorder(),
+                      counterText: '',
                     ),
                   ),
-                ],
-              ),
+                ),
+              ], gap: 8),
               const SizedBox(height: 16),
 
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextFormField(
-                      controller: _cityController,
-                      maxLength: 100,
-                      decoration: const InputDecoration(
-                        labelText: 'Cidade',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.location_city),
-                        counterText: '',
-                      ),
+              responsiveRow([
+                (
+                  flex: 3,
+                  child: TextFormField(
+                    controller: _cityController,
+                    maxLength: 100,
+                    decoration: const InputDecoration(
+                      labelText: 'Cidade',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.location_city),
+                      counterText: '',
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 1,
-                    child: TextFormField(
-                      controller: _stateController,
-                      maxLength: 2,
-                      textCapitalization: TextCapitalization.characters,
-                      decoration: const InputDecoration(
-                        labelText: 'UF',
-                        hintText: 'MA',
-                        border: OutlineInputBorder(),
-                        counterText: '',
-                      ),
-                      validator: (v) {
-                        final trimmed = (v ?? '').trim();
-                        if (trimmed.isEmpty) return null;
-                        if (!RegExp(r'^[A-Za-z]{2}$').hasMatch(trimmed)) {
-                          return 'UF (2 letras)';
-                        }
-                        return null;
-                      },
+                ),
+                (
+                  flex: 1,
+                  child: TextFormField(
+                    controller: _stateController,
+                    maxLength: 2,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'UF',
+                      hintText: 'MA',
+                      border: OutlineInputBorder(),
+                      counterText: '',
                     ),
+                    validator: (v) {
+                      final trimmed = (v ?? '').trim();
+                      if (trimmed.isEmpty) return null;
+                      if (!RegExp(r'^[A-Za-z]{2}$').hasMatch(trimmed)) {
+                        return 'UF (2 letras)';
+                      }
+                      return null;
+                    },
                   ),
-                ],
-              ),
+                ),
+              ], gap: 8),
 
               const SizedBox(height: 32),
               SizedBox(
@@ -572,6 +586,8 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
             ],
           ),
         ),
+      );
+        },
       ),
     );
   }

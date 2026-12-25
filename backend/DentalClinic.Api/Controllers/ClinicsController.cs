@@ -149,6 +149,18 @@ public class ClinicsController : ControllerBase
         if (endHour <= startHour)
             return "O horário de fechamento deve ser posterior ao horário de abertura.";
 
+        if (!string.IsNullOrWhiteSpace(request.MetadataJson))
+        {
+            try
+            {
+                using var _ = JsonDocument.Parse(request.MetadataJson.Trim());
+            }
+            catch (JsonException)
+            {
+                return "MetadataJson inválido: informe um JSON bem-formado.";
+            }
+        }
+
         return null;
     }
 

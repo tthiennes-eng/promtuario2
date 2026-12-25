@@ -58,10 +58,10 @@ public class ProntuarioRepository : IProntuarioRepository
         Guid resolvedClinicId = Guid.Empty;
         if (clinicId.HasValue && clinicId.Value != Guid.Empty)
         {
-            var clinicExists = await _context.Clinics.AsNoTracking().AnyAsync(c => c.Id == clinicId.Value);
-            if (!clinicExists)
+            var clinicActive = await _context.Clinics.AsNoTracking().AnyAsync(c => c.Id == clinicId.Value && c.IsActive);
+            if (!clinicActive)
             {
-                throw new InvalidOperationException("Clínica informada não foi encontrada.");
+                throw new InvalidOperationException("Clínica informada não foi encontrada ou está inativa.");
             }
             resolvedClinicId = clinicId.Value;
         }
@@ -71,11 +71,10 @@ public class ProntuarioRepository : IProntuarioRepository
                 .AsNoTracking()
                 .Where(c => c.IsActive)
                 .OrderBy(c => c.CreatedAt)
-                .FirstOrDefaultAsync()
-                ?? await _context.Clinics.AsNoTracking().OrderBy(c => c.CreatedAt).FirstOrDefaultAsync();
+                .FirstOrDefaultAsync();
             if (clinic == null)
             {
-                throw new InvalidOperationException("Nenhuma clínica cadastrada para registrar a evolução.");
+                throw new InvalidOperationException("Nenhuma clínica ativa cadastrada para registrar a evolução.");
             }
             resolvedClinicId = clinic.Id;
         }
@@ -223,6 +222,30 @@ public class ProntuarioRepository : IProntuarioRepository
         }
     }
 
+    private static bool IsUniqueViolation(DbUpdateException ex)
+    {
+        Exception? cur = ex;
+        while (cur != null)
+        {
+            if (cur is Npgsql.PostgresException pg)
+                return pg.SqlState == "23505";
+            if (cur.Message.Contains("23503", StringComparison.OrdinalIgnoreCase) ||
+                cur.Message.Contains("foreign key", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            if (cur.Message.Contains("23505", StringComparison.OrdinalIgnoreCase) ||
+                cur.Message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase) ||
+                cur.Message.Contains("UNIQUE constraint", StringComparison.OrdinalIgnoreCase) ||
+                cur.Message.Contains("version conflict", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            cur = cur.InnerException;
+        }
+        return false;
+    }
+
     public async Task<ClinicalSheetRecord> SaveAnamneseWithSheetAsync(
         Guid patientId,
         string respostasJson,
@@ -273,7 +296,7 @@ public class ProntuarioRepository : IProntuarioRepository
                         await tx.CommitAsync();
                     return record;
                 }
-                catch (DbUpdateException) when (attempt < 2)
+                catch (DbUpdateException ex) when (IsUniqueViolation(ex) && attempt < 2)
                 {
                     if (tx != null)
                         await tx.RollbackAsync();
@@ -326,7 +349,7 @@ public class ProntuarioRepository : IProntuarioRepository
                     await _context.SaveChangesAsync();
                     return record;
                 }
-                catch (DbUpdateException) when (attempt < 2)
+                catch (DbUpdateException ex) when (IsUniqueViolation(ex) && attempt < 2)
                 {
                     _context.Entry(record).State = EntityState.Detached;
                 }

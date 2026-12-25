@@ -398,85 +398,102 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   Widget _buildFilters(BuildContext context, ReportsState state, ReportsViewModel notifier) {
     final cs = Theme.of(context).colorScheme;
+    final clinicDropdown = DropdownButtonFormField<Clinic>(
+      key: ValueKey('clinic_${state.selectedClinic?.id ?? "all"}_${state.clinics.length}'),
+      initialValue: state.selectedClinic != null &&
+              state.clinics.contains(state.selectedClinic)
+          ? state.selectedClinic
+          : null,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Clínica',
+        border: OutlineInputBorder(),
+        isDense: true,
+        prefixIcon: Icon(Icons.local_hospital),
+      ),
+      items: [
+        const DropdownMenuItem(
+          value: null,
+          child: Text('Todas as Clínicas', overflow: TextOverflow.ellipsis),
+        ),
+        ...state.clinics.map(
+          (c) => DropdownMenuItem(
+            value: c,
+            child: Text(c.name, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      ],
+      onChanged: (val) => notifier.selectClinic(val),
+    );
+    final periodDropdown = DropdownButtonFormField<int>(
+      key: ValueKey('period_${state.selectedAcademicPeriod}'),
+      initialValue: state.selectedAcademicPeriod,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Período Acadêmico',
+        border: OutlineInputBorder(),
+        isDense: true,
+      ),
+      items: const [
+        DropdownMenuItem(value: 0, child: Text('Personalizado', overflow: TextOverflow.ellipsis)),
+        DropdownMenuItem(value: 1, child: Text('1º Semestre', overflow: TextOverflow.ellipsis)),
+        DropdownMenuItem(value: 2, child: Text('2º Semestre', overflow: TextOverflow.ellipsis)),
+      ],
+      onChanged: (val) {
+        if (val == 1) {
+          notifier.setPeriod(
+            DateTime(DateTime.now().year, 1, 1),
+            DateTime(DateTime.now().year, 6, 30),
+            academicPeriod: 1,
+          );
+        } else if (val == 2) {
+          notifier.setPeriod(
+            DateTime(DateTime.now().year, 7, 1),
+            DateTime(DateTime.now().year, 12, 31),
+            academicPeriod: 2,
+          );
+        } else if (val == 0) {
+          _selectDateRange(context, state, notifier);
+        }
+      },
+    );
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: cs.surface,
         border: Border(bottom: BorderSide(color: cs.outlineVariant)),
       ),
-      child: Column(
-        children: [
-          Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 540;
+          return Column(
             children: [
-              Expanded(
-                flex: 2,
-                child: DropdownButtonFormField<Clinic>(
-                  key: ValueKey('clinic_${state.selectedClinic?.id ?? "all"}_${state.clinics.length}'),
-                  initialValue: state.selectedClinic != null &&
-                          state.clinics.contains(state.selectedClinic)
-                      ? state.selectedClinic
-                      : null,
-                  decoration: const InputDecoration(
-                    labelText: 'Clínica',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    prefixIcon: Icon(Icons.local_hospital),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('Todas as Clínicas')),
-                    ...state.clinics.map((c) => DropdownMenuItem(value: c, child: Text(c.name))),
+              if (isNarrow) ...[
+                clinicDropdown,
+                const SizedBox(height: 12),
+                periodDropdown,
+              ] else
+                Row(
+                  children: [
+                    Expanded(flex: 2, child: clinicDropdown),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 1, child: periodDropdown),
                   ],
-                  onChanged: (val) => notifier.selectClinic(val),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 1,
-                child: DropdownButtonFormField<int>(
-                  key: ValueKey('period_${state.selectedAcademicPeriod}'),
-                  initialValue: state.selectedAcademicPeriod,
-                  decoration: const InputDecoration(
-                    labelText: 'Período Acadêmico',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 0, child: Text('Personalizado')),
-                    DropdownMenuItem(value: 1, child: Text('1º Semestre')),
-                    DropdownMenuItem(value: 2, child: Text('2º Semestre')),
-                  ],
-                  onChanged: (val) {
-                    if (val == 1) {
-                      notifier.setPeriod(
-                        DateTime(DateTime.now().year, 1, 1),
-                        DateTime(DateTime.now().year, 6, 30),
-                        academicPeriod: 1,
-                      );
-                    } else if (val == 2) {
-                      notifier.setPeriod(
-                        DateTime(DateTime.now().year, 7, 1),
-                        DateTime(DateTime.now().year, 12, 31),
-                        academicPeriod: 2,
-                      );
-                    } else if (val == 0) {
-                      _selectDateRange(context, state, notifier);
-                    }
-                  },
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => _selectDateRange(context, state, notifier),
+                icon: const Icon(Icons.date_range),
+                label: Text('Intervalo: ${DateFormat('dd/MM/yyyy').format(state.startDate)} - ${DateFormat('dd/MM/yyyy').format(state.endDate)}'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  minimumSize: const Size(double.infinity, 44),
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () => _selectDateRange(context, state, notifier),
-            icon: const Icon(Icons.date_range),
-            label: Text('Intervalo: ${DateFormat('dd/MM/yyyy').format(state.startDate)} - ${DateFormat('dd/MM/yyyy').format(state.endDate)}'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              minimumSize: const Size(double.infinity, 44),
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -546,23 +563,28 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: cs.outlineVariant),
       ),
-      child: SizedBox(
-        width: double.infinity,
-        child: DataTable(
-          columns: const [
-            DataColumn(label: Text('Especialidade / Clínica')),
-            DataColumn(label: Text('Quantidade')),
-            DataColumn(label: Text('Eficiência')),
-          ],
-          rows: productions
-              .map(
-                (p) => DataRow(cells: [
-                  DataCell(Text(p.specialty)),
-                  DataCell(Text(p.appointmentCount.toString())),
-                  DataCell(_buildEfficiencyIndicator(context, p.efficiencyRate)),
-                ]),
-              )
-              .toList(),
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: constraints.maxWidth),
+            child: DataTable(
+              columns: const [
+                DataColumn(label: Text('Especialidade / Clínica')),
+                DataColumn(label: Text('Quantidade')),
+                DataColumn(label: Text('Eficiência')),
+              ],
+              rows: productions
+                  .map(
+                    (p) => DataRow(cells: [
+                      DataCell(Text(p.specialty)),
+                      DataCell(Text(p.appointmentCount.toString())),
+                      DataCell(_buildEfficiencyIndicator(context, p.efficiencyRate)),
+                    ]),
+                  )
+                  .toList(),
+            ),
+          ),
         ),
       ),
     );

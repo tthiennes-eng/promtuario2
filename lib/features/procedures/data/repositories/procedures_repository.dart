@@ -171,9 +171,14 @@ class ProceduresRepository implements IProceduresRepository {
   Future<List<Clinic>> _loadLocalOrDefaultClinics({required bool onlyActive}) async {
     try {
       final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
-      if (localClinics.isNotEmpty) {
+      final scopedClinics = localClinics.where((row) {
+        return OfflineDemoSession.isActive
+            ? OfflineDemoSession.isDemoId(row.id)
+            : !OfflineDemoSession.isDemoId(row.id);
+      }).toList();
+      if (scopedClinics.isNotEmpty) {
         final mapped = Clinic.sortBySequence(
-          localClinics.map(
+          scopedClinics.map(
             (row) => Clinic(
               id: row.id,
               name: row.name,

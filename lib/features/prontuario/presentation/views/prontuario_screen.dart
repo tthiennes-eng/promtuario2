@@ -21,6 +21,7 @@ import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_sum
 import 'package:promt/features/prontuario/presentation/viewmodels/responsible_pair_provider.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import '../widgets/clinic_referral_dialog.dart';
+import '../widgets/clinical_sheet_error_view.dart';
 import '../widgets/patient_menu_button.dart';
 
 class ProntuarioScreen extends ConsumerWidget {
@@ -48,6 +49,7 @@ class ProntuarioScreen extends ConsumerWidget {
       case 'timeline': context.push('$base/timeline$query', extra: patient); break;
       case 'receita': context.push('$base/prescription$query', extra: patient); break;
       case 'atestado': context.push('$base/certificate$query', extra: patient); break;
+      case 'blood-pressure': context.push('$base/blood-pressure$query', extra: patient); break;
     }
   }
 
@@ -140,10 +142,10 @@ class ProntuarioScreen extends ConsumerWidget {
     final pedData = isAdministrativeOnlyRole
         ? null
         : ref.watch(endodontiaViewModelProvider('odontopediatria_${activePatient.id}')).valueOrNull;
-    final summary = isAdministrativeOnlyRole
-        ? const <String, dynamic>{}
-        : (ref.watch(prontuarioSummaryProvider(activePatient.id)).valueOrNull ??
-            const <String, dynamic>{});
+    final summaryAsync = isAdministrativeOnlyRole
+        ? const AsyncValue<Map<String, dynamic>>.data(<String, dynamic>{})
+        : ref.watch(prontuarioSummaryProvider(activePatient.id));
+    final summary = summaryAsync.valueOrNull ?? const <String, dynamic>{};
     final allAppointments = ref.watch(allAppointmentsProvider).valueOrNull ?? const <Appointment>[];
     final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
 
@@ -253,6 +255,65 @@ class ProntuarioScreen extends ConsumerWidget {
                   registrationOrder: registrationOrder,
                 ),
                 const SizedBox(height: 16),
+                if (!isAdministrativeOnlyRole && summaryAsync.hasError) ...[
+                  Builder(
+                    builder: (_) {
+                      final info = ClinicalSheetErrorView.describeError(
+                        summaryAsync.error!,
+                        currentRole,
+                      );
+                      return Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: info.color.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: info.color.withValues(alpha: 0.45)),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(info.icon, color: info.color, size: 22),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    info.title,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5,
+                                      color: cs.onSurface,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    info.message,
+                                    style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                                  ),
+                                  if (info.showAgendaShortcut) ...[
+                                    const SizedBox(height: 10),
+                                    FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: const Color(0xFF006494),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: () => context.go('/dashboard/agenda'),
+                                      icon: const Icon(Icons.calendar_month_outlined, size: 16),
+                                      label: const Text('Ir para a Agenda'),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
                 if (!isAdministrativeOnlyRole) ...[
                   _buildComorbidityAlert(context, anamneseData, pedData),
                   _buildAllergyAlert(context, anamneseData, pedData),

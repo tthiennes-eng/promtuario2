@@ -8,6 +8,7 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class TcleScreen extends ConsumerStatefulWidget {
   final String patientId;
@@ -195,7 +196,12 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
       ),
       body: asyncData.isLoading && !_loadedInitial
           ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
+          : asyncData.hasError && !_loadedInitial
+              ? ClinicalSheetErrorView(
+                  error: asyncData.error!,
+                  onRetry: () => ref.invalidate(endodontiaViewModelProvider(_storageKey)),
+                )
+              : SingleChildScrollView(
               physics: _isDrawingSignature ? const NeverScrollableScrollPhysics() : null,
               padding: const EdgeInsets.all(24),
               child: Column(

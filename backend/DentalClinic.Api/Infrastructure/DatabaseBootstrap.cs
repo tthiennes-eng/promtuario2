@@ -47,6 +47,18 @@ public static class DatabaseBootstrap
                   AND to_regclass('public.pacientes') IS NOT NULL
                   AND to_regclass('public.agendamentos') IS NOT NULL
                 ON CONFLICT (""MigrationId"") DO NOTHING;
+
+                -- Garante que public.""UserSessions"" exista em bancos legados antes das migrations incrementais
+                CREATE TABLE IF NOT EXISTS public.""UserSessions"" (
+                    ""Id"" uuid PRIMARY KEY,
+                    ""UserId"" uuid NOT NULL,
+                    ""Token"" character varying(512) NOT NULL,
+                    ""ExpiryDate"" timestamp with time zone NOT NULL,
+                    ""IsRevoked"" boolean NOT NULL DEFAULT false,
+                    ""CreatedByIp"" character varying(45) NOT NULL DEFAULT '127.0.0.1',
+                    ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
+                    ""UpdatedAt"" timestamp with time zone NULL
+                );
             ");
         }
         catch (Exception migrationsHistoryEx)
@@ -534,6 +546,7 @@ public static class DatabaseBootstrap
         try
         {
             var allPatientsOrdered = await context.Patients
+                .Where(p => p.IsActive)
                 .OrderBy(p => p.CreatedAt)
                 .ThenBy(p => p.Id)
                 .ToListAsync();
@@ -544,9 +557,10 @@ public static class DatabaseBootstrap
                     .Select(p => DentalClinic.Core.Common.ProntuarioCodeGenerator.Normalize(p.ProntuarioCode!)),
                 StringComparer.OrdinalIgnoreCase);
 
-            var nextOrder = allPatientsOrdered.Count > 0
-                ? allPatientsOrdered.Max(p => p.RegistrationOrder)
-                : 0;
+            var maxExistingOrder = await context.Patients
+                .Select(p => (int?)p.RegistrationOrder)
+                .MaxAsync() ?? 0;
+            var nextOrder = maxExistingOrder;
             var changedAny = false;
 
             foreach (var p in allPatientsOrdered)

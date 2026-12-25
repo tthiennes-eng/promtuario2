@@ -21,6 +21,77 @@ public class AppointmentRepository : IAppointmentRepository
             .FirstOrDefaultAsync(a => a.Id == id);
     }
 
+    public async Task<Appointment?> GetByIdNoTrackingAsync(Guid id)
+    {
+        return await _context.Appointments
+            .AsNoTracking()
+            .Include(a => a.Patient)
+            .Include(a => a.Doctor)
+            .FirstOrDefaultAsync(a => a.Id == id);
+    }
+
+    public async Task<Appointment?> ReloadByIdAsync(Guid id)
+    {
+        var local = _context.Appointments.Local.FirstOrDefault(a => a.Id == id);
+        if (local != null)
+        {
+            _context.Entry(local).State = EntityState.Detached;
+        }
+        return await GetByIdAsync(id);
+    }
+
+    public async Task<bool> TryClaimAtomicAsync(Guid id, Guid studentId, string studentName, bool startImmediately, DateTime nowUtc)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(studentName) ? "Aluno" : studentName.Trim();
+        if (trimmed.Length > 255) trimmed = trimmed[..255];
+
+        if (_context.Database.IsRelational())
+        {
+            var affected = startImmediately
+                ? await _context.Appointments
+                    .Where(a => a.Id == id
+                                && a.Status == AppointmentStatus.Arrived
+                                && (a.StudentId == null || a.StudentId == Guid.Empty))
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(a => a.StudentId, studentId)
+                        .SetProperty(a => a.StudentName, trimmed)
+                        .SetProperty(a => a.Status, AppointmentStatus.InProgress)
+                        .SetProperty(a => a.ActualStartTime, a => a.ActualStartTime ?? nowUtc)
+                        .SetProperty(a => a.UpdatedAt, nowUtc))
+                : await _context.Appointments
+                    .Where(a => a.Id == id
+                                && a.Status == AppointmentStatus.Arrived
+                                && (a.StudentId == null || a.StudentId == Guid.Empty))
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(a => a.StudentId, studentId)
+                        .SetProperty(a => a.StudentName, trimmed)
+                        .SetProperty(a => a.UpdatedAt, nowUtc));
+
+            var local = _context.Appointments.Local.FirstOrDefault(a => a.Id == id);
+            if (local != null)
+            {
+                _context.Entry(local).State = EntityState.Detached;
+            }
+            return affected == 1;
+        }
+
+        var entity = await ReloadByIdAsync(id);
+        if (entity == null
+            || entity.Status != AppointmentStatus.Arrived
+            || (entity.StudentId.HasValue && entity.StudentId.Value != Guid.Empty))
+        {
+            return false;
+        }
+
+        entity.AssignStudent(studentId, trimmed);
+        if (startImmediately)
+        {
+            entity.RegisterStart();
+        }
+        await _context.SaveChangesAsync();
+        return true;
+    }
+
     private static DateTime NormalizeUtc(DateTime value) =>
         value.Kind == DateTimeKind.Utc
             ? value
@@ -71,6 +142,11 @@ public class AppointmentRepository : IAppointmentRepository
         var entry = _context.Entry(appointment);
         if (entry.State == EntityState.Detached)
         {
+            var existingLocal = _context.Appointments.Local.FirstOrDefault(a => a.Id == appointment.Id);
+            if (existingLocal != null && !ReferenceEquals(existingLocal, appointment))
+            {
+                _context.Entry(existingLocal).State = EntityState.Detached;
+            }
             entry.State = EntityState.Modified;
         }
         await _context.SaveChangesAsync();

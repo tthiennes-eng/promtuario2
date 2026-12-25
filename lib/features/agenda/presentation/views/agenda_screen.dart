@@ -598,70 +598,137 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                                     icon: const Icon(Icons.folder_shared_outlined, size: 16),
                                     label: const Text('Abrir Prontuário'),
                                   ),
-                                  if (!isDone &&
-                                      canStartFinish &&
-                                      item.nextAppointmentId != null &&
-                                      (item.nextAppointmentStatus == AppointmentStatus.scheduled ||
-                                          item.nextAppointmentStatus == AppointmentStatus.confirmed ||
-                                          item.nextAppointmentStatus == AppointmentStatus.arrived))
-                                    FilledButton.tonalIcon(
-                                      onPressed: () async {
-                                        final messenger = ScaffoldMessenger.of(context);
-                                        try {
-                                          await notifier.registerStart(item.nextAppointmentId!);
-                                          if (mounted) {
-                                            messenger.showSnackBar(
-                                              SnackBar(
-                                                content: Text('Atendimento de ${item.patientName} iniciado.'),
-                                                backgroundColor: Colors.green,
-                                              ),
+                                  Builder(
+                                    builder: (_) {
+                                      final currentUser = ref.read(authViewModelProvider).user;
+                                      final isStudent = currentUser?.role == UserRole.aluno;
+                                      final isUnassigned = item.nextAppointmentStudentId == null ||
+                                          item.nextAppointmentStudentId!.isEmpty;
+                                      final isAssignedToMe = !isUnassigned &&
+                                          currentUser != null &&
+                                          item.nextAppointmentStudentId == currentUser.id;
+                                      final canActOnThisStartFinish =
+                                          canManageAgenda || (canStartFinish && isAssignedToMe);
+                                      final canClaimThis = !isDone &&
+                                          isStudent &&
+                                          isUnassigned &&
+                                          item.nextAppointmentId != null &&
+                                          item.nextAppointmentStatus == AppointmentStatus.arrived;
+
+                                      if (canClaimThis) {
+                                        final stubAppt = Appointment(
+                                          id: item.nextAppointmentId!,
+                                          patientId: item.patientId,
+                                          patientName: item.patientName,
+                                          doctorId: '',
+                                          doctorName: '',
+                                          clinicId: item.nextAppointmentClinicId ?? '',
+                                          clinicName: item.nextAppointmentClinicName,
+                                          startTime: item.nextAppointmentStart ?? DateTime.now(),
+                                          endTime: (item.nextAppointmentStart ?? DateTime.now())
+                                              .add(const Duration(hours: 1)),
+                                          status: AppointmentStatus.arrived,
+                                          procedureName: item.nextAppointmentProcedure,
+                                        );
+                                        return FilledButton.icon(
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: Colors.teal.shade700,
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          onPressed: () async {
+                                            final messenger = ScaffoldMessenger.of(context);
+                                            final claimed = await showClaimAppointmentDialog(
+                                              context: context,
+                                              ref: ref,
+                                              appointment: stubAppt,
                                             );
-                                          }
-                                        } catch (e) {
-                                          if (mounted) {
-                                            messenger.showSnackBar(
-                                              SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
-                                            );
-                                          }
-                                        }
-                                      },
-                                      icon: const Icon(Icons.play_arrow, size: 16),
-                                      label: const Text('Iniciar Atendimento'),
-                                    ),
-                                  if (!isDone &&
-                                      canStartFinish &&
-                                      item.nextAppointmentId != null &&
-                                      item.nextAppointmentStatus == AppointmentStatus.inProgress)
-                                    FilledButton.icon(
-                                      style: FilledButton.styleFrom(
-                                        backgroundColor: successColor,
-                                        foregroundColor: Colors.white,
-                                      ),
-                                      onPressed: () async {
-                                        final messenger = ScaffoldMessenger.of(context);
-                                        try {
-                                          await notifier.registerFinish(item.nextAppointmentId!);
-                                          if (mounted) {
-                                            messenger.showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  'Procedimento de ${item.patientName} finalizado! Fila atualizada.',
+                                            if (claimed && mounted) {
+                                              messenger.showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    'Atendimento de ${item.patientName} assumido! Prontuário liberado.',
+                                                  ),
+                                                  backgroundColor: Colors.green,
                                                 ),
-                                                backgroundColor: Colors.green,
-                                              ),
-                                            );
-                                          }
-                                        } catch (e) {
-                                          if (mounted) {
-                                            messenger.showSnackBar(
-                                              SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
-                                            );
-                                          }
-                                        }
-                                      },
-                                      icon: const Icon(Icons.done_all, size: 16),
-                                      label: const Text('Finalizar Atendimento'),
-                                    ),
+                                              );
+                                            }
+                                          },
+                                          icon: const Icon(Icons.assignment_ind_outlined, size: 16),
+                                          label: const Text('Assumir Atendimento'),
+                                        );
+                                      }
+
+                                      if (!isDone &&
+                                          canActOnThisStartFinish &&
+                                          item.nextAppointmentId != null &&
+                                          (item.nextAppointmentStatus == AppointmentStatus.scheduled ||
+                                              item.nextAppointmentStatus == AppointmentStatus.confirmed ||
+                                              item.nextAppointmentStatus == AppointmentStatus.arrived)) {
+                                        return FilledButton.tonalIcon(
+                                          onPressed: () async {
+                                            final messenger = ScaffoldMessenger.of(context);
+                                            try {
+                                              await notifier.registerStart(item.nextAppointmentId!);
+                                              if (mounted) {
+                                                messenger.showSnackBar(
+                                                  SnackBar(
+                                                    content: Text('Atendimento de ${item.patientName} iniciado.'),
+                                                    backgroundColor: Colors.green,
+                                                  ),
+                                                );
+                                              }
+                                            } catch (e) {
+                                              if (mounted) {
+                                                messenger.showSnackBar(
+                                                  SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
+                                                );
+                                              }
+                                            }
+                                          },
+                                          icon: const Icon(Icons.play_arrow, size: 16),
+                                          label: const Text('Iniciar Atendimento'),
+                                        );
+                                      }
+
+                                      if (!isDone &&
+                                          canActOnThisStartFinish &&
+                                          item.nextAppointmentId != null &&
+                                          item.nextAppointmentStatus == AppointmentStatus.inProgress) {
+                                        return FilledButton.icon(
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: successColor,
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          onPressed: () async {
+                                            final messenger = ScaffoldMessenger.of(context);
+                                            try {
+                                              await notifier.registerFinish(item.nextAppointmentId!);
+                                              if (mounted) {
+                                                messenger.showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      'Procedimento de ${item.patientName} finalizado! Fila atualizada.',
+                                                    ),
+                                                    backgroundColor: Colors.green,
+                                                  ),
+                                                );
+                                              }
+                                            } catch (e) {
+                                              if (mounted) {
+                                                messenger.showSnackBar(
+                                                  SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
+                                                );
+                                              }
+                                            }
+                                          },
+                                          icon: const Icon(Icons.done_all, size: 16),
+                                          label: const Text('Finalizar Atendimento'),
+                                        );
+                                      }
+
+                                      return const SizedBox.shrink();
+                                    },
+                                  ),
                                   if (!isDone && !item.hasActiveAppointment && canManageAgenda)
                                     FilledButton.tonalIcon(
                                       onPressed: () => context.push(

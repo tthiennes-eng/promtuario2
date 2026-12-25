@@ -454,26 +454,32 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
   }
 
   Widget _buildFooterNavigation(int total) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        OutlinedButton.icon(
-          onPressed: _selectedTopicIndex > 0 ? () => _selectTopic(_selectedTopicIndex - 1) : null,
-          icon: const Icon(Icons.arrow_back, size: 18),
-          label: const Text('Tópico Anterior'),
-        ),
-        FilledButton.icon(
-          onPressed: (_isSaving || !_initialized) ? null : _save,
-          style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
-          icon: const Icon(Icons.save_outlined, size: 18),
-          label: const Text('Salvar Ficha'),
-        ),
-        OutlinedButton.icon(
-          onPressed: _selectedTopicIndex < total - 1 ? () => _selectTopic(_selectedTopicIndex + 1) : null,
-          icon: const Icon(Icons.arrow_forward, size: 18),
-          label: const Text('Próximo Tópico'),
-        ),
-      ],
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _selectedTopicIndex > 0 ? () => _selectTopic(_selectedTopicIndex - 1) : null,
+            icon: const Icon(Icons.arrow_back, size: 18),
+            label: const Text('Tópico Anterior'),
+          ),
+          FilledButton.icon(
+            onPressed: (_isSaving || !_initialized) ? null : _save,
+            style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+            icon: const Icon(Icons.save_outlined, size: 18),
+            label: const Text('Salvar Ficha'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _selectedTopicIndex < total - 1 ? () => _selectTopic(_selectedTopicIndex + 1) : null,
+            icon: const Icon(Icons.arrow_forward, size: 18),
+            label: const Text('Próximo Tópico'),
+          ),
+        ],
+      ),
     );
   }
 

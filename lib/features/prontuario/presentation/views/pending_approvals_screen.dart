@@ -17,6 +17,7 @@ import 'package:promt/features/prontuario/domain/entities/evolution.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/evolution_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/treatment_plan_viewmodel.dart';
 
 class PendingEvolutionItem {
@@ -164,14 +165,26 @@ final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData
     }
   }
 
+  final isDemo = OfflineDemoSession.isActive;
+  final storage = ref.read(storageServiceProvider);
+  final pendingOwnerId = isDemo ? null : await storage.getPendingQueueOwnerId();
+  final canUseUnsynced = isDemo ||
+      (pendingOwnerId != null && pendingOwnerId.isNotEmpty && pendingOwnerId == user.id);
+
   final localPatients = await db.select(db.patientsLocal).get();
-  final patientNames = <String, String>{for (final p in localPatients) p.id: p.fullName};
+  final patientNames = <String, String>{
+    for (final p in localPatients)
+      if ((isDemo ? OfflineDemoSession.isDemoId(p.id) : !OfflineDemoSession.isDemoId(p.id)) &&
+          (p.isSynced || canUseUnsynced))
+        p.id: p.fullName,
+  };
 
   final localEvos = await db.select(db.evolutionsLocal).get();
   evolutions = localEvos
       .where((e) =>
           !e.isSignedByProfessor &&
-          (!OfflineDemoSession.isActive || OfflineDemoSession.isDemoId(e.patientId)))
+          (e.isSynced || canUseUnsynced) &&
+          (isDemo ? OfflineDemoSession.isDemoId(e.patientId) : !OfflineDemoSession.isDemoId(e.patientId)))
       .map(
         (e) => PendingEvolutionItem(
           id: e.id,
@@ -192,8 +205,9 @@ final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData
   final localSheets = await db.select(db.odontogramLocal).get();
   for (final row in localSheets) {
     if (!row.patientId.startsWith('tp_')) continue;
+    if (!row.isSynced && !canUseUnsynced) continue;
     final patId = row.patientId.substring(3);
-    if (OfflineDemoSession.isActive && !OfflineDemoSession.isDemoId(patId)) continue;
+    if (isDemo ? !OfflineDemoSession.isDemoId(patId) : OfflineDemoSession.isDemoId(patId)) continue;
     try {
       final decoded = jsonDecode(row.dataJson);
       if (decoded is Map) {
@@ -408,21 +422,9 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
         ),
         body: asyncData.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (err, _) => Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.error_outline, size: 44, color: Colors.redAccent),
-                const SizedBox(height: 12),
-                Text('Erro ao carregar pendências: $err'),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: () => ref.invalidate(pendingApprovalsProvider),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Tentar novamente'),
-                ),
-              ],
-            ),
+          error: (err, _) => ClinicalSheetErrorView(
+            error: err,
+            onRetry: () => ref.invalidate(pendingApprovalsProvider),
           ),
           data: (data) {
             final clinicOptions = <String>{

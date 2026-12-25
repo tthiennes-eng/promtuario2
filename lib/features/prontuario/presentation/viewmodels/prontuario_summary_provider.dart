@@ -13,6 +13,7 @@ bool _matchesPatientEvent(List<Object?>? args, String patientId) {
 final prontuarioSummaryProvider =
     FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, patientId) async {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   final realtime = ref.watch(realtimeServiceProvider);
   final repo = ref.watch(prontuarioRepositoryProvider);
 
@@ -31,6 +32,7 @@ final prontuarioSummaryProvider =
 final clinicalTimelineProvider =
     FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, patientId) async {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   final realtime = ref.watch(realtimeServiceProvider);
   final repo = ref.watch(prontuarioRepositoryProvider);
 
@@ -49,6 +51,7 @@ final clinicalSheetHistoryProvider =
     FutureProvider.autoDispose.family<List<Map<String, dynamic>>, ({String patientId, String sheetType})>(
         (ref, params) async {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   final repo = ref.watch(prontuarioRepositoryProvider);
   return repo.getClinicalSheetHistory(params.patientId, params.sheetType);
 });

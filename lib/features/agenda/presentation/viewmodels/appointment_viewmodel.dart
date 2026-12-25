@@ -544,7 +544,9 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
           startImmediately: startImmediately,
         );
     if (!mounted) return;
-    ref.read(sessionEpochProvider.notifier).state++;
+    // Incrementa apenas clinicalAccessEpochProvider para revalidar fichas/prontuário
+    // sem destruir AppointmentViewModel (mantendo filtros/data e evitando tela em branco no Quadro Geral).
+    ref.read(clinicalAccessEpochProvider.notifier).state++;
     _invalidateConsumers();
     await refresh();
     if (!mounted) return;

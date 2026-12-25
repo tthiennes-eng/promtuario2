@@ -259,7 +259,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
           ),
         ],
       ),
-      floatingActionButton: canManageDocs
+      floatingActionButton: canManageDocs && !attachmentsAsync.hasError
           ? FloatingActionButton.extended(
               onPressed: _isUploading ? null : _showUploadOptions,
               label: Text(

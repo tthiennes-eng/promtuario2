@@ -78,18 +78,29 @@ public class AuthController : ControllerBase
     private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> ForgotPasswordIpRate = new();
     private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> LoginIpRate = new();
     private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> LoginAccountRate = new();
+    private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> RefreshIpRate = new();
     private static readonly TimeSpan ForgotEmailCooldownWindow = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ForgotIpWindow = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan LoginRateWindow = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan RefreshRateWindow = TimeSpan.FromMinutes(5);
     private const int ForgotIpMaxPerWindow = 5;
     private const int LoginIpMaxPerWindow = 30;
     private const int LoginAccountMaxPerWindow = 10;
+    private const int RefreshIpMaxPerWindow = 30;
 
     /// <summary>
     /// Usa exclusivamente RemoteIpAddress já processado pelo ForwardedHeadersMiddleware confiável (HIGH-06).
     /// Nunca lê X-Forwarded-For diretamente de proxies não autorizados.
     /// </summary>
-    private string? ResolveClientIp() => HttpContext?.Connection?.RemoteIpAddress?.ToString();
+    private string? ResolveClientIp()
+    {
+        var ip = HttpContext?.Connection?.RemoteIpAddress?.ToString();
+        if (string.IsNullOrWhiteSpace(ip)) return null;
+        return ip.Length > 45 ? ip[..45] : ip;
+    }
+
+    private static string BuildLoginAccountKey(string clientIp, string normalizedEmail) =>
+        $"{(string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp)}|{normalizedEmail}";
 
     private static void PruneWindowedDict(ConcurrentDictionary<string, (int Count, DateTime WindowStart)> dict, TimeSpan window, DateTime now)
     {
@@ -148,8 +159,9 @@ public class AuthController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(normalizedEmail))
         {
+            var accountKey = BuildLoginAccountKey(clientIp, normalizedEmail);
             var acctState = LoginAccountRate.AddOrUpdate(
-                normalizedEmail,
+                accountKey,
                 _ => (1, now),
                 (_, existing) => now - existing.WindowStart > LoginRateWindow
                     ? (1, now)
@@ -159,6 +171,20 @@ public class AuthController : ControllerBase
         }
 
         return true;
+    }
+
+    private static bool TryConsumeRefreshQuota(string clientIp)
+    {
+        var now = DateTime.UtcNow;
+        PruneWindowedDict(RefreshIpRate, RefreshRateWindow, now);
+        var key = string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp;
+        var state = RefreshIpRate.AddOrUpdate(
+            key,
+            _ => (1, now),
+            (_, existing) => now - existing.WindowStart > RefreshRateWindow
+                ? (1, now)
+                : (existing.Count + 1, existing.WindowStart));
+        return state.Count <= RefreshIpMaxPerWindow;
     }
 
     private static bool TryConsumeForgotPasswordQuota(string normalizedEmail, string clientIp)
@@ -195,12 +221,13 @@ public class AuthController : ControllerBase
         try
         {
             var ua = HttpContext?.Request?.Headers.UserAgent.ToString();
+            var ip = ResolveClientIp() ?? "127.0.0.1";
             await _auditRepository.CreateAsync(new LogAuditoria
             {
                 UsuarioId = userId,
                 Acao = action,
                 Recurso = "Auth",
-                IpAddress = ResolveClientIp() ?? "127.0.0.1",
+                IpAddress = ip.Length > 45 ? ip[..45] : ip,
                 UserAgent = string.IsNullOrWhiteSpace(ua) ? null : (ua.Length > 500 ? ua[..500] : ua),
                 DataHora = DateTime.UtcNow,
                 Detalhes = detailsJson
@@ -244,6 +271,11 @@ public class AuthController : ControllerBase
             return Unauthorized(new { message = result.Message });
         }
 
+        if (!string.IsNullOrWhiteSpace(normalizedEmail))
+        {
+            LoginAccountRate.TryRemove(BuildLoginAccountKey(clientIp, normalizedEmail), out _);
+        }
+
         await TryWriteAuthAuditAsync(result.Data?.User?.Id, "LOGIN_SUCCESS", JsonSerializer.Serialize(new { email = normalizedEmail }));
         return Ok(result.Data);
     }
@@ -255,6 +287,13 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Refresh([FromBody] RefreshTokenRequest request)
     {
+        var clientIp = ResolveClientIp() ?? string.Empty;
+        if (!TryConsumeRefreshQuota(clientIp))
+        {
+            _logger.LogWarning("Refresh throttled (IP: {Ip}).", clientIp);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "Muitas tentativas de renovação de sessão. Aguarde alguns minutos." });
+        }
+
         var result = await _authService.RefreshTokenAsync(request);
 
         if (!result.Success)
@@ -310,6 +349,11 @@ public class AuthController : ControllerBase
                 normalizedEmail,
                 user != null);
 
+            await TryWriteAuthAuditAsync(
+                user?.Id,
+                "FORGOT_PASSWORD_REQUESTED",
+                JsonSerializer.Serialize(new { email = normalizedEmail, userFound = user != null }));
+
             if (user != null && _notificationRepository != null)
             {
                 try
@@ -348,6 +392,7 @@ public class AuthController : ControllerBase
         else
         {
             _logger.LogWarning("Solicitação de recuperação de senha throttled para {Email} (IP: {Ip}).", normalizedEmail, clientIp);
+            await TryWriteAuthAuditAsync(null, "FORGOT_PASSWORD_THROTTLED", JsonSerializer.Serialize(new { email = normalizedEmail }));
         }
 
         return Ok(new

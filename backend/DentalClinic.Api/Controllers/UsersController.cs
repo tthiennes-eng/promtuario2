@@ -189,13 +189,32 @@ public class UsersController : ControllerBase
 
         try
         {
+            DentalClinic.Core.Domain.ValueObjects.Address? address = null;
+            if (!string.IsNullOrWhiteSpace(request.Street)
+                || !string.IsNullOrWhiteSpace(request.Number)
+                || !string.IsNullOrWhiteSpace(request.Complement)
+                || !string.IsNullOrWhiteSpace(request.Neighborhood)
+                || !string.IsNullOrWhiteSpace(request.City)
+                || !string.IsNullOrWhiteSpace(request.State)
+                || !string.IsNullOrWhiteSpace(request.ZipCode))
+            {
+                address = new DentalClinic.Core.Domain.ValueObjects.Address(
+                    request.Street?.Trim() ?? string.Empty,
+                    request.Number?.Trim() ?? string.Empty,
+                    string.IsNullOrWhiteSpace(request.Complement) ? null : request.Complement.Trim(),
+                    request.Neighborhood?.Trim() ?? string.Empty,
+                    request.City?.Trim() ?? string.Empty,
+                    request.State?.Trim().ToUpperInvariant() ?? string.Empty,
+                    request.ZipCode?.Trim() ?? string.Empty);
+            }
+
             var user = DentalClinic.Core.Domain.Entities.User.Create(
                 trimmedName,
                 normalizedEmail,
                 request.CPF ?? string.Empty,
                 request.DateOfBirth,
                 trimmedPhone,
-                null,
+                address,
                 role
             );
 
@@ -227,6 +246,9 @@ public class UsersController : ControllerBase
         }
     }
 
+    private static bool IsAdminUser(User user) =>
+        (user.Roles != null && user.Roles.Contains(UserRole.Admin)) || user.Role == UserRole.Admin;
+
     /// <summary>
     /// Altera o status de ativação de um usuário.
     /// </summary>
@@ -240,7 +262,7 @@ public class UsersController : ControllerBase
         var user = await _userRepository.GetByIdAsync(id);
         if (user == null) return NotFound();
 
-        if (IsCoordinatorOnly && user.Role == UserRole.Admin)
+        if (IsCoordinatorOnly && IsAdminUser(user))
             return Forbid();
 
         if (request.Active) user.Activate();
@@ -267,13 +289,18 @@ public class UsersController : ControllerBase
         var user = await _userRepository.GetByIdAsync(id);
         if (user == null) return NotFound();
 
-        if (CurrentUserId.HasValue && CurrentUserId.Value == id && user.Role == UserRole.Admin && newRole != UserRole.Admin)
+        var isTargetAdmin = IsAdminUser(user);
+        if (CurrentUserId.HasValue && CurrentUserId.Value == id && isTargetAdmin && newRole != UserRole.Admin)
             return BadRequest(new { message = "Você não pode remover o próprio perfil de Administrador." });
 
-        if (IsCoordinatorOnly && (newRole == UserRole.Admin || user.Role == UserRole.Admin))
+        if (IsCoordinatorOnly && (newRole == UserRole.Admin || isTargetAdmin))
             return Forbid();
 
-        var roleChanged = user.Role != newRole;
+        var previousRoles = (user.Roles != null && user.Roles.Count > 0
+                ? user.Roles
+                : new List<UserRole> { user.Role })
+            .ToHashSet();
+        var roleChanged = !previousRoles.SetEquals(new[] { newRole });
         user.UpdateRole(newRole);
         await _userRepository.UpdateAsync(user);
         if (roleChanged && _userSessionRepository != null)

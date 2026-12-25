@@ -48,13 +48,13 @@ public class DocumentosController : ControllerBase
 
     private async Task<Guid?> ResolveClinicIdAsync(Guid? requestedClinicId)
     {
-        // Se ClinicId foi informado explicitamente, exige existência real — nunca substitui silenciosamente por outra clínica (MED-08)
+        // Se ClinicId foi informado explicitamente, exige clínica existente e ativa (MED-08)
         if (requestedClinicId.HasValue && requestedClinicId.Value != Guid.Empty)
         {
             var clinic = await _clinicRepository.GetByIdAsync(requestedClinicId.Value);
-            return clinic?.Id;
+            return clinic != null && clinic.IsActive ? clinic.Id : null;
         }
-        var first = (await _clinicRepository.GetAllAsync()).FirstOrDefault();
+        var first = (await _clinicRepository.GetAllAsync()).FirstOrDefault(c => c.IsActive);
         return first?.Id;
     }
 
@@ -63,7 +63,8 @@ public class DocumentosController : ControllerBase
         if (_hubContext == null) return;
         try
         {
-            await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup)
+            await _hubContext.Clients
+                .Groups(ClinicHub.ProntuarioGroupsForPatient(patientId))
                 .SendAsync("ProntuarioUpdated", new { patientId, sheetType });
         }
         catch (Exception ex)
@@ -100,7 +101,7 @@ public class DocumentosController : ControllerBase
 
         var clinicId = await ResolveClinicIdAsync(request.ClinicId);
         if (!clinicId.HasValue || clinicId.Value == Guid.Empty)
-            return BadRequest(new { message = "Clínica informada não encontrada." });
+            return BadRequest(new { message = "Clínica informada não encontrada ou inativa." });
 
         try
         {
@@ -164,13 +165,16 @@ public class DocumentosController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.Content))
             return BadRequest(new { message = "O conteúdo do atestado não pode ser vazio." });
 
+        if (request.DaysOfRest < 0 || request.DaysOfRest > 365)
+            return BadRequest(new { message = "Os dias de afastamento devem estar entre 0 e 365." });
+
         var cid = request.Cid?.Trim() ?? string.Empty;
         if (cid.Length > 10)
             return BadRequest(new { message = "O código CID deve ter no máximo 10 caracteres (ex.: K04.0)." });
 
         var clinicId = await ResolveClinicIdAsync(request.ClinicId);
         if (!clinicId.HasValue || clinicId.Value == Guid.Empty)
-            return BadRequest(new { message = "Clínica informada não encontrada." });
+            return BadRequest(new { message = "Clínica informada não encontrada ou inativa." });
 
         try
         {
@@ -186,7 +190,7 @@ public class DocumentosController : ControllerBase
                 doctorId,
                 clinicId.Value,
                 request.Content.Trim(),
-                request.DaysOfRest < 0 ? 0 : request.DaysOfRest,
+                request.DaysOfRest,
                 cid,
                 responsiblePair);
 

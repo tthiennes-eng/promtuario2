@@ -310,6 +310,8 @@ class _ToothTile extends StatelessWidget {
               observation: obsText,
               status: TreatmentItemStatus.pending,
             );
+            final planSub = ref.listenManual(treatmentPlanViewModelProvider(patientId), (_, __) {});
+            final evoSub = ref.listenManual(evolutionViewModelProvider(patientId), (_, __) {});
             try {
               final savedItem = await ref
                   .read(treatmentPlanViewModelProvider(patientId).notifier)
@@ -332,6 +334,9 @@ class _ToothTile extends StatelessWidget {
                   ),
                 );
               }
+            } finally {
+              planSub.close();
+              evoSub.close();
             }
           }
           if (sheetCtx.mounted) Navigator.pop(sheetCtx);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -18,6 +19,7 @@ class PendingSyncSummary {
   final int waitList;
   final int attachments;
   final int auditLogs;
+  final int clinics;
 
   const PendingSyncSummary({
     this.patients = 0,
@@ -28,6 +30,7 @@ class PendingSyncSummary {
     this.waitList = 0,
     this.attachments = 0,
     this.auditLogs = 0,
+    this.clinics = 0,
   });
 
   int get total =>
@@ -38,7 +41,8 @@ class PendingSyncSummary {
       treatmentItems +
       waitList +
       attachments +
-      auditLogs;
+      auditLogs +
+      clinics;
 
   String get breakdown {
     final parts = <String>[];
@@ -49,6 +53,7 @@ class PendingSyncSummary {
     if (treatmentItems > 0) parts.add('$treatmentItems item(ns) de plano');
     if (waitList > 0) parts.add('$waitList lista de espera');
     if (attachments > 0) parts.add('$attachments anexo(s)');
+    if (clinics > 0) parts.add('$clinics clínica(s)');
     if (auditLogs > 0) parts.add('$auditLogs log(s) de auditoria');
     return parts.join(', ');
   }
@@ -84,6 +89,20 @@ bool _isRemoteAttachmentPath(String path) {
       normalized.startsWith('/api/anexos/');
 }
 
+Map<String, dynamic>? _decodeClinicMeta(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  } catch (_) {}
+  return null;
+}
+
+bool _isPendingClinicRow(ClinicLocalData row) {
+  final meta = _decodeClinicMeta(row.metadataJson);
+  return meta?['_pendingSync'] == true;
+}
+
 /// Calcula diretamente no SQLite local o resumo de pendências de sincronização.
 Future<PendingSyncSummary> computePendingSyncSummary(AppDatabase db) async {
   final unsyncedPatients = await (db.select(db.patientsLocal)..where((t) => t.isSynced.equals(false))).get();
@@ -98,6 +117,8 @@ Future<PendingSyncSummary> computePendingSyncSummary(AppDatabase db) async {
         ..where((t) => t.isSynced.equals(false) | t.pendingDeletion.equals(true)))
       .get();
   final unsyncedAudits = await (db.select(db.auditLocal)..where((t) => t.isSynced.equals(false))).get();
+  final allClinics = await db.select(db.clinicsLocal).get();
+  final pendingClinicsCount = allClinics.where(_isPendingClinicRow).length;
 
   // Evita dupla contagem de planos de tratamento espelhados em `odontogramLocal` com prefixo `tp_` (MED-10).
   final distinctOdontogramSheets = unsyncedOdontograms.where((row) {
@@ -116,6 +137,7 @@ Future<PendingSyncSummary> computePendingSyncSummary(AppDatabase db) async {
     waitList: unsyncedWaitList.length,
     attachments: unsyncedAttachments.length,
     auditLogs: unsyncedAudits.length,
+    clinics: pendingClinicsCount,
   );
 }
 
@@ -236,14 +258,59 @@ class SyncCoordinator {
       }
     }
 
+    // Identifica caches consolidados rx_<patientId>/cert_<patientId> contaminados por rascunhos descartados.
+    final pendingOdontogramRows =
+        await (db.select(db.odontogramLocal)..where((t) => t.isSynced.equals(false))).get();
+    final affectedRxCacheKeys = <String>{};
+    final affectedCertCacheKeys = <String>{};
+    for (final row in pendingOdontogramRows) {
+      if (row.patientId.startsWith('rx_pending_') || row.patientId.startsWith('cert_pending_')) {
+        try {
+          final decoded = jsonDecode(row.dataJson);
+          if (decoded is Map) {
+            final pid = decoded['patientId']?.toString().trim();
+            if (pid != null && pid.isNotEmpty) {
+              if (row.patientId.startsWith('rx_pending_')) {
+                affectedRxCacheKeys.add('rx_$pid');
+              } else {
+                affectedCertCacheKeys.add('cert_$pid');
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    final allClinics = await db.select(db.clinicsLocal).get();
+    final pendingClinics = allClinics.where(_isPendingClinicRow).toList();
+
     await db.transaction(() async {
       await (db.delete(db.odontogramLocal)..where((t) => t.isSynced.equals(false))).go();
+      for (final cacheKey in {...affectedRxCacheKeys, ...affectedCertCacheKeys}) {
+        await (db.delete(db.odontogramLocal)..where((t) => t.patientId.equals(cacheKey))).go();
+      }
       await (db.delete(db.anamneseLocal)..where((t) => t.isSynced.equals(false))).go();
       await (db.delete(db.evolutionsLocal)..where((t) => t.isSynced.equals(false))).go();
       await (db.delete(db.treatmentItemsLocal)..where((t) => t.isSynced.equals(false))).go();
       await (db.delete(db.patientsLocal)..where((t) => t.isSynced.equals(false))).go();
       await (db.delete(db.appointmentsLocal)..where((t) => t.isSynced.equals(false))).go();
       await (db.delete(db.waitListLocal)..where((t) => t.isSynced.equals(false))).go();
+
+      // Descarta clínicas criadas offline ou remove a flag _pendingSync de edições pendentes.
+      for (final clinic in pendingClinics) {
+        final meta = _decodeClinicMeta(clinic.metadataJson) ?? <String, dynamic>{};
+        if (meta['_pendingCreate'] == true) {
+          await (db.delete(db.clinicsLocal)..where((t) => t.id.equals(clinic.id))).go();
+        } else {
+          meta.remove('_pendingSync');
+          meta.remove('_pendingCreate');
+          await (db.update(db.clinicsLocal)..where((t) => t.id.equals(clinic.id))).write(
+            ClinicsLocalCompanion(
+              metadataJson: Value(meta.isEmpty ? null : jsonEncode(meta)),
+            ),
+          );
+        }
+      }
 
       // Para anexos marcados para exclusão com URL remota preservada (/uploads, /Anexos/{id}/file ou http(s)),
       // cancela a exclusão pendente em vez de apagar o registro do cache; deleta os puramente locais/tombstones vazios.
@@ -272,6 +339,12 @@ class SyncCoordinator {
           }
         } catch (_) {}
       }
+    }
+
+    // Limpa o proprietário da fila offline quando não restarem pendências, liberando o próximo usuário.
+    final remaining = await computePendingSyncSummary(db);
+    if (remaining.total == 0) {
+      await _ref.read(storageServiceProvider).savePendingQueueOwnerId(null);
     }
 
     // Re-baixa silenciosamente registros já existentes no servidor caso tenham sido editados offline.

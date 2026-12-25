@@ -160,8 +160,22 @@ builder.Services.AddAuthentication(x =>
 
             if (sessionRepo != null)
             {
-                var hasActiveSession = await sessionRepo.HasActiveSessionAsync(userId);
-                if (!hasActiveSession)
+                var sidRaw = context.Principal!.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sid)?.Value
+                    ?? context.Principal!.FindFirst("sid")?.Value;
+
+                bool sessionValid;
+                if (!string.IsNullOrWhiteSpace(sidRaw))
+                {
+                    sessionValid = Guid.TryParse(sidRaw, out var sid)
+                        && sid != Guid.Empty
+                        && await sessionRepo.IsSessionActiveAsync(sid, userId);
+                }
+                else
+                {
+                    sessionValid = await sessionRepo.HasActiveSessionAsync(userId);
+                }
+
+                if (!sessionValid)
                 {
                     context.Fail("Sessão revogada ou expirada.");
                     return;

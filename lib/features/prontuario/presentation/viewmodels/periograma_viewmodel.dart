@@ -33,6 +33,7 @@ class PeriogramaViewModel extends StateNotifier<AsyncValue<Map<String, dynamic>?
 final periogramaViewModelProvider = StateNotifierProvider.autoDispose
     .family<PeriogramaViewModel, AsyncValue<Map<String, dynamic>?>, String>((ref, patientId) {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
   final notifier = PeriogramaViewModel(ref, patientId);

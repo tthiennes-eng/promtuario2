@@ -20,6 +20,7 @@ class RegistrationQueueItem {
   final String? nextAppointmentClinicName;
   final AppointmentStatus? nextAppointmentStatus;
   final String? nextAppointmentProcedure;
+  final String? nextAppointmentStudentId;
   final String? nextAppointmentStudentName;
   final String? nextAppointmentProfessorName;
   final DateTime? lastCompletedAt;
@@ -42,6 +43,7 @@ class RegistrationQueueItem {
     this.nextAppointmentClinicName,
     this.nextAppointmentStatus,
     this.nextAppointmentProcedure,
+    this.nextAppointmentStudentId,
     this.nextAppointmentStudentName,
     this.nextAppointmentProfessorName,
     this.lastCompletedAt,
@@ -120,6 +122,8 @@ class RegistrationQueueItem {
           _parseStatus(json['nextAppointmentStatus'] ?? json['NextAppointmentStatus']),
       nextAppointmentProcedure:
           optStr(['nextAppointmentProcedure', 'NextAppointmentProcedure']),
+      nextAppointmentStudentId:
+          optStr(['nextAppointmentStudentId', 'NextAppointmentStudentId']),
       nextAppointmentStudentName:
           optStr(['nextAppointmentStudentName', 'NextAppointmentStudentName']),
       nextAppointmentProfessorName:

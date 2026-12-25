@@ -189,6 +189,7 @@ List<RegistrationQueueItem> buildLocalRegistrationQueue({
         nextAppointmentClinicName: resolvedNextClinicName,
         nextAppointmentStatus: nextAppt?.status,
         nextAppointmentProcedure: nextAppt?.procedureName,
+        nextAppointmentStudentId: nextAppt?.studentId,
         nextAppointmentStudentName: nextAppt?.studentName,
         nextAppointmentProfessorName: nextAppt?.professorName,
         lastCompletedAt: lastCompletedAt,

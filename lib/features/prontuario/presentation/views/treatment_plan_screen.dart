@@ -446,7 +446,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           ),
         ],
       ),
-      floatingActionButton: canEdit
+      floatingActionButton: canEdit && !planAsync.hasError
           ? FloatingActionButton.extended(
               backgroundColor: cs.primary,
               foregroundColor: cs.onPrimary,

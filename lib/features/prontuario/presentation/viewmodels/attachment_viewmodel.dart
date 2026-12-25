@@ -70,6 +70,7 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
 final attachmentViewModelProvider = StateNotifierProvider.autoDispose
     .family<AttachmentViewModel, AsyncValue<List<Attachment>>, String>((ref, patientId) {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   ref.watch(attachmentRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
   final notifier = AttachmentViewModel(ref, patientId);

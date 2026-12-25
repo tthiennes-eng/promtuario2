@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 
 namespace DentalClinic.Api.Infrastructure;
@@ -6,7 +7,7 @@ namespace DentalClinic.Api.Infrastructure;
 /// <summary>
 /// Helper centralizado para controle de acesso horizontal de alunos (CRIT-05):
 /// - Admin, Coordinator e Professor têm acesso assistencial/supervisão amplo.
-/// - Student só acessa pacientes vinculados a ele (agendamento, evolução ou plano de tratamento).
+/// - Student só acessa pacientes vinculados a ele (agendamento ativo/concluído, evolução ou plano de tratamento).
 /// </summary>
 public static class PatientAccessGuard
 {
@@ -28,6 +29,11 @@ public static class PatientAccessGuard
         return Guid.TryParse(raw, out var id) ? id : Guid.Empty;
     }
 
+    public static bool IsGrantingAppointmentStatus(AppointmentStatus status) =>
+        status != AppointmentStatus.Cancelled &&
+        status != AppointmentStatus.NoShow &&
+        status != AppointmentStatus.Missed;
+
     public static async Task<bool> CanAccessPatientClinicallyAsync(
         ClaimsPrincipal? user,
         Guid patientId,
@@ -45,7 +51,7 @@ public static class PatientAccessGuard
         if (appointmentRepository != null)
         {
             var appointments = await appointmentRepository.GetByPatientIdAsync(patientId);
-            if (appointments.Any(a => a.StudentId == studentId))
+            if (appointments.Any(a => a.StudentId == studentId && IsGrantingAppointmentStatus(a.Status)))
                 return true;
         }
 

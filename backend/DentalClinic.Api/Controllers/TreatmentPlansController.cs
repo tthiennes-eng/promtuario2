@@ -24,6 +24,7 @@ public class TreatmentPlansController : ControllerBase
     private readonly IWaitListRepository? _waitListRepository;
     private readonly IUserRepository? _userRepository;
     private readonly IProntuarioRepository? _prontuarioRepository;
+    private readonly IPatientRepository? _patientRepository;
 
     public TreatmentPlansController(
         ITreatmentPlanRepository repository,
@@ -32,7 +33,8 @@ public class TreatmentPlansController : ControllerBase
         IAppointmentRepository? appointmentRepository = null,
         IWaitListRepository? waitListRepository = null,
         IUserRepository? userRepository = null,
-        IProntuarioRepository? prontuarioRepository = null)
+        IProntuarioRepository? prontuarioRepository = null,
+        IPatientRepository? patientRepository = null)
     {
         _repository = repository;
         _logger = logger;
@@ -41,6 +43,33 @@ public class TreatmentPlansController : ControllerBase
         _waitListRepository = waitListRepository;
         _userRepository = userRepository;
         _prontuarioRepository = prontuarioRepository;
+        _patientRepository = patientRepository;
+    }
+
+    private async Task<IActionResult?> ValidatePatientWritableAsync(Guid patientId)
+    {
+        if (_patientRepository == null) return null;
+        var patient = await _patientRepository.GetByIdAsync(patientId);
+        if (patient == null)
+            return NotFound(new { message = "Paciente não encontrado." });
+        if (!patient.IsActive)
+            return BadRequest(new { message = "Não é possível registrar ou alterar plano de tratamento de um paciente inativo ou anonimizado." });
+        return null;
+    }
+
+    private static string? ValidateItemInput(string? procedureName, decimal? value, int? toothNumber, string? observation)
+    {
+        if (string.IsNullOrWhiteSpace(procedureName))
+            return "Nome do procedimento é obrigatório.";
+        if (procedureName.Trim().Length > 255)
+            return "Nome do procedimento deve ter no máximo 255 caracteres.";
+        if (value.HasValue && (value.Value < 0m || value.Value > 9999999.99m))
+            return "Valor do procedimento deve estar entre 0 e 9.999.999,99.";
+        if (toothNumber.HasValue && (toothNumber.Value < 1 || toothNumber.Value > 99))
+            return "Número do dente inválido (deve estar entre 1 e 99).";
+        if (observation != null && observation.Trim().Length > 1000)
+            return "A observação do procedimento deve ter no máximo 1000 caracteres.";
+        return null;
     }
 
     private bool IsSupervisor() =>
@@ -81,11 +110,13 @@ public class TreatmentPlansController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup).SendAsync("ProntuarioUpdated", new
-                {
-                    patientId,
-                    sheetType = "treatment_plan"
-                });
+                await _hubContext.Clients
+                    .Groups(ClinicHub.ProntuarioGroupsForPatient(patientId))
+                    .SendAsync("ProntuarioUpdated", new
+                    {
+                        patientId,
+                        sheetType = "treatment_plan"
+                    });
             }
         }
         catch (Exception ex)
@@ -249,6 +280,22 @@ public class TreatmentPlansController : ControllerBase
         if (!IsSupervisor() && (_appointmentRepository != null || _prontuarioRepository != null) && !await CanAccessPatientAsync(request.PatientId))
             return Forbid();
 
+        var patientError = await ValidatePatientWritableAsync(request.PatientId);
+        if (patientError != null) return patientError;
+
+        if (request.Description != null && request.Description.Trim().Length > 500)
+            return BadRequest(new { message = "A descrição do plano de tratamento deve ter no máximo 500 caracteres." });
+
+        if (request.Items != null)
+        {
+            foreach (var item in request.Items)
+            {
+                if (string.IsNullOrWhiteSpace(item.ProcedureName)) continue;
+                var itemError = ValidateItemInput(item.ProcedureName, item.Value, item.ToothNumber, item.Observation);
+                if (itemError != null) return BadRequest(new { message = itemError });
+            }
+        }
+
         var responsiblePair = await ResolveResponsiblePairAsync(request.PatientId, userId);
 
         var existing = await _repository.GetActivePlanByPatientIdAsync(request.PatientId);
@@ -389,14 +436,18 @@ public class TreatmentPlansController : ControllerBase
         if (!Guid.TryParse(User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actorId) || actorId == Guid.Empty)
             return Unauthorized();
 
-        if (string.IsNullOrWhiteSpace(request.ProcedureName))
-            return BadRequest(new { message = "Nome do procedimento é obrigatório." });
+        var itemValidation = ValidateItemInput(request.ProcedureName, request.Value, request.ToothNumber, request.Observation);
+        if (itemValidation != null)
+            return BadRequest(new { message = itemValidation });
 
         var plan = await _repository.GetByIdAsync(id);
         if (plan == null) return NotFound();
 
         if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
             return Forbid();
+
+        var patientError = await ValidatePatientWritableAsync(plan.PatientId);
+        if (patientError != null) return patientError;
 
         // Impede reabrir plano Completed ou alterar plano Cancelled via AddItem (HIGH-02)
         if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
@@ -424,7 +475,7 @@ public class TreatmentPlansController : ControllerBase
             plan.SetResponsiblePair(responsiblePair);
 
             var procId = request.ProcedureId == Guid.Empty ? Guid.NewGuid() : request.ProcedureId;
-            plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation, request.Id);
+            plan.AddItem(procId, request.ProcedureName.Trim(), request.Value ?? 0, request.ToothNumber, request.Observation?.Trim(), request.Id);
 
             // Se um aluno adicionar item a plano já aprovado/em andamento, exige nova aprovação docente (HIGH-02)
             if (!IsSupervisor() &&
@@ -459,6 +510,9 @@ public class TreatmentPlansController : ControllerBase
 
         if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
             return Forbid();
+
+        var patientError = await ValidatePatientWritableAsync(plan.PatientId);
+        if (patientError != null) return patientError;
 
         var raw = request.Status?.Trim() ?? string.Empty;
         TreatmentItemStatus parsedStatus;
@@ -520,7 +574,13 @@ public class TreatmentPlansController : ControllerBase
         if (!IsSupervisor() && !await CanAccessPatientAsync(plan.PatientId))
             return Forbid();
 
-        // Após aprovado/em andamento/concluído, somente Professor, Coordenador ou Admin podem remover itens
+        var patientError = await ValidatePatientWritableAsync(plan.PatientId);
+        if (patientError != null) return patientError;
+
+        if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
+            return Conflict(new { message = "Não é possível remover itens de um plano já concluído ou cancelado." });
+
+        // Após aprovado/em andamento, somente Professor, Coordenador ou Admin podem remover itens
         if (plan.Status != TreatmentPlanStatus.Draft && !IsSupervisor())
             return Forbid();
 
@@ -540,6 +600,9 @@ public class TreatmentPlansController : ControllerBase
     {
         var plan = await _repository.GetByIdAsync(id);
         if (plan == null) return NotFound();
+
+        var patientError = await ValidatePatientWritableAsync(plan.PatientId);
+        if (patientError != null) return patientError;
 
         if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
             return BadRequest(new { message = "Não é possível aprovar um plano já concluído ou cancelado." });

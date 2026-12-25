@@ -48,7 +48,8 @@ public class PatientRepository : IPatientRepository
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
             var term = searchTerm.Trim().ToLowerInvariant();
-            var digits = new string(term.Where(char.IsDigit).ToArray());
+            var hasLetters = term.Any(char.IsLetter);
+            var digits = hasLetters ? string.Empty : new string(term.Where(char.IsDigit).ToArray());
             var alnum = new string(term.Where(char.IsLetterOrDigit).ToArray());
             query = query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||
@@ -593,7 +594,8 @@ public class PatientRepository : IPatientRepository
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
             var term = searchTerm.Trim().ToLowerInvariant();
-            var digits = new string(term.Where(char.IsDigit).ToArray());
+            var hasLetters = term.Any(char.IsLetter);
+            var digits = hasLetters ? string.Empty : new string(term.Where(char.IsDigit).ToArray());
             var alnum = new string(term.Where(char.IsLetterOrDigit).ToArray());
             query = query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||

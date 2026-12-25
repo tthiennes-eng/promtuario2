@@ -61,6 +61,20 @@ internal sealed class InMemoryAppointmentRepo : IAppointmentRepository
     public Task<Appointment?> GetByIdAsync(Guid id) =>
         Task.FromResult(_items.FirstOrDefault(x => x.Id == id));
 
+    public Task<bool> TryClaimAtomicAsync(Guid id, Guid studentId, string studentName, bool startImmediately, DateTime nowUtc)
+    {
+        var appt = _items.FirstOrDefault(x => x.Id == id);
+        if (appt == null
+            || appt.Status != AppointmentStatus.Arrived
+            || (appt.StudentId.HasValue && appt.StudentId.Value != Guid.Empty))
+        {
+            return Task.FromResult(false);
+        }
+        appt.AssignStudent(studentId, studentName);
+        if (startImmediately) appt.RegisterStart();
+        return Task.FromResult(true);
+    }
+
     public Task<IEnumerable<Appointment>> GetByRangeAsync(DateTime start, DateTime end, Guid? clinicId) =>
         Task.FromResult<IEnumerable<Appointment>>(_items.Where(a =>
             (!clinicId.HasValue || a.ClinicId == clinicId.Value) &&
@@ -111,6 +125,9 @@ internal sealed class TrackingUserSessionRepo : IUserSessionRepository
 
     public Task<bool> HasActiveSessionAsync(Guid userId) =>
         Task.FromResult(_sessions.Any(s => s.UserId == userId && s.IsActive));
+
+    public Task<bool> IsSessionActiveAsync(Guid sessionId, Guid userId) =>
+        Task.FromResult(_sessions.Any(s => s.Id == sessionId && s.UserId == userId && s.IsActive));
 
     public Task AddAsync(UserSession session)
     {

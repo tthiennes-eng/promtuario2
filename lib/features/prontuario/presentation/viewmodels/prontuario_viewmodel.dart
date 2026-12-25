@@ -92,6 +92,7 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
 final prontuarioViewModelProvider = StateNotifierProvider.autoDispose
     .family<ProntuarioViewModel, AsyncValue<Odontogram?>, String>((ref, patientId) {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
   final notifier = ProntuarioViewModel(ref, patientId);

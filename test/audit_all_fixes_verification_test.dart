@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/providers/sync_status_provider.dart';
 import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/core/widgets/app_shell.dart';
@@ -31,6 +32,7 @@ import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/responsible_pair_provider.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/treatment_plan_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class _StubStorage extends StorageService {
@@ -943,5 +945,389 @@ void main() {
       expect(info.message, contains('Assumir Atendimento'));
       expect(info.showAgendaShortcut, isTrue);
     });
+
+    test('[CRÍTICO] TreatmentPlanViewModel.addItem durante loading preserva procedimentos offline/demo anteriores', () async {
+      OfflineDemoSession.isActive = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async {
+        OfflineDemoSession.isActive = false;
+        await db.close();
+      });
+
+      final api = _buildMockApiClient((options, handler) async {
+        handler.reject(DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+        ));
+      });
+      const demoUser = User(
+        id: 'demo-user-1',
+        name: 'Aluno Demo',
+        email: 'demo@sigodonto.local',
+        role: UserRole.aluno,
+      );
+      final repo = ProntuarioRepository(api, db, demoUser);
+      const patientId = 'demo-0000-0000-0000-000000000001';
+
+      // Pré-popula um plano de tratamento offline com 1 procedimento existente
+      final existingPlan = TreatmentPlan(
+        id: 'demo-plan-1',
+        patientId: patientId,
+        description: 'Plano Base',
+        status: TreatmentPlanStatus.draft,
+        createdAt: DateTime.now(),
+        items: const [
+          TreatmentItem(
+            id: 'demo-item-1',
+            procedureId: 'proc-1',
+            procedureName: 'Profilaxia',
+            toothNumber: 11,
+            status: TreatmentItemStatus.pending,
+          ),
+        ],
+      );
+      await repo.saveTreatmentPlan(existingPlan);
+
+      // Chama addItem diretamente via ref.read sem ter observado o provider antes (estado inicial loading)
+      final container = ProviderContainer(
+        overrides: [
+          prontuarioRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(treatmentPlanViewModelProvider(patientId).notifier).addItem(
+            const TreatmentItem(
+              id: 'demo-item-2',
+              procedureId: 'proc-2',
+              procedureName: 'Endodontia Dente 26',
+              toothNumber: 26,
+              status: TreatmentItemStatus.pending,
+            ),
+          );
+
+      final persistedPlans = await repo.getTreatmentPlans(patientId);
+      final allItemNames = persistedPlans.expand((p) => p.items).map((i) => i.procedureName).toList();
+      expect(allItemNames, containsAll(['Profilaxia', 'Endodontia Dente 26']));
+    });
+
+    test('[ALTO] claimAppointment incrementa clinicalAccessEpochProvider sem destruir AppointmentViewModel nem resetar filtros', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final customDate = DateTime(2026, 8, 15, 9, 0);
+      const apptId = '11111111-1111-1111-1111-111111111111';
+      const patId = '22222222-2222-2222-2222-222222222222';
+      const clinicId = '33333333-3333-3333-3333-333333333333';
+      const studentId = '44444444-4444-4444-4444-444444444444';
+
+      await db.into(db.appointmentsLocal).insert(
+        AppointmentsLocalCompanion.insert(
+          id: apptId,
+          patientId: const Value(patId),
+          patientName: 'Paciente Chegou',
+          clinicId: const Value(clinicId),
+          startTime: customDate,
+          endTime: customDate.add(const Duration(hours: 1)),
+          status: 'arrived',
+          isSynced: const Value(true),
+        ),
+      );
+
+      final api = _buildMockApiClient((options, handler) async {
+        if (options.path.endsWith('/claim')) {
+          handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: {
+              'id': apptId,
+              'patientId': patId,
+              'patientName': 'Paciente Chegou',
+              'clinicId': clinicId,
+              'studentId': studentId,
+              'studentName': 'Dupla Alpha',
+              'startTime': customDate.toUtc().toIso8601String(),
+              'endTime': customDate.add(const Duration(hours: 1)).toUtc().toIso8601String(),
+              'status': 'InProgress',
+            },
+          ));
+        } else {
+          handler.resolve(Response(requestOptions: options, statusCode: 200, data: []));
+        }
+      });
+
+      final repo = AppointmentRepository(api, db);
+      final procRepo = ProceduresRepository(api, db);
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(api),
+          appointmentRepositoryProvider.overrideWithValue(repo),
+          proceduresRepositoryProvider.overrideWithValue(procRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final sub = container.listen(appointmentViewModelProvider, (_, __) {});
+      addTearDown(sub.close);
+      // Aguarda _loadInitialData concluir antes de aplicar os filtros do teste.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final vm = container.read(appointmentViewModelProvider.notifier);
+      final targetClinic = Clinic(
+        id: clinicId,
+        name: 'Clínica I',
+        description: '',
+        location: '',
+        capacity: 5,
+      );
+      await vm.selectDate(customDate);
+      await vm.selectClinic(targetClinic);
+      final sessionBefore = container.read(sessionEpochProvider);
+      final accessBefore = container.read(clinicalAccessEpochProvider);
+
+      await vm.claimAppointment(
+        apptId,
+        studentId: studentId,
+        studentName: 'Dupla Alpha',
+        startImmediately: true,
+      );
+
+      expect(container.read(sessionEpochProvider), equals(sessionBefore));
+      expect(container.read(clinicalAccessEpochProvider), equals(accessBefore + 1));
+      final stateAfter = container.read(appointmentViewModelProvider);
+      expect(stateAfter.selectedDate.year, 2026);
+      expect(stateAfter.selectedDate.month, 8);
+      expect(stateAfter.selectedDate.day, 15);
+      expect(stateAfter.selectedClinic?.id, clinicId);
+    });
+
+    test('[ALTO] getRegistrationQueue e getClinicalSheetHistory isolam dados !isSynced de outro usuário; receitas/atestados pendentes são mesclados', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.now();
+
+      await db.into(db.patientsLocal).insert(
+        PatientsLocalCompanion.insert(
+          id: 'pat-unsynced-a',
+          fullName: 'Paciente Rascunho A',
+          cpf: '52998224725',
+          birthDate: DateTime(1990, 1, 1),
+          createdAt: now,
+          isSynced: const Value(false),
+        ),
+      );
+      await db.into(db.odontogramLocal).insert(
+        OdontogramLocalCompanion.insert(
+          patientId: 'peri_pat-unsynced-a',
+          dataJson: '{"notes":"sigiloso"}',
+          lastUpdated: now,
+          isSynced: const Value(false),
+        ),
+      );
+
+      final offlineApi = _buildMockApiClient((options, handler) async {
+        handler.reject(DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+        ));
+      });
+      final apptRepoB = AppointmentRepository(offlineApi, db, () async => false);
+      final queueB = await apptRepoB.getRegistrationQueue();
+      expect(queueB, isEmpty);
+
+      const userB = User(id: 'user-b', name: 'B', email: 'b@test', role: UserRole.aluno);
+      final prontRepoB = ProntuarioRepository(offlineApi, db, userB, null, () async => 'user-a');
+      final historyB = await prontRepoB.getClinicalSheetHistory('pat-unsynced-a', 'periograma');
+      expect(historyB, isEmpty);
+
+      // Receita e atestado criados offline não somem ao reconectar antes do auto-sync
+      const patOnline = 'pat-online-1';
+      await db.into(db.odontogramLocal).insert(
+        OdontogramLocalCompanion.insert(
+          patientId: 'rx_pending_local-rx-1',
+          dataJson: jsonEncode({
+            'patientId': patOnline,
+            'clinicId': 'c1',
+            'observations': 'Tomar 8/8h',
+            'items': [
+              {'medicineName': 'Amoxicilina', 'dosage': '500mg', 'instructions': '7 dias'}
+            ],
+          }),
+          lastUpdated: now,
+          isSynced: const Value(false),
+        ),
+      );
+      await db.into(db.odontogramLocal).insert(
+        OdontogramLocalCompanion.insert(
+          patientId: 'cert_pending_local-cert-1',
+          dataJson: jsonEncode({
+            'patientId': patOnline,
+            'content': 'Repouso pós-exodontia',
+            'daysOfRest': 2,
+          }),
+          lastUpdated: now,
+          isSynced: const Value(false),
+        ),
+      );
+
+      final onlineApi = _buildMockApiClient((options, handler) async {
+        handler.resolve(Response(requestOptions: options, statusCode: 200, data: []));
+      });
+      final prontRepoOwner = ProntuarioRepository(onlineApi, db, userB, null, () async => 'user-b');
+      final rxs = await prontRepoOwner.getPrescriptionHistory(patOnline);
+      final certs = await prontRepoOwner.getCertificateHistory(patOnline);
+      expect(rxs.map((r) => r.id), contains('local-rx-1'));
+      expect(certs.map((c) => c.id), contains('local-cert-1'));
+    });
+
+    test('[ALTO + BAIXO] computePendingSyncSummary conta clinicsLocal e discardPendingLocalRecords limpa clínicas, rx_/cert_ e pendingQueueOwnerId', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.now();
+
+      await db.into(db.clinicsLocal).insert(
+        ClinicsLocalCompanion.insert(
+          id: 'clinic-pending-1',
+          name: 'Clínica Offline',
+          metadataJson: Value(jsonEncode({'_pendingSync': true, '_pendingCreate': true})),
+        ),
+      );
+      await db.into(db.odontogramLocal).insert(
+        OdontogramLocalCompanion.insert(
+          patientId: 'rx_pending_p1',
+          dataJson: jsonEncode({'patientId': 'pat-1', 'items': []}),
+          lastUpdated: now,
+          isSynced: const Value(false),
+        ),
+      );
+      await db.into(db.odontogramLocal).insert(
+        OdontogramLocalCompanion.insert(
+          patientId: 'rx_pat-1',
+          dataJson: jsonEncode([]),
+          lastUpdated: now,
+          isSynced: const Value(true),
+        ),
+      );
+
+      final before = await computePendingSyncSummary(db);
+      expect(before.clinics, 1);
+      expect(before.total, greaterThanOrEqualTo(2));
+
+      String? ownerId = 'user-old';
+      final stubStorage = _MutableOwnerStorage(() => ownerId, (v) => ownerId = v);
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          storageServiceProvider.overrideWithValue(stubStorage),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(syncCoordinatorProvider).discardPendingLocalRecords();
+
+      final after = await computePendingSyncSummary(db);
+      expect(after.total, 0);
+      expect(ownerId, isNull);
+      final rxCache = await (db.select(db.odontogramLocal)..where((t) => t.patientId.equals('rx_pat-1'))).get();
+      expect(rxCache, isEmpty);
+    });
+
+    test('[MÉDIO + BAIXO] Busca alfanumérica de prontuário, isolamento de clínicas no Demo Offline e localPath preservado em AttachmentRepository', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.now();
+
+      // 1) Busca alfanumérica PR-A7K9M2 não retorna CPF com dígitos "792"
+      await db.into(db.patientsLocal).insert(
+        PatientsLocalCompanion.insert(
+          id: 'p-code',
+          fullName: 'Maria Alvo',
+          cpf: '52998224725',
+          prontuarioCode: const Value('PR-A7K9M2'),
+          birthDate: DateTime(1990, 1, 1),
+          createdAt: now,
+          isSynced: const Value(true),
+        ),
+      );
+      await db.into(db.patientsLocal).insert(
+        PatientsLocalCompanion.insert(
+          id: 'p-cpf',
+          fullName: 'Carlos FalsoPositivo',
+          cpf: '11179244435',
+          prontuarioCode: const Value('PR-ZZZZZZ'),
+          birthDate: DateTime(1990, 1, 1),
+          createdAt: now,
+          isSynced: const Value(true),
+        ),
+      );
+      final offlineApi = _buildMockApiClient((options, handler) async {
+        handler.reject(DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+        ));
+      });
+      final patientRepo = PatientRepository(offlineApi, db);
+      final matched = await patientRepo.getLocalPatients(query: 'PR-A7K9M2');
+      expect(matched.map((p) => p.id), equals(['p-code']));
+
+      // 2) Modo Demo Offline não vaza clínica real salva em clinicsLocal
+      await db.into(db.clinicsLocal).insert(
+        ClinicsLocalCompanion.insert(
+          id: 'real-clinic-uuid-1',
+          name: 'Clínica Real Produção',
+        ),
+      );
+      OfflineDemoSession.isActive = true;
+      try {
+        final procRepo = ProceduresRepository(offlineApi, db);
+        final demoClinics = await procRepo.getClinics();
+        expect(demoClinics.any((c) => c.id == 'real-clinic-uuid-1'), isFalse);
+      } finally {
+        OfflineDemoSession.isActive = false;
+      }
+
+      // 3) AttachmentRepository reanexa localPath em cache ao retorno remoto
+      await db.into(db.attachmentsLocal).insert(
+        AttachmentsLocalCompanion.insert(
+          id: 'att-cache-1',
+          patientId: 'p-code',
+          localPath: const Value('/tmp/cached_rx.jpg'),
+          type: 'xRay',
+          description: const Value('RX Cached'),
+          createdAt: now,
+          isSynced: const Value(true),
+        ),
+      );
+      final attApi = _buildMockApiClient((options, handler) async {
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 200,
+          data: [
+            {
+              'id': 'att-cache-1',
+              'nome': 'RX Cached',
+              'tipo': 'Radiografia',
+              'url': '/api/Anexos/att-cache-1/file',
+              'createdAt': now.toIso8601String(),
+            }
+          ],
+        ));
+      });
+      final attRepo = AttachmentRepository(attApi, db);
+      final fetched = await attRepo.getAttachments('p-code');
+      expect(fetched.single.localPath, '/tmp/cached_rx.jpg');
+    });
   });
+}
+
+class _MutableOwnerStorage extends _StubStorage {
+  final String? Function() _get;
+  final void Function(String?) _set;
+  _MutableOwnerStorage(this._get, this._set);
+
+  @override
+  Future<String?> getPendingQueueOwnerId() async => _get();
+
+  @override
+  Future<void> savePendingQueueOwnerId(String? userId) async => _set(userId);
 }

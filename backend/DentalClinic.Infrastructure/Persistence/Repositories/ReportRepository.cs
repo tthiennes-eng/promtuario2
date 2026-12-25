@@ -269,13 +269,27 @@ public class ReportRepository : IReportRepository
             AddEntry(appt.ProfessorName, "Professor", totalAppt: 1, doneAppt: isCompleted ? 1 : 0, doneProc: procCount);
         }
 
+        static bool IsStudentUser(User? user) =>
+            user != null && ((user.Roles != null && user.Roles.Contains(UserRole.Student)) || user.Role == UserRole.Student);
+
+        static bool IsSupervisorUser(User? user) =>
+            user != null &&
+            ((user.Roles != null && user.Roles.Any(r => r is UserRole.Professor or UserRole.Coordinator or UserRole.Admin))
+             || user.Role is UserRole.Professor or UserRole.Coordinator or UserRole.Admin);
+
+        static bool IsUnassignedStudentEvolution(Evolution evo) =>
+            !evo.IsSignedByProfessor &&
+            (evo.ProfessorId == Guid.Empty || (evo.ProfessorId == evo.StudentId && !IsSupervisorUser(evo.Student)));
+
         foreach (var evo in evolutions)
         {
             var signed = evo.IsSignedByProfessor ? 1 : 0;
             var pending = evo.IsSignedByProfessor ? 0 : 1;
-            AddEntry(evo.Student?.Name, "Aluno", signedEvo: signed, pendingEvo: pending);
-            var isUnassignedProfessor = !evo.IsSignedByProfessor && (evo.ProfessorId == Guid.Empty || evo.ProfessorId == evo.StudentId);
-            if (evo.Professor != null && !isUnassignedProfessor)
+            if (evo.Student != null && IsStudentUser(evo.Student))
+            {
+                AddEntry(evo.Student.Name, "Aluno", signedEvo: signed, pendingEvo: pending);
+            }
+            if (evo.Professor != null && !IsUnassignedStudentEvolution(evo))
             {
                 AddEntry(evo.Professor.Name, "Professor", signedEvo: signed, pendingEvo: pending);
             }
@@ -1373,7 +1387,20 @@ public class ReportRepository : IReportRepository
             .Select(a => Math.Max(0, (a.ActualEndTime!.Value - a.ActualStartTime!.Value).TotalMinutes))
             .ToList();
 
+        static bool IsStudentAccount(User? user) =>
+            user != null && ((user.Roles != null && user.Roles.Contains(UserRole.Student)) || user.Role == UserRole.Student);
+
+        static bool IsSupervisorAccount(User? user) =>
+            user != null &&
+            ((user.Roles != null && user.Roles.Any(r => r is UserRole.Professor or UserRole.Coordinator or UserRole.Admin))
+             || user.Role is UserRole.Professor or UserRole.Coordinator or UserRole.Admin);
+
+        static bool IsUnassignedStudentEvo(Evolution evo) =>
+            !evo.IsSignedByProfessor &&
+            (evo.ProfessorId == Guid.Empty || (evo.ProfessorId == evo.StudentId && !IsSupervisorAccount(evo.Student)));
+
         var productivityByStudent = filteredEvolutions
+            .Where(e => IsStudentAccount(e.Student))
             .GroupBy(e => string.IsNullOrWhiteSpace(e.Student?.Name) ? "Não informado" : e.Student!.Name.Trim())
             .Select(g => new Dictionary<string, object>
             {
@@ -1386,7 +1413,7 @@ public class ReportRepository : IReportRepository
             .ToList();
 
         var productivityByProfessor = filteredEvolutions
-            .Where(e => e.IsSignedByProfessor || (e.ProfessorId != Guid.Empty && e.ProfessorId != e.StudentId))
+            .Where(e => !IsUnassignedStudentEvo(e) && e.Professor != null)
             .GroupBy(e => string.IsNullOrWhiteSpace(e.Professor?.Name) ? "Não informado" : e.Professor!.Name.Trim())
             .Select(g => new Dictionary<string, object>
             {

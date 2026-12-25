@@ -55,11 +55,13 @@ public class EvolutionsController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup).SendAsync("ProntuarioUpdated", new
-                {
-                    patientId,
-                    sheetType = "evolution"
-                });
+                await _hubContext.Clients
+                    .Groups(ClinicHub.ProntuarioGroupsForPatient(patientId))
+                    .SendAsync("ProntuarioUpdated", new
+                    {
+                        patientId,
+                        sheetType = "evolution"
+                    });
             }
         }
         catch (Exception ex)

@@ -22,6 +22,7 @@ public class ProntuarioController : ControllerBase
     private readonly IUserRepository? _userRepository;
     private readonly IPatientChangeLogRepository? _patientChangeLogRepository;
     private readonly ILogger<ProntuarioController>? _logger;
+    private readonly IPatientRepository? _patientRepository;
 
     public ProntuarioController(
         IProntuarioRepository prontuarioRepository,
@@ -31,7 +32,8 @@ public class ProntuarioController : ControllerBase
         IHubContext<ClinicHub> hubContext,
         IUserRepository? userRepository = null,
         IPatientChangeLogRepository? patientChangeLogRepository = null,
-        ILogger<ProntuarioController>? logger = null)
+        ILogger<ProntuarioController>? logger = null,
+        IPatientRepository? patientRepository = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
@@ -41,6 +43,18 @@ public class ProntuarioController : ControllerBase
         _userRepository = userRepository;
         _patientChangeLogRepository = patientChangeLogRepository;
         _logger = logger;
+        _patientRepository = patientRepository;
+    }
+
+    private async Task<IActionResult?> ValidatePatientWritableAsync(Guid patientId)
+    {
+        if (_patientRepository == null) return null;
+        var patient = await _patientRepository.GetByIdAsync(patientId);
+        if (patient == null)
+            return NotFound(new { message = "Paciente não encontrado." });
+        if (!patient.IsActive)
+            return BadRequest(new { message = "Não é possível registrar dados clínicos para um paciente inativo ou anonimizado." });
+        return null;
     }
 
     private Task<bool> CanAccessPatientClinicallyAsync(Guid patientId) =>
@@ -70,11 +84,13 @@ public class ProntuarioController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup).SendAsync("ProntuarioUpdated", new
-                {
-                    patientId,
-                    sheetType
-                });
+                await _hubContext.Clients
+                    .Groups(ClinicHub.ProntuarioGroupsForPatient(patientId))
+                    .SendAsync("ProntuarioUpdated", new
+                    {
+                        patientId,
+                        sheetType
+                    });
             }
         }
         catch (Exception ex)
@@ -157,6 +173,9 @@ public class ProntuarioController : ControllerBase
         if (!await CanAccessPatientClinicallyAsync(request.PatientId))
             return Forbid();
 
+        var patientError = await ValidatePatientWritableAsync(request.PatientId);
+        if (patientError != null) return patientError;
+
         var teeth = new List<ToothCondition>();
         if (request.Teeth != null)
         {
@@ -220,6 +239,9 @@ public class ProntuarioController : ControllerBase
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
 
+        var patientError = await ValidatePatientWritableAsync(patientId);
+        if (patientError != null) return patientError;
+
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var json = responses.GetRawText();
         await _prontuarioRepository.SaveAnamneseWithSheetAsync(patientId, json, userId, responsiblePair);
@@ -252,6 +274,9 @@ public class ProntuarioController : ControllerBase
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
 
+        var patientError = await ValidatePatientWritableAsync(patientId);
+        if (patientError != null) return patientError;
+
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "endodontia", data.GetRawText(), userId, responsiblePair);
         await NotifyProntuarioUpdatedAsync(patientId, "endodontia");
@@ -282,6 +307,9 @@ public class ProntuarioController : ControllerBase
 
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
+
+        var patientError = await ValidatePatientWritableAsync(patientId);
+        if (patientError != null) return patientError;
 
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "periograma", data.GetRawText(), userId, responsiblePair);
@@ -342,6 +370,9 @@ public class ProntuarioController : ControllerBase
             if (!await CanAccessPatientClinicallyAsync(patientId))
                 return Forbid();
         }
+
+        var patientError = await ValidatePatientWritableAsync(patientId);
+        if (patientError != null) return patientError;
 
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
         var rawJson = data.GetRawText();

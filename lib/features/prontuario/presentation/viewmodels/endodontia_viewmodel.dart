@@ -58,6 +58,7 @@ class EndodontiaViewModel extends StateNotifier<AsyncValue<Map<String, dynamic>?
 final endodontiaViewModelProvider = StateNotifierProvider.autoDispose
     .family<EndodontiaViewModel, AsyncValue<Map<String, dynamic>?>, String>((ref, patientId) {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
   final notifier = EndodontiaViewModel(ref, patientId);

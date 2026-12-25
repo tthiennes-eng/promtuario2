@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DentalClinic.Api.Infrastructure;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
@@ -13,10 +14,13 @@ namespace DentalClinic.Api.Hubs;
 public class ClinicHub : Hub
 {
     public const string ClinicalStaffGroup = "role_clinical_staff";
+    public const string SupervisorsGroup = "role_supervisors";
     public const string ScheduleGroup = "role_schedule";
 
     public static string UserGroup(Guid userId) => $"user_{userId:D}";
     public static string PatientGroup(Guid patientId) => $"patient_{patientId:D}";
+    public static IReadOnlyList<string> ProntuarioGroupsForPatient(Guid patientId) =>
+        new[] { PatientGroup(patientId), SupervisorsGroup };
 
     private readonly IAppointmentRepository _appointmentRepository;
     private readonly IProntuarioRepository _prontuarioRepository;
@@ -40,10 +44,12 @@ public class ClinicHub : Hub
             await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(userId));
         }
 
-        if (Context.User?.IsInRole("Admin") == true
-            || Context.User?.IsInRole("Coordinator") == true
-            || Context.User?.IsInRole("Professor") == true
-            || Context.User?.IsInRole("Student") == true)
+        if (PatientAccessGuard.IsSupervisorOrAdmin(Context.User))
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, SupervisorsGroup);
+        }
+
+        if (PatientAccessGuard.IsClinicalRole(Context.User))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, ClinicalStaffGroup);
         }
@@ -57,34 +63,13 @@ public class ClinicHub : Hub
         await base.OnConnectedAsync();
     }
 
-    private async Task<bool> CanAccessPatientAsync(Guid patientId)
-    {
-        var user = Context.User;
-        if (user?.Identity?.IsAuthenticated != true) return false;
-        if (user.IsInRole("Admin") || user.IsInRole("Coordinator") || user.IsInRole("Professor"))
-            return true;
-
-        if (!user.IsInRole("Student"))
-            return false;
-
-        var userIdRaw = user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (!Guid.TryParse(userIdRaw, out var studentId) || studentId == Guid.Empty)
-            return false;
-
-        var appointments = await _appointmentRepository.GetByPatientIdAsync(patientId);
-        if (appointments.Any(a => a.StudentId == studentId))
-            return true;
-
-        var evolutions = await _prontuarioRepository.GetEvolutionHistoryAsync(patientId);
-        if (evolutions.Any(e => e.StudentId == studentId))
-            return true;
-
-        var plans = await _treatmentPlanRepository.GetAllByPatientIdAsync(patientId);
-        if (plans.Any(p => p.CreatedByUserId == studentId))
-            return true;
-
-        return false;
-    }
+    private Task<bool> CanAccessPatientAsync(Guid patientId) =>
+        PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            Context.User,
+            patientId,
+            _appointmentRepository,
+            _prontuarioRepository,
+            _treatmentPlanRepository);
 
     /// <summary>
     /// Adiciona o usuário autorizado ao grupo do paciente para receber atualizações do prontuário.

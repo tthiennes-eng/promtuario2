@@ -126,7 +126,8 @@ public class AnexosController : ControllerBase
         if (_hubContext == null) return;
         try
         {
-            await _hubContext.Clients.Group(ClinicHub.ClinicalStaffGroup)
+            await _hubContext.Clients
+                .Groups(ClinicHub.ProntuarioGroupsForPatient(pacienteId))
                 .SendAsync("ProntuarioUpdated", new { patientId = pacienteId, sheetType = "exam" });
         }
         catch (Exception ex)

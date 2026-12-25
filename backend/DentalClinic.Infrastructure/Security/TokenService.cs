@@ -25,7 +25,7 @@ public class TokenService : ITokenService
 
     private byte[] ResolveJwtKeyBytes() => JwtKeyResolver.ResolveJwtKeyBytes(_configuration, _isDevelopment);
 
-    public string GenerateAccessToken(User user)
+    public string GenerateAccessToken(User user, Guid? sessionId = null)
     {
         var tokenHandler = new JwtSecurityTokenHandler();
         var key = ResolveJwtKeyBytes();
@@ -39,6 +39,11 @@ public class TokenService : ITokenService
             new(ClaimTypes.Email, user.EmailAddress.Value),
             new(ClaimTypes.Name, user.Name)
         };
+
+        if (sessionId.HasValue && sessionId.Value != Guid.Empty)
+        {
+            claims.Add(new Claim(JwtRegisteredClaimNames.Sid, sessionId.Value.ToString("D")));
+        }
 
         var roles = user.Roles != null && user.Roles.Count > 0
             ? user.Roles.Distinct().ToList()

@@ -106,12 +106,14 @@ public class LogsController : ControllerBase
         }
 
         var ua = Request?.Headers.UserAgent.ToString();
+        var rawIp = HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+        var safeIp = rawIp.Length > 45 ? rawIp[..45] : rawIp;
         var entry = new LogAuditoria
         {
             UsuarioId = userId,
             Acao = rawAction.Length > 100 ? rawAction[..100] : rawAction,
             Recurso = rawResource.Length > 100 ? rawResource[..100] : rawResource,
-            IpAddress = HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1",
+            IpAddress = safeIp,
             UserAgent = string.IsNullOrWhiteSpace(ua) ? null : (ua.Length > 500 ? ua[..500] : ua),
             DataHora = eventTimeUtc,
             Detalhes = System.Text.Json.JsonSerializer.Serialize(new

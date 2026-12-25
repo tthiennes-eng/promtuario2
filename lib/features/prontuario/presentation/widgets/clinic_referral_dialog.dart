@@ -11,6 +11,7 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 /// Abre o diálogo de Encaminhamento Interno entre Clínicas.
 /// Insere automaticamente o paciente na Fila de Espera da clínica destino,
@@ -402,6 +403,12 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
                   return const Padding(
                     padding: EdgeInsets.symmetric(vertical: 20),
                     child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                if (snapshot.hasError) {
+                  return ClinicalSheetErrorView(
+                    error: snapshot.error!,
+                    compact: true,
                   );
                 }
                 final raw = snapshot.data?['registros'];

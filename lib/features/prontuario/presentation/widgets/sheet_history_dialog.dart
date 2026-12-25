@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 /// Exibe um modal com o histórico de versões salvas de uma ficha clínica,
 /// destacando automaticamente os campos alterados entre versões consecutivas.
@@ -40,13 +41,7 @@ Future<void> showSheetHistoryDialog({
               return const Center(child: CircularProgressIndicator());
             }
             if (snapshot.hasError) {
-              return Center(
-                child: Text(
-                  'Não foi possível carregar o histórico de versões:\n${snapshot.error}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.red),
-                ),
-              );
+              return ClinicalSheetErrorView(error: snapshot.error!);
             }
             final versions = snapshot.data ?? const [];
             if (versions.isEmpty) {

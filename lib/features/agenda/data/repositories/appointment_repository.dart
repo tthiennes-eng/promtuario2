@@ -243,6 +243,7 @@ class AppointmentRepository implements IAppointmentRepository {
       }
     }
 
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     final patientsQuery = _localDb.select(_localDb.patientsLocal);
     final apptsQuery = _localDb.select(_localDb.appointmentsLocal);
     if (OfflineDemoSession.isActive) {
@@ -250,10 +251,34 @@ class AppointmentRepository implements IAppointmentRepository {
       apptsQuery.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
     }
 
-    final patientRows = await patientsQuery.get();
-    final apptRows = await apptsQuery.get();
-    final clinicRows = await _localDb.select(_localDb.clinicsLocal).get();
-    final treatmentRows = await _localDb.select(_localDb.treatmentItemsLocal).get();
+    final rawPatientRows = await patientsQuery.get();
+    final rawApptRows = await apptsQuery.get();
+    final rawClinicRows = await _localDb.select(_localDb.clinicsLocal).get();
+    final rawTreatmentRows = await _localDb.select(_localDb.treatmentItemsLocal).get();
+
+    final patientRows = rawPatientRows.where((r) {
+      if (!OfflineDemoSession.isActive && OfflineDemoSession.isDemoId(r.id)) return false;
+      return r.isSynced || canUseUnsynced;
+    }).toList();
+    final visiblePatientIds = patientRows.map((r) => r.id).toSet();
+
+    final apptRows = rawApptRows.where((r) {
+      if (!OfflineDemoSession.isActive && OfflineDemoSession.isDemoId(r.id)) return false;
+      if (!r.isSynced && !canUseUnsynced) return false;
+      return visiblePatientIds.contains(r.patientId);
+    }).toList();
+
+    final clinicRows = rawClinicRows.where((c) {
+      return OfflineDemoSession.isActive
+          ? OfflineDemoSession.isDemoId(c.id)
+          : !OfflineDemoSession.isDemoId(c.id);
+    }).toList();
+
+    final treatmentRows = rawTreatmentRows.where((t) {
+      if (!OfflineDemoSession.isActive && OfflineDemoSession.isDemoId(t.id)) return false;
+      if (!t.isSynced && !canUseUnsynced) return false;
+      return visiblePatientIds.contains(t.planId);
+    }).toList();
 
     final patients = patientRows
         .map((r) => Patient(

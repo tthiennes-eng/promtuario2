@@ -40,6 +40,8 @@ public class AuditFilter : IAsyncActionFilter
             path.Contains("/prontuario", StringComparison.OrdinalIgnoreCase)
             || path.Contains("/odontogram", StringComparison.OrdinalIgnoreCase)
             || path.Contains("/patients", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/appointments", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/waitlist", StringComparison.OrdinalIgnoreCase)
             || path.Contains("/anexos", StringComparison.OrdinalIgnoreCase)
             || path.Contains("/documentos", StringComparison.OrdinalIgnoreCase)
             || path.Contains("/treatmentplans", StringComparison.OrdinalIgnoreCase)
@@ -63,13 +65,15 @@ public class AuditFilter : IAsyncActionFilter
                 var rawRecurso = path.Split('/').Skip(2).FirstOrDefault() ?? "API";
                 var recurso = rawRecurso.Length > 100 ? rawRecurso[..100] : rawRecurso;
                 var userAgent = context.HttpContext.Request.Headers.UserAgent.ToString();
+                var rawIp = context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+                var safeIp = rawIp.Length > 45 ? rawIp[..45] : rawIp;
 
                 var auditLog = new LogAuditoria
                 {
                     UsuarioId = userId,
                     Acao = acao,
                     Recurso = recurso,
-                    IpAddress = context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1",
+                    IpAddress = safeIp,
                     UserAgent = string.IsNullOrWhiteSpace(userAgent) ? null : (userAgent.Length > 500 ? userAgent[..500] : userAgent),
                     DataHora = DateTime.UtcNow,
                     Detalhes = JsonSerializer.Serialize(new

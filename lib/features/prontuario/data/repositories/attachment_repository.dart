@@ -162,6 +162,7 @@ class AttachmentRepository implements IAttachmentRepository {
     final remoteIds = remoteAttachments.map((r) => r.id).toSet();
     final pendingDeletionIds = <String>{};
     final localAttachments = <Attachment>[];
+    final localPathById = <String, String>{};
     final canUseUnsynced = await _canUseUnsyncedLocal();
     try {
       // Inclui tombstones pendentes apenas se pertencerem ao usuário atual (evita ocultar anexos reais de outro usuário).
@@ -198,6 +199,10 @@ class AttachmentRepository implements IAttachmentRepository {
         final mapped = _mapSchemaToEntity(row);
         if (!remoteIds.contains(mapped.id)) {
           localAttachments.add(mapped);
+        } else if (mapped.localPath != null &&
+            mapped.localPath!.isNotEmpty &&
+            !_isRemotePath(mapped.localPath)) {
+          localPathById[mapped.id] = mapped.localPath!;
         }
       }
 
@@ -211,6 +216,9 @@ class AttachmentRepository implements IAttachmentRepository {
           final keepLocalPath = existingPath != null &&
               existingPath.isNotEmpty &&
               !_isRemotePath(existingPath);
+          if (keepLocalPath) {
+            localPathById[att.id] = existingPath;
+          }
           final toSave = keepLocalPath
               ? Attachment(
                   id: att.id,
@@ -233,8 +241,18 @@ class AttachmentRepository implements IAttachmentRepository {
     final visibleRemote = remoteAttachments
         .where((r) => !pendingDeletionIds.contains(r.id))
         .map((r) {
-          // Reanexa localPath se existir localmente
-          return r;
+          final cachedPath = localPathById[r.id];
+          if (cachedPath == null || cachedPath.isEmpty) return r;
+          return Attachment(
+            id: r.id,
+            patientId: r.patientId,
+            localPath: cachedPath,
+            remoteUrl: r.remoteUrl,
+            type: r.type,
+            description: r.description,
+            createdAt: r.createdAt,
+            isSynced: r.isSynced,
+          );
         })
         .toList();
     final merged = [...visibleRemote, ...localAttachments];

@@ -56,6 +56,7 @@ class DocumentsViewModel extends StateNotifier<AsyncValue<List<dynamic>>> {
 final documentsViewModelProvider = StateNotifierProvider.autoDispose
     .family<DocumentsViewModel, AsyncValue<List<dynamic>>, String>((ref, patientId) {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
   final notifier = DocumentsViewModel(ref, patientId);

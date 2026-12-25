@@ -66,6 +66,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
             icon: const Icon(Icons.refresh),
             tooltip: 'Recarregar lista local',
             onPressed: () {
+              _searchDebounce?.cancel();
               _searchController.clear();
               setState(() => _visibleCount = _pageSize);
               ref.read(patientViewModelProvider.notifier).refresh();
@@ -232,6 +233,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
               icon: const Icon(Icons.close, size: 18),
               tooltip: 'Limpar busca',
               onPressed: () {
+                _searchDebounce?.cancel();
                 _searchController.clear();
                 setState(() => _visibleCount = _pageSize);
                 ref.read(patientViewModelProvider.notifier).refresh();

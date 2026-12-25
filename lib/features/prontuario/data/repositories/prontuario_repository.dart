@@ -1089,6 +1089,81 @@ class ProntuarioRepository implements IProntuarioRepository {
     }
   }
 
+  Future<List<Prescription>> _getPendingLocalPrescriptions(String patientId) async {
+    if (OfflineDemoSession.isActive || !await _canUseUnsyncedLocal()) return const [];
+    try {
+      final rows = await (_localDb.select(_localDb.odontogramLocal)
+            ..where((t) => t.isSynced.equals(false) & t.patientId.like('rx_pending_%')))
+          .get();
+      final pending = <Prescription>[];
+      for (final row in rows) {
+        try {
+          final decoded = jsonDecode(row.dataJson);
+          if (decoded is! Map) continue;
+          final map = Map<String, dynamic>.from(decoded);
+          if ((map['patientId'] ?? '').toString() != patientId) continue;
+          final localId = row.patientId.substring('rx_pending_'.length);
+          final rawItems = map['items'] is List ? map['items'] as List : const [];
+          final items = rawItems
+              .whereType<Map>()
+              .map((m) => PrescriptionItem(
+                    medicineName: (m['medicineName'] ?? '').toString(),
+                    dosage: (m['dosage'] ?? '').toString(),
+                    instructions: (m['instructions'] ?? '').toString(),
+                  ))
+              .toList();
+          pending.add(Prescription(
+            id: localId,
+            patientId: patientId,
+            clinicId: map['clinicId']?.toString() ?? '',
+            items: items,
+            doctorId: _currentUser?.id ?? '',
+            doctorName: _currentUser?.name ?? 'Pendente de sincronização',
+            observations: map['observations']?.toString(),
+            date: row.lastUpdated,
+          ));
+        } catch (_) {}
+      }
+      pending.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return pending;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<MedicalCertificate>> _getPendingLocalCertificates(String patientId) async {
+    if (OfflineDemoSession.isActive || !await _canUseUnsyncedLocal()) return const [];
+    try {
+      final rows = await (_localDb.select(_localDb.odontogramLocal)
+            ..where((t) => t.isSynced.equals(false) & t.patientId.like('cert_pending_%')))
+          .get();
+      final pending = <MedicalCertificate>[];
+      for (final row in rows) {
+        try {
+          final decoded = jsonDecode(row.dataJson);
+          if (decoded is! Map) continue;
+          final map = Map<String, dynamic>.from(decoded);
+          if ((map['patientId'] ?? '').toString() != patientId) continue;
+          final localId = row.patientId.substring('cert_pending_'.length);
+          pending.add(MedicalCertificate(
+            id: localId,
+            patientId: patientId,
+            doctorId: _currentUser?.id ?? '',
+            doctorName: _currentUser?.name ?? 'Pendente de sincronização',
+            content: (map['content'] ?? '').toString(),
+            daysOfRest: (map['daysOfRest'] as num?)?.toInt() ?? 0,
+            cid: map['cid']?.toString(),
+            date: row.lastUpdated,
+          ));
+        } catch (_) {}
+      }
+      pending.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return pending;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   @override
   Future<List<Prescription>> getPrescriptionHistory(String patientId) async {
     if (OfflineDemoSession.isActive) {
@@ -1097,20 +1172,32 @@ class ProntuarioRepository implements IProntuarioRepository {
     try {
       final response = await _apiClient.instance.get('Documentos/receitas/$patientId');
       final raw = response.data;
-      final list = raw is List
+      final remoteList = raw is List
           ? raw
               .whereType<Map>()
               .map((json) => Prescription.fromJson(Map<String, dynamic>.from(json)))
               .toList()
           : const <Prescription>[];
-      await _saveLocalPrescriptions(patientId, list);
-      return list;
+      final pending = await _getPendingLocalPrescriptions(patientId);
+      final remoteIds = remoteList.map((e) => e.id).toSet();
+      final merged = [
+        ...pending.where((p) => !remoteIds.contains(p.id)),
+        ...remoteList,
+      ];
+      await _saveLocalPrescriptions(patientId, remoteList);
+      return merged;
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
-      return _getLocalPrescriptions(patientId);
+      final cached = await _getLocalPrescriptions(patientId);
+      final pending = await _getPendingLocalPrescriptions(patientId);
+      final cachedIds = cached.map((e) => e.id).toSet();
+      return [...pending.where((p) => !cachedIds.contains(p.id)), ...cached];
     } catch (_) {
-      return _getLocalPrescriptions(patientId);
+      final cached = await _getLocalPrescriptions(patientId);
+      final pending = await _getPendingLocalPrescriptions(patientId);
+      final cachedIds = cached.map((e) => e.id).toSet();
+      return [...pending.where((p) => !cachedIds.contains(p.id)), ...cached];
     }
   }
 
@@ -1122,20 +1209,32 @@ class ProntuarioRepository implements IProntuarioRepository {
     try {
       final response = await _apiClient.instance.get('Documentos/atestados/$patientId');
       final raw = response.data;
-      final list = raw is List
+      final remoteList = raw is List
           ? raw
               .whereType<Map>()
               .map((json) => MedicalCertificate.fromJson(Map<String, dynamic>.from(json)))
               .toList()
           : const <MedicalCertificate>[];
-      await _saveLocalCertificates(patientId, list);
-      return list;
+      final pending = await _getPendingLocalCertificates(patientId);
+      final remoteIds = remoteList.map((e) => e.id).toSet();
+      final merged = [
+        ...pending.where((c) => !remoteIds.contains(c.id)),
+        ...remoteList,
+      ];
+      await _saveLocalCertificates(patientId, remoteList);
+      return merged;
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
-      return _getLocalCertificates(patientId);
+      final cached = await _getLocalCertificates(patientId);
+      final pending = await _getPendingLocalCertificates(patientId);
+      final cachedIds = cached.map((e) => e.id).toSet();
+      return [...pending.where((c) => !cachedIds.contains(c.id)), ...cached];
     } catch (_) {
-      return _getLocalCertificates(patientId);
+      final cached = await _getLocalCertificates(patientId);
+      final pending = await _getPendingLocalCertificates(patientId);
+      final cachedIds = cached.map((e) => e.id).toSet();
+      return [...pending.where((c) => !cachedIds.contains(c.id)), ...cached];
     }
   }
 
@@ -1763,7 +1862,9 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
     }
 
-    // Fallback offline para SheetHistoryDialog (MED-14): sintetiza versão local em cache.
+    // Fallback offline para SheetHistoryDialog (MED-14): sintetiza versão local em cache
+    // respeitando isolamento de rascunhos não sincronizados entre usuários.
+    final canUseUnsynced = await _canUseUnsyncedLocal();
     final normalizedType = sheetType.trim().toLowerCase();
     final candidateKeys = <String>[
       if (normalizedType == 'periograma') 'peri_$patientId',
@@ -1774,7 +1875,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       final row = await (_localDb.select(_localDb.odontogramLocal)
             ..where((t) => t.patientId.equals(key)))
           .getSingleOrNull();
-      if (row != null) {
+      if (row != null && (row.isSynced || canUseUnsynced)) {
         try {
           final decoded = jsonDecode(row.dataJson);
           return [
@@ -1795,7 +1896,7 @@ class ProntuarioRepository implements IProntuarioRepository {
       final anamRow = await (_localDb.select(_localDb.anamneseLocal)
             ..where((t) => t.patientId.equals(patientId)))
           .getSingleOrNull();
-      if (anamRow != null) {
+      if (anamRow != null && (anamRow.isSynced || canUseUnsynced)) {
         try {
           final decoded = jsonDecode(anamRow.responsesJson);
           return [

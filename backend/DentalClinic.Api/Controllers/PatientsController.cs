@@ -1,4 +1,5 @@
 using DentalClinic.Api.Hubs;
+using DentalClinic.Api.Infrastructure;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
@@ -18,17 +19,97 @@ public class PatientsController : ControllerBase
     private readonly IPatientChangeLogRepository _patientChangeLogRepository;
     private readonly ILogger<PatientsController> _logger;
     private readonly IHubContext<ClinicHub> _hubContext;
+    private readonly IAppointmentRepository? _appointmentRepository;
+    private readonly IProntuarioRepository? _prontuarioRepository;
+    private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
 
     public PatientsController(
         IPatientRepository patientRepository,
         IPatientChangeLogRepository patientChangeLogRepository,
         ILogger<PatientsController> logger,
-        IHubContext<ClinicHub> hubContext)
+        IHubContext<ClinicHub> hubContext,
+        IAppointmentRepository? appointmentRepository = null,
+        IProntuarioRepository? prontuarioRepository = null,
+        ITreatmentPlanRepository? treatmentPlanRepository = null)
     {
         _patientRepository = patientRepository;
         _patientChangeLogRepository = patientChangeLogRepository;
         _logger = logger;
         _hubContext = hubContext;
+        _appointmentRepository = appointmentRepository;
+        _prontuarioRepository = prontuarioRepository;
+        _treatmentPlanRepository = treatmentPlanRepository;
+    }
+
+    private bool IsStudentOnly() =>
+        User?.Identity?.IsAuthenticated == true &&
+        User.IsInRole("Student") &&
+        !PatientAccessGuard.IsSupervisorOrAdmin(User) &&
+        !PatientAccessGuard.IsAdministrativeRole(User);
+
+    private static bool IsAnonymizedPatient(Patient p) =>
+        !p.IsActive &&
+        (string.Equals(p.FullName, "PACIENTE ANONIMIZADO (LGPD)", StringComparison.OrdinalIgnoreCase) ||
+         (!string.IsNullOrEmpty(p.CPF) && p.CPF.StartsWith("A", StringComparison.OrdinalIgnoreCase) && p.CPF.Length == 14 && p.ProntuarioCode == null));
+
+    private static Patient ProjectForUnlinkedStudent(Patient p) => new()
+    {
+        Id = p.Id,
+        FullName = p.FullName,
+        SocialName = p.SocialName,
+        CPF = string.Empty,
+        SusNumber = null,
+        ProntuarioCode = p.ProntuarioCode,
+        RegistrationOrder = p.RegistrationOrder,
+        Email = null,
+        Phone = null,
+        BirthDate = new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+        Gender = null,
+        Address = null,
+        LgpdConsent = p.LgpdConsent,
+        IsActive = p.IsActive,
+        CreatedAt = p.CreatedAt,
+        LastModifiedAt = p.LastModifiedAt
+    };
+
+    private async Task<bool> IsLinkedToCurrentStudentAsync(Guid patientId) =>
+        await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            User,
+            patientId,
+            _appointmentRepository,
+            _prontuarioRepository,
+            _treatmentPlanRepository);
+
+    private async Task<List<Patient>> SanitizeForCallerAsync(IEnumerable<Patient> patients, string? searchTerm = null)
+    {
+        var list = patients.ToList();
+        if (!IsStudentOnly()) return list;
+
+        var trimmedSearch = searchTerm?.Trim().ToLowerInvariant() ?? string.Empty;
+        var hasSearch = trimmedSearch.Length > 0;
+        var result = new List<Patient>(list.Count);
+        foreach (var p in list)
+        {
+            if (await IsLinkedToCurrentStudentAsync(p.Id))
+            {
+                result.Add(p);
+            }
+            else
+            {
+                // Impede oráculo de enumeração por CPF em pacientes não vinculados ao aluno
+                if (hasSearch)
+                {
+                    var matchesPublicFields =
+                        p.FullName.ToLowerInvariant().Contains(trimmedSearch) ||
+                        (p.SocialName != null && p.SocialName.ToLowerInvariant().Contains(trimmedSearch)) ||
+                        (p.ProntuarioCode != null && p.ProntuarioCode.ToLowerInvariant().Contains(trimmedSearch));
+                    if (!matchesPublicFields)
+                        continue;
+                }
+                result.Add(ProjectForUnlinkedStudent(p));
+            }
+        }
+        return result;
     }
 
     [HttpGet]
@@ -42,10 +123,15 @@ public class PatientsController : ControllerBase
 
         var patients = await _patientRepository.GetAllAsync(safePage, safePageSize, searchTerm);
         var total = await _patientRepository.CountAsync(searchTerm);
+        var items = await SanitizeForCallerAsync(patients, searchTerm);
+        if (IsStudentOnly() && !string.IsNullOrWhiteSpace(searchTerm))
+        {
+            total = items.Count;
+        }
 
         return Ok(new
         {
-            Items = patients,
+            Items = items,
             Total = total,
             Page = safePage,
             PageSize = safePageSize
@@ -57,6 +143,12 @@ public class PatientsController : ControllerBase
     {
         var patient = await _patientRepository.GetByIdAsync(id);
         if (patient == null) return NotFound();
+
+        if (IsStudentOnly() && !await IsLinkedToCurrentStudentAsync(patient.Id))
+        {
+            return Ok(ProjectForUnlinkedStudent(patient));
+        }
+
         return Ok(patient);
     }
 
@@ -76,7 +168,11 @@ public class PatientsController : ControllerBase
         if (!DentalClinic.Core.Domain.ValueObjects.CPF.IsValid(cpfDigits))
             return "CPF inválido. Verifique os 11 dígitos e os dígitos verificadores.";
 
-        if (!string.IsNullOrWhiteSpace(patient.SusNumber))
+        if (string.IsNullOrWhiteSpace(patient.SusNumber))
+        {
+            patient.SusNumber = null;
+        }
+        else
         {
             var susDigits = new string(patient.SusNumber.Where(char.IsDigit).ToArray());
             if (susDigits.Length != 15)
@@ -190,6 +286,19 @@ public class PatientsController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> Create([FromBody] CreatePatientRequest request)
     {
+        var nowUtc = DateTime.UtcNow;
+        var resolvedCreatedAt = nowUtc;
+        if (request.CreatedAt.HasValue && request.CreatedAt.Value != default)
+        {
+            var candidate = NormalizeUtc(request.CreatedAt.Value);
+            var minAllowed = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var maxAllowed = nowUtc.AddDays(1);
+            if (candidate >= minAllowed && candidate <= maxAllowed)
+            {
+                resolvedCreatedAt = candidate;
+            }
+        }
+
         var patient = new Patient
         {
             Id = request.Id.HasValue && request.Id.Value != Guid.Empty ? request.Id.Value : Guid.NewGuid(),
@@ -206,10 +315,8 @@ public class PatientsController : ControllerBase
             Address = IsAddressEmpty(request.Address) ? null : request.Address,
             LgpdConsent = request.LgpdConsent,
             IsActive = true,
-            CreatedAt = request.CreatedAt.HasValue && request.CreatedAt.Value != default
-                ? NormalizeUtc(request.CreatedAt.Value)
-                : DateTime.UtcNow,
-            LastModifiedAt = DateTime.UtcNow
+            CreatedAt = resolvedCreatedAt,
+            LastModifiedAt = nowUtc
         };
 
         var validationError = ValidatePatient(patient);
@@ -276,6 +383,18 @@ public class PatientsController : ControllerBase
 
         var existing = await _patientRepository.GetByIdAsync(id);
         if (existing == null) return NotFound();
+
+        if (IsAnonymizedPatient(existing))
+        {
+            return Conflict(new { message = "Este paciente foi anonimizado conforme a LGPD e não pode ser editado ou reativado." });
+        }
+
+        if (request.IsActive.HasValue && request.IsActive.Value != existing.IsActive)
+        {
+            var canToggleActive = User?.IsInRole("Admin") == true || User?.IsInRole("Coordinator") == true;
+            if (!canToggleActive)
+                return Forbid();
+        }
 
         var effectiveIsActive = request.IsActive ?? existing.IsActive;
         var shouldClearAddress = request.ClearAddress || (request.Address != null && IsAddressEmpty(request.Address));
@@ -510,10 +629,11 @@ public class PatientsController : ControllerBase
         var syncedAt = DateTime.UtcNow;
         var patients = await _patientRepository.GetModifiedSinceAsync(sinceUtc, safePage, safePageSize);
         var total = await _patientRepository.CountModifiedSinceAsync(sinceUtc);
+        var items = await SanitizeForCallerAsync(patients);
 
         return Ok(new
         {
-            Items = patients,
+            Items = items,
             Total = total,
             Page = safePage,
             PageSize = safePageSize,

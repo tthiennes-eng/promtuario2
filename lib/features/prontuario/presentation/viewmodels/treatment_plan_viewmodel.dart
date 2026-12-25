@@ -8,8 +8,14 @@ import 'package:uuid/uuid.dart';
 class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan>>> {
   final Ref _ref;
   final String _patientId;
+  final KeepAliveLink Function()? _keepAlive;
 
-  TreatmentPlanViewModel(this._ref, this._patientId) : super(const AsyncValue.loading()) {
+  TreatmentPlanViewModel(
+    this._ref,
+    this._patientId, {
+    KeepAliveLink Function()? keepAlive,
+  })  : _keepAlive = keepAlive,
+        super(const AsyncValue.loading()) {
     _init();
   }
 
@@ -30,72 +36,81 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
   }
 
   Future<TreatmentItem> addItem(TreatmentItem item) async {
-    final currentState = state.valueOrNull ?? [];
-    if (mounted) state = const AsyncValue.loading();
-
-    final result = await AsyncValue.guard(() async {
+    final link = _keepAlive?.call();
+    try {
       final repo = _ref.read(prontuarioRepositoryProvider);
+      // CRÍTICO: se o provider .autoDispose acabou de ser criado (ex.: chamado direto do Odontograma)
+      // e ainda está em loading, carrega os planos existentes antes de mesclar para nunca sobrescrever
+      // nem apagar procedimentos anteriores salvos offline/demo.
+      final List<TreatmentPlan> currentState = state.hasValue
+          ? (state.valueOrNull ?? const <TreatmentPlan>[])
+          : await repo.getTreatmentPlans(_patientId);
+      if (mounted) state = const AsyncValue.loading();
 
-      // CRIT-12: Nunca anexa nem reenvia UUIDs de itens de um plano já concluído ou cancelado.
-      // Somente planos abertos (Draft, Approved, InProgress) podem receber novos itens;
-      // caso contrário, cria-se um novo plano contendo exclusivamente o novo item.
-      TreatmentPlan? openPlan;
-      for (final candidate in currentState) {
-        if (candidate.status != TreatmentPlanStatus.completed &&
-            candidate.status != TreatmentPlanStatus.canceled) {
-          openPlan = candidate;
-          break;
+      final result = await AsyncValue.guard(() async {
+        // CRIT-12: Nunca anexa nem reenvia UUIDs de itens de um plano já concluído ou cancelado.
+        // Somente planos abertos (Draft, Approved, InProgress) podem receber novos itens;
+        // caso contrário, cria-se um novo plano contendo exclusivamente o novo item.
+        TreatmentPlan? openPlan;
+        for (final candidate in currentState) {
+          if (candidate.status != TreatmentPlanStatus.completed &&
+              candidate.status != TreatmentPlanStatus.canceled) {
+            openPlan = candidate;
+            break;
+          }
         }
-      }
 
-      if (openPlan == null) {
-        final plan = TreatmentPlan(
-          id: const Uuid().v4(),
-          patientId: _patientId,
-          description: currentState.isEmpty
-              ? 'Plano de tratamento'
-              : 'Plano de tratamento #${currentState.length + 1}',
-          items: [item],
-          status: TreatmentPlanStatus.draft,
-          createdAt: DateTime.now(),
-        );
-        await repo.saveTreatmentPlan(plan);
-      } else {
-        final updatedPlan = openPlan.copyWith(items: [...openPlan.items, item]);
-        await repo.saveTreatmentPlan(updatedPlan);
-      }
-      return repo.getTreatmentPlans(_patientId);
-    });
-
-    if (result is AsyncError) {
-      if (mounted) state = AsyncValue.data(currentState);
-      throw result.error!;
-    }
-    if (mounted) {
-      state = result;
-      _invalidateSummary();
-    }
-    final plans = result.valueOrNull ?? const <TreatmentPlan>[];
-    if (plans.isNotEmpty) {
-      for (final plan in plans) {
-        for (final saved in plan.items) {
-          if (saved.id == item.id) return saved;
+        if (openPlan == null) {
+          final plan = TreatmentPlan(
+            id: const Uuid().v4(),
+            patientId: _patientId,
+            description: currentState.isEmpty
+                ? 'Plano de tratamento'
+                : 'Plano de tratamento #${currentState.length + 1}',
+            items: [item],
+            status: TreatmentPlanStatus.draft,
+            createdAt: DateTime.now(),
+          );
+          await repo.saveTreatmentPlan(plan);
+        } else {
+          final updatedPlan = openPlan.copyWith(items: [...openPlan.items, item]);
+          await repo.saveTreatmentPlan(updatedPlan);
         }
+        return repo.getTreatmentPlans(_patientId);
+      });
+
+      if (result is AsyncError) {
+        if (mounted) state = AsyncValue.data(currentState);
+        throw result.error!;
       }
-      final prevIds = currentState
-          .expand((p) => p.items.map((i) => i.id))
-          .toSet();
-      for (final plan in plans) {
-        for (final saved in plan.items.reversed) {
-          if (!prevIds.contains(saved.id) &&
-              saved.procedureName.trim().toLowerCase() == item.procedureName.trim().toLowerCase() &&
-              saved.toothNumber == item.toothNumber) {
-            return saved;
+      if (mounted) {
+        state = result;
+        _invalidateSummary();
+      }
+      final plans = result.valueOrNull ?? const <TreatmentPlan>[];
+      if (plans.isNotEmpty) {
+        for (final plan in plans) {
+          for (final saved in plan.items) {
+            if (saved.id == item.id) return saved;
+          }
+        }
+        final prevIds = currentState
+            .expand((p) => p.items.map((i) => i.id))
+            .toSet();
+        for (final plan in plans) {
+          for (final saved in plan.items.reversed) {
+            if (!prevIds.contains(saved.id) &&
+                saved.procedureName.trim().toLowerCase() == item.procedureName.trim().toLowerCase() &&
+                saved.toothNumber == item.toothNumber) {
+              return saved;
+            }
           }
         }
       }
+      return item;
+    } finally {
+      link?.close();
     }
-    return item;
   }
 
   Future<void> updateItemStatus(String planId, String itemId, TreatmentItemStatus status) async {
@@ -159,9 +174,10 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
 final treatmentPlanViewModelProvider = StateNotifierProvider.autoDispose
     .family<TreatmentPlanViewModel, AsyncValue<List<TreatmentPlan>>, String>((ref, patientId) {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
-  final notifier = TreatmentPlanViewModel(ref, patientId);
+  final notifier = TreatmentPlanViewModel(ref, patientId, keepAlive: ref.keepAlive);
 
   void onProntuarioUpdated(List<Object?>? args) {
     if (args != null && args.isNotEmpty && args.first is Map) {

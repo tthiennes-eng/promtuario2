@@ -9,9 +9,9 @@ namespace DentalClinic.Core.Application.Interfaces;
 public interface ITokenService
 {
     /// <summary>
-    /// Gera um token de acesso (JWT) para o usuário.
+    /// Gera um token de acesso (JWT) para o usuário, opcionalmente vinculado ao ID da sessão (sid).
     /// </summary>
-    string GenerateAccessToken(User user);
+    string GenerateAccessToken(User user, Guid? sessionId = null);
 
     /// <summary>
     /// Gera um refresh token seguro.

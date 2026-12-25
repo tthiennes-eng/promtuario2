@@ -14,6 +14,7 @@ import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
 import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 
 class AddAppointmentScreen extends ConsumerStatefulWidget {
@@ -133,23 +134,10 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
     if (_isUuid(_selectedStudentId)) return _selectedStudentId!;
     if (_isUuid(_selectedProfessorId)) return _selectedProfessorId!;
 
-    final usersAsync = ref.read(userManagementViewModelProvider);
-    final fallback = usersAsync.when(
-      data: (users) {
-        final candidates = users.where(
-          (u) =>
-              u.role == UserRole.professor ||
-              u.role == UserRole.coordenador ||
-              u.role == UserRole.aluno,
-        );
-        final first = candidates.isNotEmpty ? candidates.first : null;
-        return _isUuid(first?.id) ? first!.id : null;
-      },
-      loading: () => null,
-      error: (_, __) => null,
-    );
+    final currentUserId = ref.read(authViewModelProvider).user?.id;
+    if (_isUuid(currentUserId)) return currentUserId!;
 
-    return fallback ?? '00000000-0000-0000-0000-000000000000';
+    return '00000000-0000-0000-0000-000000000000';
   }
 
   bool _isUuid(String? value) {
@@ -202,22 +190,25 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
 
               Builder(
                 builder: (context) {
+                  final activeLoadedClinics = (clinicsAsync.valueOrNull ?? const <Clinic>[])
+                      .where((c) => c.isActive)
+                      .toList();
                   final uniqueByKey = <String, String>{};
-                  for (final clinic in (clinicsAsync.valueOrNull ?? const <Clinic>[]).where((c) => c.isActive)) {
+                  for (final clinic in activeLoadedClinics) {
                     final key = Clinic.normalizeName(clinic.name);
                     if (key.isNotEmpty) uniqueByKey.putIfAbsent(key, () => clinic.name);
                   }
-                  for (final option in _clinicOptions) {
-                    final key = Clinic.normalizeName(option);
-                    if (key.isNotEmpty) uniqueByKey.putIfAbsent(key, () => option);
+                  // Só recorre à lista estática _clinicOptions quando ainda não há clínicas ativas carregadas
+                  if (uniqueByKey.isEmpty) {
+                    for (final option in _clinicOptions) {
+                      final key = Clinic.normalizeName(option);
+                      if (key.isNotEmpty) uniqueByKey.putIfAbsent(key, () => option);
+                    }
                   }
                   String? effectiveSelected = _selectedClinicName;
                   if (effectiveSelected != null) {
                     final key = Clinic.normalizeName(effectiveSelected);
-                    effectiveSelected = uniqueByKey.putIfAbsent(
-                      key,
-                      () => effectiveSelected!,
-                    );
+                    effectiveSelected = uniqueByKey[key];
                   }
                   final sortedNames = uniqueByKey.values.toList()
                     ..sort(Clinic.compareNames);
@@ -246,15 +237,13 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                         clinicsAsync.whenData((list) {
                           if (name == null) return;
                           final targetKey = Clinic.normalizeName(name);
-                          try {
-                            final clinic = list.firstWhere(
-                              (c) => Clinic.normalizeName(c.name) == targetKey,
-                            );
-                            if (_isUuid(clinic.id)) {
-                              _selectedClinicId = clinic.id;
-                              return;
-                            }
-                          } catch (_) {}
+                          final activeMatch = list
+                              .where((c) => c.isActive && Clinic.normalizeName(c.name) == targetKey)
+                              .firstOrNull;
+                          if (activeMatch != null && _isUuid(activeMatch.id)) {
+                            _selectedClinicId = activeMatch.id;
+                            return;
+                          }
                           _selectedClinicId = _deterministicUuid(name);
                         });
                       });
@@ -309,7 +298,8 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                                   return patients;
                                 }
                                 final normalizedQuery = _normalizeSearch(raw);
-                                final queryDigits = raw.replaceAll(RegExp(r'\D'), '');
+                                final hasLetters = RegExp(r'[a-zA-ZÀ-ÿ]').hasMatch(raw);
+                                final queryDigits = hasLetters ? '' : raw.replaceAll(RegExp(r'\D'), '');
                                 final queryAlnum = normalizedQuery.replaceAll(RegExp(r'[^a-z0-9]'), '');
                                 return patients.where((p) {
                                   final nameMatch = _normalizeSearch(p.fullName).contains(normalizedQuery);
@@ -483,7 +473,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                 builder: (context) {
                   final users = usersAsync.valueOrNull ?? const <User>[];
                   final students = users
-                      .where((u) => u.role == UserRole.aluno && u.isActive)
+                      .where((u) => u.isActive && u.role == UserRole.aluno)
                       .toList();
                   return Autocomplete<User>(
                     initialValue: TextEditingValue(text: _selectedStudentUserName ?? ''),
@@ -582,8 +572,9 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                   final professors = users
                       .where(
                         (u) =>
-                            u.role == UserRole.professor ||
-                            u.role == UserRole.coordenador,
+                            u.isActive &&
+                            (u.role == UserRole.professor ||
+                                u.role == UserRole.coordenador),
                       )
                       .toList();
                   return Autocomplete<User>(
@@ -971,16 +962,20 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
           : (loadedPatients.where((p) => p.id == _selectedPatientId).firstOrNull?.fullName ?? 'Paciente');
 
       final effectiveStudentName = _effectiveStudentName;
+      final cleanProfessorName = _selectedProfessorName?.trim();
+      final resolvedProfessorName =
+          (cleanProfessorName == null || cleanProfessorName.isEmpty) ? null : cleanProfessorName;
+
       final appointment = Appointment(
         id: const Uuid().v4(),
         patientId: _selectedPatientId!,
         patientName: resolvedPatientName,
         doctorId: finalDoctorId,
-        doctorName: effectiveStudentName ?? _selectedProfessorName ?? 'Aguardando aluno',
+        doctorName: effectiveStudentName ?? resolvedProfessorName ?? 'Aguardando aluno',
         studentId: _selectedStudentId,
         studentName: effectiveStudentName,
         professorId: _selectedProfessorId,
-        professorName: _selectedProfessorName,
+        professorName: resolvedProfessorName,
         startTime: start,
         endTime: end,
         status: AppointmentStatus.scheduled,

@@ -1100,6 +1100,221 @@ public class SecurityAndRegressionTests
         // Conflito de horário para o mesmo aluno no appt2 -> 409 Conflict
         var overlap = await profController.AssignStudent(appt2.Id, new AssignStudentRequest(student.Id, "Carlos / Ana"));
         Assert.IsType<ConflictObjectResult>(overlap);
+
+        // Atribuir usuário que não é Student -> 400 BadRequest
+        var nonStudentRes = await profController.AssignStudent(appt2.Id, new AssignStudentRequest(prof.Id, "Prof. Maria"));
+        Assert.IsType<BadRequestObjectResult>(nonStudentRes);
+
+        // Conflito por mesmo nome de dupla normalizado com outro studentId -> 409 Conflict
+        var student2 = User.Create("Aluno Outro", "outro@test.local", "", null, null, null, UserRole.Student);
+        student2.SetPasswordHash("hash");
+        db.Users.Add(student2);
+        await db.SaveChangesAsync();
+        var sameNameOverlap = await profController.AssignStudent(appt2.Id, new AssignStudentRequest(student2.Id, "  carlos / ANA "));
+        Assert.IsType<ConflictObjectResult>(sameNameOverlap);
+    }
+
+    [Fact]
+    public async Task PatientsController_LgpdAnonymizedLocked_NonAdminDeactivateBlocked_StudentPiiRedacted()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patientRepo = new PatientRepository(db);
+        var changeRepo = new PatientChangeLogRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+        var prontRepo = new ProntuarioRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+
+        var adminCtrl = new PatientsController(
+            patientRepo, changeRepo, NullLogger<PatientsController>.Instance, null!,
+            apptRepo, prontRepo, planRepo).WithUser("Admin");
+
+        var created = Assert.IsType<CreatedAtActionResult>(await adminCtrl.Create(new PatientsController.CreatePatientRequest(
+            null, "Maria Silva", null, "52998224725", null, "700000000000000", "maria@test.local", "98999990000",
+            new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc), "F",
+            Address.Create("Rua X", "10", null, "Centro", "São Luís", "MA", "65000-000"), true, null)));
+        var patient = Assert.IsType<Patient>(created.Value);
+
+        // Receptionist não pode inativar via PUT (IsActive: false -> 403)
+        var recepCtrl = new PatientsController(
+            patientRepo, changeRepo, NullLogger<PatientsController>.Instance, null!,
+            apptRepo, prontRepo, planRepo).WithUser("Receptionist");
+        var forbiddenToggle = await recepCtrl.Update(patient.Id, new PatientsController.UpdatePatientRequest(
+            patient.Id, patient.FullName, null, patient.CPF, patient.ProntuarioCode, patient.SusNumber,
+            patient.Email, patient.Phone, patient.BirthDate, patient.Gender, patient.Address, true, IsActive: false));
+        Assert.IsType<ForbidResult>(forbiddenToggle);
+
+        // Student sem vínculo recebe PII redatada em GetById
+        var studentCtrl = new PatientsController(
+            patientRepo, changeRepo, NullLogger<PatientsController>.Instance, null!,
+            apptRepo, prontRepo, planRepo).WithUser("Student", Guid.NewGuid());
+        var studentGet = Assert.IsType<OkObjectResult>(await studentCtrl.GetById(patient.Id));
+        var redacted = Assert.IsType<Patient>(studentGet.Value);
+        Assert.Equal(string.Empty, redacted.CPF);
+        Assert.Null(redacted.SusNumber);
+        Assert.Null(redacted.Email);
+        Assert.Null(redacted.Phone);
+        Assert.Null(redacted.Address);
+
+        // Anonimização LGPD trava futuras edições/reativações (409 Conflict)
+        Assert.IsType<NoContentResult>(await adminCtrl.Delete(patient.Id));
+        var reactivateRes = await adminCtrl.Update(patient.Id, new PatientsController.UpdatePatientRequest(
+            patient.Id, "Outro Titular", null, "11144477735", null, null, null, null,
+            new DateTime(1995, 1, 1, 0, 0, 0, DateTimeKind.Utc), "M", null, true, IsActive: true));
+        Assert.IsType<ConflictObjectResult>(reactivateRes);
+    }
+
+    [Fact]
+    public async Task PatientRepository_AlphanumericProntuarioSearch_DoesNotMatchRandomCpfDigits()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var p1 = NewPatient("Ana Alvo", "52998224725");
+        p1.ProntuarioCode = "PR-A7K9M2";
+        var p2 = NewPatient("Bruno FalsoPositivo", "11179244435");
+        p2.ProntuarioCode = "PR-BBBBBB";
+        db.Patients.AddRange(p1, p2);
+        await db.SaveChangesAsync();
+
+        var repo = new PatientRepository(db);
+        var results = (await repo.GetAllAsync(1, 20, "PR-A7K9M2")).ToList();
+        Assert.Single(results);
+        Assert.Equal(p1.Id, results[0].Id);
+        Assert.Equal(1, await repo.CountAsync("PR-A7K9M2"));
+    }
+
+    [Fact]
+    public async Task PatientAccessGuard_CancelledOrNoShowAppointment_DoesNotGrantAccess()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica I", "", 5, 8, 18);
+        var patient = NewPatient("Paciente Cancelado");
+        var studentId = Guid.NewGuid();
+        var doctorId = Guid.NewGuid();
+        var start = DateTime.UtcNow.AddHours(1);
+
+        var cancelled = Appointment.Create(patient.Id, doctorId, start, start.AddHours(1), clinic.Id, "Limpeza", studentName: "Aluno", studentId: studentId);
+        cancelled.UpdateStatus(AppointmentStatus.Cancelled);
+        var noShow = Appointment.Create(patient.Id, doctorId, start.AddDays(1), start.AddDays(1).AddHours(1), clinic.Id, "Limpeza", studentName: "Aluno", studentId: studentId);
+        noShow.UpdateStatus(AppointmentStatus.NoShow);
+
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        db.Appointments.AddRange(cancelled, noShow);
+        await db.SaveChangesAsync();
+
+        var apptRepo = new AppointmentRepository(db);
+        var controller = new AppointmentsController(
+            apptRepo, new UserRepository(db), new PatientRepository(db), new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance, null!).WithUser("Student", studentId);
+
+        Assert.False(await DentalClinic.Api.Infrastructure.PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            controller.User, patient.Id, apptRepo, null, null));
+    }
+
+    [Fact]
+    public async Task TreatmentPlansController_RejectsInactivePatientAndBlocksDeleteOnCompletedPlan()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var inactive = NewPatient("Inativo");
+        inactive.IsActive = false;
+        var active = NewPatient("Ativo", "11144477735");
+        db.Patients.AddRange(inactive, active);
+        await db.SaveChangesAsync();
+
+        var planRepo = new TreatmentPlanRepository(db);
+        var patientRepo = new PatientRepository(db);
+        var userId = Guid.NewGuid();
+        var ctrl = new TreatmentPlansController(
+            planRepo, NullLogger<TreatmentPlansController>.Instance, null!,
+            patientRepository: patientRepo).WithUser("Professor", userId);
+
+        // Paciente inexistente -> 404
+        var missingRes = await ctrl.Create(new CreateTreatmentPlanRequest(Guid.NewGuid(), "Teste", null));
+        Assert.IsType<NotFoundObjectResult>(missingRes);
+
+        // Paciente inativo -> 400
+        var inactiveRes = await ctrl.Create(new CreateTreatmentPlanRequest(inactive.Id, "Teste", null));
+        Assert.IsType<BadRequestObjectResult>(inactiveRes);
+
+        // DeleteItem em plano concluído -> 409 Conflict
+        var plan = TreatmentPlan.Create(active.Id, userId, "Plano Finalizado");
+        plan.AddItem(Guid.NewGuid(), "Profilaxia", 0m, 11, null);
+        plan.Approve();
+        plan.UpdateItemStatus(plan.Items[0].Id, TreatmentItemStatus.Completed);
+        await planRepo.AddAsync(plan);
+
+        var delRes = await ctrl.DeleteItem(plan.Id, plan.Items[0].Id);
+        Assert.IsType<ConflictObjectResult>(delRes);
+    }
+
+    [Fact]
+    public async Task TokenService_And_SessionRepo_BindJwtToSpecificSessionId()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var cfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "SuperSecretTestKeyWithMoreThan32Characters!!",
+                ["Jwt:Issuer"] = "SIGOdonto",
+                ["Jwt:Audience"] = "SIGOdontoApp",
+            })
+            .Build();
+        var tokenService = new TokenService(cfg);
+        var sessionRepo = new UserSessionRepository(db);
+        var user = NewUser("Aluno Sessão", "sessao@ufma.br", UserRole.Student);
+
+        var revokedSession = UserSession.Create(user.Id, "rt-old", 1, "127.0.0.1");
+        revokedSession.Revoke();
+        var newSession = UserSession.Create(user.Id, "rt-new", 1, "127.0.0.1");
+        db.UserSessions.AddRange(revokedSession, newSession);
+        await db.SaveChangesAsync();
+
+        var jwt = tokenService.GenerateAccessToken(user, revokedSession.Id);
+        var parsed = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(jwt);
+        Assert.Equal(revokedSession.Id.ToString(), parsed.Claims.First(c => c.Type == "sid").Value);
+
+        // Sessão revogada continua inativa mesmo havendo nova sessão ativa do mesmo usuário
+        Assert.False(await sessionRepo.IsSessionActiveAsync(revokedSession.Id, user.Id));
+        Assert.True(await sessionRepo.IsSessionActiveAsync(newSession.Id, user.Id));
+    }
+
+    [Fact]
+    public async Task ReportsController_StatisticalStudies_SuppressesSensitiveBlocksUnderKAnonymityForStudent()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica I", "", 5, 8, 18);
+        var patient = NewPatient("Paciente Único");
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var reportRepo = new ReportRepository(db, null, NullLogger<ReportRepository>.Instance);
+        var clinicRepo = new ClinicRepository(db);
+        var studentCtrl = new ReportsController(reportRepo, clinicRepo, NullLogger<ReportsController>.Instance)
+            .WithUser("Student", Guid.NewGuid());
+
+        var res = Assert.IsType<OkObjectResult>(await studentCtrl.GetStatisticalStudies(null, null, null));
+        var payload = Assert.IsAssignableFrom<IDictionary<string, object>>(res.Value);
+        Assert.True(payload.TryGetValue("kAnonymitySuppressed", out var suppressed) && suppressed is true);
+        Assert.True(payload.TryGetValue("patientDataset", out var ds) && ds is IEnumerable<object> list && !list.Any());
+    }
+
+    [Fact]
+    public async Task UsersController_MultiRoleAdmin_CannotBeDeactivatedOrDemotedByCoordinator()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var multiAdmin = NewUser("Docente Admin", "docadmin@ufma.br", UserRole.Professor, "hash");
+        multiAdmin.Roles.Add(UserRole.Admin);
+        db.Users.Add(multiAdmin);
+        await db.SaveChangesAsync();
+
+        var ctrl = new UsersController(
+            new UserRepository(db),
+            new StubHasher(),
+            NullLogger<UsersController>.Instance,
+            new UserSessionRepository(db)).WithUser("Coordinator", Guid.NewGuid());
+
+        Assert.IsType<ForbidResult>(await ctrl.ToggleStatus(multiAdmin.Id, new ToggleStatusRequest(false)));
+        Assert.IsType<ForbidResult>(await ctrl.UpdateRole(multiAdmin.Id, new UpdateRoleRequest("Professor")));
     }
 
     [Fact]

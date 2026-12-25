@@ -39,6 +39,10 @@ import '../../features/prontuario/presentation/viewmodels/responsible_pair_provi
 /// para forçar recarregamento limpo dos providers `.autoDispose` clínicos.
 final sessionEpochProvider = StateProvider<int>((ref) => 0);
 
+/// Contador incrementado quando um aluno assume um atendimento (claim),
+/// revalidando apenas os providers clínicos/prontuário sem destruir a Agenda.
+final clinicalAccessEpochProvider = StateProvider<int>((ref) => 0);
+
 final authRepositoryProvider = Provider<IAuthRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final storage = ref.watch(storageServiceProvider);

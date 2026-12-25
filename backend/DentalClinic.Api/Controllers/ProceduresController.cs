@@ -73,7 +73,8 @@ public class ProceduresController : ControllerBase
     public async Task<IActionResult> GetByClinic(Guid clinicId)
     {
         var clinic = await _clinicRepository.GetByIdAsync(clinicId);
-        if (clinic == null) return NotFound(new { message = "Clínica não encontrada." });
+        if (clinic == null || !clinic.IsActive)
+            return NotFound(new { message = "Clínica não encontrada ou inativa." });
 
         if (clinic.Specialty != Specialty.IntegratedClinic && Enum.IsDefined(typeof(Specialty), clinic.Specialty))
         {

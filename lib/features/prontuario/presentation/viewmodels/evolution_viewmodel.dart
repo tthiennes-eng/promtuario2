@@ -72,6 +72,7 @@ class EvolutionViewModel extends StateNotifier<AsyncValue<List<Evolution>>> {
 final evolutionViewModelProvider = StateNotifierProvider.autoDispose
     .family<EvolutionViewModel, AsyncValue<List<Evolution>>, String>((ref, patientId) {
   ref.watch(sessionEpochProvider);
+  ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
   final notifier = EvolutionViewModel(ref, patientId);
