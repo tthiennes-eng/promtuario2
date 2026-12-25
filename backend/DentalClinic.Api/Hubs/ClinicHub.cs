@@ -21,9 +21,17 @@ public class ClinicHub : Hub
     public const string ScheduleGroup = "role_schedule";
     private const int MaxOdontogramPayloadBytes = 65536;
 
+    private sealed class ConnectionRecord
+    {
+        public HubCallerContext Context { get; }
+        public HashSet<string> Groups { get; } = new(StringComparer.Ordinal);
+
+        public ConnectionRecord(HubCallerContext context) => Context = context;
+    }
+
     private static readonly object ConnectionRegistryLock = new();
-    private static readonly Dictionary<Guid, Dictionary<string, HubCallerContext>> ActiveConnectionsByUser = new();
-    private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> ActiveGroupsByConnection = new();
+    private static readonly Dictionary<Guid, Dictionary<string, ConnectionRecord>> ActiveConnectionsByUser = new();
+    private static readonly Dictionary<string, Guid> ConnectionToUser = new(StringComparer.Ordinal);
 
     public static string UserGroup(Guid userId) => $"user_{userId:D}";
     public static string PatientGroup(Guid patientId) => $"patient_{patientId:D}";
@@ -36,10 +44,11 @@ public class ClinicHub : Hub
         {
             if (!ActiveConnectionsByUser.TryGetValue(userId, out var userConnections))
             {
-                userConnections = new Dictionary<string, HubCallerContext>(StringComparer.Ordinal);
+                userConnections = new Dictionary<string, ConnectionRecord>(StringComparer.Ordinal);
                 ActiveConnectionsByUser[userId] = userConnections;
             }
-            userConnections[connectionId] = context;
+            userConnections[connectionId] = new ConnectionRecord(context);
+            ConnectionToUser[connectionId] = userId;
         }
     }
 
@@ -47,6 +56,7 @@ public class ClinicHub : Hub
     {
         lock (ConnectionRegistryLock)
         {
+            ConnectionToUser.Remove(connectionId);
             if (ActiveConnectionsByUser.TryGetValue(userId, out var userConnections))
             {
                 userConnections.Remove(connectionId);
@@ -58,15 +68,29 @@ public class ClinicHub : Hub
         }
     }
 
-    private static List<(string ConnectionId, HubCallerContext Context)> TakeUserConnections(Guid userId)
+    private static bool IsConnectionRegistered(string connectionId)
+    {
+        lock (ConnectionRegistryLock)
+        {
+            return ConnectionToUser.ContainsKey(connectionId);
+        }
+    }
+
+    private static List<(string ConnectionId, HubCallerContext Context, List<string> Groups)> TakeUserConnections(Guid userId)
     {
         lock (ConnectionRegistryLock)
         {
             if (!ActiveConnectionsByUser.Remove(userId, out var userConnections) || userConnections.Count == 0)
             {
-                return new List<(string, HubCallerContext)>();
+                return new List<(string, HubCallerContext, List<string>)>();
             }
-            return userConnections.Select(kv => (kv.Key, kv.Value)).ToList();
+            var snapshot = new List<(string, HubCallerContext, List<string>)>(userConnections.Count);
+            foreach (var (connId, record) in userConnections)
+            {
+                ConnectionToUser.Remove(connId);
+                snapshot.Add((connId, record.Context, record.Groups.ToList()));
+            }
+            return snapshot;
         }
     }
 
@@ -80,11 +104,11 @@ public class ClinicHub : Hub
         var userConnections = TakeUserConnections(userId);
         if (userConnections.Count == 0) return;
 
-        foreach (var (connectionId, callerContext) in userConnections)
+        foreach (var (connectionId, callerContext, groups) in userConnections)
         {
-            if (ActiveGroupsByConnection.TryRemove(connectionId, out var groups) && hubContext != null)
+            if (hubContext != null)
             {
-                foreach (var groupName in groups.Keys)
+                foreach (var groupName in groups)
                 {
                     try
                     {
@@ -108,17 +132,31 @@ public class ClinicHub : Hub
         }
     }
 
-    private static void TrackGroup(string connectionId, string groupName)
+    private static bool TrackGroup(string connectionId, string groupName)
     {
-        var set = ActiveGroupsByConnection.GetOrAdd(connectionId, _ => new ConcurrentDictionary<string, byte>());
-        set[groupName] = 0;
+        lock (ConnectionRegistryLock)
+        {
+            if (!ConnectionToUser.TryGetValue(connectionId, out var userId))
+                return false;
+            if (!ActiveConnectionsByUser.TryGetValue(userId, out var userConnections) ||
+                !userConnections.TryGetValue(connectionId, out var record))
+                return false;
+            record.Groups.Add(groupName);
+            return true;
+        }
     }
 
     private static void UntrackGroup(string connectionId, string groupName)
     {
-        if (ActiveGroupsByConnection.TryGetValue(connectionId, out var set))
+        lock (ConnectionRegistryLock)
         {
-            set.TryRemove(groupName, out _);
+            if (!ConnectionToUser.TryGetValue(connectionId, out var userId))
+                return;
+            if (ActiveConnectionsByUser.TryGetValue(userId, out var userConnections) &&
+                userConnections.TryGetValue(connectionId, out var record))
+            {
+                record.Groups.Remove(groupName);
+            }
         }
     }
 
@@ -200,6 +238,25 @@ public class ClinicHub : Hub
         return null;
     }
 
+    private async Task TryAddToTrackedGroupAsync(string groupName)
+    {
+        if (Context.ConnectionAborted.IsCancellationRequested || !IsConnectionRegistered(Context.ConnectionId))
+            return;
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, groupName, Context.ConnectionAborted);
+        if (Context.ConnectionAborted.IsCancellationRequested || !TrackGroup(Context.ConnectionId, groupName))
+        {
+            try
+            {
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName);
+            }
+            catch
+            {
+                // Ignora conexão já encerrada
+            }
+        }
+    }
+
     public override async Task OnConnectedAsync()
     {
         var userIdRaw = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -221,21 +278,23 @@ public class ClinicHub : Hub
         catch (HubException)
         {
             UnregisterConnection(userId, Context.ConnectionId);
-            ActiveGroupsByConnection.TryRemove(Context.ConnectionId, out _);
             return;
         }
 
-        var ug = UserGroup(userId);
-        await Groups.AddToGroupAsync(Context.ConnectionId, ug);
-        TrackGroup(Context.ConnectionId, ug);
+        if (Context.ConnectionAborted.IsCancellationRequested || !IsConnectionRegistered(Context.ConnectionId))
+        {
+            UnregisterConnection(userId, Context.ConnectionId);
+            return;
+        }
+
+        await TryAddToTrackedGroupAsync(UserGroup(userId));
 
         var isSupervisor = liveUser != null
             ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor)
             : PatientAccessGuard.IsSupervisorOrAdmin(Context.User);
         if (isSupervisor)
         {
-            await Groups.AddToGroupAsync(Context.ConnectionId, SupervisorsGroup);
-            TrackGroup(Context.ConnectionId, SupervisorsGroup);
+            await TryAddToTrackedGroupAsync(SupervisorsGroup);
         }
 
         var isClinical = liveUser != null
@@ -243,15 +302,13 @@ public class ClinicHub : Hub
             : PatientAccessGuard.IsClinicalRole(Context.User);
         if (isClinical)
         {
-            await Groups.AddToGroupAsync(Context.ConnectionId, ClinicalStaffGroup);
-            TrackGroup(Context.ConnectionId, ClinicalStaffGroup);
+            await TryAddToTrackedGroupAsync(ClinicalStaffGroup);
         }
 
         // Todos os perfis autenticados autorizados na agenda recebem eventos operacionais sem PII sensível
         if (Context.User?.Identity?.IsAuthenticated == true)
         {
-            await Groups.AddToGroupAsync(Context.ConnectionId, ScheduleGroup);
-            TrackGroup(Context.ConnectionId, ScheduleGroup);
+            await TryAddToTrackedGroupAsync(ScheduleGroup);
         }
 
         await base.OnConnectedAsync();
@@ -264,7 +321,19 @@ public class ClinicHub : Hub
         {
             UnregisterConnection(userId, Context.ConnectionId);
         }
-        ActiveGroupsByConnection.TryRemove(Context.ConnectionId, out _);
+        else
+        {
+            lock (ConnectionRegistryLock)
+            {
+                if (ConnectionToUser.Remove(Context.ConnectionId, out var ownerId) &&
+                    ActiveConnectionsByUser.TryGetValue(ownerId, out var userConns))
+                {
+                    userConns.Remove(Context.ConnectionId);
+                    if (userConns.Count == 0)
+                        ActiveConnectionsByUser.Remove(ownerId);
+                }
+            }
+        }
         return base.OnDisconnectedAsync(exception);
     }
 
@@ -310,8 +379,15 @@ public class ClinicHub : Hub
         if (!await CanAccessPatientAsync(parsedId, liveUser))
             throw new HubException("Acesso negado ao grupo clínico deste paciente.");
 
+        if (Context.ConnectionAborted.IsCancellationRequested)
+            return;
+
         var group = PatientGroup(parsedId);
-        await Groups.AddToGroupAsync(Context.ConnectionId, group);
+        await Groups.AddToGroupAsync(Context.ConnectionId, group, Context.ConnectionAborted);
+        if (Context.ConnectionAborted.IsCancellationRequested)
+            return;
+
+        // Só rastreia se a conexão ainda estiver registrada (evita vazamento após OnDisconnectedAsync)
         TrackGroup(Context.ConnectionId, group);
     }
 

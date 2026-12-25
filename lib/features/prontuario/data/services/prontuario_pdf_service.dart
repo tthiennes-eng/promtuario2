@@ -731,6 +731,7 @@ class ProntuarioPdfService {
 
     doc.addPage(
       pw.MultiPage(
+        maxPages: 200,
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(24),
         build: (context) => widgets,
@@ -1109,6 +1110,7 @@ class ProntuarioPdfService {
 
     doc.addPage(
       pw.MultiPage(
+        maxPages: 200,
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(24),
         build: (context) => [

@@ -76,7 +76,11 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     }
 });
 
-builder.Services.AddSignalR();
+builder.Services.AddSignalR(options =>
+{
+    // Acomoda payloads clínicos de até 64 KB (ClinicHub.MaxOdontogramPayloadBytes) + envelope JSON do SignalR
+    options.MaximumReceiveMessageSize = 96 * 1024;
+});
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, SecurityAuditAuthorizationHandler>();
 
 builder.Services.AddControllers(options =>

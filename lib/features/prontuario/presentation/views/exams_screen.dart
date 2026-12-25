@@ -179,13 +179,19 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         final bytes = response.data;
         if (bytes != null && bytes.isNotEmpty) {
           final tempDir = await getTemporaryDirectory();
-          final ext = attachment.fileExtension.isNotEmpty ? attachment.fileExtension : 'bin';
-          var safeName = (attachment.description?.trim().isNotEmpty ?? false)
-              ? attachment.description!.trim().replaceAll(RegExp(r'[^\w\.\-]'), '_')
-              : 'anexo_${attachment.id}.$ext';
-          if (p.extension(safeName).isEmpty) {
-            safeName = '$safeName.$ext';
+          final rawExt = attachment.fileExtension.trim().toLowerCase();
+          final ext = RegExp(r'^[a-z0-9]{1,10}$').hasMatch(rawExt) ? rawExt : 'bin';
+          var rawBase = (attachment.description?.trim().isNotEmpty ?? false)
+              ? attachment.description!.trim()
+              : 'anexo_${attachment.id}';
+          if (rawBase.toLowerCase().endsWith('.$ext')) {
+            rawBase = rawBase.substring(0, rawBase.length - ext.length - 1);
           }
+          final safeBase = rawBase
+              .replaceAll(RegExp(r'[^\w\-]'), '_')
+              .replaceAll(RegExp(r'_+'), '_')
+              .replaceAll(RegExp(r'^_+|_+$'), '');
+          final safeName = '${safeBase.isEmpty ? 'anexo_${attachment.id}' : safeBase}.$ext';
           final file = File(p.join(tempDir.path, safeName));
           await file.writeAsBytes(bytes, flush: true);
           target = file.path;

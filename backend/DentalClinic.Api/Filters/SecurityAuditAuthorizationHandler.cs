@@ -35,12 +35,19 @@ public sealed class SecurityAuditAuthorizationHandler : IAuthorizationMiddleware
             }
             if (_unauthorizedRateByIp.Count > MaxTrackedIps)
             {
-                _unauthorizedRateByIp.Clear();
+                var toRemove = _unauthorizedRateByIp
+                    .OrderBy(kv => kv.Value.WindowStartUtc)
+                    .Take(_unauthorizedRateByIp.Count / 2)
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var key in toRemove)
+                {
+                    _unauthorizedRateByIp.TryRemove(key, out _);
+                }
             }
         }
 
-        var allowed = true;
-        _unauthorizedRateByIp.AddOrUpdate(
+        var updated = _unauthorizedRateByIp.AddOrUpdate(
             ip,
             _ => (now, 1),
             (_, existing) =>
@@ -49,14 +56,13 @@ public sealed class SecurityAuditAuthorizationHandler : IAuthorizationMiddleware
                 {
                     return (now, 1);
                 }
-                if (existing.Count >= MaxUnauthorizedAuditsPerIpPerMinute)
+                if (existing.Count > MaxUnauthorizedAuditsPerIpPerMinute)
                 {
-                    allowed = false;
                     return existing;
                 }
                 return (existing.WindowStartUtc, existing.Count + 1);
             });
-        return allowed;
+        return updated.Count <= MaxUnauthorizedAuditsPerIpPerMinute;
     }
 
     public async Task HandleAsync(

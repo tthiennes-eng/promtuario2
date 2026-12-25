@@ -675,6 +675,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
       doc.addPage(
         pw.MultiPage(
+          maxPages: 200,
           pageFormat: PdfPageFormat.a4,
           margin: const pw.EdgeInsets.all(24),
           build: (_) => [

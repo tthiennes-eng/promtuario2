@@ -492,7 +492,11 @@ public class TreatmentPlansController : ControllerBase
             // Impede reabrir plano Completed ou alterar plano Cancelled via AddItem (HIGH-02)
             if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
             {
-                return Conflict(new { message = "Este plano já está concluído ou cancelado. Crie um novo plano de tratamento para adicionar procedimentos." });
+                return Conflict(new
+                {
+                    code = "PLAN_TERMINAL",
+                    message = "Este plano já está concluído ou cancelado. Crie um novo plano de tratamento para adicionar procedimentos."
+                });
             }
 
             if (request.Id.HasValue && request.Id.Value != Guid.Empty)
@@ -505,7 +509,11 @@ public class TreatmentPlansController : ControllerBase
                 var ownerPlanId = await _repository.GetItemOwnerPlanIdAsync(request.Id.Value);
                 if (ownerPlanId.HasValue && ownerPlanId.Value != plan.Id)
                 {
-                    return Conflict(new { message = "Já existe um procedimento com este identificador em outro plano de tratamento." });
+                    return Conflict(new
+                    {
+                        code = "ITEM_CONFLICT",
+                        message = "Já existe um procedimento com este identificador em outro plano de tratamento."
+                    });
                 }
             }
 
@@ -534,7 +542,11 @@ public class TreatmentPlansController : ControllerBase
         catch (DbUpdateException ex)
         {
             _logger.LogWarning(ex, "Conflito concorrente ao adicionar item ao plano {PlanId}.", id);
-            return Conflict(new { message = "Conflito concorrente ao adicionar procedimento ao plano. Recarregue e tente novamente." });
+            return Conflict(new
+            {
+                code = "CONCURRENT_UPDATE",
+                message = "Conflito concorrente ao adicionar procedimento ao plano. Recarregue e tente novamente."
+            });
         }
         finally
         {
@@ -613,7 +625,11 @@ public class TreatmentPlansController : ControllerBase
         catch (DbUpdateException ex)
         {
             _logger.LogWarning(ex, "Conflito concorrente ao atualizar status do item {ItemId} no plano {PlanId}.", itemId, planId);
-            return Conflict(new { message = "Conflito concorrente ao atualizar procedimento. Recarregue e tente novamente." });
+            return Conflict(new
+            {
+                code = "CONCURRENT_UPDATE",
+                message = "Conflito concorrente ao atualizar procedimento. Recarregue e tente novamente."
+            });
         }
         finally
         {
@@ -652,7 +668,13 @@ public class TreatmentPlansController : ControllerBase
             if (patientError != null) return patientError;
 
             if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
-                return Conflict(new { message = "Não é possível remover itens de um plano já concluído ou cancelado." });
+            {
+                return Conflict(new
+                {
+                    code = "PLAN_TERMINAL",
+                    message = "Não é possível remover itens de um plano já concluído ou cancelado."
+                });
+            }
 
             // Após aprovado/em andamento, somente Professor, Coordenador ou Admin podem remover itens
             if (plan.Status != TreatmentPlanStatus.Draft && !IsSupervisor())
@@ -667,7 +689,11 @@ public class TreatmentPlansController : ControllerBase
         catch (DbUpdateException ex)
         {
             _logger.LogWarning(ex, "Conflito concorrente ao remover item {ItemId} do plano {PlanId}.", itemId, planId);
-            return Conflict(new { message = "Conflito concorrente ao remover procedimento do plano. Recarregue e tente novamente." });
+            return Conflict(new
+            {
+                code = "CONCURRENT_UPDATE",
+                message = "Conflito concorrente ao remover procedimento do plano. Recarregue e tente novamente."
+            });
         }
         finally
         {
@@ -707,7 +733,11 @@ public class TreatmentPlansController : ControllerBase
         catch (DbUpdateException ex)
         {
             _logger.LogWarning(ex, "Conflito concorrente ao aprovar plano {PlanId}.", id);
-            return Conflict(new { message = "Conflito concorrente ao aprovar o plano. Recarregue e tente novamente." });
+            return Conflict(new
+            {
+                code = "CONCURRENT_UPDATE",
+                message = "Conflito concorrente ao aprovar o plano. Recarregue e tente novamente."
+            });
         }
         finally
         {

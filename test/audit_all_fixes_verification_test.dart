@@ -2117,7 +2117,148 @@ void main() {
       expect(pending, hasLength(1));
       expect(pending.single.isSynced, isFalse);
     });
+
+    test('[ALTO] refreshAccessToken descarta retorno obsoleto se ocorrer logout ou troca de usuário durante o voo', () async {
+      String? accessToken = 'access-a';
+      String? refreshToken = 'refresh-a';
+      var expiredNotified = 0;
+
+      final memStorage = _SessionRaceStorage(
+        getAccess: () => accessToken,
+        getRefresh: () => refreshToken,
+        onSave: (a, r) {
+          accessToken = a;
+          refreshToken = r;
+        },
+        onClear: () {
+          accessToken = null;
+          refreshToken = null;
+        },
+      );
+
+      final client = ApiClient(
+        memStorage,
+        'localhost:5000',
+        onSessionExpired: () => expiredNotified++,
+      );
+      client.instance.interceptors.clear();
+      client.instance.interceptors.add(
+        InterceptorsWrapper(onRequest: (options, handler) async {
+          if (options.path.contains('auth/refresh')) {
+            final sent = (options.data as Map)['refreshToken'];
+            if (sent == 'refresh-a') {
+              // Simula logout de A + login de B enquanto o refresh de A está em andamento
+              accessToken = 'access-b';
+              refreshToken = 'refresh-b';
+              handler.resolve(Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'accessToken': 'new-access-a-stale',
+                  'refreshToken': 'new-refresh-a-stale',
+                },
+              ));
+              return;
+            }
+            // Segundo cenário: refresh de B falha com 401 depois de B já ter trocado para C
+            accessToken = 'access-c';
+            refreshToken = 'refresh-c';
+            handler.reject(DioException(
+              requestOptions: options,
+              response: Response(requestOptions: options, statusCode: 401, data: {'message': 'Revoked'}),
+            ));
+            return;
+          }
+          handler.next(options);
+        }),
+      );
+
+      final staleOk = await client.refreshAccessToken();
+      expect(staleOk, isNull);
+      expect(accessToken, 'access-b');
+      expect(refreshToken, 'refresh-b');
+      expect(expiredNotified, 0);
+
+      final stale401 = await client.refreshAccessToken();
+      expect(stale401, isNull);
+      expect(accessToken, 'access-c');
+      expect(refreshToken, 'refresh-c');
+      expect(expiredNotified, 0);
+    });
+
+    test('[MÉDIO] getRegistrationQueue continua paginando quando página 1 retorna menos de 200 itens mas X-Total-Count indica mais páginas', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final requestedPages = <int>[];
+
+      final api = _buildMockApiClient((options, handler) async {
+        final page = (options.queryParameters['page'] as num?)?.toInt() ?? 1;
+        requestedPages.add(page);
+        final items = page == 1
+            ? List.generate(
+                199,
+                (i) => {
+                  'patientId': 'pf-pat-$i',
+                  'patientName': 'Paciente $i',
+                  'prontuarioCode': 'PR-${i.toString().padLeft(6, '0')}',
+                  'registrationOrder': i + 1,
+                  'queueStatus': 'Aguardando agendamento',
+                  'pendingProceduresCount': 0,
+                  'completedProceduresCount': 0,
+                },
+              )
+            : [
+                {
+                  'patientId': 'pf-pat-page2',
+                  'patientName': 'Paciente Página 2',
+                  'prontuarioCode': 'PR-000201',
+                  'registrationOrder': 201,
+                  'queueStatus': 'Aguardando agendamento',
+                  'pendingProceduresCount': 0,
+                  'completedProceduresCount': 0,
+                },
+              ];
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 200,
+          headers: Headers.fromMap({'X-Total-Count': ['205']}),
+          data: items,
+        ));
+      });
+
+      final queue = await AppointmentRepository(api, db).getRegistrationQueue();
+      expect(requestedPages, equals([1, 2]));
+      expect(queue.any((q) => q.patientId == 'pf-pat-page2'), isTrue);
+    });
   });
+}
+
+class _SessionRaceStorage extends _StubStorage {
+  final String? Function() getAccess;
+  final String? Function() getRefresh;
+  final void Function(String access, String refresh) onSave;
+  final void Function() onClear;
+
+  _SessionRaceStorage({
+    required this.getAccess,
+    required this.getRefresh,
+    required this.onSave,
+    required this.onClear,
+  });
+
+  @override
+  Future<String?> getAccessToken() async => getAccess();
+
+  @override
+  Future<String?> getRefreshToken() async => getRefresh();
+
+  @override
+  Future<void> saveTokens({required String access, required String refresh, bool? persist}) async {
+    onSave(access, refresh);
+  }
+
+  @override
+  Future<void> clearSession() async => onClear();
 }
 
 class _MutableOwnerStorage extends _StubStorage {

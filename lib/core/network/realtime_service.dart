@@ -19,6 +19,7 @@ class RealtimeService {
   int _generation = 0;
   final Map<String, List<void Function(List<Object?>?)>> _listeners = {};
   final Map<String, int> _patientGroupRefCounts = {};
+  final Set<String> _joinedOnCurrentConnection = {};
   final Map<String, Timer> _pendingLeaveTimers = {};
   final Map<String, Future<void>> _patientGroupOps = {};
   final _logger = Logger('RealtimeService');
@@ -78,6 +79,7 @@ class RealtimeService {
 
   Future<void> _rejoinActivePatientGroups(HubConnection connection) async {
     if (connection.state != HubConnectionState.Connected) return;
+    _joinedOnCurrentConnection.clear();
     final activeIds = List<String>.from(_patientGroupRefCounts.keys);
     for (final pid in activeIds) {
       if ((_patientGroupRefCounts[pid] ?? 0) <= 0) continue;
@@ -89,6 +91,10 @@ class RealtimeService {
         }
         try {
           await connection.invoke('JoinPatientGroup', args: [pid]);
+          if (identical(_hubConnection, connection) &&
+              (_patientGroupRefCounts[pid] ?? 0) > 0) {
+            _joinedOnCurrentConnection.add(pid);
+          }
         } catch (e) {
           _logger.fine('Aviso ao ingressar no grupo clínico do paciente $pid: $e');
         }
@@ -102,21 +108,30 @@ class RealtimeService {
     final normalized = patientId.trim();
     if (normalized.isEmpty) return;
 
-    // Cancela saída pendente de um invalidateSelf() recente sem reenviar RPCs redundantes.
+    // Cancela saída pendente de um invalidateSelf() recente.
     final pendingLeave = _pendingLeaveTimers.remove(normalized);
     final hadPendingLeave = pendingLeave != null;
     pendingLeave?.cancel();
 
     final prev = _patientGroupRefCounts[normalized] ?? 0;
     _patientGroupRefCounts[normalized] = prev + 1;
-    if (prev > 0 || hadPendingLeave) return;
+    // Só dispensa novo JoinPatientGroup se a conexão atual já confirmou inscrição neste grupo.
+    if ((prev > 0 || hadPendingLeave) &&
+        _joinedOnCurrentConnection.contains(normalized)) {
+      return;
+    }
 
     await _enqueuePatientGroupOp(normalized, () async {
       if ((_patientGroupRefCounts[normalized] ?? 0) <= 0) return;
       final conn = _hubConnection;
       if (conn != null && conn.state == HubConnectionState.Connected) {
+        if (_joinedOnCurrentConnection.contains(normalized)) return;
         try {
           await conn.invoke('JoinPatientGroup', args: [normalized]);
+          if (identical(_hubConnection, conn) &&
+              (_patientGroupRefCounts[normalized] ?? 0) > 0) {
+            _joinedOnCurrentConnection.add(normalized);
+          }
         } catch (e) {
           _logger.fine('Aviso ao entrar em JoinPatientGroup($normalized): $e');
         }
@@ -141,6 +156,7 @@ class RealtimeService {
         unawaited(_enqueuePatientGroupOp(normalized, () async {
           if (scheduledGen != _generation) return;
           if ((_patientGroupRefCounts[normalized] ?? 0) > 0) return;
+          _joinedOnCurrentConnection.remove(normalized);
           final conn = _hubConnection;
           if (conn != null && conn.state == HubConnectionState.Connected) {
             try {
@@ -183,6 +199,7 @@ class RealtimeService {
       // Encerra qualquer instância anterior antes de criar nova conexão
       final previous = _hubConnection;
       _hubConnection = null;
+      _joinedOnCurrentConnection.clear();
       if (previous != null) {
         try {
           await previous.stop();
@@ -213,6 +230,7 @@ class RealtimeService {
 
       connection.onreconnected(({connectionId}) {
         if (gen == _generation && identical(_hubConnection, connection)) {
+          _joinedOnCurrentConnection.clear();
           unawaited(_rejoinActivePatientGroups(connection));
         }
       });
@@ -269,6 +287,7 @@ class RealtimeService {
   /// Encerra a conexão atual e invalida qualquer init() concorrente em andamento.
   Future<void> stop() async {
     _generation++;
+    _joinedOnCurrentConnection.clear();
     for (final timer in _pendingLeaveTimers.values) {
       timer.cancel();
     }

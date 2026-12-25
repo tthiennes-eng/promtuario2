@@ -124,18 +124,25 @@ class _BloodPressureHistoryScreenState
 
   Future<void> _pickDate(int index) async {
     final entry = _entries[index];
+    final firstDate = DateTime(2000);
+    final lastDate = DateTime(2100);
     DateTime initialDate = DateTime.now();
     if (entry.date.trim().isNotEmpty) {
       try {
         initialDate = DateFormat(_dateFmt).parseStrict(entry.date.trim());
       } catch (_) {}
     }
+    if (initialDate.isBefore(firstDate)) {
+      initialDate = firstDate;
+    } else if (initialDate.isAfter(lastDate)) {
+      initialDate = lastDate;
+    }
 
     final picked = await showDatePicker(
       context: context,
       initialDate: initialDate,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+      firstDate: firstDate,
+      lastDate: lastDate,
     );
     if (picked == null || !mounted) return;
 

@@ -259,10 +259,11 @@ class AppointmentRepository implements IAppointmentRepository {
             }
           }
 
-          if (pageItems.length < pageSize) {
-            break;
-          }
-          if (totalCount != null && page * pageSize >= totalCount) {
+          if (totalCount != null) {
+            if (page * pageSize >= totalCount) {
+              break;
+            }
+          } else if (pageItems.length < pageSize) {
             break;
           }
         }

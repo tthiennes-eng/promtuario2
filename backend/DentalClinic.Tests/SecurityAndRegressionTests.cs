@@ -1760,6 +1760,51 @@ public class SecurityAndRegressionTests
         Assert.Equal(1, db.LogsAuditoria.Count(l => l.Acao == "AUTH_FORBIDDEN"));
     }
 
+    [Fact]
+    public async Task AuthService_RefreshToken_SetsSecurityRevokedUserIdOnlyOnConfirmedReplay()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var hasher = new PasswordHasher();
+        var user = NewUser("Usuário Replay", "replay@ufma.br", UserRole.Professor, hasher.HashPassword("SenhaForte123!"));
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var cfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "TestSecretKeyWithMoreThan32Characters123456!",
+                ["Jwt:Issuer"] = "DentalClinic.Api",
+                ["Jwt:Audience"] = "DentalClinic.App",
+                ["Jwt:RefreshTokenExpirationDays"] = "14"
+            })
+            .Build();
+        var authService = new AuthService(
+            new UserRepository(db),
+            new UserSessionRepository(db),
+            new TokenService(cfg),
+            hasher,
+            NullLogger<AuthService>.Instance,
+            cfg);
+
+        var login = await authService.AuthenticateAsync(new LoginDto("replay@ufma.br", "SenhaForte123!"));
+        Assert.True(login.Success);
+        var rawRefresh1 = login.Data!.RefreshToken;
+
+        // Refresh inválido (não-replay): SecurityRevokedUserId deve ser null
+        var unknownResult = await authService.RefreshTokenAsync(new RefreshTokenRequest("non-existent-refresh-token"));
+        Assert.False(unknownResult.Success);
+        Assert.Null(unknownResult.SecurityRevokedUserId);
+
+        // Rotação legítima
+        var rotated = await authService.RefreshTokenAsync(new RefreshTokenRequest(rawRefresh1));
+        Assert.True(rotated.Success);
+
+        // Replay real do token já rotacionado: SecurityRevokedUserId == user.Id
+        var replayResult = await authService.RefreshTokenAsync(new RefreshTokenRequest(rawRefresh1));
+        Assert.False(replayResult.Success);
+        Assert.Equal(user.Id, replayResult.SecurityRevokedUserId);
+    }
+
     private sealed class StubAuthService : Microsoft.AspNetCore.Authentication.IAuthenticationService
     {
         public Task<Microsoft.AspNetCore.Authentication.AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) =>

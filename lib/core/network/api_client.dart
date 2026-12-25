@@ -345,8 +345,14 @@ class ApiClient {
     final completer = Completer<String?>();
     _refreshCompleter = completer;
 
+    String? sentRefreshToken;
     try {
       // Revalida após adquirir o lock caso outro fluxo tenha finalizado no intervalo.
+      if (OfflineDemoSession.isActive) {
+        completer.complete(null);
+        return null;
+      }
+
       if (failedAccessToken != null && failedAccessToken.isNotEmpty) {
         final currentAccess = await _storage.getAccessToken();
         if (currentAccess != null &&
@@ -358,6 +364,7 @@ class ApiClient {
       }
 
       final refreshToken = await _storage.getRefreshToken();
+      sentRefreshToken = refreshToken;
       if (refreshToken == null || refreshToken.isEmpty) {
         await _storage.clearSession();
         if (notifyOnExpired) _onSessionExpired?.call();
@@ -378,6 +385,13 @@ class ApiClient {
         ),
       );
 
+      // Protege contra corrida com logout, entrada no Modo Demo ou login de outro usuário em PC compartilhado.
+      Future<bool> isSameActiveSession() async {
+        if (OfflineDemoSession.isActive) return false;
+        final currentRefresh = await _storage.getRefreshToken();
+        return currentRefresh != null && currentRefresh == sentRefreshToken;
+      }
+
       if (refreshResponse.statusCode == 200 && refreshResponse.data is Map) {
         final body = Map<String, dynamic>.from(refreshResponse.data as Map);
         final newAccess = body['accessToken']?.toString();
@@ -386,6 +400,10 @@ class ApiClient {
             newAccess.isNotEmpty &&
             newRefresh != null &&
             newRefresh.isNotEmpty) {
+          if (!await isSameActiveSession()) {
+            completer.complete(null);
+            return null;
+          }
           await _storage.saveTokens(
             access: newAccess,
             refresh: newRefresh,
@@ -406,7 +424,8 @@ class ApiClient {
       }
 
       final status = refreshResponse.statusCode ?? 0;
-      if (status == 400 || status == 401 || status == 403) {
+      if ((status == 400 || status == 401 || status == 403) &&
+          await isSameActiveSession()) {
         await _storage.clearSession();
         if (notifyOnExpired) _onSessionExpired?.call();
       }
@@ -414,11 +433,17 @@ class ApiClient {
       return null;
     } on DioException catch (e) {
       final status = e.response?.statusCode;
-      // Só encerra a sessão se o servidor explicitamente rejeitou o refresh token;
-      // quedas temporárias de rede/timeout não devem deslogar o usuário.
+      // Só encerra a sessão se o servidor explicitamente rejeitou o refresh token da MESMA sessão ativa;
+      // quedas temporárias de rede/timeout ou troca de usuário não devem deslogar o novo usuário.
       if (status == 400 || status == 401 || status == 403) {
-        await _storage.clearSession();
-        if (notifyOnExpired) _onSessionExpired?.call();
+        final currentRefresh = await _storage.getRefreshToken();
+        if (!OfflineDemoSession.isActive &&
+            sentRefreshToken != null &&
+            currentRefresh != null &&
+            currentRefresh == sentRefreshToken) {
+          await _storage.clearSession();
+          if (notifyOnExpired) _onSessionExpired?.call();
+        }
       }
       completer.complete(null);
       return null;

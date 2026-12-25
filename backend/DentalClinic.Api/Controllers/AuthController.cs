@@ -205,14 +205,26 @@ public class AuthController : ControllerBase
                 return false;
         }
 
-        if (ForgotPasswordEmailCooldown.TryGetValue(normalizedEmail, out var lastSent) &&
-            now - lastSent < ForgotEmailCooldownWindow)
-        {
-            return false;
-        }
+        var allowed = false;
+        ForgotPasswordEmailCooldown.AddOrUpdate(
+            normalizedEmail,
+            _ =>
+            {
+                allowed = true;
+                return now;
+            },
+            (_, existing) =>
+            {
+                if (now - existing < ForgotEmailCooldownWindow)
+                {
+                    allowed = false;
+                    return existing;
+                }
+                allowed = true;
+                return now;
+            });
 
-        ForgotPasswordEmailCooldown[normalizedEmail] = now;
-        return true;
+        return allowed;
     }
 
     private async Task TryWriteAuthAuditAsync(Guid? userId, string action, string detailsJson)
@@ -303,21 +315,16 @@ public class AuthController : ControllerBase
 
         if (!result.Success)
         {
-            Guid? compromisedUserId = null;
-            if (!string.IsNullOrWhiteSpace(request?.RefreshToken))
+            // Derruba conexões SignalR somente quando AuthService confirmou replay real de token revogado,
+            // evitando desconectar usuário legítimo em corrida benigna de refresh paralelo.
+            if (result.SecurityRevokedUserId.HasValue)
             {
-                var sessionRepo = HttpContext?.RequestServices?.GetService<IUserSessionRepository>();
-                if (sessionRepo != null)
-                {
-                    var session = await sessionRepo.GetByTokenAsync(request.RefreshToken);
-                    if (session != null && session.IsRevoked)
-                    {
-                        compromisedUserId = session.UserId;
-                        await ClinicHub.RevokeUserConnectionsAsync(_hubContext, session.UserId);
-                    }
-                }
+                await ClinicHub.RevokeUserConnectionsAsync(_hubContext, result.SecurityRevokedUserId.Value);
             }
-            await TryWriteAuthAuditAsync(compromisedUserId, "REFRESH_FAILED", JsonSerializer.Serialize(new { reason = result.Message }));
+            await TryWriteAuthAuditAsync(
+                result.SecurityRevokedUserId,
+                result.SecurityRevokedUserId.HasValue ? "REFRESH_REPLAY_DETECTED" : "REFRESH_FAILED",
+                JsonSerializer.Serialize(new { reason = result.Message }));
             return Unauthorized(new { message = result.Message });
         }
 

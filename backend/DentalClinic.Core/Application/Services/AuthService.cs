@@ -138,7 +138,7 @@ public class AuthService : IAuthService
                 "ALERTA DE SEGURANÇA: Reuso de refresh token revogado detectado para usuário {UserId}. Revogando todas as sessões ativas.",
                 session.UserId);
             await _sessionRepository.RevokeAllUserSessionsAsync(session.UserId);
-            return Result<TokenDto>.Failure("Sessão inválida ou reutilizada. Faça login novamente.");
+            return Result<TokenDto>.SecurityFailure("Sessão inválida ou reutilizada. Faça login novamente.", session.UserId);
         }
 
         if (!session.IsActive)
