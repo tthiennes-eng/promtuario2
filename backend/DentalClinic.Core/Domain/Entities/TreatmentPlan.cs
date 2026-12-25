@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace DentalClinic.Core.Domain.Entities;
 
@@ -10,6 +11,7 @@ namespace DentalClinic.Core.Domain.Entities;
 public sealed class TreatmentPlan : Entity
 {
     public Guid PatientId { get; private set; }
+    [JsonIgnore]
     public Patient Patient { get; private set; } = null!;
 
     public string Description { get; private set; } = string.Empty;
@@ -17,6 +19,7 @@ public sealed class TreatmentPlan : Entity
     public List<TreatmentItem> Items { get; private set; } = new();
 
     public Guid CreatedByUserId { get; private set; }
+    [JsonIgnore]
     public User CreatedBy { get; private set; } = null!;
 
     public TreatmentPlanStatus Status { get; private set; }

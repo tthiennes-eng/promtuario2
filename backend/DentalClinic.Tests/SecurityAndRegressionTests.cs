@@ -1101,4 +1101,59 @@ public class SecurityAndRegressionTests
         var overlap = await profController.AssignStudent(appt2.Id, new AssignStudentRequest(student.Id, "Carlos / Ana"));
         Assert.IsType<ConflictObjectResult>(overlap);
     }
+
+    [Fact]
+    public void EntitySerialization_NeverLeaksPasswordHashOrNavigationGraphs()
+    {
+        var user = NewUser("Usuário Seguro", "seguro@ufma.br", UserRole.Professor, "HASH_SECRETO_999");
+        var userJson = JsonSerializer.Serialize(user);
+        Assert.DoesNotContain("HASH_SECRETO_999", userJson);
+        Assert.DoesNotContain("PasswordHash", userJson);
+
+        var patient = NewPatient("Paciente Seguro");
+        var plan = TreatmentPlan.Create(patient.Id, user.Id, "Plano Seguro");
+        typeof(TreatmentPlan).GetProperty("Patient")!.SetValue(plan, patient);
+        typeof(TreatmentPlan).GetProperty("CreatedBy")!.SetValue(plan, user);
+        var planJson = JsonSerializer.Serialize(plan);
+        Assert.DoesNotContain("HASH_SECRETO_999", planJson);
+        Assert.DoesNotContain("\"Patient\":", planJson);
+        Assert.DoesNotContain("\"CreatedBy\":", planJson);
+
+        var anexo = Anexo.Create(patient.Id, "rx.png", "Radiografia", "/uploads/rx.png", 1024, user.Id);
+        anexo.Paciente = patient;
+        anexo.CriadoPor = user;
+        var anexoJson = JsonSerializer.Serialize(anexo);
+        Assert.DoesNotContain("HASH_SECRETO_999", anexoJson);
+        Assert.DoesNotContain("\"Paciente\":", anexoJson);
+        Assert.DoesNotContain("\"CriadoPor\":", anexoJson);
+    }
+
+    [Fact]
+    public async Task EvolutionsController_Create_RejectsMissingOrInactivePatient()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var inactivePatient = NewPatient("Paciente Inativo", "39053344705");
+        inactivePatient.IsActive = false;
+        db.Patients.Add(inactivePatient);
+
+        var prof = NewUser("Prof. Evolução", "profevo@ufma.br", UserRole.Professor, "hash");
+        db.Users.Add(prof);
+        await db.SaveChangesAsync();
+
+        var controller = new EvolutionsController(
+            new ProntuarioRepository(db),
+            NullLogger<EvolutionsController>.Instance,
+            null!,
+            new AppointmentRepository(db),
+            new UserRepository(db),
+            new TreatmentPlanRepository(db),
+            new PatientRepository(db))
+            .WithUser("Professor", prof.Id);
+
+        var missingRes = await controller.Create(new CreateEvolutionRequest(Guid.NewGuid(), "Teste", prof.Id, null));
+        Assert.IsType<NotFoundObjectResult>(missingRes);
+
+        var inactiveRes = await controller.Create(new CreateEvolutionRequest(inactivePatient.Id, "Teste", prof.Id, null));
+        Assert.IsType<BadRequestObjectResult>(inactiveRes);
+    }
 }

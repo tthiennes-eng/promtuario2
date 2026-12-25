@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 using DentalClinic.Core.Domain.ValueObjects;
 
 namespace DentalClinic.Core.Domain.Entities;
@@ -16,6 +17,7 @@ public class User : Entity
     public Email EmailAddress { get; set; } = null!;
 
     [Required]
+    [JsonIgnore]
     public string PasswordHash { get; set; } = string.Empty;
 
     public CPF? CPF { get; set; }

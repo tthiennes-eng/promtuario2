@@ -21,6 +21,7 @@ public class EvolutionsController : ControllerBase
     private readonly IAppointmentRepository? _appointmentRepository;
     private readonly IUserRepository? _userRepository;
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
+    private readonly IPatientRepository? _patientRepository;
 
     public EvolutionsController(
         IProntuarioRepository prontuarioRepository,
@@ -28,7 +29,8 @@ public class EvolutionsController : ControllerBase
         IHubContext<ClinicHub> hubContext,
         IAppointmentRepository? appointmentRepository = null,
         IUserRepository? userRepository = null,
-        ITreatmentPlanRepository? treatmentPlanRepository = null)
+        ITreatmentPlanRepository? treatmentPlanRepository = null,
+        IPatientRepository? patientRepository = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _logger = logger;
@@ -36,6 +38,7 @@ public class EvolutionsController : ControllerBase
         _appointmentRepository = appointmentRepository;
         _userRepository = userRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
+        _patientRepository = patientRepository;
     }
 
     private static string ResolveProfessorDisplayName(DentalClinic.Core.Domain.Entities.Evolution evolution)
@@ -107,6 +110,15 @@ public class EvolutionsController : ControllerBase
             return BadRequest(new { message = "Paciente inválido." });
         if (string.IsNullOrWhiteSpace(request.Description))
             return BadRequest(new { message = "A descrição da evolução não pode ser vazia." });
+
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(request.PatientId);
+            if (patient == null)
+                return NotFound(new { message = "Paciente não encontrado." });
+            if (!patient.IsActive)
+                return BadRequest(new { message = "Não é possível registrar evolução para um paciente inativo." });
+        }
 
         // Valida vínculo horizontal de aluno com o paciente (CRIT-05)
         if (!DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User))
@@ -187,6 +199,12 @@ public class EvolutionsController : ControllerBase
         }
         catch (Exception ex)
         {
+            var root = ex;
+            while (root.InnerException != null) root = root.InnerException;
+            if (root.Message.Contains("23503", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "Referência inválida de paciente, clínica ou supervisor." });
+            }
             _logger.LogError(ex, "Erro ao registrar evolução clínica.");
             return StatusCode(500, new { message = "Erro interno ao registrar evolução clínica." });
         }

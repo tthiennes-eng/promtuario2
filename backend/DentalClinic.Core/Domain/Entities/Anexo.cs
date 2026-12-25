@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace DentalClinic.Core.Domain.Entities;
 
@@ -9,6 +10,7 @@ public class Anexo : Entity
     public Guid PacienteId { get; set; }
 
     [ForeignKey("PacienteId")]
+    [JsonIgnore]
     public virtual Patient? Paciente { get; set; }
 
     [Required]
@@ -29,6 +31,7 @@ public class Anexo : Entity
     public Guid? CriadoPorId { get; set; }
 
     [ForeignKey("CriadoPorId")]
+    [JsonIgnore]
     public virtual User? CriadoPor { get; set; }
 
     [MaxLength(255)]
