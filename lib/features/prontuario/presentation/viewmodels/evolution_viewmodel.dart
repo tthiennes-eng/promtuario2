@@ -8,8 +8,14 @@ import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_sum
 class EvolutionViewModel extends StateNotifier<AsyncValue<List<Evolution>>> {
   final Ref ref;
   final String patientId;
+  final KeepAliveLink Function()? _keepAlive;
 
-  EvolutionViewModel(this.ref, this.patientId) : super(const AsyncValue.loading()) {
+  EvolutionViewModel(
+    this.ref,
+    this.patientId, {
+    KeepAliveLink Function()? keepAlive,
+  })  : _keepAlive = keepAlive,
+        super(const AsyncValue.loading()) {
     _init();
   }
 
@@ -35,40 +41,55 @@ class EvolutionViewModel extends StateNotifier<AsyncValue<List<Evolution>>> {
     String? clinicId,
   }) async {
     if (!mounted) return;
-    final repo = ref.read(prontuarioRepositoryProvider);
-    await repo.addEvolution(
-      patientId,
-      description,
-      professorId,
-      clinicId: clinicId,
-    );
-    if (!mounted) return;
-    final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
-    if (!mounted) return;
-    state = result;
-    _invalidateSummary();
+    final link = _keepAlive?.call();
+    try {
+      final repo = ref.read(prontuarioRepositoryProvider);
+      await repo.addEvolution(
+        patientId,
+        description,
+        professorId,
+        clinicId: clinicId,
+      );
+      if (!mounted) return;
+      final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
+      if (!mounted) return;
+      state = result;
+      _invalidateSummary();
+    } finally {
+      link?.close();
+    }
   }
 
   Future<void> signEvolution(String evolutionId) async {
     if (!mounted) return;
-    final repo = ref.read(prontuarioRepositoryProvider);
-    await repo.signEvolution(evolutionId);
-    if (!mounted) return;
-    final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
-    if (!mounted) return;
-    state = result;
-    _invalidateSummary();
+    final link = _keepAlive?.call();
+    try {
+      final repo = ref.read(prontuarioRepositoryProvider);
+      await repo.signEvolution(evolutionId);
+      if (!mounted) return;
+      final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
+      if (!mounted) return;
+      state = result;
+      _invalidateSummary();
+    } finally {
+      link?.close();
+    }
   }
 
   Future<void> deleteEvolution(String evolutionId) async {
     if (!mounted) return;
-    final repo = ref.read(prontuarioRepositoryProvider);
-    await repo.deleteEvolution(evolutionId);
-    if (!mounted) return;
-    final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
-    if (!mounted) return;
-    state = result;
-    _invalidateSummary();
+    final link = _keepAlive?.call();
+    try {
+      final repo = ref.read(prontuarioRepositoryProvider);
+      await repo.deleteEvolution(evolutionId);
+      if (!mounted) return;
+      final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));
+      if (!mounted) return;
+      state = result;
+      _invalidateSummary();
+    } finally {
+      link?.close();
+    }
   }
 }
 
@@ -78,7 +99,7 @@ final evolutionViewModelProvider = StateNotifierProvider.autoDispose
   ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
-  final notifier = EvolutionViewModel(ref, patientId);
+  final notifier = EvolutionViewModel(ref, patientId, keepAlive: ref.keepAlive);
 
   void onProntuarioUpdated(List<Object?>? args) {
     if (args != null && args.isNotEmpty && args.first is Map) {

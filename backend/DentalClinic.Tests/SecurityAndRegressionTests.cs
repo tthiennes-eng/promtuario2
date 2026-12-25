@@ -1683,4 +1683,100 @@ public class SecurityAndRegressionTests
             "Student"));
         Assert.IsType<BadRequestObjectResult>(res);
     }
+
+    [Fact]
+    public async Task AppointmentsController_GetRegistrationQueue_IncludesEvolutionLinkedStudentAndAlwaysEmitsTotalHeader()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Evo", "", 5, 8, 18);
+        var prof = NewUser("Prof. Evo", "profevo@ufma.br", UserRole.Professor, "hash");
+        var student = NewUser("Aluno Evo", "alunoevo@ufma.br", UserRole.Student, "hash");
+        var patient = NewPatient("Paciente Evolução", "52998224725");
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, student);
+        db.Patients.Add(patient);
+        db.Evolutions.Add(Evolution.Create(patient.Id, student.Id, prof.Id, clinic.Id, "Evolução vinculada"));
+        await db.SaveChangesAsync();
+
+        var ctrl = new AppointmentsController(
+            new AppointmentRepository(db),
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            null!,
+            null,
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db)).WithUser("Student", student.Id);
+
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.GetRegistrationQueue());
+        Assert.Equal("1", ctrl.Response.Headers["X-Total-Count"].ToString());
+        var items = Assert.IsAssignableFrom<IEnumerable<RegistrationQueueItemDto>>(ok.Value);
+        Assert.Single(items, i => i.PatientId == patient.Id);
+    }
+
+    [Fact]
+    public async Task SecurityAuditAuthorizationHandler_RateLimitsAnonymous401WithoutDropping403()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var repo = new LogAuditoriaRepository(db);
+        var handler = new DentalClinic.Api.Filters.SecurityAuditAuthorizationHandler();
+        var policy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .Build();
+
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<ILogAuditoriaRepository>(services, repo);
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<Microsoft.AspNetCore.Authentication.IAuthenticationService>(services, new StubAuthService());
+        using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+
+        for (var i = 0; i < 30; i++)
+        {
+            var ctx = new DefaultHttpContext { RequestServices = provider };
+            ctx.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("10.0.0.42");
+            ctx.Request.Path = "/api/patients";
+            ctx.Request.Method = "GET";
+            await handler.HandleAsync(
+                _ => Task.CompletedTask,
+                ctx,
+                policy,
+                Microsoft.AspNetCore.Authorization.Policy.PolicyAuthorizationResult.Challenge());
+        }
+
+        // 401 anônimo limitado a 20 registros/minuto por IP
+        Assert.Equal(20, db.LogsAuditoria.Count(l => l.Acao == "AUTH_UNAUTHORIZED"));
+
+        // 403 autenticado do mesmo IP continua sendo sempre auditado
+        var ctx403 = new DefaultHttpContext { RequestServices = provider };
+        ctx403.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("10.0.0.42");
+        ctx403.Request.Path = "/api/users";
+        ctx403.Request.Method = "POST";
+        await handler.HandleAsync(
+            _ => Task.CompletedTask,
+            ctx403,
+            policy,
+            Microsoft.AspNetCore.Authorization.Policy.PolicyAuthorizationResult.Forbid());
+
+        Assert.Equal(1, db.LogsAuditoria.Count(l => l.Acao == "AUTH_FORBIDDEN"));
+    }
+
+    private sealed class StubAuthService : Microsoft.AspNetCore.Authentication.IAuthenticationService
+    {
+        public Task<Microsoft.AspNetCore.Authentication.AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) =>
+            Task.FromResult(Microsoft.AspNetCore.Authentication.AuthenticateResult.NoResult());
+        public Task ChallengeAsync(HttpContext context, string? scheme, Microsoft.AspNetCore.Authentication.AuthenticationProperties? properties)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return Task.CompletedTask;
+        }
+        public Task ForbidAsync(HttpContext context, string? scheme, Microsoft.AspNetCore.Authentication.AuthenticationProperties? properties)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        }
+        public Task SignInAsync(HttpContext context, string? scheme, System.Security.Claims.ClaimsPrincipal principal, Microsoft.AspNetCore.Authentication.AuthenticationProperties? properties) =>
+            Task.CompletedTask;
+        public Task SignOutAsync(HttpContext context, string? scheme, Microsoft.AspNetCore.Authentication.AuthenticationProperties? properties) =>
+            Task.CompletedTask;
+    }
 }

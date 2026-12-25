@@ -21,7 +21,8 @@ public class ClinicHub : Hub
     public const string ScheduleGroup = "role_schedule";
     private const int MaxOdontogramPayloadBytes = 65536;
 
-    private static readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, HubCallerContext>> ActiveConnectionsByUser = new();
+    private static readonly object ConnectionRegistryLock = new();
+    private static readonly Dictionary<Guid, Dictionary<string, HubCallerContext>> ActiveConnectionsByUser = new();
     private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> ActiveGroupsByConnection = new();
 
     public static string UserGroup(Guid userId) => $"user_{userId:D}";
@@ -29,14 +30,55 @@ public class ClinicHub : Hub
     public static IReadOnlyList<string> ProntuarioGroupsForPatient(Guid patientId) =>
         new[] { PatientGroup(patientId), SupervisorsGroup };
 
+    private static void RegisterConnection(Guid userId, string connectionId, HubCallerContext context)
+    {
+        lock (ConnectionRegistryLock)
+        {
+            if (!ActiveConnectionsByUser.TryGetValue(userId, out var userConnections))
+            {
+                userConnections = new Dictionary<string, HubCallerContext>(StringComparer.Ordinal);
+                ActiveConnectionsByUser[userId] = userConnections;
+            }
+            userConnections[connectionId] = context;
+        }
+    }
+
+    private static void UnregisterConnection(Guid userId, string connectionId)
+    {
+        lock (ConnectionRegistryLock)
+        {
+            if (ActiveConnectionsByUser.TryGetValue(userId, out var userConnections))
+            {
+                userConnections.Remove(connectionId);
+                if (userConnections.Count == 0)
+                {
+                    ActiveConnectionsByUser.Remove(userId);
+                }
+            }
+        }
+    }
+
+    private static List<(string ConnectionId, HubCallerContext Context)> TakeUserConnections(Guid userId)
+    {
+        lock (ConnectionRegistryLock)
+        {
+            if (!ActiveConnectionsByUser.Remove(userId, out var userConnections) || userConnections.Count == 0)
+            {
+                return new List<(string, HubCallerContext)>();
+            }
+            return userConnections.Select(kv => (kv.Key, kv.Value)).ToList();
+        }
+    }
+
     /// <summary>
     /// Remove imediatamente todas as conexões SignalR ativas de um usuário de todos os grupos
-    /// e encerra suas conexões WebSocket/SSE (usado em logout, desativação ou alteração de papel).
+    /// e encerra suas conexões WebSocket/SSE (usado em logout, desativação, replay de token ou alteração de papel).
     /// </summary>
     public static async Task RevokeUserConnectionsAsync(IHubContext<ClinicHub>? hubContext, Guid userId)
     {
         if (userId == Guid.Empty) return;
-        if (!ActiveConnectionsByUser.TryRemove(userId, out var userConnections)) return;
+        var userConnections = TakeUserConnections(userId);
+        if (userConnections.Count == 0) return;
 
         foreach (var (connectionId, callerContext) in userConnections)
         {
@@ -161,22 +203,45 @@ public class ClinicHub : Hub
     public override async Task OnConnectedAsync()
     {
         var userIdRaw = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (Guid.TryParse(userIdRaw, out var userId) && userId != Guid.Empty)
+        if (!Guid.TryParse(userIdRaw, out var userId) || userId == Guid.Empty)
         {
-            var userConns = ActiveConnectionsByUser.GetOrAdd(userId, _ => new ConcurrentDictionary<string, HubCallerContext>());
-            userConns[Context.ConnectionId] = Context;
-            var ug = UserGroup(userId);
-            await Groups.AddToGroupAsync(Context.ConnectionId, ug);
-            TrackGroup(Context.ConnectionId, ug);
+            Context.Abort();
+            return;
         }
 
-        if (PatientAccessGuard.IsSupervisorOrAdmin(Context.User))
+        // Registra a conexão ANTES da validação assíncrona para que RevokeUserConnectionsAsync
+        // concorrente nunca perca uma conexão recém-aberta.
+        RegisterConnection(userId, Context.ConnectionId, Context);
+
+        User? liveUser;
+        try
+        {
+            liveUser = await ValidateActiveConnectionAsync(requireClinicalRole: false);
+        }
+        catch (HubException)
+        {
+            UnregisterConnection(userId, Context.ConnectionId);
+            ActiveGroupsByConnection.TryRemove(Context.ConnectionId, out _);
+            return;
+        }
+
+        var ug = UserGroup(userId);
+        await Groups.AddToGroupAsync(Context.ConnectionId, ug);
+        TrackGroup(Context.ConnectionId, ug);
+
+        var isSupervisor = liveUser != null
+            ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor)
+            : PatientAccessGuard.IsSupervisorOrAdmin(Context.User);
+        if (isSupervisor)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, SupervisorsGroup);
             TrackGroup(Context.ConnectionId, SupervisorsGroup);
         }
 
-        if (PatientAccessGuard.IsClinicalRole(Context.User))
+        var isClinical = liveUser != null
+            ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor or UserRole.Student)
+            : PatientAccessGuard.IsClinicalRole(Context.User);
+        if (isClinical)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, ClinicalStaffGroup);
             TrackGroup(Context.ConnectionId, ClinicalStaffGroup);
@@ -195,14 +260,9 @@ public class ClinicHub : Hub
     public override Task OnDisconnectedAsync(Exception? exception)
     {
         var userIdRaw = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (Guid.TryParse(userIdRaw, out var userId) && userId != Guid.Empty &&
-            ActiveConnectionsByUser.TryGetValue(userId, out var userConns))
+        if (Guid.TryParse(userIdRaw, out var userId) && userId != Guid.Empty)
         {
-            userConns.TryRemove(Context.ConnectionId, out _);
-            if (userConns.IsEmpty)
-            {
-                ActiveConnectionsByUser.TryRemove(userId, out _);
-            }
+            UnregisterConnection(userId, Context.ConnectionId);
         }
         ActiveGroupsByConnection.TryRemove(Context.ConnectionId, out _);
         return base.OnDisconnectedAsync(exception);

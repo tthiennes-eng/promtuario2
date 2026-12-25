@@ -551,6 +551,14 @@ class ProntuarioRepository implements IProntuarioRepository {
             }
             _logger.info('Pendência órfã/inválida removida do cache local: ${row.patientId} (HTTP $status)');
           } else if (status == 409 && row.patientId.startsWith('tp_')) {
+            final data = e.response?.data;
+            final conflictCode = data is Map
+                ? (data['code'] ?? data['Code'])?.toString().trim().toUpperCase()
+                : null;
+            if (conflictCode == 'CONCURRENT_UPDATE') {
+              _logger.warning('Conflito transitório ao sincronizar ${row.patientId} (HTTP 409 CONCURRENT_UPDATE); mantido para nova tentativa.');
+              continue;
+            }
             final realId = row.patientId.substring('tp_'.length);
             await (_localDb.delete(_localDb.odontogramLocal)
                   ..where((t) => t.patientId.equals(row.patientId)))

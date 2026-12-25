@@ -80,12 +80,15 @@ public class PatientsController : ControllerBase
             _prontuarioRepository,
             _treatmentPlanRepository);
 
-    private async Task<List<Patient>> SanitizeForCallerAsync(IEnumerable<Patient> patients, string? searchTerm = null)
+    private async Task<List<Patient>> SanitizeForCallerAsync(
+        IEnumerable<Patient> patients,
+        string? searchTerm = null,
+        HashSet<Guid>? preloadedLinkedIds = null)
     {
         var list = patients.ToList();
         if (!IsStudentOnly() || list.Count == 0) return list;
 
-        var linkedIds = await PatientAccessGuard.GetLinkedPatientIdsForStudentAsync(
+        var linkedIds = preloadedLinkedIds ?? await PatientAccessGuard.GetLinkedPatientIdsForStudentAsync(
             User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
 
         var trimmedSearch = searchTerm?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -140,7 +143,7 @@ public class PatientsController : ControllerBase
 
         var patients = (await _patientRepository.GetAllWithCpfScopeAsync(safePage, safePageSize, searchTerm, cpfAllowedIds)).ToList();
         var total = await _patientRepository.CountWithCpfScopeAsync(searchTerm, cpfAllowedIds);
-        var items = await SanitizeForCallerAsync(patients, searchTerm);
+        var items = await SanitizeForCallerAsync(patients, searchTerm, cpfAllowedIds);
         if (IsStudentOnly() && !string.IsNullOrWhiteSpace(searchTerm) && cpfAllowedIds == null)
         {
             var removedOnPage = patients.Count - items.Count;

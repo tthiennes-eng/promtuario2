@@ -8,10 +8,16 @@ import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_sum
 class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
   final Ref ref;
   final String patientId;
+  final KeepAliveLink Function()? _keepAlive;
   int _saveEpoch = 0;
   Future<void> _saveQueue = Future.value();
 
-  ProntuarioViewModel(this.ref, this.patientId) : super(const AsyncValue.loading()) {
+  ProntuarioViewModel(
+    this.ref,
+    this.patientId, {
+    KeepAliveLink Function()? keepAlive,
+  })  : _keepAlive = keepAlive,
+        super(const AsyncValue.loading()) {
     _fetchOdontogram();
   }
 
@@ -32,62 +38,67 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
     final current = state.valueOrNull;
     if (current == null || newCondition.surfaces.isEmpty) return;
 
-    final repo = ref.read(prontuarioRepositoryProvider);
-    final List<ToothCondition> updatedTeeth = List.from(current.teeth);
-    final surfacesToUpdate = newCondition.surfaces.toSet();
+    final link = _keepAlive?.call();
+    try {
+      final repo = ref.read(prontuarioRepositoryProvider);
+      final List<ToothCondition> updatedTeeth = List.from(current.teeth);
+      final surfacesToUpdate = newCondition.surfaces.toSet();
 
-    // 1. Remove as faces atualizadas de qualquer registro existente deste dente
-    for (int i = 0; i < updatedTeeth.length; i++) {
-      if (updatedTeeth[i].toothNumber == newCondition.toothNumber) {
-        final remaining = updatedTeeth[i]
-            .surfaces
-            .where((s) => !surfacesToUpdate.contains(s))
-            .toList();
-        if (remaining.length != updatedTeeth[i].surfaces.length) {
-          if (remaining.isEmpty) {
-            updatedTeeth.removeAt(i);
-            i--;
-          } else {
-            updatedTeeth[i] = updatedTeeth[i].copyWith(surfaces: remaining);
+      // 1. Remove as faces atualizadas de qualquer registro existente deste dente
+      for (int i = 0; i < updatedTeeth.length; i++) {
+        if (updatedTeeth[i].toothNumber == newCondition.toothNumber) {
+          final remaining = updatedTeeth[i]
+              .surfaces
+              .where((s) => !surfacesToUpdate.contains(s))
+              .toList();
+          if (remaining.length != updatedTeeth[i].surfaces.length) {
+            if (remaining.isEmpty) {
+              updatedTeeth.removeAt(i);
+              i--;
+            } else {
+              updatedTeeth[i] = updatedTeeth[i].copyWith(surfaces: remaining);
+            }
           }
         }
       }
-    }
 
-    // 2. Adiciona a nova condição se não for "Hígido"
-    if (newCondition.condition != ConditionType.healthy) {
-      updatedTeeth.add(newCondition);
-    }
-
-    final updated = current.copyWith(
-      teeth: updatedTeeth,
-      updatedAt: DateTime.now(),
-    );
-
-    final myEpoch = ++_saveEpoch;
-    if (mounted) {
-      state = AsyncValue.data(updated);
-    }
-
-    final prevQueue = _saveQueue;
-    Future<void> runSave() async {
-      await prevQueue.catchError((_) {});
-      try {
-        await repo.saveOdontogram(updated);
-        if (!mounted) return;
-        ref.invalidate(prontuarioSummaryProvider(patientId));
-        ref.invalidate(clinicalTimelineProvider(patientId));
-      } catch (_) {
-        if (mounted && _saveEpoch == myEpoch) {
-          state = AsyncValue.data(current);
-        }
-        rethrow;
+      // 2. Adiciona a nova condição se não for "Hígido"
+      if (newCondition.condition != ConditionType.healthy) {
+        updatedTeeth.add(newCondition);
       }
-    }
 
-    final saveFuture = runSave();
-    _saveQueue = saveFuture.catchError((_) {});
-    await saveFuture;
+      final updated = current.copyWith(
+        teeth: updatedTeeth,
+        updatedAt: DateTime.now(),
+      );
+
+      final myEpoch = ++_saveEpoch;
+      if (mounted) {
+        state = AsyncValue.data(updated);
+      }
+
+      final prevQueue = _saveQueue;
+      Future<void> runSave() async {
+        await prevQueue.catchError((_) {});
+        try {
+          await repo.saveOdontogram(updated);
+          if (!mounted) return;
+          ref.invalidate(prontuarioSummaryProvider(patientId));
+          ref.invalidate(clinicalTimelineProvider(patientId));
+        } catch (_) {
+          if (mounted && _saveEpoch == myEpoch) {
+            state = AsyncValue.data(current);
+          }
+          rethrow;
+        }
+      }
+
+      final saveFuture = runSave();
+      _saveQueue = saveFuture.catchError((_) {});
+      await saveFuture;
+    } finally {
+      link?.close();
+    }
   }
 }
 
@@ -97,7 +108,7 @@ final prontuarioViewModelProvider = StateNotifierProvider.autoDispose
   ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
-  final notifier = ProntuarioViewModel(ref, patientId);
+  final notifier = ProntuarioViewModel(ref, patientId, keepAlive: ref.keepAlive);
 
   void onProntuarioUpdated(List<Object?>? args) {
     if (args != null && args.isNotEmpty && args.first is Map) {

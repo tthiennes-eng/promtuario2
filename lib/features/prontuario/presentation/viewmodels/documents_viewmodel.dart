@@ -6,12 +6,18 @@ import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_sum
 
 /// Gerencia documentos (atestados/receitas) com sincronização imediata após salvamento.
 class DocumentsViewModel extends StateNotifier<AsyncValue<List<dynamic>>> {
-  DocumentsViewModel(this.ref, this.patientId) : super(const AsyncValue.loading()) {
+  DocumentsViewModel(
+    this.ref,
+    this.patientId, {
+    KeepAliveLink Function()? keepAlive,
+  })  : _keepAlive = keepAlive,
+        super(const AsyncValue.loading()) {
     _fetchDocuments();
   }
 
   final Ref ref;
   final String patientId;
+  final KeepAliveLink Function()? _keepAlive;
 
   Future<void> _fetchDocuments() async {
     if (!mounted) return;
@@ -32,24 +38,34 @@ class DocumentsViewModel extends StateNotifier<AsyncValue<List<dynamic>>> {
 
   Future<void> emitPrescription(Prescription prescription) async {
     if (!mounted) return;
-    final repo = ref.read(prontuarioRepositoryProvider);
-    await repo.createPrescription(prescription);
-    if (!mounted) return;
-    final result = await AsyncValue.guard(() => _fetchDocumentsInternal(repo));
-    if (!mounted) return;
-    state = result;
-    _invalidateSummary();
+    final link = _keepAlive?.call();
+    try {
+      final repo = ref.read(prontuarioRepositoryProvider);
+      await repo.createPrescription(prescription);
+      if (!mounted) return;
+      final result = await AsyncValue.guard(() => _fetchDocumentsInternal(repo));
+      if (!mounted) return;
+      state = result;
+      _invalidateSummary();
+    } finally {
+      link?.close();
+    }
   }
 
   Future<void> emitCertificate(MedicalCertificate certificate) async {
     if (!mounted) return;
-    final repo = ref.read(prontuarioRepositoryProvider);
-    await repo.createCertificate(certificate);
-    if (!mounted) return;
-    final result = await AsyncValue.guard(() => _fetchDocumentsInternal(repo));
-    if (!mounted) return;
-    state = result;
-    _invalidateSummary();
+    final link = _keepAlive?.call();
+    try {
+      final repo = ref.read(prontuarioRepositoryProvider);
+      await repo.createCertificate(certificate);
+      if (!mounted) return;
+      final result = await AsyncValue.guard(() => _fetchDocumentsInternal(repo));
+      if (!mounted) return;
+      state = result;
+      _invalidateSummary();
+    } finally {
+      link?.close();
+    }
   }
 
   Future<List<dynamic>> _fetchDocumentsInternal(dynamic repo) async {
@@ -65,7 +81,7 @@ final documentsViewModelProvider = StateNotifierProvider.autoDispose
   ref.watch(clinicalAccessEpochProvider);
   ref.watch(prontuarioRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
-  final notifier = DocumentsViewModel(ref, patientId);
+  final notifier = DocumentsViewModel(ref, patientId, keepAlive: ref.keepAlive);
 
   void onProntuarioUpdated(List<Object?>? args) {
     if (args != null && args.isNotEmpty && args.first is Map) {

@@ -49,6 +49,18 @@ class AttachmentRepository implements IAttachmentRepository {
     }
   }
 
+  /// Exclui do disco um arquivo somente se ele estiver dentro do diretório privado `pending_uploads`.
+  static Future<void> deleteStagedFileIfOwned(String? filePath) async {
+    if (filePath == null || filePath.trim().isEmpty) return;
+    if (!await isInsideStagingDir(filePath)) return;
+    try {
+      final file = File(filePath);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
+
   static const Set<String> _knownExtensions = {
     '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic',
     '.txt', '.md', '.csv', '.json', '.xml', '.log', '.rtf',
@@ -222,6 +234,7 @@ class AttachmentRepository implements IAttachmentRepository {
           continue;
         }
         if (remoteFetched && row.isSynced && !remoteIds.contains(row.id)) {
+          await deleteStagedFileIfOwned(row.localPath);
           await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(row.id))).go();
           continue;
         }
@@ -446,7 +459,8 @@ class AttachmentRepository implements IAttachmentRepository {
         .getSingleOrNull();
 
     if (existing != null && !existing.isSynced) {
-      // Nunca foi enviado ao servidor: basta remover localmente.
+      // Nunca foi enviado ao servidor: remove cópia de staging (se houver) e registro local.
+      await deleteStagedFileIfOwned(existing.localPath);
       await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
       return;
     }
@@ -470,6 +484,7 @@ class AttachmentRepository implements IAttachmentRepository {
 
     try {
       if (deletedRemotely) {
+        await deleteStagedFileIfOwned(existing?.localPath);
         await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
       } else if (existing != null) {
         await (_localDb.update(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).write(
@@ -506,11 +521,13 @@ class AttachmentRepository implements IAttachmentRepository {
       if (row.pendingDeletion) {
         try {
           await _apiClient.instance.delete('Anexos/$id');
+          await deleteStagedFileIfOwned(row.localPath);
           await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
           return true;
         } on DioException catch (e) {
           final status = e.response?.statusCode;
           if (status == 404) {
+            await deleteStagedFileIfOwned(row.localPath);
             await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
             return true;
           }
@@ -521,6 +538,7 @@ class AttachmentRepository implements IAttachmentRepository {
           }
           if (status == 400) {
             if (row.patientId.isEmpty) {
+              await deleteStagedFileIfOwned(row.localPath);
               await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
             } else {
               await (_localDb.update(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).write(
@@ -566,9 +584,25 @@ class AttachmentRepository implements IAttachmentRepository {
           responsiblePair: row.responsiblePair,
         );
         if (uploaded != null && uploaded.isSynced) {
-          await _saveLocal(uploaded, responsiblePair: row.responsiblePair);
+          final isStagedCopy = await isInsideStagingDir(localPath);
+          final toSave = isStagedCopy
+              ? Attachment(
+                  id: uploaded.id,
+                  patientId: uploaded.patientId,
+                  localPath: null,
+                  remoteUrl: uploaded.remoteUrl,
+                  type: uploaded.type,
+                  description: uploaded.description,
+                  createdAt: uploaded.createdAt,
+                  isSynced: true,
+                )
+              : uploaded;
+          await _saveLocal(toSave, responsiblePair: row.responsiblePair);
           if (uploaded.id != id) {
             await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
+          }
+          if (isStagedCopy) {
+            await deleteStagedFileIfOwned(localPath);
           }
           return true;
         }
@@ -580,6 +614,7 @@ class AttachmentRepository implements IAttachmentRepository {
           return false;
         }
         if (status == 400 || status == 404) {
+          await deleteStagedFileIfOwned(localPath);
           await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
           _logger.info('Anexo pendente inválido/órfão removido da fila: $id (HTTP $status)');
           return true;

@@ -361,6 +361,37 @@ class ProceduresRepository implements IProceduresRepository {
                 await (_localDb.update(_localDb.evolutionsLocal)
                       ..where((t) => t.clinicId.equals(row.id)))
                     .write(drift_db.EvolutionsLocalCompanion(clinicId: Value(serverId)));
+
+                // Remapeia clinicId dentro dos rascunhos offline de receitas e atestados
+                final pendingDocs = await (_localDb.select(_localDb.odontogramLocal)
+                      ..where((t) =>
+                          t.isSynced.equals(false) &
+                          (t.patientId.like('rx_pending_%') | t.patientId.like('cert_pending_%'))))
+                    .get();
+                for (final docRow in pendingDocs) {
+                  try {
+                    final decoded = jsonDecode(docRow.dataJson);
+                    if (decoded is Map) {
+                      final map = Map<String, dynamic>.from(decoded);
+                      var changed = false;
+                      if (map['clinicId']?.toString() == row.id) {
+                        map['clinicId'] = serverId;
+                        changed = true;
+                      }
+                      if (map['ClinicId']?.toString() == row.id) {
+                        map['ClinicId'] = serverId;
+                        changed = true;
+                      }
+                      if (changed) {
+                        await (_localDb.update(_localDb.odontogramLocal)
+                              ..where((t) => t.patientId.equals(docRow.patientId)))
+                            .write(drift_db.OdontogramLocalCompanion(
+                              dataJson: Value(jsonEncode(map)),
+                            ));
+                      }
+                    }
+                  } catch (_) {}
+                }
               }
               await (_localDb.delete(_localDb.clinicsLocal)
                     ..where((t) => t.id.equals(row.id)))

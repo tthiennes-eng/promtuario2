@@ -224,18 +224,49 @@ class AppointmentRepository implements IAppointmentRepository {
   Future<List<RegistrationQueueItem>> getRegistrationQueue({String? clinicId}) async {
     if (!OfflineDemoSession.isActive) {
       try {
-        final response = await _apiClient.instance.get(
-          '/appointments/registration-queue',
-          queryParameters: {
-            if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
-          },
-        );
-        if (response.data is List) {
-          return (response.data as List)
+        const pageSize = 200;
+        const maxPages = 50;
+        final accumulated = <RegistrationQueueItem>[];
+        final seenPatientIds = <String>{};
+        int? totalCount;
+
+        for (var page = 1; page <= maxPages; page++) {
+          final response = await _apiClient.instance.get(
+            '/appointments/registration-queue',
+            queryParameters: {
+              if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+              'page': page,
+              'pageSize': pageSize,
+            },
+          );
+          if (response.data is! List) {
+            break;
+          }
+          final rawTotal = response.headers.value('X-Total-Count') ??
+              response.headers.value('x-total-count');
+          if (rawTotal != null) {
+            totalCount = int.tryParse(rawTotal.trim()) ?? totalCount;
+          }
+
+          final pageItems = (response.data as List)
               .whereType<Map>()
               .map((m) => RegistrationQueueItem.fromJson(Map<String, dynamic>.from(m)))
               .toList();
+
+          for (final item in pageItems) {
+            if (seenPatientIds.add(item.patientId)) {
+              accumulated.add(item);
+            }
+          }
+
+          if (pageItems.length < pageSize) {
+            break;
+          }
+          if (totalCount != null && page * pageSize >= totalCount) {
+            break;
+          }
         }
+        return accumulated;
       } on DioException catch (e) {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;

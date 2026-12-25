@@ -32,6 +32,7 @@ public class AppointmentsController : ControllerBase
     private readonly IHubContext<ClinicHub> _hubContext;
     private readonly IWaitListRepository? _waitListRepository;
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
+    private readonly IProntuarioRepository? _prontuarioRepository;
 
     public AppointmentsController(
         IAppointmentRepository appointmentRepository,
@@ -41,7 +42,8 @@ public class AppointmentsController : ControllerBase
         ILogger<AppointmentsController> logger,
         IHubContext<ClinicHub> hubContext,
         IWaitListRepository? waitListRepository = null,
-        ITreatmentPlanRepository? treatmentPlanRepository = null)
+        ITreatmentPlanRepository? treatmentPlanRepository = null,
+        IProntuarioRepository? prontuarioRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _userRepository = userRepository;
@@ -51,6 +53,7 @@ public class AppointmentsController : ControllerBase
         _hubContext = hubContext;
         _waitListRepository = waitListRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
+        _prontuarioRepository = prontuarioRepository;
     }
 
     private sealed class CompositeLockReleaser : IDisposable
@@ -257,6 +260,9 @@ public class AppointmentsController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetByRange([FromQuery] DateTime start, [FromQuery] DateTime end, [FromQuery] Guid? clinicId = null)
     {
+        start = NormalizeUtc(start);
+        end = NormalizeUtc(end);
+
         if (end < start)
             return BadRequest(new { message = "A data final deve ser posterior à data inicial." });
         if ((end - start).TotalDays > MaxGetByRangeDays)
@@ -335,7 +341,7 @@ public class AppointmentsController : ControllerBase
         if (isStudentOnly)
         {
             studentLinkedIds = await DentalClinic.Api.Infrastructure.PatientAccessGuard.GetLinkedPatientIdsForStudentAsync(
-                User, _appointmentRepository, null, _treatmentPlanRepository);
+                User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
             claimableArrivedIds = await _appointmentRepository.GetUnassignedArrivedPatientIdsAsync(effectiveClinicId);
         }
 
@@ -359,7 +365,7 @@ public class AppointmentsController : ControllerBase
         var totalCount = candidateEntries.Count;
         var safePage = Math.Max(1, page ?? 1);
         var safePageSize = Math.Clamp(pageSize ?? 200, 1, 500);
-        if (page.HasValue || pageSize.HasValue)
+        if (Response != null)
         {
             Response.Headers["X-Total-Count"] = totalCount.ToString();
         }
@@ -428,6 +434,7 @@ public class AppointmentsController : ControllerBase
 
             plansByPatient.TryGetValue(patient.Id, out var patientPlans);
             var isLinkedToStudent = !isStudentOnly || (currentStudentId.HasValue && (
+                (studentLinkedIds?.Contains(patient.Id) ?? false) ||
                 allPatientAppts.Any(a =>
                     a.StudentId == currentStudentId.Value &&
                     DentalClinic.Api.Infrastructure.PatientAccessGuard.IsGrantingAppointmentStatus(a.Status)) ||
@@ -1240,7 +1247,7 @@ public class AppointmentsController : ControllerBase
         }
 
         Appointment? appointment = null;
-        for (var attempt = 0; attempt < 2; attempt++)
+        for (var attempt = 0; attempt < 3; attempt++)
         {
             var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
             if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
@@ -1251,8 +1258,12 @@ public class AppointmentsController : ControllerBase
                 if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
 
                 // Se um Reschedule concorrente moveu a data após o probe, re-adquire o lock da nova janela
-                if (attempt == 0 && (locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime))
+                if (locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime)
+                {
+                    if (attempt == 2)
+                        return Conflict(new { message = "O agendamento foi reagendado concorrentemente. Tente novamente." });
                     continue;
+                }
 
                 appointment = locked;
 
@@ -1350,7 +1361,7 @@ public class AppointmentsController : ControllerBase
         }
 
         Appointment? appointment = null;
-        for (var attempt = 0; attempt < 2; attempt++)
+        for (var attempt = 0; attempt < 3; attempt++)
         {
             var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
             if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
@@ -1360,8 +1371,12 @@ public class AppointmentsController : ControllerBase
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
 
-                if (attempt == 0 && (locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime))
+                if (locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime)
+                {
+                    if (attempt == 2)
+                        return Conflict(new { message = "O agendamento foi reagendado concorrentemente. Tente novamente." });
                     continue;
+                }
 
                 appointment = locked;
 

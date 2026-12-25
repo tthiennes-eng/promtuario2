@@ -49,18 +49,19 @@ public static class DatabaseBootstrap
                 }
                 await using var lockCmd = advisoryLockConnection.CreateCommand();
                 lockCmd.CommandText = "SELECT pg_advisory_lock(728391045);";
-                lockCmd.CommandTimeout = 60;
+                lockCmd.CommandTimeout = 180;
                 await lockCmd.ExecuteNonQueryAsync();
                 advisoryLocked = true;
             }
             catch (Exception lockEx)
             {
-                logger.LogWarning(lockEx, "Aviso ao adquirir pg_advisory_lock dedicado no bootstrap; prosseguindo.");
+                logger.LogError(lockEx, "Falha ao adquirir pg_advisory_lock dedicado no bootstrap; abortando inicialização para evitar migrations concorrentes.");
                 if (advisoryLockConnection != null)
                 {
                     await advisoryLockConnection.DisposeAsync();
                     advisoryLockConnection = null;
                 }
+                throw;
             }
         }
 
@@ -81,17 +82,27 @@ public static class DatabaseBootstrap
                   AND to_regclass('public.agendamentos') IS NOT NULL
                 ON CONFLICT (""MigrationId"") DO NOTHING;
 
-                -- Garante que public.""UserSessions"" exista em bancos legados antes das migrations incrementais
-                CREATE TABLE IF NOT EXISTS public.""UserSessions"" (
-                    ""Id"" uuid PRIMARY KEY,
-                    ""UserId"" uuid NOT NULL,
-                    ""Token"" character varying(512) NOT NULL,
-                    ""ExpiryDate"" timestamp with time zone NOT NULL,
-                    ""IsRevoked"" boolean NOT NULL DEFAULT false,
-                    ""CreatedByIp"" character varying(45) NOT NULL DEFAULT '127.0.0.1',
-                    ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
-                    ""UpdatedAt"" timestamp with time zone NULL
-                );
+                -- Em bancos legados que já possuem a migration consolidada registrada mas não tinham UserSessions,
+                -- garante a tabela antes das migrations incrementais. Em bancos novos/vazios, a própria migration
+                -- ConsolidatedInitialSchema cria UserSessions com FKs e índices (evitando 42P07 relation already exists).
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM ""__EFMigrationsHistory""
+                        WHERE ""MigrationId"" = '20261219062306_ConsolidatedInitialSchema'
+                    ) THEN
+                        CREATE TABLE IF NOT EXISTS public.""UserSessions"" (
+                            ""Id"" uuid PRIMARY KEY,
+                            ""UserId"" uuid NOT NULL,
+                            ""Token"" character varying(512) NOT NULL,
+                            ""ExpiryDate"" timestamp with time zone NOT NULL,
+                            ""IsRevoked"" boolean NOT NULL DEFAULT false,
+                            ""CreatedByIp"" character varying(45) NOT NULL DEFAULT '127.0.0.1',
+                            ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
+                            ""UpdatedAt"" timestamp with time zone NULL
+                        );
+                    END IF;
+                END $$;
             ");
         }
         catch (Exception migrationsHistoryEx)

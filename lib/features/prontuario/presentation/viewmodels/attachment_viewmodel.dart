@@ -9,8 +9,14 @@ import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_sum
 class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
   final Ref ref;
   final String patientId;
+  final KeepAliveLink Function()? _keepAlive;
 
-  AttachmentViewModel(this.ref, this.patientId) : super(const AsyncValue.loading()) {
+  AttachmentViewModel(
+    this.ref,
+    this.patientId, {
+    KeepAliveLink Function()? keepAlive,
+  })  : _keepAlive = keepAlive,
+        super(const AsyncValue.loading()) {
     _init();
   }
 
@@ -32,6 +38,7 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
 
   Future<void> uploadFile(File file, AttachmentType type, {String? description}) async {
     if (!mounted) return;
+    final link = _keepAlive?.call();
     final repo = ref.read(attachmentRepositoryProvider);
     final previous = state;
     try {
@@ -50,11 +57,14 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
     } catch (_) {
       if (mounted) state = previous;
       rethrow;
+    } finally {
+      link?.close();
     }
   }
 
   Future<void> removeAttachment(String id) async {
     if (!mounted) return;
+    final link = _keepAlive?.call();
     final repo = ref.read(attachmentRepositoryProvider);
     final previous = state;
     try {
@@ -68,6 +78,8 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
     } catch (_) {
       if (mounted) state = previous;
       rethrow;
+    } finally {
+      link?.close();
     }
   }
 }
@@ -78,7 +90,7 @@ final attachmentViewModelProvider = StateNotifierProvider.autoDispose
   ref.watch(clinicalAccessEpochProvider);
   ref.watch(attachmentRepositoryProvider);
   final realtime = ref.watch(realtimeServiceProvider);
-  final notifier = AttachmentViewModel(ref, patientId);
+  final notifier = AttachmentViewModel(ref, patientId, keepAlive: ref.keepAlive);
 
   void onProntuarioUpdated(List<Object?>? args) {
     if (args != null && args.isNotEmpty && args.first is Map) {

@@ -327,7 +327,11 @@ public class TreatmentPlansController : ControllerBase
                             var ownerPlanId = await _repository.GetItemOwnerPlanIdAsync(item.Id.Value);
                             if (ownerPlanId.HasValue && ownerPlanId.Value != existing.Id)
                             {
-                                return Conflict(new { message = "Um ou mais procedimentos possuem identificador já vinculado a outro plano de tratamento." });
+                                return Conflict(new
+                                {
+                                    code = "ITEM_CONFLICT",
+                                    message = "Um ou mais procedimentos possuem identificador já vinculado a outro plano de tratamento."
+                                });
                             }
                         }
                     }
@@ -393,7 +397,11 @@ public class TreatmentPlansController : ControllerBase
                         var ownerPlanId = await _repository.GetItemOwnerPlanIdAsync(item.Id.Value);
                         if (ownerPlanId.HasValue)
                         {
-                            return Conflict(new { message = "Um ou mais procedimentos possuem identificador já vinculado a outro plano de tratamento." });
+                            return Conflict(new
+                            {
+                                code = "ITEM_CONFLICT",
+                                message = "Um ou mais procedimentos possuem identificador já vinculado a outro plano de tratamento."
+                            });
                         }
                     }
                     filteredNewItems.Add(item);
@@ -433,7 +441,11 @@ public class TreatmentPlansController : ControllerBase
         catch (Microsoft.EntityFrameworkCore.DbUpdateException ex)
         {
             _logger.LogWarning(ex, "Conflito de persistência ao salvar plano de tratamento do paciente {PatientId}.", request.PatientId);
-            return Conflict(new { message = "Conflito concorrente ao salvar o plano de tratamento. Recarregue e tente novamente." });
+            return Conflict(new
+            {
+                code = "CONCURRENT_UPDATE",
+                message = "Conflito concorrente ao salvar o plano de tratamento. Recarregue e tente novamente."
+            });
         }
         finally
         {

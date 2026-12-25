@@ -303,7 +303,21 @@ public class AuthController : ControllerBase
 
         if (!result.Success)
         {
-            await TryWriteAuthAuditAsync(null, "REFRESH_FAILED", JsonSerializer.Serialize(new { reason = result.Message }));
+            Guid? compromisedUserId = null;
+            if (!string.IsNullOrWhiteSpace(request?.RefreshToken))
+            {
+                var sessionRepo = HttpContext?.RequestServices?.GetService<IUserSessionRepository>();
+                if (sessionRepo != null)
+                {
+                    var session = await sessionRepo.GetByTokenAsync(request.RefreshToken);
+                    if (session != null && session.IsRevoked)
+                    {
+                        compromisedUserId = session.UserId;
+                        await ClinicHub.RevokeUserConnectionsAsync(_hubContext, session.UserId);
+                    }
+                }
+            }
+            await TryWriteAuthAuditAsync(compromisedUserId, "REFRESH_FAILED", JsonSerializer.Serialize(new { reason = result.Message }));
             return Unauthorized(new { message = result.Message });
         }
 

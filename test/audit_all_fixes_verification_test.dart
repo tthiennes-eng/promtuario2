@@ -1917,6 +1917,206 @@ void main() {
       final allItems = await db.select(db.treatmentItemsLocal).get();
       expect(allItems.where((r) => !r.isSynced), isEmpty);
     });
+
+    test('[ALTO] AppointmentRepository.getRegistrationQueue pagina múltiplas páginas sem truncar em 200 pacientes', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final requestedPages = <int>[];
+
+      final api = _buildMockApiClient((options, handler) async {
+        final page = (options.queryParameters['page'] as num?)?.toInt() ?? 1;
+        requestedPages.add(page);
+        final items = page == 1
+            ? List.generate(
+                200,
+                (i) => {
+                  'patientId': 'pat-$i',
+                  'patientName': 'Paciente $i',
+                  'prontuarioCode': 'PR-${i.toString().padLeft(6, '0')}',
+                  'registrationOrder': i + 1,
+                  'queueStatus': 'Aguardando agendamento',
+                  'pendingProceduresCount': 0,
+                  'completedProceduresCount': 0,
+                },
+              )
+            : [
+                {
+                  'patientId': 'pat-200',
+                  'patientName': 'Paciente 200',
+                  'prontuarioCode': 'PR-000200',
+                  'registrationOrder': 201,
+                  'queueStatus': 'Aguardando agendamento',
+                  'pendingProceduresCount': 0,
+                  'completedProceduresCount': 0,
+                },
+              ];
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 200,
+          headers: Headers.fromMap({'X-Total-Count': ['201']}),
+          data: items,
+        ));
+      });
+
+      final repo = AppointmentRepository(api, db);
+      final queue = await repo.getRegistrationQueue();
+      expect(requestedPages, equals([1, 2]));
+      expect(queue.length, 201);
+      expect(queue.last.patientId, 'pat-200');
+    });
+
+    test('[MÉDIO] AttachmentRepository remove cópia PHI em pending_uploads após exclusão local, upload e erro 400', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.now();
+      final stagingDir = await AttachmentRepository.resolveStagingDirectory();
+
+      final stagedDel = File('${stagingDir.path}/del_${now.microsecondsSinceEpoch}.jpg');
+      final stagedOk = File('${stagingDir.path}/ok_${now.microsecondsSinceEpoch}.jpg');
+      final staged400 = File('${stagingDir.path}/bad_${now.microsecondsSinceEpoch}.jpg');
+      await stagedDel.writeAsBytes([1, 2, 3]);
+      await stagedOk.writeAsBytes([4, 5, 6]);
+      await staged400.writeAsBytes([7, 8, 9]);
+      addTearDown(() async {
+        for (final f in [stagedDel, stagedOk, staged400]) {
+          if (await f.exists()) await f.delete();
+        }
+      });
+
+      await db.into(db.attachmentsLocal).insert(AttachmentsLocalCompanion.insert(
+        id: 'att-staged-del',
+        patientId: '11111111-1111-4111-8111-111111111111',
+        localPath: Value(stagedDel.path),
+        type: 'xRay',
+        createdAt: now,
+        isSynced: const Value(false),
+      ));
+      await db.into(db.attachmentsLocal).insert(AttachmentsLocalCompanion.insert(
+        id: 'att-staged-ok',
+        patientId: '11111111-1111-4111-8111-111111111111',
+        localPath: Value(stagedOk.path),
+        type: 'xRay',
+        createdAt: now,
+        isSynced: const Value(false),
+      ));
+      await db.into(db.attachmentsLocal).insert(AttachmentsLocalCompanion.insert(
+        id: 'att-staged-400',
+        patientId: '22222222-2222-4222-8222-222222222222',
+        localPath: Value(staged400.path),
+        type: 'xRay',
+        createdAt: now,
+        isSynced: const Value(false),
+      ));
+
+      final api = _buildMockApiClient((options, handler) async {
+        if (options.path.contains('22222222-2222-4222-8222-222222222222')) {
+          handler.reject(DioException(
+            requestOptions: options,
+            response: Response(requestOptions: options, statusCode: 400, data: {'message': 'Invalid'}),
+          ));
+          return;
+        }
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 201,
+          data: {
+            'id': '99999999-9999-4999-8999-999999999999',
+            'nome': 'ok.jpg',
+            'tipo': 'Radiografia',
+            'url': '/Anexos/99999999-9999-4999-8999-999999999999/file',
+          },
+        ));
+      });
+
+      final repo = AttachmentRepository(api, db);
+      await repo.deleteAttachment('att-staged-del');
+      expect(await stagedDel.exists(), isFalse);
+
+      expect(await repo.syncPendingAttachment('att-staged-ok'), isTrue);
+      expect(await stagedOk.exists(), isFalse);
+
+      expect(await repo.syncPendingAttachment('att-staged-400'), isTrue);
+      expect(await staged400.exists(), isFalse);
+    });
+
+    test('[MÉDIO] syncClinics remapeia clinicId dentro de rx_pending_* e cert_pending_*', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.now();
+      const localClinicId = 'local-clinic-rx';
+      const serverClinicId = '77777777-7777-4777-8777-777777777777';
+
+      await db.into(db.clinicsLocal).insert(ClinicsLocalCompanion.insert(
+        id: localClinicId,
+        name: 'Clínica Rx Offline',
+        metadataJson: Value(jsonEncode({'_pendingSync': true, '_pendingCreate': true})),
+      ));
+      await db.into(db.odontogramLocal).insert(OdontogramLocalCompanion.insert(
+        patientId: 'rx_pending_local-rx-clinic',
+        dataJson: jsonEncode({'patientId': 'pat-1', 'clinicId': localClinicId, 'items': []}),
+        lastUpdated: now,
+        isSynced: const Value(false),
+      ));
+
+      final api = _buildMockApiClient((options, handler) async {
+        if (options.method == 'POST' && options.path.toLowerCase().contains('clinics')) {
+          handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 201,
+            data: {'id': serverClinicId, 'name': 'Clínica Rx Offline', 'isActive': true},
+          ));
+          return;
+        }
+        handler.resolve(Response(requestOptions: options, statusCode: 200, data: []));
+      });
+
+      await ProceduresRepository(api, db).syncClinics();
+      final row = await (db.select(db.odontogramLocal)
+            ..where((t) => t.patientId.equals('rx_pending_local-rx-clinic')))
+          .getSingle();
+      final decoded = jsonDecode(row.dataJson) as Map<String, dynamic>;
+      expect(decoded['clinicId'], serverClinicId);
+    });
+
+    test('[MÉDIO] syncPendingData preserva tp_ local em HTTP 409 transitório CONCURRENT_UPDATE', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.now();
+      const pid = '88888888-8888-4888-8888-888888888888';
+
+      await db.into(db.odontogramLocal).insert(OdontogramLocalCompanion.insert(
+        patientId: 'tp_$pid',
+        dataJson: jsonEncode({
+          'id': 'local-plan-retry',
+          'patientId': pid,
+          'description': 'Plano para retry',
+          'status': 'draft',
+          'items': [
+            {'id': 'local-item-retry', 'procedureName': 'Profilaxia', 'status': 'pending'},
+          ],
+        }),
+        lastUpdated: now,
+        isSynced: const Value(false),
+      ));
+
+      final api = _buildMockApiClient((options, handler) async {
+        handler.reject(DioException(
+          requestOptions: options,
+          response: Response(
+            requestOptions: options,
+            statusCode: 409,
+            data: {'code': 'CONCURRENT_UPDATE', 'message': 'Conflito concorrente'},
+          ),
+        ));
+      });
+
+      await ProntuarioRepository(api, db).syncPendingData();
+      final pending = await (db.select(db.odontogramLocal)
+            ..where((t) => t.patientId.equals('tp_$pid')))
+          .get();
+      expect(pending, hasLength(1));
+      expect(pending.single.isSynced, isFalse);
+    });
   });
 }
 

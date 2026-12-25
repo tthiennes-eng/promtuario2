@@ -15,9 +15,12 @@ class RealtimeService {
   final Future<String?> Function()? _onRefreshToken;
   HubConnection? _hubConnection;
   Completer<void>? _initCompleter;
+  int? _initGeneration;
   int _generation = 0;
   final Map<String, List<void Function(List<Object?>?)>> _listeners = {};
   final Map<String, int> _patientGroupRefCounts = {};
+  final Map<String, Timer> _pendingLeaveTimers = {};
+  final Map<String, Future<void>> _patientGroupOps = {};
   final _logger = Logger('RealtimeService');
 
   RealtimeService(
@@ -61,16 +64,35 @@ class RealtimeService {
     return token ?? '';
   }
 
+  Future<void> _enqueuePatientGroupOp(String patientId, Future<void> Function() action) {
+    final previous = _patientGroupOps[patientId] ?? Future<void>.value();
+    final next = previous.catchError((_) {}).then((_) => action());
+    _patientGroupOps[patientId] = next;
+    next.whenComplete(() {
+      if (identical(_patientGroupOps[patientId], next)) {
+        _patientGroupOps.remove(patientId);
+      }
+    });
+    return next;
+  }
+
   Future<void> _rejoinActivePatientGroups(HubConnection connection) async {
     if (connection.state != HubConnectionState.Connected) return;
     final activeIds = List<String>.from(_patientGroupRefCounts.keys);
     for (final pid in activeIds) {
       if ((_patientGroupRefCounts[pid] ?? 0) <= 0) continue;
-      try {
-        await connection.invoke('JoinPatientGroup', args: [pid]);
-      } catch (e) {
-        _logger.fine('Aviso ao ingressar no grupo clínico do paciente $pid: $e');
-      }
+      await _enqueuePatientGroupOp(pid, () async {
+        if ((_patientGroupRefCounts[pid] ?? 0) <= 0) return;
+        if (!identical(_hubConnection, connection) ||
+            connection.state != HubConnectionState.Connected) {
+          return;
+        }
+        try {
+          await connection.invoke('JoinPatientGroup', args: [pid]);
+        } catch (e) {
+          _logger.fine('Aviso ao ingressar no grupo clínico do paciente $pid: $e');
+        }
+      });
     }
   }
 
@@ -79,33 +101,54 @@ class RealtimeService {
   Future<void> joinPatientGroup(String patientId) async {
     final normalized = patientId.trim();
     if (normalized.isEmpty) return;
+
+    // Cancela saída pendente de um invalidateSelf() recente sem reenviar RPCs redundantes.
+    final pendingLeave = _pendingLeaveTimers.remove(normalized);
+    final hadPendingLeave = pendingLeave != null;
+    pendingLeave?.cancel();
+
     final prev = _patientGroupRefCounts[normalized] ?? 0;
     _patientGroupRefCounts[normalized] = prev + 1;
-    if (prev > 0) return;
+    if (prev > 0 || hadPendingLeave) return;
 
-    final conn = _hubConnection;
-    if (conn != null && conn.state == HubConnectionState.Connected) {
-      try {
-        await conn.invoke('JoinPatientGroup', args: [normalized]);
-      } catch (e) {
-        _logger.fine('Aviso ao entrar em JoinPatientGroup($normalized): $e');
+    await _enqueuePatientGroupOp(normalized, () async {
+      if ((_patientGroupRefCounts[normalized] ?? 0) <= 0) return;
+      final conn = _hubConnection;
+      if (conn != null && conn.state == HubConnectionState.Connected) {
+        try {
+          await conn.invoke('JoinPatientGroup', args: [normalized]);
+        } catch (e) {
+          _logger.fine('Aviso ao entrar em JoinPatientGroup($normalized): $e');
+        }
       }
-    }
+    });
   }
 
-  /// Remove a inscrição do grupo do paciente quando não houver mais telas/providers observando.
+  /// Remove a inscrição do grupo do paciente quando não houver mais telas/providers observando,
+  /// usando curto período de carência para evitar corrida Leave/Join durante `ref.invalidateSelf()`.
   Future<void> leavePatientGroup(String patientId) async {
     final normalized = patientId.trim();
     if (normalized.isEmpty) return;
     final prev = _patientGroupRefCounts[normalized] ?? 0;
     if (prev <= 1) {
       _patientGroupRefCounts.remove(normalized);
-      final conn = _hubConnection;
-      if (conn != null && conn.state == HubConnectionState.Connected) {
-        try {
-          await conn.invoke('LeavePatientGroup', args: [normalized]);
-        } catch (_) {}
-      }
+      _pendingLeaveTimers[normalized]?.cancel();
+      final scheduledGen = _generation;
+      _pendingLeaveTimers[normalized] = Timer(const Duration(milliseconds: 450), () {
+        _pendingLeaveTimers.remove(normalized);
+        if (scheduledGen != _generation) return;
+        if ((_patientGroupRefCounts[normalized] ?? 0) > 0) return;
+        unawaited(_enqueuePatientGroupOp(normalized, () async {
+          if (scheduledGen != _generation) return;
+          if ((_patientGroupRefCounts[normalized] ?? 0) > 0) return;
+          final conn = _hubConnection;
+          if (conn != null && conn.state == HubConnectionState.Connected) {
+            try {
+              await conn.invoke('LeavePatientGroup', args: [normalized]);
+            } catch (_) {}
+          }
+        }));
+      });
     } else {
       _patientGroupRefCounts[normalized] = prev - 1;
     }
@@ -120,13 +163,14 @@ class RealtimeService {
       return;
     }
 
-    if (_initCompleter != null) {
+    if (_initCompleter != null && _initGeneration == _generation) {
       return _initCompleter!.future;
     }
 
     final gen = ++_generation;
     final completer = Completer<void>();
     _initCompleter = completer;
+    _initGeneration = gen;
 
     try {
       final initialToken = await _resolveValidAccessToken();
@@ -198,6 +242,7 @@ class RealtimeService {
       }
       if (identical(_initCompleter, completer)) {
         _initCompleter = null;
+        _initGeneration = null;
       }
     }
   }
@@ -224,6 +269,16 @@ class RealtimeService {
   /// Encerra a conexão atual e invalida qualquer init() concorrente em andamento.
   Future<void> stop() async {
     _generation++;
+    for (final timer in _pendingLeaveTimers.values) {
+      timer.cancel();
+    }
+    _pendingLeaveTimers.clear();
+    final pendingCompleter = _initCompleter;
+    _initCompleter = null;
+    _initGeneration = null;
+    if (pendingCompleter != null && !pendingCompleter.isCompleted) {
+      pendingCompleter.complete();
+    }
     final conn = _hubConnection;
     _hubConnection = null;
     if (conn != null) {
