@@ -270,48 +270,55 @@ public class ClinicHub : Hub
         // concorrente nunca perca uma conexão recém-aberta.
         RegisterConnection(userId, Context.ConnectionId, Context);
 
-        User? liveUser;
         try
         {
-            liveUser = await ValidateActiveConnectionAsync(requireClinicalRole: false);
+            var liveUser = await ValidateActiveConnectionAsync(requireClinicalRole: false);
+
+            if (Context.ConnectionAborted.IsCancellationRequested || !IsConnectionRegistered(Context.ConnectionId))
+            {
+                UnregisterConnection(userId, Context.ConnectionId);
+                return;
+            }
+
+            await TryAddToTrackedGroupAsync(UserGroup(userId));
+
+            var isSupervisor = liveUser != null
+                ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor)
+                : PatientAccessGuard.IsSupervisorOrAdmin(Context.User);
+            if (isSupervisor)
+            {
+                await TryAddToTrackedGroupAsync(SupervisorsGroup);
+            }
+
+            var isClinical = liveUser != null
+                ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor or UserRole.Student)
+                : PatientAccessGuard.IsClinicalRole(Context.User);
+            if (isClinical)
+            {
+                await TryAddToTrackedGroupAsync(ClinicalStaffGroup);
+            }
+
+            // Todos os perfis autenticados autorizados na agenda recebem eventos operacionais sem PII sensível
+            if (Context.User?.Identity?.IsAuthenticated == true)
+            {
+                await TryAddToTrackedGroupAsync(ScheduleGroup);
+            }
+
+            await base.OnConnectedAsync();
         }
         catch (HubException)
         {
             UnregisterConnection(userId, Context.ConnectionId);
-            return;
         }
-
-        if (Context.ConnectionAborted.IsCancellationRequested || !IsConnectionRegistered(Context.ConnectionId))
+        catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
         {
             UnregisterConnection(userId, Context.ConnectionId);
-            return;
         }
-
-        await TryAddToTrackedGroupAsync(UserGroup(userId));
-
-        var isSupervisor = liveUser != null
-            ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor)
-            : PatientAccessGuard.IsSupervisorOrAdmin(Context.User);
-        if (isSupervisor)
+        catch
         {
-            await TryAddToTrackedGroupAsync(SupervisorsGroup);
+            UnregisterConnection(userId, Context.ConnectionId);
+            throw;
         }
-
-        var isClinical = liveUser != null
-            ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor or UserRole.Student)
-            : PatientAccessGuard.IsClinicalRole(Context.User);
-        if (isClinical)
-        {
-            await TryAddToTrackedGroupAsync(ClinicalStaffGroup);
-        }
-
-        // Todos os perfis autenticados autorizados na agenda recebem eventos operacionais sem PII sensível
-        if (Context.User?.Identity?.IsAuthenticated == true)
-        {
-            await TryAddToTrackedGroupAsync(ScheduleGroup);
-        }
-
-        await base.OnConnectedAsync();
     }
 
     public override Task OnDisconnectedAsync(Exception? exception)
