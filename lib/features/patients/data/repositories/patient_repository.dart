@@ -96,12 +96,18 @@ class PatientRepository implements IPatientRepository {
     if (trimmed.isEmpty) return true;
     final norm = _normalizeSearch(trimmed);
     final digits = trimmed.replaceAll(RegExp(r'[^\d]'), '');
+    final alnum = norm.replaceAll(RegExp(r'[^a-z0-9]'), '');
 
     if (_normalizeSearch(p.fullName).contains(norm)) return true;
     if (p.socialName != null && _normalizeSearch(p.socialName!).contains(norm)) return true;
     if (_normalizeSearch(p.cpf).contains(norm)) return true;
     if (p.prontuarioCode != null && _normalizeSearch(p.prontuarioCode!).contains(norm)) return true;
-    if (_normalizeSearch(p.displayProntuarioCode).contains(norm)) return true;
+    final displayCodeNorm = _normalizeSearch(p.displayProntuarioCode);
+    if (displayCodeNorm.contains(norm)) return true;
+    if (alnum.isNotEmpty) {
+      final codeAlnum = displayCodeNorm.replaceAll(RegExp(r'[^a-z0-9]'), '');
+      if (codeAlnum.contains(alnum)) return true;
+    }
     if (p.email != null && _normalizeSearch(p.email!).contains(norm)) return true;
     if (p.phone != null && _normalizeSearch(p.phone!).contains(norm)) return true;
     if (p.address != null && _normalizeSearch(p.address!.city).contains(norm)) return true;

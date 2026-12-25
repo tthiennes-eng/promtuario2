@@ -300,6 +300,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                                 }
                                 final normalizedQuery = _normalizeSearch(raw);
                                 final queryDigits = raw.replaceAll(RegExp(r'\D'), '');
+                                final queryAlnum = normalizedQuery.replaceAll(RegExp(r'[^a-z0-9]'), '');
                                 return patients.where((p) {
                                   final nameMatch = _normalizeSearch(p.fullName).contains(normalizedQuery);
                                   final socialMatch = p.socialName != null &&
@@ -308,7 +309,15 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                                   final cpfDigits = p.cpf.replaceAll(RegExp(r'\D'), '');
                                   final cpfMatch = p.cpf.contains(raw) ||
                                       (queryDigits.isNotEmpty && cpfDigits.contains(queryDigits));
-                                  return nameMatch || socialMatch || cpfMatch;
+                                  final codeNorm = _normalizeSearch(p.displayProntuarioCode);
+                                  final codeAlnum = codeNorm.replaceAll(RegExp(r'[^a-z0-9]'), '');
+                                  final rawCodeNorm = p.prontuarioCode != null
+                                      ? _normalizeSearch(p.prontuarioCode!)
+                                      : '';
+                                  final prontuarioMatch = codeNorm.contains(normalizedQuery) ||
+                                      (rawCodeNorm.isNotEmpty && rawCodeNorm.contains(normalizedQuery)) ||
+                                      (queryAlnum.isNotEmpty && codeAlnum.contains(queryAlnum));
+                                  return nameMatch || socialMatch || cpfMatch || prontuarioMatch;
                                 });
                               },
                               onSelected: (p) => setState(() {
@@ -335,6 +344,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                                         itemBuilder: (context, index) {
                                           final p = options.elementAt(index);
                                           final subtitleParts = <String>[
+                                            'Prontuário: ${p.displayProntuarioCode}',
                                             if (p.socialName != null && p.socialName!.trim().isNotEmpty)
                                               'Nome social: ${p.socialName!.trim()}',
                                             if (p.cpf.trim().isNotEmpty) 'CPF: ${p.cpf}',
@@ -370,12 +380,12 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                                       controller: controller,
                                       focusNode: focusNode,
                                       decoration: InputDecoration(
-                                        labelText: 'Pesquisar Paciente (Nome ou CPF)',
+                                        labelText: 'Pesquisar Paciente (Nome, CPF ou Prontuário)',
                                         border: const OutlineInputBorder(),
                                         prefixIcon: const Icon(Icons.person_search),
                                         hintText: patients.isEmpty && patientsAsync.isLoading
                                             ? 'Carregando pacientes...'
-                                            : 'Clique ou digite para selecionar...',
+                                            : 'Clique ou digite nome, CPF ou nº do prontuário...',
                                         suffixIcon: patientsAsync.isLoading
                                             ? const Padding(
                                                 padding: EdgeInsets.all(12),

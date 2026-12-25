@@ -1156,4 +1156,35 @@ public class SecurityAndRegressionTests
         var inactiveRes = await controller.Create(new CreateEvolutionRequest(inactivePatient.Id, "Teste", prof.Id, null));
         Assert.IsType<BadRequestObjectResult>(inactiveRes);
     }
+
+    [Fact]
+    public async Task PatientRepository_Search_MatchesNameCpfAndProntuarioCode()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var p1 = NewPatient("Carlos Eduardo", "10020030088");
+        p1.ProntuarioCode = "PRT-7K9M2X";
+        var p2 = NewPatient("Ana Paula", "20030040094");
+        p2.ProntuarioCode = "PRT-4B8N5Q";
+        db.Patients.AddRange(p1, p2);
+        await db.SaveChangesAsync();
+
+        var repo = new PatientRepository(db);
+
+        var byName = (await repo.GetAllAsync(1, 20, "carlos")).ToList();
+        Assert.Single(byName);
+        Assert.Equal(p1.Id, byName[0].Id);
+
+        var byCpfFormatted = (await repo.GetAllAsync(1, 20, "200.300.400-94")).ToList();
+        Assert.Single(byCpfFormatted);
+        Assert.Equal(p2.Id, byCpfFormatted[0].Id);
+
+        var byCodeWithHyphen = (await repo.GetAllAsync(1, 20, "PRT-7K9M2X")).ToList();
+        Assert.Single(byCodeWithHyphen);
+        Assert.Equal(p1.Id, byCodeWithHyphen[0].Id);
+
+        var byCodeWithoutHyphen = (await repo.GetAllAsync(1, 20, "prt4b8n")).ToList();
+        Assert.Single(byCodeWithoutHyphen);
+        Assert.Equal(p2.Id, byCodeWithoutHyphen[0].Id);
+        Assert.Equal(1, await repo.CountAsync("prt4b8n"));
+    }
 }

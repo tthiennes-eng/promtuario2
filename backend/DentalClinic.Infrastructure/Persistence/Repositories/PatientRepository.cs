@@ -49,10 +49,12 @@ public class PatientRepository : IPatientRepository
         {
             var term = searchTerm.Trim().ToLowerInvariant();
             var digits = new string(term.Where(char.IsDigit).ToArray());
+            var alnum = new string(term.Where(char.IsLetterOrDigit).ToArray());
             query = query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||
                 (p.SocialName != null && p.SocialName.ToLower().Contains(term)) ||
                 (p.ProntuarioCode != null && p.ProntuarioCode.ToLower().Contains(term)) ||
+                (alnum.Length > 0 && p.ProntuarioCode != null && p.ProntuarioCode.Replace("-", "").ToLower().Contains(alnum)) ||
                 p.CPF.Contains(term) ||
                 (digits.Length > 0 && p.CPF.Contains(digits)));
         }
@@ -592,10 +594,12 @@ public class PatientRepository : IPatientRepository
         {
             var term = searchTerm.Trim().ToLowerInvariant();
             var digits = new string(term.Where(char.IsDigit).ToArray());
+            var alnum = new string(term.Where(char.IsLetterOrDigit).ToArray());
             query = query.Where(p =>
                 p.FullName.ToLower().Contains(term) ||
                 (p.SocialName != null && p.SocialName.ToLower().Contains(term)) ||
                 (p.ProntuarioCode != null && p.ProntuarioCode.ToLower().Contains(term)) ||
+                (alnum.Length > 0 && p.ProntuarioCode != null && p.ProntuarioCode.Replace("-", "").ToLower().Contains(alnum)) ||
                 p.CPF.Contains(term) ||
                 (digits.Length > 0 && p.CPF.Contains(digits)));
         }

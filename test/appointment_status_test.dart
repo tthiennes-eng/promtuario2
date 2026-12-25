@@ -344,7 +344,7 @@ void main() {
     expect(find.text('14:30'), findsOneWidget);
   });
 
-  testWidgets('AddAppointmentScreen shows patient suggestions immediately on focus and filters by accent-free name or CPF', (tester) async {
+  testWidgets('AddAppointmentScreen shows patient suggestions immediately on focus and filters by name, CPF, or prontuário code', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -355,6 +355,7 @@ void main() {
         id: '11111111-1111-4111-8111-111111111111',
         fullName: 'José da Silva',
         cpf: '123.456.789-01',
+        prontuarioCode: 'PRT-7K9M2X',
         birthDate: DateTime(1995, 4, 10),
         createdAt: DateTime(2026, 1, 1),
       ),
@@ -362,6 +363,7 @@ void main() {
         id: '22222222-2222-4222-8222-222222222222',
         fullName: 'Maria Oliveira',
         cpf: '987.654.321-00',
+        prontuarioCode: 'PRT-4B8N5Q',
         birthDate: DateTime(1988, 8, 20),
         createdAt: DateTime(2026, 1, 2),
       ),
@@ -383,14 +385,18 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final patientField = find.widgetWithText(TextFormField, 'Pesquisar Paciente (Nome ou CPF)');
+    final patientField = find.widgetWithText(
+      TextFormField,
+      'Pesquisar Paciente (Nome, CPF ou Prontuário)',
+    );
     expect(patientField, findsOneWidget);
 
-    // Ao clicar no campo vazio, já lista os pacientes disponíveis
+    // Ao clicar no campo vazio, já lista os pacientes disponíveis com o número do prontuário
     await tester.tap(patientField);
     await tester.pumpAndSettle();
     expect(find.text('José da Silva'), findsOneWidget);
     expect(find.text('Maria Oliveira'), findsOneWidget);
+    expect(find.textContaining('PRT-7K9M2X'), findsOneWidget);
 
     // Filtragem sem acento encontra "José da Silva"
     await tester.enterText(patientField, 'jose');
@@ -400,6 +406,17 @@ void main() {
 
     // Filtragem por dígitos de CPF sem pontuação encontra "Maria Oliveira"
     await tester.enterText(patientField, '987654');
+    await tester.pumpAndSettle();
+    expect(find.text('Maria Oliveira'), findsOneWidget);
+    expect(find.text('José da Silva'), findsNothing);
+
+    // Filtragem por número do prontuário (com ou sem hífen / minúsculas) encontra "José da Silva"
+    await tester.enterText(patientField, 'prt7k9m');
+    await tester.pumpAndSettle();
+    expect(find.text('José da Silva'), findsOneWidget);
+    expect(find.text('Maria Oliveira'), findsNothing);
+
+    await tester.enterText(patientField, 'PRT-4B8N5Q');
     await tester.pumpAndSettle();
     expect(find.text('Maria Oliveira'), findsOneWidget);
     expect(find.text('José da Silva'), findsNothing);
