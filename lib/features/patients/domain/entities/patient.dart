@@ -48,6 +48,17 @@ class Patient {
     return ProntuarioCodeGenerator.fromPatientId(id);
   }
 
+  /// Indica se os dados pessoais sensíveis (CPF, nascimento, sexo) foram ocultados
+  /// pela proteção LGPD para aluno sem vínculo clínico com o paciente.
+  bool get isPiiRedacted {
+    final utcBirth = birthDate.toUtc();
+    final isPlaceholderBirth = utcBirth.year < 1900 ||
+        (utcBirth.year == 1900 && utcBirth.month == 1 && utcBirth.day == 1);
+    return cpf.trim().isEmpty &&
+        (gender == null || gender!.trim().isEmpty) &&
+        isPlaceholderBirth;
+  }
+
   Patient copyWith({
     String? id,
     String? fullName,

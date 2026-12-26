@@ -749,30 +749,49 @@ class ProntuarioScreen extends ConsumerWidget {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
-                          children: [
-                            Text(
-                              'CPF: ${activePatient.cpf}',
-                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                            ),
-                            Text(
-                              '$age anos (${DateFormat('dd/MM/yyyy').format(activePatient.birthDate)})',
-                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                            ),
-                            if (activePatient.susNumber != null && activePatient.susNumber!.isNotEmpty)
+                        if (activePatient.isPiiRedacted)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.lock_outline, size: 14, color: cs.onSurfaceVariant),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Dados pessoais protegidos (assuma um atendimento para liberar)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontStyle: FontStyle.italic,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        else
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            children: [
                               Text(
-                                'SUS: ${activePatient.susNumber}',
+                                'CPF: ${activePatient.cpf}',
                                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                               ),
-                            if (activePatient.phone != null && activePatient.phone!.isNotEmpty)
                               Text(
-                                'Tel: ${activePatient.phone}',
+                                '$age anos (${DateFormat('dd/MM/yyyy').format(activePatient.birthDate)})',
                                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                               ),
-                          ],
-                        ),
+                              if (activePatient.susNumber != null && activePatient.susNumber!.isNotEmpty)
+                                Text(
+                                  'SUS: ${activePatient.susNumber}',
+                                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                ),
+                              if (activePatient.phone != null && activePatient.phone!.isNotEmpty)
+                                Text(
+                                  'Tel: ${activePatient.phone}',
+                                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                ),
+                            ],
+                          ),
                         const SizedBox(height: 8),
                         InkWell(
                           borderRadius: BorderRadius.circular(8),

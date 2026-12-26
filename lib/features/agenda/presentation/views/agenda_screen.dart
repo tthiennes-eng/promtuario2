@@ -99,115 +99,128 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          if (!canManageAgenda)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.amber.shade700.withValues(alpha: 0.14),
-                border: Border(
-                  bottom: BorderSide(color: Colors.amber.shade700.withValues(alpha: 0.45)),
-                ),
-              ),
-              child: Row(
+      body: Scrollbar(
+        controller: _scrollController,
+        thumbVisibility: true,
+        child: CustomScrollView(
+          controller: _scrollController,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.lock_outline, size: 17, color: Colors.amber.shade700),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Modo Aluno: agenda somente leitura — após a recepção registrar a chegada do paciente, clique em "Assumir Atendimento" para se vincular, iniciar/finalizar e liberar o prontuário.',
-                      style: TextStyle(fontSize: 12, color: cs.onSurface),
+                  if (!canManageAgenda)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade700.withValues(alpha: 0.14),
+                        border: Border(
+                          bottom: BorderSide(color: Colors.amber.shade700.withValues(alpha: 0.45)),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.lock_outline, size: 17, color: Colors.amber.shade700),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Modo Aluno: agenda somente leitura — após a recepção registrar a chegada do paciente, clique em "Assumir Atendimento" para se vincular, iniciar/finalizar e liberar o prontuário.',
+                              style: TextStyle(fontSize: 12, color: cs.onSurface),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: cs.surface,
+                      border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+                    ),
+                    child: Column(
+                      children: [
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final selector = _buildClinicSelector(state, notifier);
+                            final segmented = SegmentedButton<AgendaViewMode>(
+                              showSelectedIcon: false,
+                              segments: const [
+                                ButtonSegment(
+                                  value: AgendaViewMode.day,
+                                  icon: Icon(Icons.view_day_outlined, size: 16),
+                                  label: Text('Dia'),
+                                ),
+                                ButtonSegment(
+                                  value: AgendaViewMode.week,
+                                  icon: Icon(Icons.calendar_view_week_outlined, size: 16),
+                                  label: Text('Semana'),
+                                ),
+                                ButtonSegment(
+                                  value: AgendaViewMode.registrationOrder,
+                                  icon: Icon(Icons.format_list_numbered, size: 16),
+                                  label: Text('Ordem de Cadastro'),
+                                ),
+                              ],
+                              selected: {state.viewMode},
+                              onSelectionChanged: (sel) => notifier.setViewMode(sel.first),
+                            );
+                            if (constraints.maxWidth >= 960) {
+                              return Row(
+                                children: [
+                                  Expanded(child: selector),
+                                  const SizedBox(width: 12),
+                                  segmented,
+                                ],
+                              );
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                selector,
+                                const SizedBox(height: 10),
+                                segmented,
+                              ],
+                            );
+                          },
+                        ),
+                        if (state.viewMode != AgendaViewMode.registrationOrder) ...[
+                          const SizedBox(height: 14),
+                          _buildDateNavigator(state.selectedDate, state.viewMode, notifier),
+                        ],
+                      ],
                     ),
                   ),
+                  if (state.viewMode != AgendaViewMode.registrationOrder) ...[
+                    _buildSummaryDashboard(stats, waitingCount: waitingPatients.length),
+                    if (waitingPatients.isNotEmpty)
+                      _buildWaitingRoomBanner(
+                        waitingPatients,
+                        notifier,
+                        state.clinics,
+                        canStartFinish: canStartFinish,
+                      ),
+                  ],
+                  const Divider(height: 1),
                 ],
               ),
             ),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: cs.surface,
-              border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-            ),
-            child: Column(
-              children: [
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final selector = _buildClinicSelector(state, notifier);
-                    final segmented = SegmentedButton<AgendaViewMode>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(
-                          value: AgendaViewMode.day,
-                          icon: Icon(Icons.view_day_outlined, size: 16),
-                          label: Text('Dia'),
-                        ),
-                        ButtonSegment(
-                          value: AgendaViewMode.week,
-                          icon: Icon(Icons.calendar_view_week_outlined, size: 16),
-                          label: Text('Semana'),
-                        ),
-                        ButtonSegment(
-                          value: AgendaViewMode.registrationOrder,
-                          icon: Icon(Icons.format_list_numbered, size: 16),
-                          label: Text('Ordem de Cadastro'),
-                        ),
-                      ],
-                      selected: {state.viewMode},
-                      onSelectionChanged: (sel) => notifier.setViewMode(sel.first),
-                    );
-                    if (constraints.maxWidth >= 960) {
-                      return Row(
-                        children: [
-                          Expanded(child: selector),
-                          const SizedBox(width: 12),
-                          segmented,
-                        ],
-                      );
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        selector,
-                        const SizedBox(height: 10),
-                        segmented,
-                      ],
-                    );
-                  },
-                ),
-                if (state.viewMode != AgendaViewMode.registrationOrder) ...[
-                  const SizedBox(height: 14),
-                  _buildDateNavigator(state.selectedDate, state.viewMode, notifier),
-                ],
-              ],
-            ),
-          ),
-          if (state.viewMode != AgendaViewMode.registrationOrder) ...[
-            _buildSummaryDashboard(stats, waitingCount: waitingPatients.length),
-            if (waitingPatients.isNotEmpty)
-              _buildWaitingRoomBanner(
-                waitingPatients,
-                notifier,
-                state.clinics,
+            if (state.viewMode == AgendaViewMode.registrationOrder)
+              ..._buildRegistrationOrderSlivers(
+                context,
+                state: state,
+                notifier: notifier,
+                patientById: patientById,
+                canManageAgenda: canManageAgenda,
                 canStartFinish: canStartFinish,
-              ),
-          ],
-          const Divider(height: 1),
-          Expanded(
-            child: state.viewMode == AgendaViewMode.registrationOrder
-                ? _buildRegistrationOrderView(
-                    context,
-                    state: state,
-                    notifier: notifier,
-                    patientById: patientById,
-                    canManageAgenda: canManageAgenda,
-                    canStartFinish: canStartFinish,
-                  )
-                : state.appointments.when(
-                    data: (_) {
-                      if (state.viewMode == AgendaViewMode.week) {
-                        return _buildWeeklyView(
+              )
+            else
+              ...state.appointments.when<List<Widget>>(
+                data: (_) {
+                  if (state.viewMode == AgendaViewMode.week) {
+                    return [
+                      SliverToBoxAdapter(
+                        child: _buildWeeklyView(
                           context,
                           state.selectedDate,
                           loadedAppointments,
@@ -216,58 +229,81 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                           registrationOrderMap: registrationOrderMap,
                           patientById: patientById,
                           canManageAgenda: canManageAgenda,
-                        );
-                      }
-                      return displayItems.isEmpty
-                          ? _buildEmptyState()
-                          : Scrollbar(
-                              controller: _scrollController,
-                              thumbVisibility: true,
-                              child: ListView.builder(
-                                controller: _scrollController,
-                                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-                                itemCount: displayItems.length,
-                                itemBuilder: (context, index) {
-                                  final item = displayItems[index];
-                                  if (item is Appointment) {
-                                    return _buildAppointmentCard(
-                                      item,
-                                      showClinic: state.selectedClinic == null,
-                                      absenceSummary: absenceMap[item.patientId],
-                                      registrationOrder: item.patientRegistrationOrder ??
-                                          registrationOrderMap[item.patientId],
-                                      prontuarioCode: item.patientProntuarioCode ??
-                                          patientById[item.patientId]?.displayProntuarioCode,
-                                      canManageAgenda: canManageAgenda,
-                                    );
-                                  } else if (item is TimeSlot) {
-                                    return item.isFree
-                                        ? _buildFreeSlotCard(
-                                            item,
-                                            state.selectedClinic,
-                                            canManageAgenda: canManageAgenda,
-                                          )
-                                        : _buildAppointmentCard(
-                                            item.appointment!,
-                                            showClinic: false,
-                                            absenceSummary: absenceMap[item.appointment!.patientId],
-                                            registrationOrder: item.appointment!.patientRegistrationOrder ??
-                                                registrationOrderMap[item.appointment!.patientId],
-                                            prontuarioCode: item.appointment!.patientProntuarioCode ??
-                                                patientById[item.appointment!.patientId]?.displayProntuarioCode,
-                                            canManageAgenda: canManageAgenda,
-                                          );
-                                  }
-                                  return const SizedBox.shrink();
-                                },
-                              ),
+                        ),
+                      ),
+                    ];
+                  }
+                  if (displayItems.isEmpty) {
+                    return [
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 48),
+                          child: _buildEmptyState(),
+                        ),
+                      ),
+                    ];
+                  }
+                  return [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+                      sliver: SliverList.builder(
+                        itemCount: displayItems.length,
+                        itemBuilder: (context, index) {
+                          final item = displayItems[index];
+                          if (item is Appointment) {
+                            return _buildAppointmentCard(
+                              item,
+                              showClinic: state.selectedClinic == null,
+                              absenceSummary: absenceMap[item.patientId],
+                              registrationOrder: item.patientRegistrationOrder ??
+                                  registrationOrderMap[item.patientId],
+                              prontuarioCode: item.patientProntuarioCode ??
+                                  patientById[item.patientId]?.displayProntuarioCode,
+                              canManageAgenda: canManageAgenda,
                             );
-                    },
-                    loading: () => const Center(child: CircularProgressIndicator()),
-                    error: (err, stack) => _buildErrorState(err.toString(), notifier),
+                          } else if (item is TimeSlot) {
+                            return item.isFree
+                                ? _buildFreeSlotCard(
+                                    item,
+                                    state.selectedClinic,
+                                    canManageAgenda: canManageAgenda,
+                                  )
+                                : _buildAppointmentCard(
+                                    item.appointment!,
+                                    showClinic: false,
+                                    absenceSummary: absenceMap[item.appointment!.patientId],
+                                    registrationOrder: item.appointment!.patientRegistrationOrder ??
+                                        registrationOrderMap[item.appointment!.patientId],
+                                    prontuarioCode: item.appointment!.patientProntuarioCode ??
+                                        patientById[item.appointment!.patientId]?.displayProntuarioCode,
+                                    canManageAgenda: canManageAgenda,
+                                  );
+                          }
+                          return const SizedBox.shrink();
+                        },
+                      ),
+                    ),
+                  ];
+                },
+                loading: () => const [
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 48),
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
                   ),
-          ),
-        ],
+                ],
+                error: (err, stack) => [
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _buildErrorState(err.toString(), notifier),
+                  ),
+                ],
+              ),
+          ],
+        ),
       ),
       floatingActionButton: canManageAgenda
           ? FloatingActionButton.extended(
@@ -296,7 +332,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     );
   }
 
-  Widget _buildRegistrationOrderView(
+  List<Widget> _buildRegistrationOrderSlivers(
     BuildContext context, {
     required AppointmentState state,
     required AppointmentViewModel notifier,
@@ -309,16 +345,29 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final warningColor = AppTheme.warningColor(context);
     final queueAsync = ref.watch(agendaRegistrationQueueProvider(state.selectedClinic?.id));
 
-    return queueAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => _buildErrorState(
-        err.toString(),
-        notifier,
-        onRetry: () {
-          ref.invalidate(agendaRegistrationQueueProvider);
-          notifier.refresh();
-        },
-      ),
+    return queueAsync.when<List<Widget>>(
+      loading: () => const [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: 48),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ),
+      ],
+      error: (err, _) => [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _buildErrorState(
+            err.toString(),
+            notifier,
+            onRetry: () {
+              ref.invalidate(agendaRegistrationQueueProvider);
+              notifier.refresh();
+            },
+          ),
+        ),
+      ],
       data: (allItems) {
         final pendingItems = allItems.where((i) => !i.isProcedureCompleted).toList()
           ..sort((a, b) => a.registrationOrder.compareTo(b.registrationOrder));
@@ -331,9 +380,9 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
           _ => pendingItems,
         };
 
-        return Column(
-          children: [
-            Container(
+        return [
+          SliverToBoxAdapter(
+            child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               decoration: BoxDecoration(
@@ -392,34 +441,43 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 ],
               ),
             ),
-            Expanded(
-              child: displayed.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            _queueFilter == 'pending'
-                                ? Icons.check_circle_outline
-                                : Icons.format_list_numbered,
-                            size: 56,
-                            color: cs.outlineVariant,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            _queueFilter == 'pending'
-                                ? 'Todos os pacientes cadastrados já tiveram seus procedimentos realizados.'
-                                : 'Nenhum paciente nesta lista.',
-                            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14),
-                          ),
-                        ],
+          ),
+          if (displayed.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _queueFilter == 'pending'
+                            ? Icons.check_circle_outline
+                            : Icons.format_list_numbered,
+                        size: 56,
+                        color: cs.outlineVariant,
                       ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
-                      itemCount: displayed.length,
-                      itemBuilder: (context, index) {
-                        final item = displayed[index];
+                      const SizedBox(height: 12),
+                      Text(
+                        _queueFilter == 'pending'
+                            ? 'Todos os pacientes cadastrados já tiveram seus procedimentos realizados.'
+                            : 'Nenhum paciente nesta lista.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+              sliver: SliverList.builder(
+                itemCount: displayed.length,
+                itemBuilder: (context, index) {
+                  final item = displayed[index];
                         final isDone = item.isProcedureCompleted;
                         final queuePosition = !isDone ? (pendingItems.indexOf(item) + 1) : null;
                         final badgeColor = isDone ? successColor : cs.primary;
@@ -764,8 +822,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       },
                     ),
             ),
-          ],
-        );
+        ];
       },
     );
   }
@@ -974,6 +1031,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
               ),
             ),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(
@@ -1026,99 +1084,110 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     ],
                   ),
                 ),
-                Expanded(
-                  child: dayAppts.isEmpty
-                      ? Center(
-                          child: Text(
-                            'Sem agendamentos',
-                            style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                          ),
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.all(8),
-                          itemCount: dayAppts.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                          itemBuilder: (context, idx) {
-                            final appt = dayAppts[idx];
-                            final localStart = appt.startTime.isUtc ? appt.startTime.toLocal() : appt.startTime;
-                            final absence = absenceMap[appt.patientId];
-                            final regOrder = appt.patientRegistrationOrder ??
-                                registrationOrderMap[appt.patientId];
-                            final code = appt.patientProntuarioCode ??
-                                patientById[appt.patientId]?.displayProntuarioCode;
-                            return InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () => _showAppointmentDetails(appt),
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: cs.surfaceContainerHigh,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: cs.outlineVariant),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          DateFormat('HH:mm').format(localStart),
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 12,
-                                            color: cs.primary,
+                if (dayAppts.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 12),
+                    child: Center(
+                      child: Text(
+                        'Sem agendamentos',
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var idx = 0; idx < dayAppts.length; idx++) ...[
+                          if (idx > 0) const SizedBox(height: 8),
+                          Builder(
+                            builder: (context) {
+                              final appt = dayAppts[idx];
+                              final localStart = appt.startTime.isUtc ? appt.startTime.toLocal() : appt.startTime;
+                              final absence = absenceMap[appt.patientId];
+                              final regOrder = appt.patientRegistrationOrder ??
+                                  registrationOrderMap[appt.patientId];
+                              final code = appt.patientProntuarioCode ??
+                                  patientById[appt.patientId]?.displayProntuarioCode;
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => _showAppointmentDetails(appt),
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: cs.surfaceContainerHigh,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: cs.outlineVariant),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            DateFormat('HH:mm').format(localStart),
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 12,
+                                              color: cs.primary,
+                                            ),
                                           ),
-                                        ),
-                                        _buildStatusChip(appt.status),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 5),
-                                    Text(
-                                      appt.patientName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12.5,
-                                        color: cs.onSurface,
+                                          _buildStatusChip(appt.status),
+                                        ],
                                       ),
-                                    ),
-                                    if (regOrder != null || (code != null && code.isNotEmpty))
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 2),
-                                        child: Text(
-                                          [
-                                            if (regOrder != null) 'Cadastro #$regOrder',
-                                            if (code != null && code.isNotEmpty) code,
-                                          ].join(' • '),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            color: cs.primary,
-                                          ),
-                                        ),
-                                      ),
-                                    if (appt.procedureName != null && appt.procedureName!.isNotEmpty)
+                                      const SizedBox(height: 5),
                                       Text(
-                                        appt.procedureName!,
+                                        appt.patientName,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12.5,
+                                          color: cs.onSurface,
+                                        ),
                                       ),
-                                    if (absence != null && absence.hasAbsences) ...[
-                                      const SizedBox(height: 5),
-                                      AbsenceBadge(summary: absence),
+                                      if (regOrder != null || (code != null && code.isNotEmpty))
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 2),
+                                          child: Text(
+                                            [
+                                              if (regOrder != null) 'Cadastro #$regOrder',
+                                              if (code != null && code.isNotEmpty) code,
+                                            ].join(' • '),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: cs.primary,
+                                            ),
+                                          ),
+                                        ),
+                                      if (appt.procedureName != null && appt.procedureName!.isNotEmpty)
+                                        Text(
+                                          appt.procedureName!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                                        ),
+                                      if (absence != null && absence.hasAbsences) ...[
+                                        const SizedBox(height: 5),
+                                        AbsenceBadge(summary: absence),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
               ],
             ),
           );

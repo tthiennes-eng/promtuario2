@@ -372,13 +372,36 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                             ],
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            'CPF: ${patient.cpf} • $age anos • ${patient.gender ?? "N/I"}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: cs.onSurfaceVariant,
+                          if (patient.isPiiRedacted)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.lock_outline,
+                                  size: 13,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    'Dados pessoais protegidos (sem vínculo clínico)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontStyle: FontStyle.italic,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            Text(
+                              'CPF: ${patient.cpf} • $age anos • ${patient.gender ?? "N/I"}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
