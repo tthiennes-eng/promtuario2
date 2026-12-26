@@ -31,12 +31,19 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   bool _isUploading = false;
   String _filter = 'all'; // all, images, texts
 
+  static const _maxAttachmentSizeBytes = 20 * 1024 * 1024; // 20 MB
+
   static const _allowedImageExtensions = [
     'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic',
   ];
 
+  static const _allowedDicomExtensions = [
+    'dcm', 'dicom',
+  ];
+
   static const _allowedTextAndDocExtensions = [
-    'txt', 'md', 'csv', 'json', 'xml', 'log', 'rtf', 'pdf', 'doc', 'docx',
+    'txt', 'md', 'csv', 'json', 'xml', 'log', 'rtf',
+    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'tif', 'tiff',
   ];
 
   String _typeLabel(AttachmentType type) {
@@ -100,11 +107,16 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     final ext = attachment.fileExtension.isEmpty
         ? (attachment.isTextFile ? 'TXT' : 'DOC')
         : attachment.fileExtension.toUpperCase();
+    final isDicom = attachment.isDicomFile;
     final isText = attachment.isTextFile;
     final cs = Theme.of(context).colorScheme;
-    final fgColor = isText ? cs.primary : Colors.amber.shade700;
+    final fgColor = isDicom
+        ? const Color(0xFF006494)
+        : (isText ? cs.primary : Colors.amber.shade700);
     final bgColor = fgColor.withValues(alpha: 0.12);
-    final icon = isText ? Icons.description_outlined : Icons.picture_as_pdf_outlined;
+    final icon = isDicom
+        ? Icons.view_in_ar_outlined
+        : (isText ? Icons.description_outlined : Icons.picture_as_pdf_outlined);
 
     return Container(
       color: bgColor,
@@ -333,7 +345,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                   onSelected: (_) => setState(() => _filter = 'all'),
                 ),
                 ChoiceChip(
-                  label: const Text('Imagens & Radiografias'),
+                  label: const Text('Imagens, Radiografias & DICOM'),
                   selected: _filter == 'images',
                   onSelected: (_) => setState(() => _filter = 'images'),
                 ),
@@ -349,8 +361,8 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
             child: attachmentsAsync.when(
               data: (attachments) {
                 final filtered = attachments.where((a) {
-                  if (_filter == 'images') return a.isImageFile;
-                  if (_filter == 'texts') return a.isTextFile || a.isDocumentFile || !a.isImageFile;
+                  if (_filter == 'images') return a.isImageFile || a.isDicomFile;
+                  if (_filter == 'texts') return a.isTextFile || a.isDocumentFile || (!a.isImageFile && !a.isDicomFile);
                   return true;
                 }).toList();
 
@@ -452,16 +464,25 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
             ListTile(
               leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF006494)),
               title: const Text('Selecionar Imagem / Radiografia'),
-              subtitle: const Text('JPG, PNG, WEBP, BMP, GIF'),
+              subtitle: const Text('JPG, PNG, WEBP, BMP, GIF, HEIC'),
               onTap: () {
                 Navigator.pop(context);
                 _handleFilePick(imagesOnly: true);
               },
             ),
             ListTile(
+              leading: const Icon(Icons.view_in_ar_outlined, color: Color(0xFF006494)),
+              title: const Text('Selecionar Exame DICOM (Tomografia / RX)'),
+              subtitle: const Text('DCM, DICOM • até 20 MB por arquivo'),
+              onTap: () {
+                Navigator.pop(context);
+                _handleDicomPick();
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.description_outlined, color: Color(0xFF006494)),
               title: const Text('Selecionar Arquivo de Texto / Laudo'),
-              subtitle: const Text('TXT, MD, CSV, JSON, XML, PDF, DOC, DOCX'),
+              subtitle: const Text('TXT, MD, CSV, JSON, XML, PDF, DOC, DOCX, XLS, XLSX, TIF'),
               onTap: () {
                 Navigator.pop(context);
                 _handleFilePick(imagesOnly: false);
@@ -490,6 +511,68 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     );
   }
 
+  Future<bool> _validateFileSize(File file) async {
+    final length = await file.length();
+    if (length == 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Arquivo vazio não pode ser anexado.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return false;
+    }
+    if (length > _maxAttachmentSizeBytes) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Arquivo muito grande. O tamanho máximo permitido por anexo é 20 MB.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _handleDicomPick() async {
+    // No Android/iOS, o MIME de .dcm/.dicom frequentemente não está registrado no sistema,
+    // o que faz FileType.custom ocultar esses arquivos; usamos FileType.any no mobile
+    // e validamos a extensão explicitamente logo após a seleção.
+    final useAnyType = Platform.isAndroid || Platform.isIOS;
+    final result = await FilePicker.pickFiles(
+      type: useAnyType ? FileType.any : FileType.custom,
+      allowedExtensions: useAnyType ? null : _allowedDicomExtensions,
+    );
+
+    if (result == null || result.files.isEmpty) return;
+    final path = result.files.first.path;
+    if (path == null || path.isEmpty) return;
+
+    final ext = p.extension(path).replaceFirst('.', '').toLowerCase();
+    if (!_allowedDicomExtensions.contains(ext)) {
+      if (mounted) {
+        final msg = ext == 'zip'
+            ? 'Arquivos .zip não são aceitos diretamente. Extraia o ZIP e selecione um arquivo .dcm ou .dicom individual.'
+            : 'Selecione um arquivo DICOM válido (.dcm ou .dicom).';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), backgroundColor: Colors.orange.shade800),
+        );
+      }
+      return;
+    }
+
+    final file = File(path);
+    if (!await _validateFileSize(file)) return;
+
+    if (mounted) {
+      await _uploadFile(file, AttachmentType.xRay, description: p.basename(path));
+    }
+  }
+
   Future<void> _handleFilePick({required bool imagesOnly}) async {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
@@ -501,6 +584,8 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     if (path == null || path.isEmpty) return;
 
     final file = File(path);
+    if (!await _validateFileSize(file)) return;
+
     final defaultType = imagesOnly ? AttachmentType.image : AttachmentType.document;
     final type = imagesOnly ? await _selectAttachmentType(initial: defaultType) : AttachmentType.document;
     if (type != null && mounted) {
@@ -689,7 +774,15 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.description_outlined, size: 72, color: Colors.amber.shade800),
+                            Icon(
+                              attachment.isDicomFile
+                                  ? Icons.view_in_ar_outlined
+                                  : Icons.description_outlined,
+                              size: 72,
+                              color: attachment.isDicomFile
+                                  ? const Color(0xFF006494)
+                                  : Colors.amber.shade800,
+                            ),
                             const SizedBox(height: 16),
                             Text(
                               attachment.name,
@@ -698,14 +791,29 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Formato: ${attachment.fileExtension.toUpperCase()}',
+                              attachment.isDicomFile
+                                  ? 'Formato: DICOM (.${attachment.fileExtension.toUpperCase()}) • Exame Radiológico / Tomográfico'
+                                  : 'Formato: ${attachment.fileExtension.toUpperCase()}',
                               style: const TextStyle(color: Colors.blueGrey),
+                              textAlign: TextAlign.center,
                             ),
+                            if (attachment.isDicomFile) ...[
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Para visualizar cortes e reconstruções, abra o arquivo no visualizador DICOM instalado no dispositivo (ex.: Weasis, MicroDicom ou RadiAnt).',
+                                style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
                             const SizedBox(height: 24),
                             FilledButton.icon(
                               onPressed: () => _openExternally(attachment),
                               icon: const Icon(Icons.open_in_new),
-                              label: const Text('Abrir Documento'),
+                              label: Text(
+                                attachment.isDicomFile
+                                    ? 'Abrir em Visualizador DICOM'
+                                    : 'Abrir Documento',
+                              ),
                             ),
                           ],
                         ),

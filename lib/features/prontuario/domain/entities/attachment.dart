@@ -32,12 +32,16 @@ class Attachment {
     'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic',
   };
 
+  static const Set<String> dicomExtensions = {
+    'dcm', 'dicom',
+  };
+
   static const Set<String> textExtensions = {
     'txt', 'md', 'csv', 'json', 'xml', 'log', 'rtf',
   };
 
   static const Set<String> documentExtensions = {
-    'pdf', 'doc', 'docx',
+    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'tif', 'tiff',
   };
 
   String get fileExtension {
@@ -55,11 +59,13 @@ class Attachment {
     return '';
   }
 
+  bool get isDicomFile => dicomExtensions.contains(fileExtension);
+
   bool get isTextFile => textExtensions.contains(fileExtension);
 
   bool get isDocumentFile =>
       documentExtensions.contains(fileExtension) ||
-      (type == AttachmentType.document && !isImageFile && !isTextFile);
+      (type == AttachmentType.document && !isImageFile && !isTextFile && !isDicomFile);
 
   bool get isImageFile {
     final ext = fileExtension;
