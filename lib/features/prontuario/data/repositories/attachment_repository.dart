@@ -402,7 +402,16 @@ class AttachmentRepository implements IAttachmentRepository {
         );
       }
       if (!offlineAllowed) {
-        throw const OfflineDisabledException();
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        final data = e.response?.data;
+        final msg = data is Map ? (data['message'] ?? data['title'] ?? data['error'])?.toString() : data?.toString();
+        throw Exception(
+          (msg != null && msg.trim().isNotEmpty)
+              ? msg.trim()
+              : 'Erro no servidor ao anexar arquivo (HTTP ${status ?? "desconhecido"}).',
+        );
       }
       _logger.warning('Sem conexão/erro temporário no upload de anexo; salvando localmente para sincronizar: $e');
     } catch (e) {
@@ -513,7 +522,16 @@ class AttachmentRepository implements IAttachmentRepository {
         throw Exception(msg ?? 'Sem permissão ou erro ao excluir anexo (HTTP $status).');
       } else {
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          final data = e.response?.data;
+          final msg = data is Map ? (data['message'] ?? data['title'] ?? data['error'])?.toString() : data?.toString();
+          throw Exception(
+            (msg != null && msg.trim().isNotEmpty)
+                ? msg.trim()
+                : 'Erro no servidor ao excluir anexo (HTTP ${status ?? "desconhecido"}).',
+          );
         }
         _logger.warning('Sem conexão/erro temporário ao excluir anexo ($id); enfileirando exclusão: $e');
       }

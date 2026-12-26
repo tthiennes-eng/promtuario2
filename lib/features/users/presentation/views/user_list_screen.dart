@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../viewmodels/user_management_viewmodel.dart';
 import '../../../auth/domain/entities/user.dart';
 import '../../../auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 /// Tela de gestão de usuários do sistema.
 /// Apenas acessível por Administradores e Coordenadores.
@@ -131,7 +132,10 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                       },
                     ),
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, stack) => Center(child: Text('Erro: $err')),
+              error: (err, _) => ClinicalSheetErrorView(
+                error: err,
+                onRetry: () => ref.read(userManagementViewModelProvider.notifier).refresh(),
+              ),
             ),
           ),
         ],

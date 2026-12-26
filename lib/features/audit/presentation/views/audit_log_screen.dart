@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/features/audit/presentation/viewmodels/audit_viewmodel.dart';
 import 'package:promt/features/audit/domain/entities/audit_log.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 /// Tela de Logs de Auditoria e Transparência (LGPD).
 class AuditLogScreen extends ConsumerWidget {
@@ -62,7 +63,10 @@ class AuditLogScreen extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro ao carregar logs: $err')),
+        error: (err, _) => ClinicalSheetErrorView(
+          error: err,
+          onRetry: () => notifier.refresh(),
+        ),
       ),
     );
   }

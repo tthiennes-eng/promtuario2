@@ -17,6 +17,7 @@ import 'package:promt/core/widgets/server_ip_dialog.dart';
 import '../viewmodels/reports_viewmodel.dart';
 import '../../domain/entities/report_data.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class ReportsScreen extends ConsumerStatefulWidget {
   const ReportsScreen({super.key});
@@ -374,7 +375,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         );
       },
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => Center(child: Text('Erro ao carregar produção acadêmica: $err')),
+      error: (err, _) => ClinicalSheetErrorView(
+        error: err,
+        onRetry: () => ref.read(reportsViewModelProvider.notifier).refresh(),
+      ),
     );
   }
 

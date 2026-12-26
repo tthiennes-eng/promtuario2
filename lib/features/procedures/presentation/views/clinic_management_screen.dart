@@ -7,6 +7,7 @@ import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart'
 import 'package:promt/features/procedures/data/repositories/procedures_repository.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class ClinicManagementScreen extends ConsumerWidget {
   const ClinicManagementScreen({super.key});
@@ -143,7 +144,10 @@ class ClinicManagementScreen extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro: $err')),
+        error: (err, _) => ClinicalSheetErrorView(
+          error: err,
+          onRetry: () => ref.read(clinicsViewModelProvider.notifier).refresh(),
+        ),
       ),
       floatingActionButton: isAdmin
           ? FloatingActionButton.extended(

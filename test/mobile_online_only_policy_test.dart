@@ -633,6 +633,23 @@ void main() {
         reportsRepo.getClinicMetrics(start: DateTime(2026, 12, 1), end: DateTime(2026, 12, 31)),
         throwsA(isA<DioException>()),
       );
+
+      final attachRepo = AttachmentRepository(api500, db);
+      final tmpFile = File(
+        '${Directory.systemTemp.path}/mobile_500_test_${DateTime.now().microsecondsSinceEpoch}.dcm',
+      );
+      await tmpFile.writeAsBytes(const [1, 2, 3]);
+      addTearDown(() async {
+        if (await tmpFile.exists()) await tmpFile.delete();
+      });
+      await expectLater(
+        attachRepo.uploadAttachment('p-1', tmpFile, AttachmentType.xRay),
+        throwsA(predicate((e) => e is! OfflineDisabledException && e.toString().contains('Erro interno'))),
+      );
+      await expectLater(
+        attachRepo.deleteAttachment('att-1'),
+        throwsA(predicate((e) => e is! OfflineDisabledException && e.toString().contains('Erro interno'))),
+      );
     });
 
     test('ProntuarioRepository.signEvolution lança OfflineDisabledException sem Wi-Fi no celular', () async {

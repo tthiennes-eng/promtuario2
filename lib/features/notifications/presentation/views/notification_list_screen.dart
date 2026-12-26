@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/features/notifications/presentation/viewmodels/notification_viewmodel.dart';
 import 'package:promt/features/notifications/domain/entities/notification_item.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 /// Tela de notificações e alertas do sistema.
 class NotificationListScreen extends ConsumerWidget {
@@ -60,7 +61,10 @@ class NotificationListScreen extends ConsumerWidget {
                 },
               ),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro: $err')),
+        error: (err, _) => ClinicalSheetErrorView(
+          error: err,
+          onRetry: () => ref.read(notificationViewModelProvider.notifier).refresh(),
+        ),
       ),
     );
   }
