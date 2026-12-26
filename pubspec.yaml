@@ -49,6 +49,7 @@ dependencies:
   logging: ^1.2.0
   pdf: ^3.13.1
   file_picker: ^11.0.3
+  open_filex: ^5.0.0
 
 dev_dependencies:
   flutter_test:

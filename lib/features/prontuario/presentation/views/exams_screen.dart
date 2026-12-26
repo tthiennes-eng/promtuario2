@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:promt/core/network/api_client.dart';
@@ -21,6 +22,29 @@ class ExamsScreen extends ConsumerStatefulWidget {
   final String patientName;
 
   const ExamsScreen({super.key, required this.patientId, required this.patientName});
+
+  /// Gera nome temporário sanitizado e único por anexo (evita colisão/lock de escrita no Windows
+  /// quando dois pacientes têm arquivos com o mesmo nome, ex.: IM00001.dcm).
+  static String buildTempAttachmentFileName(Attachment attachment) {
+    final rawExt = attachment.fileExtension.trim().toLowerCase();
+    final ext = RegExp(r'^[a-z0-9]{1,10}$').hasMatch(rawExt) ? rawExt : 'bin';
+    final safeId = attachment.id.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
+    final idSuffix = safeId.isEmpty
+        ? 'tmp'
+        : safeId.substring(0, safeId.length > 8 ? 8 : safeId.length);
+    var rawBase = (attachment.description?.trim().isNotEmpty ?? false)
+        ? attachment.description!.trim()
+        : 'anexo';
+    if (rawBase.toLowerCase().endsWith('.$ext')) {
+      rawBase = rawBase.substring(0, rawBase.length - ext.length - 1);
+    }
+    final safeBase = rawBase
+        .replaceAll(RegExp(r'[^\w\-]'), '_')
+        .replaceAll(RegExp(r'_+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    final effectiveBase = safeBase.isEmpty ? 'anexo' : safeBase;
+    return '${effectiveBase}_$idSuffix.$ext';
+  }
 
   @override
   ConsumerState<ExamsScreen> createState() => _ExamsScreenState();
@@ -176,6 +200,28 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     return 'Conteúdo do arquivo não disponível.';
   }
 
+  String? _resolveMimeType(String extension) {
+    return switch (extension.trim().toLowerCase()) {
+      'dcm' || 'dicom' => 'application/dicom',
+      'pdf' => 'application/pdf',
+      'txt' || 'md' || 'csv' || 'log' => 'text/plain',
+      'json' => 'application/json',
+      'xml' => 'application/xml',
+      'rtf' => 'application/rtf',
+      'doc' => 'application/msword',
+      'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xls' => 'application/vnd.ms-excel',
+      'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'tif' || 'tiff' => 'image/tiff',
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      'gif' => 'image/gif',
+      'webp' => 'image/webp',
+      'bmp' => 'image/bmp',
+      _ => null,
+    };
+  }
+
   Future<void> _openExternally(Attachment attachment) async {
     String target = '';
     if (attachment.localPath != null &&
@@ -191,19 +237,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         final bytes = response.data;
         if (bytes != null && bytes.isNotEmpty) {
           final tempDir = await getTemporaryDirectory();
-          final rawExt = attachment.fileExtension.trim().toLowerCase();
-          final ext = RegExp(r'^[a-z0-9]{1,10}$').hasMatch(rawExt) ? rawExt : 'bin';
-          var rawBase = (attachment.description?.trim().isNotEmpty ?? false)
-              ? attachment.description!.trim()
-              : 'anexo_${attachment.id}';
-          if (rawBase.toLowerCase().endsWith('.$ext')) {
-            rawBase = rawBase.substring(0, rawBase.length - ext.length - 1);
-          }
-          final safeBase = rawBase
-              .replaceAll(RegExp(r'[^\w\-]'), '_')
-              .replaceAll(RegExp(r'_+'), '_')
-              .replaceAll(RegExp(r'^_+|_+$'), '');
-          final safeName = '${safeBase.isEmpty ? 'anexo_${attachment.id}' : safeBase}.$ext';
+          final safeName = ExamsScreen.buildTempAttachmentFileName(attachment);
           final file = File(p.join(tempDir.path, safeName));
           await file.writeAsBytes(bytes, flush: true);
           target = file.path;
@@ -238,6 +272,26 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         await Process.run('xdg-open', [resolvedPath], runInShell: false);
       } else if (Platform.isMacOS) {
         await Process.run('open', [resolvedPath], runInShell: false);
+      } else if (Platform.isAndroid || Platform.isIOS) {
+        final mimeType = _resolveMimeType(attachment.fileExtension);
+        var result = await OpenFilex.open(resolvedPath, type: mimeType);
+        if (result.type == ResultType.noAppToOpen && mimeType != null) {
+          // Alguns visualizadores DICOM/documentos no Android registram */* em vez do MIME específico.
+          result = await OpenFilex.open(resolvedPath, type: '*/*');
+        }
+        if (result.type != ResultType.done && mounted) {
+          final message = switch (result.type) {
+            ResultType.noAppToOpen => attachment.isDicomFile
+                ? 'Nenhum visualizador DICOM encontrado neste aparelho. Instale um visualizador DICOM na loja de aplicativos.'
+                : 'Nenhum aplicativo instalado conseguiu abrir este arquivo (${attachment.fileExtension.toUpperCase()}).',
+            ResultType.permissionDenied => 'Permissão negada para abrir o arquivo externamente.',
+            ResultType.fileNotFound => 'Arquivo local não encontrado.',
+            _ => 'Não foi possível abrir o arquivo: ${result.message}',
+          };
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(message), backgroundColor: Colors.orange.shade800),
+          );
+        }
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Arquivo salvo em: $resolvedPath')),
@@ -512,7 +566,20 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   }
 
   Future<bool> _validateFileSize(File file) async {
-    final length = await file.length();
+    final int length;
+    try {
+      length = await file.length();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Não foi possível acessar o arquivo selecionado: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return false;
+    }
     if (length == 0) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -543,10 +610,23 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     // o que faz FileType.custom ocultar esses arquivos; usamos FileType.any no mobile
     // e validamos a extensão explicitamente logo após a seleção.
     final useAnyType = Platform.isAndroid || Platform.isIOS;
-    final result = await FilePicker.pickFiles(
-      type: useAnyType ? FileType.any : FileType.custom,
-      allowedExtensions: useAnyType ? null : _allowedDicomExtensions,
-    );
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.pickFiles(
+        type: useAnyType ? FileType.any : FileType.custom,
+        allowedExtensions: useAnyType ? null : _allowedDicomExtensions,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Não foi possível abrir o seletor de arquivos: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
 
     if (result == null || result.files.isEmpty) return;
     final path = result.files.first.path;
@@ -574,10 +654,23 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   }
 
   Future<void> _handleFilePick({required bool imagesOnly}) async {
-    final result = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: imagesOnly ? _allowedImageExtensions : _allowedTextAndDocExtensions,
-    );
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: imagesOnly ? _allowedImageExtensions : _allowedTextAndDocExtensions,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Não foi possível abrir o seletor de arquivos: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
 
     if (result == null || result.files.isEmpty) return;
     final path = result.files.first.path;
@@ -594,15 +687,30 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   }
 
   Future<void> _handleCameraUpload() async {
-    final XFile? photo = await _picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 80,
-      maxWidth: 1920,
-    );
+    XFile? photo;
+    try {
+      photo = await _picker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 80,
+        maxWidth: 1920,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Não foi possível acessar a câmera: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
     if (photo == null) return;
+    final file = File(photo.path);
+    if (!await _validateFileSize(file)) return;
     final type = await _selectAttachmentType(initial: AttachmentType.image);
     if (type != null && mounted) {
-      await _uploadFile(File(photo.path), type, description: p.basename(photo.path));
+      await _uploadFile(file, type, description: p.basename(photo.path));
     }
   }
 
