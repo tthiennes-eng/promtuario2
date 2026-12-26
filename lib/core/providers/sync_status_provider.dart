@@ -8,6 +8,7 @@ import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/sync_service.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 
@@ -106,6 +107,9 @@ bool _isPendingClinicRow(ClinicLocalData row) {
 
 /// Calcula diretamente no SQLite local o resumo de pendências de sincronização.
 Future<PendingSyncSummary> computePendingSyncSummary(AppDatabase db) async {
+  if (!OfflinePolicy.isOfflineModeEnabled) {
+    return const PendingSyncSummary();
+  }
   final unsyncedPatients = await (db.select(db.patientsLocal)..where((t) => t.isSynced.equals(false))).get();
   final unsyncedAppointments = await (db.select(db.appointmentsLocal)..where((t) => t.isSynced.equals(false))).get();
   final unsyncedEvolutions = await (db.select(db.evolutionsLocal)..where((t) => t.isSynced.equals(false))).get();
@@ -145,6 +149,9 @@ Future<PendingSyncSummary> computePendingSyncSummary(AppDatabase db) async {
 /// Detalha os registros pendentes de sincronização (isSynced == false) no SQLite local
 /// visíveis ao usuário atual (oculta detalhes da fila offline pertencente a outro usuário).
 final pendingSyncSummaryProvider = FutureProvider.autoDispose<PendingSyncSummary>((ref) async {
+  if (!OfflinePolicy.isOfflineModeEnabled) {
+    return const PendingSyncSummary();
+  }
   ref.watch(sessionEpochProvider);
   ref.watch(pendingSyncEpochProvider);
 

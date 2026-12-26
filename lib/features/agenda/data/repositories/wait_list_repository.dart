@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/agenda/domain/repositories/i_wait_list_repository.dart';
 
@@ -20,6 +21,7 @@ class WaitListRepository implements IWaitListRepository {
   ]);
 
   Future<bool> _canUseUnsyncedLocal() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return false;
     if (OfflineDemoSession.isActive) return true;
     final fn = _canUseUnsyncedLocalFn;
     if (fn == null) return true;
@@ -28,6 +30,7 @@ class WaitListRepository implements IWaitListRepository {
 
   Future<Set<String>> _expandClinicIds(String clinicId) async {
     final ids = <String>{clinicId};
+    if (!OfflinePolicy.isOfflineModeEnabled) return ids;
     final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
     for (final c in localClinics) {
       final detId = Clinic.deterministicId(c.name);
@@ -53,6 +56,9 @@ class WaitListRepository implements IWaitListRepository {
             .whereType<Map>()
             .map((json) => WaitListEntry.fromJson(Map<String, dynamic>.from(json)))
             .toList();
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          return remoteEntries;
+        }
         for (final entry in remoteEntries) {
           if (entry.clinicId.isNotEmpty) {
             matchingClinicIds.add(entry.clinicId);
@@ -87,8 +93,17 @@ class WaitListRepository implements IWaitListRepository {
       } on DioException catch (e) {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
-      } catch (_) {}
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
+      } catch (_) {
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
+      }
     }
+
+    OfflinePolicy.ensureOfflineAllowed();
 
     final results = await (_localDb.select(_localDb.waitListLocal)
           ..where((t) {
@@ -148,6 +163,7 @@ class WaitListRepository implements IWaitListRepository {
         final msg = data is Map ? (data['message'] ?? data['title'])?.toString() : data?.toString();
         throw Exception(msg ?? 'Erro ao adicionar à lista de espera (HTTP ${e.response?.statusCode}).');
       }
+      OfflinePolicy.ensureOfflineAllowed();
       await _saveLocal(entry, false);
     }
   }
@@ -160,12 +176,17 @@ class WaitListRepository implements IWaitListRepository {
     }
     try {
       await _apiClient.instance.patch('WaitList/$entryId/resolve');
-      await (_localDb.delete(_localDb.waitListLocal)..where((t) => t.id.equals(entryId))).go();
+      if (OfflinePolicy.isOfflineModeEnabled) {
+        await (_localDb.delete(_localDb.waitListLocal)..where((t) => t.id.equals(entryId))).go();
+      }
     } on DioException catch (e) {
       if (e.response != null) {
         final data = e.response?.data;
         final msg = data is Map ? (data['message'] ?? data['title'])?.toString() : data?.toString();
         throw Exception(msg ?? 'Erro ao atualizar lista de espera (HTTP ${e.response?.statusCode}).');
+      }
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        throw const OfflineDisabledException();
       }
       rethrow;
     }
@@ -173,6 +194,7 @@ class WaitListRepository implements IWaitListRepository {
 
   @override
   Future<void> syncWaitList() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     final unsyncedPatientIds = (await (_localDb.select(_localDb.patientsLocal)
               ..where((t) => t.isSynced.equals(false)))
             .get())
@@ -220,6 +242,7 @@ class WaitListRepository implements IWaitListRepository {
   }
 
   Future<void> _saveLocal(WaitListEntry entry, bool isSynced) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     await _localDb.into(_localDb.waitListLocal).insertOnConflictUpdate(
       WaitListLocalCompanion.insert(
         id: entry.id,
@@ -236,6 +259,7 @@ class WaitListRepository implements IWaitListRepository {
   }
 
   Future<void> _updateLocalCache(Set<String> clinicIds, List<WaitListEntry> entries) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     final remoteIds = entries.map((e) => e.id).toSet();
     final existingSynced = await (_localDb.select(_localDb.waitListLocal)
           ..where((t) => t.clinicId.isIn(clinicIds) & t.isSynced.equals(true)))

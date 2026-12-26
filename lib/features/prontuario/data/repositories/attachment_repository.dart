@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 import 'package:promt/features/prontuario/domain/repositories/i_attachment_repository.dart';
 import 'package:uuid/uuid.dart';
@@ -85,6 +86,7 @@ class AttachmentRepository implements IAttachmentRepository {
   ]);
 
   Future<bool> _canUseUnsyncedLocal() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return false;
     if (OfflineDemoSession.isActive) return true;
     final fn = _canUseUnsyncedLocalFn;
     if (fn == null) return true;
@@ -165,6 +167,7 @@ class AttachmentRepository implements IAttachmentRepository {
 
   @override
   Future<List<Attachment>> getAttachments(String patientId) async {
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
     final remoteAttachments = <Attachment>[];
     var remoteFetched = false;
     if (!OfflineDemoSession.isActive) {
@@ -194,14 +197,26 @@ class AttachmentRepository implements IAttachmentRepository {
             }
           }
         }
+        if (!offlineAllowed) {
+          remoteAttachments.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return remoteAttachments;
+        }
       } on DioException catch (e) {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
+        if (!offlineAllowed) {
+          throw const OfflineDisabledException();
+        }
         _logger.warning('Erro ao buscar anexos remotos: $e');
       } catch (e) {
+        if (!offlineAllowed) {
+          throw const OfflineDisabledException();
+        }
         _logger.warning('Erro ao buscar anexos remotos: $e');
       }
     }
+
+    OfflinePolicy.ensureOfflineAllowed();
 
     final remoteIds = remoteAttachments.map((r) => r.id).toSet();
     final pendingDeletionIds = <String>{};
@@ -331,6 +346,7 @@ class AttachmentRepository implements IAttachmentRepository {
       return demoAttachment;
     }
 
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
     try {
       final formData = FormData.fromMap({
         'file': await MultipartFile.fromFile(file.path, filename: uploadFileName),
@@ -348,7 +364,7 @@ class AttachmentRepository implements IAttachmentRepository {
         final uploaded = Attachment(
           id: id,
           patientId: patientId,
-          localPath: file.path,
+          localPath: offlineAllowed ? file.path : null,
           remoteUrl: remoteUrl.isEmpty ? null : remoteUrl,
           type: type,
           description: (map['nome'] ?? map['Nome'] ?? displayTitle).toString(),
@@ -361,6 +377,9 @@ class AttachmentRepository implements IAttachmentRepository {
               _resolvedPair(patientId),
         );
         return uploaded;
+      }
+      if (!offlineAllowed) {
+        throw Exception('Resposta inválida do servidor ao anexar o arquivo.');
       }
     } on DioException catch (e) {
       final status = e.response?.statusCode;
@@ -376,10 +395,16 @@ class AttachmentRepository implements IAttachmentRepository {
           message ?? 'O servidor rejeitou o anexo (HTTP $status).',
         );
       }
+      if (!offlineAllowed) {
+        throw const OfflineDisabledException();
+      }
       _logger.warning('Sem conexão/erro temporário no upload de anexo; salvando localmente para sincronizar: $e');
     } catch (e) {
+      if (!offlineAllowed) rethrow;
       _logger.warning('Upload remoto de anexo falhou, salvando localmente: $e');
     }
+
+    OfflinePolicy.ensureOfflineAllowed();
 
     final attachmentId = const Uuid().v4();
     var stagedPath = file.path;
@@ -454,11 +479,14 @@ class AttachmentRepository implements IAttachmentRepository {
       return;
     }
 
-    final existing = await (_localDb.select(_localDb.attachmentsLocal)
-          ..where((t) => t.id.equals(id)))
-        .getSingleOrNull();
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final existing = offlineAllowed
+        ? await (_localDb.select(_localDb.attachmentsLocal)
+              ..where((t) => t.id.equals(id)))
+            .getSingleOrNull()
+        : null;
 
-    if (existing != null && !existing.isSynced) {
+    if (offlineAllowed && existing != null && !existing.isSynced) {
       // Nunca foi enviado ao servidor: remove cópia de staging (se houver) e registro local.
       await deleteStagedFileIfOwned(existing.localPath);
       await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
@@ -478,9 +506,14 @@ class AttachmentRepository implements IAttachmentRepository {
         final msg = data is Map ? (data['message'] ?? data['title'])?.toString() : data?.toString();
         throw Exception(msg ?? 'Sem permissão ou erro ao excluir anexo (HTTP $status).');
       } else {
+        if (!offlineAllowed) {
+          throw const OfflineDisabledException();
+        }
         _logger.warning('Sem conexão/erro temporário ao excluir anexo ($id); enfileirando exclusão: $e');
       }
     }
+
+    if (!offlineAllowed) return;
 
     try {
       if (deletedRemotely) {
@@ -512,6 +545,7 @@ class AttachmentRepository implements IAttachmentRepository {
 
   @override
   Future<bool> syncPendingAttachment(String id) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return true;
     try {
       final row = await (_localDb.select(_localDb.attachmentsLocal)
             ..where((t) => t.id.equals(id)))
@@ -633,6 +667,7 @@ class AttachmentRepository implements IAttachmentRepository {
     String? responsiblePair,
     bool pendingDeletion = false,
   }) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     try {
       // Armazena URL relativa `/Anexos/{id}/file` quando não há localPath em disco,
       // evitando gravar IP fixo que quebra ao trocar de servidor (HIGH-30).

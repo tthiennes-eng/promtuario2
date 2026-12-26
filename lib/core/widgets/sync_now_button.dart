@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/providers/sync_status_provider.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 
 /// Botão reutilizável para sincronizar dados em tempo real entre computadores conectados ao servidor.
@@ -112,10 +113,13 @@ class SyncNowButton extends ConsumerWidget {
         ref.watch(pendingSyncSummaryProvider).valueOrNull ?? const PendingSyncSummary();
     final pendingCount = pendingSummary.total;
 
+    final isOfflineEnabled = OfflinePolicy.isOfflineModeEnabled;
     final lastSyncLabel = lastSync != null
-        ? 'Última sincronização: ${DateFormat('HH:mm:ss').format(lastSync)}'
-        : 'Clique para sincronizar pacientes e agenda entre computadores';
-    final tooltipText = pendingCount > 0
+        ? 'Última atualização: ${DateFormat('HH:mm:ss').format(lastSync)}'
+        : (isOfflineEnabled
+            ? 'Clique para sincronizar pacientes e agenda entre computadores'
+            : 'Modo somente online (celular) — clique para atualizar dados do servidor da clínica');
+    final tooltipText = (isOfflineEnabled && pendingCount > 0)
         ? 'Pendente de envio: ${pendingSummary.breakdown}. $lastSyncLabel'
         : lastSyncLabel;
 
@@ -124,13 +128,15 @@ class SyncNowButton extends ConsumerWidget {
     final warningAccent =
         isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
 
-    final accentColor = pendingCount > 0 ? warningAccent : cs.primary;
+    final accentColor = (isOfflineEnabled && pendingCount > 0) ? warningAccent : cs.primary;
     final bgColor = accentColor.withValues(alpha: isDark ? 0.14 : 0.10);
     final borderColor = accentColor.withValues(alpha: isDark ? 0.42 : 0.35);
 
     final labelText = isSyncing
-        ? 'Sincronizando...'
-        : (pendingCount > 0 ? 'Sincronizar ($pendingCount)' : 'Sincronizar');
+        ? (isOfflineEnabled ? 'Sincronizando...' : 'Atualizando...')
+        : (isOfflineEnabled
+            ? (pendingCount > 0 ? 'Sincronizar ($pendingCount)' : 'Sincronizar')
+            : 'Atualizar');
 
     if (compact) {
       return Tooltip(

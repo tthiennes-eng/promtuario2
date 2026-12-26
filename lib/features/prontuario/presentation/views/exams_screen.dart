@@ -11,6 +11,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../viewmodels/attachment_viewmodel.dart';
@@ -726,21 +727,38 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
         .replaceAll(RegExp(r'^_+|_+$'), '');
     final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-    final dir = await getApplicationDocumentsDirectory();
-    final textsDir = Directory(p.join(dir.path, 'SIGOdonto_Anexos'));
-    if (!await textsDir.exists()) {
-      await textsDir.create(recursive: true);
+    final isOfflineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final Directory targetDir;
+    if (isOfflineAllowed) {
+      final dir = await getApplicationDocumentsDirectory();
+      targetDir = Directory(p.join(dir.path, 'SIGOdonto_Anexos'));
+    } else {
+      final tempDir = await getTemporaryDirectory();
+      targetDir = Directory(p.join(tempDir.path, 'sigodonto_mobile_upload'));
+    }
+    if (!await targetDir.exists()) {
+      await targetDir.create(recursive: true);
     }
     final fileName = '${safeTitle.isEmpty ? "laudo" : safeTitle}_$stamp.txt';
-    final file = File(p.join(textsDir.path, fileName));
+    final file = File(p.join(targetDir.path, fileName));
     await file.writeAsString(result.body);
 
-    if (mounted) {
-      await _uploadFile(
-        file,
-        AttachmentType.document,
-        description: result.title.isEmpty ? fileName : '${result.title}.txt',
-      );
+    try {
+      if (mounted) {
+        await _uploadFile(
+          file,
+          AttachmentType.document,
+          description: result.title.isEmpty ? fileName : '${result.title}.txt',
+        );
+      }
+    } finally {
+      if (!isOfflineAllowed) {
+        try {
+          if (await file.exists()) {
+            await file.delete();
+          }
+        } catch (_) {}
+      }
     }
   }
 

@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/dashboard/domain/models/dashboard_summary.dart';
 import 'package:promt/features/dashboard/domain/repositories/i_dashboard_repository.dart';
@@ -17,6 +18,7 @@ class DashboardRepository implements IDashboardRepository {
   final _logger = Logger('DashboardRepository');
 
   Future<bool> _canUseUnsyncedLocal() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return false;
     if (OfflineDemoSession.isActive) return true;
     final fn = _canUseUnsyncedLocalFn;
     if (fn == null) return true;
@@ -44,9 +46,11 @@ class DashboardRepository implements IDashboardRepository {
       try {
         final summary = await _readSummary();
         if (!controller.isClosed) controller.add(summary);
+      } on OfflineDisabledException catch (error, stackTrace) {
+        if (!controller.isClosed) controller.addError(error, stackTrace);
       } on DioException catch (error, stackTrace) {
         final status = error.response?.statusCode;
-        if (status == 401 || status == 403) {
+        if (status == 401 || status == 403 || !OfflinePolicy.isOfflineModeEnabled) {
           if (!controller.isClosed) controller.addError(error, stackTrace);
         } else {
           _logger.severe('Erro no dashboard: $error');
@@ -72,12 +76,14 @@ class DashboardRepository implements IDashboardRepository {
 
     controller = StreamController<DashboardSummary>(
       onListen: () {
-        // Primeira emissão imediata; alterações subsequentes das tabelas são debounced.
+        // Primeira emissão imediata; alterações subsequentes das tabelas são debounced (apenas em computadores).
         unawaited(emitSummary());
-        subscriptions.add(_localDb.select(_localDb.patientsLocal).watch().skip(1).listen((_) => scheduleEmit()));
-        subscriptions.add(_localDb.select(_localDb.appointmentsLocal).watch().skip(1).listen((_) => scheduleEmit()));
-        subscriptions.add(_localDb.select(_localDb.evolutionsLocal).watch().skip(1).listen((_) => scheduleEmit()));
-        subscriptions.add(_localDb.select(_localDb.treatmentItemsLocal).watch().skip(1).listen((_) => scheduleEmit()));
+        if (OfflinePolicy.isOfflineModeEnabled) {
+          subscriptions.add(_localDb.select(_localDb.patientsLocal).watch().skip(1).listen((_) => scheduleEmit()));
+          subscriptions.add(_localDb.select(_localDb.appointmentsLocal).watch().skip(1).listen((_) => scheduleEmit()));
+          subscriptions.add(_localDb.select(_localDb.evolutionsLocal).watch().skip(1).listen((_) => scheduleEmit()));
+          subscriptions.add(_localDb.select(_localDb.treatmentItemsLocal).watch().skip(1).listen((_) => scheduleEmit()));
+        }
       },
       onCancel: () async {
         debounceTimer?.cancel();
@@ -114,6 +120,8 @@ class DashboardRepository implements IDashboardRepository {
   Future<DashboardSummary> _readSummary() async {
     final remote = await _fetchRemoteSummary();
     if (remote != null) return remote;
+
+    OfflinePolicy.ensureOfflineAllowed();
 
     final now = DateTime.now();
     final startOfDay = DateTime(now.year, now.month, now.day);

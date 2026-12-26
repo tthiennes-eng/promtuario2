@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart' as drift_db;
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/utils/prontuario_code_generator.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart' as entity;
 import 'package:promt/features/patients/domain/repositories/i_patient_repository.dart';
@@ -190,10 +191,7 @@ class PatientRepository implements IPatientRepository {
 
     final canUseUnsynced = await _canUseUnsyncedLocal();
     if (apiPatients != null) {
-      if (page > 1) {
-        return apiPatients;
-      }
-      if (!canUseUnsynced) {
+      if (!OfflinePolicy.isOfflineModeEnabled || page > 1 || !canUseUnsynced) {
         return apiPatients;
       }
       // Preserva exatamente os resultados da API (inclusive busca sem acento do servidor)
@@ -222,6 +220,8 @@ class PatientRepository implements IPatientRepository {
       }
     }
 
+    OfflinePolicy.ensureOfflineAllowed();
+
     try {
       final local = await getLocalPatients(query: query);
       return canUseUnsynced ? local : local.where((p) => p.isSynced).toList();
@@ -233,6 +233,7 @@ class PatientRepository implements IPatientRepository {
 
   @override
   Future<List<entity.Patient>> getLocalPatients({String? query}) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return const <entity.Patient>[];
     final selectQuery = _localDb.select(_localDb.patientsLocal);
     if (OfflineDemoSession.isActive) {
       selectQuery.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
@@ -251,9 +252,10 @@ class PatientRepository implements IPatientRepository {
 
   @override
   Future<entity.Patient> createPatient(entity.Patient patient) async {
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
     final assignedCode = ProntuarioCodeGenerator.isValid(patient.prontuarioCode)
         ? ProntuarioCodeGenerator.normalize(patient.prontuarioCode!)
-        : await _generateUniqueLocalCode();
+        : (offlineAllowed ? await _generateUniqueLocalCode() : ProntuarioCodeGenerator.generate());
 
     if (OfflineDemoSession.isActive) {
       final demoId = OfflineDemoSession.isDemoId(patient.id)
@@ -275,14 +277,16 @@ class PatientRepository implements IPatientRepository {
     final id = patient.id.isEmpty ? _uuid.v4() : patient.id;
     final localOrder = (patient.registrationOrder != null && patient.registrationOrder! > 0)
         ? patient.registrationOrder!
-        : await _nextLocalRegistrationOrder();
+        : (offlineAllowed ? await _nextLocalRegistrationOrder() : null);
     final patientWithId = patient.copyWith(
       id: id,
       prontuarioCode: assignedCode,
       registrationOrder: localOrder,
     );
 
-    await _saveLocal(patientWithId, false);
+    if (offlineAllowed) {
+      await _saveLocal(patientWithId, false);
+    }
 
     Response response;
     try {
@@ -291,7 +295,11 @@ class PatientRepository implements IPatientRepository {
         data: _mapEntityToJson(patientWithId),
       );
     } on DioException catch (e) {
-      await _deleteLocalPatientData(id);
+      if (offlineAllowed) {
+        await _deleteLocalPatientData(id);
+      } else if (e.response == null) {
+        throw const OfflineDisabledException();
+      }
       final data = e.response?.data;
       String? message;
       if (data is Map) {
@@ -314,9 +322,12 @@ class PatientRepository implements IPatientRepository {
 
   @override
   Future<void> updatePatient(entity.Patient patient) async {
-    final previousLocal = await (_localDb.select(_localDb.patientsLocal)
-          ..where((t) => t.id.equals(patient.id)))
-        .getSingleOrNull();
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final previousLocal = offlineAllowed
+        ? await (_localDb.select(_localDb.patientsLocal)
+              ..where((t) => t.id.equals(patient.id)))
+            .getSingleOrNull()
+        : null;
 
     final effectivePatient = patient.copyWith(
       prontuarioCode: ProntuarioCodeGenerator.isValid(patient.prontuarioCode)
@@ -332,27 +343,31 @@ class PatientRepository implements IPatientRepository {
       return;
     }
 
-    await _saveLocal(effectivePatient, false);
+    if (offlineAllowed) {
+      await _saveLocal(effectivePatient, false);
+    }
     try {
       final response = await _apiClient.instance.put(
         'patients/${effectivePatient.id}',
         data: _mapEntityToJson(effectivePatient),
         options: _pairOptions(effectivePatient.id),
       );
-      if (response.statusCode == 200 || response.statusCode == 204) {
+      if (offlineAllowed && (response.statusCode == 200 || response.statusCode == 204)) {
         await (_localDb.update(_localDb.patientsLocal)
               ..where((t) => t.id.equals(effectivePatient.id)))
             .write(const drift_db.PatientsLocalCompanion(isSynced: Value(true)));
       }
     } on DioException catch (e) {
       if (e.response != null) {
-        // Reverte cache local para o estado anterior para não manter dados rejeitados nem travar a fila de sync
-        if (previousLocal != null) {
-          await _localDb.into(_localDb.patientsLocal).insertOnConflictUpdate(previousLocal);
-        } else {
-          await (_localDb.delete(_localDb.patientsLocal)
-                ..where((t) => t.id.equals(patient.id)))
-              .go();
+        if (offlineAllowed) {
+          // Reverte cache local para o estado anterior para não manter dados rejeitados nem travar a fila de sync
+          if (previousLocal != null) {
+            await _localDb.into(_localDb.patientsLocal).insertOnConflictUpdate(previousLocal);
+          } else {
+            await (_localDb.delete(_localDb.patientsLocal)
+                  ..where((t) => t.id.equals(patient.id)))
+                .go();
+          }
         }
         final data = e.response?.data;
         String? message;
@@ -365,12 +380,16 @@ class PatientRepository implements IPatientRepository {
           message ?? 'Erro ao atualizar paciente no servidor (HTTP ${e.response?.statusCode}).',
         );
       }
+      if (!offlineAllowed) {
+        throw const OfflineDisabledException();
+      }
       debugPrint('Sem conexão ao atualizar paciente; salvo offline: $e');
     }
   }
 
   @override
   Future<void> syncPatients() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     final pendingPatients = await (_localDb.select(_localDb.patientsLocal)
           ..where((t) => t.isSynced.equals(false)))
         .get();
@@ -581,6 +600,7 @@ class PatientRepository implements IPatientRepository {
   }
 
   Future<void> _saveLocal(entity.Patient patient, bool isSynced) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     await _localDb.into(_localDb.patientsLocal).insertOnConflictUpdate(
           drift_db.PatientsLocalCompanion.insert(
             id: patient.id,
@@ -612,6 +632,7 @@ class PatientRepository implements IPatientRepository {
     List<entity.Patient> patients, {
     bool replaceSynced = false,
   }) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     final unsyncedIds = (await (_localDb.select(_localDb.patientsLocal)
               ..where((t) => t.isSynced.equals(false)))
             .get())
@@ -644,6 +665,9 @@ class PatientRepository implements IPatientRepository {
     try {
       await _apiClient.instance.delete('patients/$id');
     } on DioException catch (e) {
+      if (e.response == null && !OfflinePolicy.isOfflineModeEnabled) {
+        throw const OfflineDisabledException();
+      }
       if (e.response?.statusCode != 404) {
         final data = e.response?.data;
         String? message;
@@ -658,10 +682,13 @@ class PatientRepository implements IPatientRepository {
         );
       }
     }
-    await _deleteLocalPatientData(id);
+    if (OfflinePolicy.isOfflineModeEnabled) {
+      await _deleteLocalPatientData(id);
+    }
   }
 
   Future<void> _deleteLocalPatientData(String patientId) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     await (_localDb.delete(_localDb.appointmentsLocal)
           ..where((t) => t.patientId.equals(patientId)))
         .go();
@@ -714,16 +741,19 @@ class PatientRepository implements IPatientRepository {
       throw StateError('Identificador de paciente inválido.');
     }
 
-    final localRow = await (_localDb.select(_localDb.patientsLocal)
-          ..where((t) => t.id.equals(trimmedId)))
-        .getSingleOrNull();
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final localRow = offlineAllowed
+        ? await (_localDb.select(_localDb.patientsLocal)
+              ..where((t) => t.id.equals(trimmedId)))
+            .getSingleOrNull()
+        : null;
 
     if (!OfflineDemoSession.isActive) {
       try {
         final response = await _apiClient.instance.get('patients/$trimmedId');
         if (response.statusCode == 200 && response.data is Map) {
           final remote = _mapJsonToEntity(Map<String, dynamic>.from(response.data as Map));
-          if (localRow == null || localRow.isSynced) {
+          if (offlineAllowed && (localRow == null || localRow.isSynced)) {
             await _saveLocal(remote, true);
           }
           return remote;
@@ -731,11 +761,22 @@ class PatientRepository implements IPatientRepository {
       } on DioException catch (e) {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
+        if (!offlineAllowed) {
+          if (status == 404) {
+            throw StateError('Paciente não encontrado: $trimmedId');
+          }
+          throw const OfflineDisabledException();
+        }
         debugPrint('Aviso ao buscar paciente $trimmedId na API (usando cache local): $e');
       } catch (e) {
+        if (!offlineAllowed) {
+          throw const OfflineDisabledException();
+        }
         debugPrint('Aviso ao buscar paciente $trimmedId na API (usando cache local): $e');
       }
     }
+
+    OfflinePolicy.ensureOfflineAllowed();
 
     if (localRow != null && (localRow.isSynced || await _canUseUnsyncedLocal())) {
       return _mapSchemaToEntity(localRow);
@@ -762,7 +803,14 @@ class PatientRepository implements IPatientRepository {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
-    } catch (_) {}
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        throw const OfflineDisabledException();
+      }
+    } catch (_) {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        throw const OfflineDisabledException();
+      }
+    }
     return [];
   }
 }

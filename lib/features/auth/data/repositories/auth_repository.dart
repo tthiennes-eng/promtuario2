@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/domain/repositories/i_auth_repository.dart';
@@ -117,20 +118,20 @@ class AuthRepository implements IAuthRepository {
         return null;
       }
 
-      // Se falhou por rede/timeout, evita esperar um segundo timeout e usa o cache local.
+      // Se falhou por rede/timeout, evita esperar um segundo timeout e usa o cache local (apenas em computadores).
       if (e.type == DioExceptionType.connectionError ||
           e.type == DioExceptionType.connectionTimeout ||
           e.type == DioExceptionType.receiveTimeout ||
           e.type == DioExceptionType.sendTimeout) {
-        return _readSavedUser();
+        return OfflinePolicy.isOfflineModeEnabled ? _readSavedUser() : null;
       }
 
       // Em caso de backend sem /auth/me atualizado (ex: 404), tenta renovar via refresh token.
       final refreshed = await _tryRefreshAndReadUser();
       if (refreshed != null) return refreshed;
-      return _readSavedUser();
+      return OfflinePolicy.isOfflineModeEnabled ? _readSavedUser() : null;
     } catch (_) {
-      return _readSavedUser();
+      return OfflinePolicy.isOfflineModeEnabled ? _readSavedUser() : null;
     }
   }
 

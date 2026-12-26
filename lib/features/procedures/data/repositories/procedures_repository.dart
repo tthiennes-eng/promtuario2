@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart' as drift_db;
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
@@ -79,6 +80,7 @@ class ProceduresRepository implements IProceduresRepository {
 
   @override
   Future<List<Clinic>> getClinics({bool onlyActive = true}) async {
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
     try {
       final response = await _apiClient.instance.get('/clinics');
       final data = _extractList(response.data);
@@ -92,6 +94,10 @@ class ProceduresRepository implements IProceduresRepository {
             .map((json) => Clinic.fromJson(Map<String, dynamic>.from(json)))
             .where((c) => c.id.trim().isNotEmpty && c.name.trim().isNotEmpty),
       );
+
+      if (!offlineAllowed) {
+        return onlyActive ? clinics.where((c) => c.isActive).toList() : clinics;
+      }
 
       // Mantém o cache local sincronizado preservando edições offline pendentes e metadados locais.
       try {
@@ -163,12 +169,16 @@ class ProceduresRepository implements IProceduresRepository {
       } else {
         lastClinicsError = e.toString();
       }
+      if (!offlineAllowed) {
+        throw const OfflineDisabledException();
+      }
       debugPrint('Erro ao carregar clínicas da API (usando cache local/padrão): $lastClinicsError');
       return _loadLocalOrDefaultClinics(onlyActive: onlyActive);
     }
   }
 
   Future<List<Clinic>> _loadLocalOrDefaultClinics({required bool onlyActive}) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return const [];
     try {
       final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
       final scopedClinics = localClinics.where((row) {
@@ -208,6 +218,7 @@ class ProceduresRepository implements IProceduresRepository {
     bool pendingSync = false,
     bool pendingCreate = false,
   }) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     final meta = <String, dynamic>{
       if (clinic.metadata != null) ...clinic.metadata!,
     }
@@ -248,7 +259,8 @@ class ProceduresRepository implements IProceduresRepository {
       return;
     }
 
-    final existingLocal = trimmedId.isNotEmpty
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final existingLocal = offlineAllowed && trimmedId.isNotEmpty
         ? await (_localDb.select(_localDb.clinicsLocal)
               ..where((t) => t.id.equals(trimmedId)))
             .getSingleOrNull()
@@ -288,7 +300,7 @@ class ProceduresRepository implements IProceduresRepository {
         final serverId = (response.data is Map)
             ? ((response.data as Map)['id'] ?? (response.data as Map)['Id'])?.toString().trim()
             : null;
-        if (serverId != null && serverId.isNotEmpty) {
+        if (offlineAllowed && serverId != null && serverId.isNotEmpty) {
           await (_localDb.delete(_localDb.clinicsLocal)
                 ..where((t) => t.id.equals(trimmedId)))
               .go();
@@ -298,6 +310,7 @@ class ProceduresRepository implements IProceduresRepository {
       }
 
       if (_isNetworkError(e)) {
+        OfflinePolicy.ensureOfflineAllowed();
         final localId = trimmedId.isNotEmpty
             ? trimmedId
             : Clinic.deterministicId('${clinic.name}_${DateTime.now().microsecondsSinceEpoch}');
@@ -315,7 +328,7 @@ class ProceduresRepository implements IProceduresRepository {
 
   @override
   Future<void> syncClinics() async {
-    if (OfflineDemoSession.isActive) return;
+    if (OfflineDemoSession.isActive || !OfflinePolicy.isOfflineModeEnabled) return;
 
     try {
       final localRows = await _localDb.select(_localDb.clinicsLocal).get();

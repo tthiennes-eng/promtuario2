@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/utils/prontuario_code_generator.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/entities/registration_queue_item.dart';
@@ -25,6 +26,7 @@ class AppointmentRepository implements IAppointmentRepository {
   ]);
 
   Future<bool> _canUseUnsyncedLocal() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return false;
     if (OfflineDemoSession.isActive) return true;
     final fn = _canUseUnsyncedLocalFn;
     if (fn == null) return true;
@@ -33,6 +35,9 @@ class AppointmentRepository implements IAppointmentRepository {
 
   Future<({Map<String, int> orderByPatient, Map<String, String> codeByPatient})>
       _loadLocalPatientMeta() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) {
+      return (orderByPatient: <String, int>{}, codeByPatient: <String, String>{});
+    }
     final query = _localDb.select(_localDb.patientsLocal);
     if (OfflineDemoSession.isActive) {
       query.where((t) => t.id.like('$kDemoOfflineIdPrefix%'));
@@ -74,6 +79,7 @@ class AppointmentRepository implements IAppointmentRepository {
     required DateTime end,
     String? clinicId,
   }) async {
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
     final remoteClinicNames = <String, String>{};
     final remoteOrderByPatient = <String, int>{};
     final remoteCodeByPatient = <String, String>{};
@@ -112,6 +118,22 @@ class AppointmentRepository implements IAppointmentRepository {
           remoteCodeByPatient[app.patientId] = app.patientProntuarioCode!;
         }
       }
+      if (!offlineAllowed) {
+        return remoteAppointments
+            .map((app) => app.copyWith(
+                  clinicName: (app.clinicName != null && app.clinicName!.isNotEmpty)
+                      ? app.clinicName
+                      : remoteClinicNames[app.clinicId],
+                  patientRegistrationOrder:
+                      app.patientRegistrationOrder ?? remoteOrderByPatient[app.patientId],
+                  patientProntuarioCode: (app.patientProntuarioCode != null &&
+                          app.patientProntuarioCode!.isNotEmpty)
+                      ? app.patientProntuarioCode
+                      : (remoteCodeByPatient[app.patientId] ??
+                          ProntuarioCodeGenerator.fromPatientId(app.patientId)),
+                ))
+            .toList();
+      }
       await _updateLocalCache(
         remoteAppointments,
         start: start,
@@ -121,10 +143,18 @@ class AppointmentRepository implements IAppointmentRepository {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
+      if (!offlineAllowed) {
+        throw const OfflineDisabledException();
+      }
       _logger.warning('Erro na busca remota: $e');
     } catch (e) {
+      if (!offlineAllowed) {
+        throw const OfflineDisabledException();
+      }
       _logger.warning('Erro na busca remota: $e');
     }
+
+    OfflinePolicy.ensureOfflineAllowed();
 
     final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
     final clinicNamesById = <String, String>{
@@ -271,11 +301,19 @@ class AppointmentRepository implements IAppointmentRepository {
       } on DioException catch (e) {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
         _logger.warning('Usando fila local de ordem de cadastro (falha remota): $e');
       } catch (e) {
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
         _logger.warning('Usando fila local de ordem de cadastro (falha remota): $e');
       }
     }
+
+    OfflinePolicy.ensureOfflineAllowed();
 
     final canUseUnsynced = await _canUseUnsyncedLocal();
     final patientsQuery = _localDb.select(_localDb.patientsLocal);
@@ -377,12 +415,14 @@ class AppointmentRepository implements IAppointmentRepository {
             : appointment.clinicName,
       );
     }
-    if (saved.id != appointment.id) {
-      await (_localDb.delete(_localDb.appointmentsLocal)
-            ..where((t) => t.id.equals(appointment.id)))
-          .go();
+    if (OfflinePolicy.isOfflineModeEnabled) {
+      if (saved.id != appointment.id) {
+        await (_localDb.delete(_localDb.appointmentsLocal)
+              ..where((t) => t.id.equals(appointment.id)))
+            .go();
+      }
+      await _saveLocal(saved, true);
     }
-    await _saveLocal(saved, true);
     return saved;
   }
 
@@ -396,11 +436,20 @@ class AppointmentRepository implements IAppointmentRepository {
       return demoApp;
     }
 
-    await _saveLocal(appointment, false);
+    final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    if (offlineAllowed) {
+      await _saveLocal(appointment, false);
+    }
     try {
       return await _postAppointmentToServer(appointment);
     } on DioException catch (e) {
       final status = e.response?.statusCode;
+      if (!offlineAllowed) {
+        if (_isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        throw Exception(_extractDioError(e, 'Erro ao salvar agendamento no servidor'));
+      }
       // Somente remove o registro local em rejeição definitiva 4xx; em 5xx ou sem rede mantém isSynced=false para retry.
       if (status != null && status >= 400 && status < 500) {
         await (_localDb.delete(_localDb.appointmentsLocal)
@@ -410,6 +459,7 @@ class AppointmentRepository implements IAppointmentRepository {
       }
       _logger.warning('Sem conexão/erro temporário ao salvar agendamento; mantido localmente: $e');
     } catch (e) {
+      if (!offlineAllowed) rethrow;
       _logger.warning('Erro inesperado ao sincronizar agendamento: $e');
     }
     return appointment;
@@ -472,6 +522,7 @@ class AppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<void> syncAppointments() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     final unsyncedPatientIds = (await (_localDb.select(_localDb.patientsLocal)
               ..where((t) => t.isSynced.equals(false)))
             .get())
@@ -614,6 +665,7 @@ class AppointmentRepository implements IAppointmentRepository {
       if (!_isConnectivityError(e)) {
         throw Exception(_extractDioError(e, 'Erro ao atualizar status no servidor'));
       }
+      OfflinePolicy.ensureOfflineAllowed();
       await _updateLocalStatus(id, status, false);
       _logger.warning('Sem conexão ao atualizar status; mantido localmente: $e');
     }
@@ -633,6 +685,7 @@ class AppointmentRepository implements IAppointmentRepository {
       if (!_isConnectivityError(e)) {
         throw Exception(_extractDioError(e, 'Erro ao registrar chegada'));
       }
+      OfflinePolicy.ensureOfflineAllowed();
       await _updateLocalStatus(id, AppointmentStatus.arrived, false, arrivalTime: now);
       _logger.warning('Sem conexão ao registrar chegada; mantido localmente: $e');
     }
@@ -652,6 +705,7 @@ class AppointmentRepository implements IAppointmentRepository {
       if (!_isConnectivityError(e)) {
         throw Exception(_extractDioError(e, 'Erro ao iniciar atendimento'));
       }
+      OfflinePolicy.ensureOfflineAllowed();
       await _updateLocalStatus(id, AppointmentStatus.inProgress, false, actualStartTime: now);
       _logger.warning('Sem conexão ao iniciar atendimento; mantido localmente: $e');
     }
@@ -671,6 +725,7 @@ class AppointmentRepository implements IAppointmentRepository {
       if (!_isConnectivityError(e)) {
         throw Exception(_extractDioError(e, 'Erro ao finalizar atendimento'));
       }
+      OfflinePolicy.ensureOfflineAllowed();
       await _updateLocalStatus(id, AppointmentStatus.completed, false, actualEndTime: now);
       _logger.warning('Sem conexão ao finalizar atendimento; mantido localmente: $e');
     }
@@ -706,22 +761,27 @@ class AppointmentRepository implements IAppointmentRepository {
           'startImmediately': startImmediately,
         },
       );
-      if (response.data is Map) {
-        final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
-        await _saveLocal(updated, true);
-      } else {
-        final now = DateTime.now();
-        await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
-          AppointmentsLocalCompanion(
-            studentId: studentId != null && studentId.isNotEmpty ? Value(studentId) : const Value.absent(),
-            studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
-            status: startImmediately ? const Value('inProgress') : const Value.absent(),
-            actualStartTime: startImmediately ? Value(now) : const Value.absent(),
-            isSynced: const Value(true),
-          ),
-        );
+      if (OfflinePolicy.isOfflineModeEnabled) {
+        if (response.data is Map) {
+          final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
+          await _saveLocal(updated, true);
+        } else {
+          final now = DateTime.now();
+          await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+            AppointmentsLocalCompanion(
+              studentId: studentId != null && studentId.isNotEmpty ? Value(studentId) : const Value.absent(),
+              studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
+              status: startImmediately ? const Value('inProgress') : const Value.absent(),
+              actualStartTime: startImmediately ? Value(now) : const Value.absent(),
+              isSynced: const Value(true),
+            ),
+          );
+        }
       }
     } on DioException catch (e) {
+      if (_isConnectivityError(e) && !OfflinePolicy.isOfflineModeEnabled) {
+        throw const OfflineDisabledException();
+      }
       throw Exception(_extractDioError(e, 'Erro ao assumir atendimento'));
     }
   }
@@ -752,19 +812,24 @@ class AppointmentRepository implements IAppointmentRepository {
           if (trimmedName.isNotEmpty) 'studentName': trimmedName,
         },
       );
-      if (response.data is Map) {
-        final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
-        await _saveLocal(updated, true);
-      } else {
-        await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
-          AppointmentsLocalCompanion(
-            studentId: Value(studentId),
-            studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
-            isSynced: const Value(true),
-          ),
-        );
+      if (OfflinePolicy.isOfflineModeEnabled) {
+        if (response.data is Map) {
+          final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
+          await _saveLocal(updated, true);
+        } else {
+          await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+            AppointmentsLocalCompanion(
+              studentId: Value(studentId),
+              studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
+              isSynced: const Value(true),
+            ),
+          );
+        }
       }
     } on DioException catch (e) {
+      if (_isConnectivityError(e) && !OfflinePolicy.isOfflineModeEnabled) {
+        throw const OfflineDisabledException();
+      }
       throw Exception(_extractDioError(e, 'Erro ao atribuir aluno'));
     }
   }
@@ -789,13 +854,15 @@ class AppointmentRepository implements IAppointmentRepository {
           'endTime': newEnd.toUtc().toIso8601String(),
         },
       );
-      await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
-        AppointmentsLocalCompanion(
-          startTime: Value(newStart),
-          endTime: Value(newEnd),
-          isSynced: const Value(true),
-        ),
-      );
+      if (OfflinePolicy.isOfflineModeEnabled) {
+        await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+          AppointmentsLocalCompanion(
+            startTime: Value(newStart),
+            endTime: Value(newEnd),
+            isSynced: const Value(true),
+          ),
+        );
+      }
     } on DioException catch (e) {
       if (e.response != null) {
         final data = e.response?.data;
@@ -807,6 +874,7 @@ class AppointmentRepository implements IAppointmentRepository {
         }
         throw Exception(message ?? 'Erro ao reagendar consulta (HTTP ${e.response?.statusCode})');
       }
+      OfflinePolicy.ensureOfflineAllowed();
       await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
         AppointmentsLocalCompanion(
           startTime: Value(newStart),
@@ -826,6 +894,7 @@ class AppointmentRepository implements IAppointmentRepository {
     DateTime? actualStartTime,
     DateTime? actualEndTime,
   }) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
       AppointmentsLocalCompanion(
         status: Value(status.name),
@@ -853,6 +922,7 @@ class AppointmentRepository implements IAppointmentRepository {
   }
 
   Future<void> _saveLocal(Appointment app, bool isSynced) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     await _localDb.into(_localDb.appointmentsLocal).insertOnConflictUpdate(
       AppointmentsLocalCompanion(
         id: Value(app.id),
@@ -884,6 +954,7 @@ class AppointmentRepository implements IAppointmentRepository {
     required DateTime end,
     String? clinicId,
   }) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     final remoteIds = appointments.map((a) => a.id).toSet();
     final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
     final expandedClinicIds = clinicId != null

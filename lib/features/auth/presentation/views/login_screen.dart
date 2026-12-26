@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../viewmodels/auth_viewmodel.dart';
 import '../../domain/entities/user.dart';
+import '../../../../core/security/offline_policy.dart';
 import '../../../../core/security/storage_service.dart';
 import '../../../../core/widgets/server_ip_dialog.dart';
 
@@ -407,11 +408,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                             ),
                                           ),
                                   ),
-                                  if (kDebugMode ||
-                                      const bool.fromEnvironment(
-                                        'ENABLE_OFFLINE_DEMO',
-                                        defaultValue: false,
-                                      )) ...[
+                                  if (OfflinePolicy.isOfflineModeEnabled &&
+                                      (kDebugMode ||
+                                          const bool.fromEnvironment(
+                                            'ENABLE_OFFLINE_DEMO',
+                                            defaultValue: false,
+                                          ))) ...[
                                     const SizedBox(height: 10),
                                     OutlinedButton.icon(
                                       onPressed: authState.isLoading

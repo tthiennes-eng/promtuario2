@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../security/offline_policy.dart';
 
 part 'local_database.g.dart';
 
@@ -466,6 +467,12 @@ Future<void> _restrictPosixFilePermissions(File file) async {
 
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) {
+      // Em celulares (Android/iOS), o modo offline é desativado: remove eventual db.sqlite legado
+      // e nunca grava banco de dados em disco.
+      await OfflinePolicy.purgeMobileLocalArtifacts();
+      return NativeDatabase.memory();
+    }
     final dbFolder = await getApplicationDocumentsDirectory();
     final file = File(p.join(dbFolder.path, 'db.sqlite'));
     await _restrictPosixFilePermissions(file);

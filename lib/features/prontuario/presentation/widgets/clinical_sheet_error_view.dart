@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 
@@ -21,6 +22,15 @@ class ClinicalSheetErrorView extends ConsumerWidget {
 
   static ({IconData icon, Color color, String title, String message, bool showAgendaShortcut})
       describeError(Object error, UserRole? role) {
+    if (error is OfflineDisabledException) {
+      return (
+        icon: Icons.wifi_off_rounded,
+        color: Colors.orange.shade700,
+        title: 'Sem conexão com o servidor da clínica',
+        message: error.message,
+        showAgendaShortcut: false,
+      );
+    }
     if (error is DioException) {
       final status = error.response?.statusCode;
       final serverMsg = error.response?.data is Map

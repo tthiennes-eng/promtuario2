@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -159,11 +160,15 @@ final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData
       if (status == 401 || status == 403) {
         rethrow;
       }
-      // Fallback para cache local SQLite apenas em indisponibilidade de rede/servidor
+      OfflinePolicy.ensureOfflineAllowed();
+      // Fallback para cache local SQLite apenas em indisponibilidade de rede/servidor (computadores)
     } catch (_) {
-      // Fallback para cache local SQLite quando offline
+      OfflinePolicy.ensureOfflineAllowed();
+      // Fallback para cache local SQLite quando offline (computadores)
     }
   }
+
+  OfflinePolicy.ensureOfflineAllowed();
 
   final isDemo = OfflineDemoSession.isActive;
   final storage = ref.read(storageServiceProvider);

@@ -9,6 +9,7 @@ import 'package:promt/core/providers/sync_status_provider.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/network/notification_handler.dart';
 import 'package:promt/core/network/realtime_service.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
 
 /// Estado da autenticação.
@@ -84,6 +85,13 @@ class AuthViewModel extends StateNotifier<AuthState> {
 
   /// Entra em Modo Demo Offline para avaliação das funcionalidades sem necessidade de servidor.
   Future<void> loginOfflineDemo({UserRole role = UserRole.admin}) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'O Modo Demo Offline está disponível apenas nos computadores da clínica.',
+      );
+      return;
+    }
     const allowDemo =
         kDebugMode || bool.fromEnvironment('ENABLE_OFFLINE_DEMO', defaultValue: false);
     if (!allowDemo) {
@@ -144,27 +152,36 @@ class AuthViewModel extends StateNotifier<AuthState> {
 
       // CRIT-07: Isola cache local e fila offline entre usuários diferentes em PCs compartilhados.
       final storage = ref.read(storageServiceProvider);
-      final lastUserId = await storage.getLastUserId();
-      final existingQueueOwner = await storage.getPendingQueueOwnerId();
-      final hasPendingOffline = await db.hasUnsyncedLocalData();
-      final switchedUser = lastUserId != null && lastUserId != user.id;
-
-      if (switchedUser) {
-        await db.clearSyncedUserCache(clearAll: false);
-        if (hasPendingOffline) {
-          // Mantém o proprietário original da fila pendente para que o Usuário B nunca
-          // envie registros offline do Usuário A sob o JWT do Usuário B.
-          if (existingQueueOwner == null || existingQueueOwner.isEmpty) {
-            await storage.savePendingQueueOwnerId(lastUserId);
-          }
-        } else {
-          await storage.savePendingQueueOwnerId(user.id);
-        }
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        // Celulares operam somente online: garante zero dados residuais no aparelho.
+        await db.clearSyncedUserCache(clearAll: true);
+        await storage.savePendingQueueOwnerId(null);
+        await OfflinePolicy.purgeMobileLocalArtifacts();
         ref.read(lastSyncTimeProvider.notifier).state = null;
         ref.read(statisticalFilterProvider.notifier).state = const StatisticalFilter();
       } else {
-        if (!hasPendingOffline || existingQueueOwner == null || existingQueueOwner == user.id) {
-          await storage.savePendingQueueOwnerId(user.id);
+        final lastUserId = await storage.getLastUserId();
+        final existingQueueOwner = await storage.getPendingQueueOwnerId();
+        final hasPendingOffline = await db.hasUnsyncedLocalData();
+        final switchedUser = lastUserId != null && lastUserId != user.id;
+
+        if (switchedUser) {
+          await db.clearSyncedUserCache(clearAll: false);
+          if (hasPendingOffline) {
+            // Mantém o proprietário original da fila pendente para que o Usuário B nunca
+            // envie registros offline do Usuário A sob o JWT do Usuário B.
+            if (existingQueueOwner == null || existingQueueOwner.isEmpty) {
+              await storage.savePendingQueueOwnerId(lastUserId);
+            }
+          } else {
+            await storage.savePendingQueueOwnerId(user.id);
+          }
+          ref.read(lastSyncTimeProvider.notifier).state = null;
+          ref.read(statisticalFilterProvider.notifier).state = const StatisticalFilter();
+        } else {
+          if (!hasPendingOffline || existingQueueOwner == null || existingQueueOwner == user.id) {
+            await storage.savePendingQueueOwnerId(user.id);
+          }
         }
       }
       await storage.saveLastUserId(user.id);
@@ -271,18 +288,25 @@ class AuthViewModel extends StateNotifier<AuthState> {
 
       // CRIT-07: Remove usersLocal e todos os registros PHI já sincronizados no PC compartilhado,
       // preservando eventual fila offline sob o pendingQueueOwnerId do usuário que está saindo.
+      // Em celulares (modo offline desativado), limpa tudo incluindo artefatos temporários.
       try {
         final db = ref.read(databaseProvider);
         final storage = ref.read(storageServiceProvider);
-        await db.clearSyncedUserCache(clearAll: false);
-        final hasPending = await db.hasUnsyncedLocalData();
-        if (hasPending) {
-          final currentOwner = await storage.getPendingQueueOwnerId();
-          if ((currentOwner == null || currentOwner.isEmpty) && user != null) {
-            await storage.savePendingQueueOwnerId(user.id);
-          }
-        } else {
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          await db.clearSyncedUserCache(clearAll: true);
           await storage.savePendingQueueOwnerId(null);
+          await OfflinePolicy.purgeMobileLocalArtifacts();
+        } else {
+          await db.clearSyncedUserCache(clearAll: false);
+          final hasPending = await db.hasUnsyncedLocalData();
+          if (hasPending) {
+            final currentOwner = await storage.getPendingQueueOwnerId();
+            if ((currentOwner == null || currentOwner.isEmpty) && user != null) {
+              await storage.savePendingQueueOwnerId(user.id);
+            }
+          } else {
+            await storage.savePendingQueueOwnerId(null);
+          }
         }
       } catch (_) {}
 

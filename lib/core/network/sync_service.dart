@@ -6,6 +6,7 @@ import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:drift/drift.dart';
 
@@ -45,6 +46,9 @@ class SyncService {
 
   void startAutoSync() {
     _syncTimer?.cancel();
+    if (!OfflinePolicy.isOfflineModeEnabled) {
+      return;
+    }
     unawaited(syncAll());
     _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) => unawaited(syncAll()));
   }
@@ -139,9 +143,13 @@ class SyncService {
       );
     }
 
-    // 2. Verifica isolamento de fila offline antes de executar o push
-    final canPushQueue = await _canCurrentUserPushPendingQueue();
-    final pushOk = canPushQueue ? await syncAll() : false;
+    // 2. Verifica isolamento de fila offline antes de executar o push (apenas em computadores)
+    final canPushQueue = OfflinePolicy.isOfflineModeEnabled
+        ? await _canCurrentUserPushPendingQueue()
+        : true;
+    final pushOk = OfflinePolicy.isOfflineModeEnabled
+        ? (canPushQueue ? await syncAll() : false)
+        : true;
 
     // 3. Pull completo dos dados mais recentes do servidor para este computador
     int patientsCount = 0;
@@ -225,7 +233,7 @@ class SyncService {
   /// Executa (ou aguarda) o ciclo de push das pendências locais.
   /// Retorna `true` quando todos os passos foram concluídos sem erro inesperado.
   Future<bool> syncAll() async {
-    if (OfflineDemoSession.isActive) return true;
+    if (OfflineDemoSession.isActive || !OfflinePolicy.isOfflineModeEnabled) return true;
     final inFlight = _inFlightSync;
     if (inFlight != null) {
       return await inFlight;

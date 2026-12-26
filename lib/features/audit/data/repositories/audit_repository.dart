@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/audit/domain/entities/audit_log.dart';
 import 'package:promt/features/audit/domain/repositories/i_audit_repository.dart';
 
@@ -38,7 +39,9 @@ class AuditRepository implements IAuditRepository {
       return;
     }
 
-    // Somente enfileira localmente se houve falha real de rede/offline.
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
+
+    // Somente enfileira localmente se houve falha real de rede/offline (apenas em computadores).
     try {
       await _localDb.into(_localDb.auditLocal).insert(
         AuditLocalCompanion(

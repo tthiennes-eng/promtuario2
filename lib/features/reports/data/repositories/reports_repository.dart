@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import '../../../../core/database/local_database.dart';
 import '../../../../core/demo/offline_demo_seeder.dart';
 import '../../../../core/network/api_client.dart';
+import '../../../../core/security/offline_policy.dart';
 import '../../domain/entities/report_data.dart';
 import '../../domain/repositories/i_reports_repository.dart';
 
@@ -14,6 +15,7 @@ class ReportsRepository implements IReportsRepository {
   ReportsRepository(this._apiClient, [this._localDb, this._canUseUnsyncedLocalFn]);
 
   Future<bool> _canUseUnsyncedLocal() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return false;
     if (OfflineDemoSession.isActive) return true;
     final fn = _canUseUnsyncedLocalFn;
     if (fn == null) return true;
@@ -53,11 +55,18 @@ class ReportsRepository implements IReportsRepository {
       } on DioException catch (e) {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403 || _localDb == null) rethrow;
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
       } catch (_) {
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
         if (_localDb == null) rethrow;
       }
     }
 
+    OfflinePolicy.ensureOfflineAllowed();
     final metrics = await _buildLocalMetrics(start: start, end: effectiveEnd, clinicId: clinicId);
     return metrics.specialtyProduction;
   }
@@ -85,11 +94,18 @@ class ReportsRepository implements IReportsRepository {
       } on DioException catch (e) {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403 || _localDb == null) rethrow;
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
       } catch (_) {
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
         if (_localDb == null) rethrow;
       }
     }
 
+    OfflinePolicy.ensureOfflineAllowed();
     return _buildLocalMetrics(start: start, end: effectiveEnd, clinicId: clinicId);
   }
 
@@ -192,11 +208,18 @@ class ReportsRepository implements IReportsRepository {
       } on DioException catch (e) {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403 || _localDb == null) rethrow;
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
       } catch (_) {
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
         if (_localDb == null) rethrow;
       }
     }
 
+    OfflinePolicy.ensureOfflineAllowed();
     return _buildLocalAcademicProduction(start: start, end: effectiveEnd, clinicId: clinicId);
   }
 

@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/auth/data/models/user_model.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
@@ -53,8 +54,10 @@ class UserManagementRepository implements IUserManagementRepository {
       if (status == 401 || status == 403) {
         rethrow;
       }
+      OfflinePolicy.ensureOfflineAllowed();
       return _readLocalUsers(role: role, query: query, demoOnly: false);
     } catch (_) {
+      OfflinePolicy.ensureOfflineAllowed();
       return _readLocalUsers(role: role, query: query, demoOnly: false);
     }
   }
@@ -64,6 +67,7 @@ class UserManagementRepository implements IUserManagementRepository {
     String? query,
     required bool demoOnly,
   }) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return const [];
     final allResults = await _localDb.select(_localDb.usersLocal).get();
     final results = demoOnly
         ? allResults.where((row) => OfflineDemoSession.isDemoId(row.id)).toList()
@@ -152,6 +156,7 @@ class UserManagementRepository implements IUserManagementRepository {
   }
 
   Future<void> _updateLocalCache(List<User> users, {bool replaceAll = false}) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
     await _localDb.transaction(() async {
       if (replaceAll) {
         final remoteIds = users.map((u) => u.id).toSet();

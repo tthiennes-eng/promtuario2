@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/dashboard/domain/services/statistical_engine.dart';
 
@@ -21,6 +22,7 @@ class StatisticalStudiesRepository {
   });
 
   Future<bool> _canUseUnsyncedLocal() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return false;
     if (OfflineDemoSession.isActive) return true;
     final fn = canUseUnsyncedLocal;
     if (fn == null) return true;
@@ -60,11 +62,18 @@ class StatisticalStudiesRepository {
         if (status == 401 || status == 403) {
           rethrow;
         }
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
       } catch (_) {
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          throw const OfflineDisabledException();
+        }
         // Fallback para agregação local via SQLite quando offline ou servidor desatualizado
       }
     }
 
+    OfflinePolicy.ensureOfflineAllowed();
     return _buildFromLocalDb(start: start, end: end, clinicId: clinicId);
   }
 
