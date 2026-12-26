@@ -100,12 +100,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           final height = constraints.maxHeight;
           final isLandscape = width >= height;
 
-          // Dimensões reais dos assets recortados com o letreiro ODONTOLOGIA centralizado em x=50%:
-          // Wide (1600x911):     faixa vermelha com ODONTOLOGIA termina em 24,7% da altura.
-          // Portrait (900x1483): faixa vermelha com ODONTOLOGIA termina em 26,7% da altura.
+          // Dimensões reais dos assets recortados com a palavra ODONTOLOGIA centralizada em x=50%:
+          // Wide (1600x911):     faixa vermelha com ODONTOLOGIA termina em 27,1% da altura.
+          // Portrait (900x1483): faixa vermelha com ODONTOLOGIA termina em 27,5% da altura.
           final imgW = isLandscape ? 1600.0 : 900.0;
           final imgH = isLandscape ? 911.0 : 1483.0;
-          final fasciaBottomRatio = isLandscape ? 0.247 : 0.267;
+          final fasciaBottomRatio = isLandscape ? 0.271 : 0.275;
 
           final coverScale = math.max(width / imgW, height / imgH);
           final renderedImgH = imgH * coverScale;
