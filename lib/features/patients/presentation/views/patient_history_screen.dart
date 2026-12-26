@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/features/patients/domain/entities/patient_change_log.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class PatientHistoryScreen extends ConsumerWidget {
   final String patientId;
@@ -34,7 +35,10 @@ class PatientHistoryScreen extends ConsumerWidget {
                 },
               ),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro: $err')),
+        error: (err, _) => ClinicalSheetErrorView(
+          error: err,
+          onRetry: () => ref.invalidate(patientHistoryProvider(patientId)),
+        ),
       ),
     );
   }

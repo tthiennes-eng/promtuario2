@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -23,7 +24,7 @@ class OfflineDisabledException implements Exception {
 /// Em celulares (Android/iOS), o aplicativo opera em modo estritamente online:
 /// - Nenhum paciente, prontuário ou anexo é gravado no banco local em disco;
 /// - Leituras e gravações exigem conexão ativa com o servidor da clínica;
-/// - Qualquer resíduo legado de `db.sqlite` ou anexos temporários é removido do aparelho.
+/// - Qualquer resíduo legado de `db.sqlite`, PDFs ou anexos temporários é removido do aparelho.
 class OfflinePolicy {
   OfflinePolicy._();
 
@@ -47,6 +48,21 @@ class OfflinePolicy {
   /// Retorna `true` quando o aplicativo deve operar em modo estritamente online (celulares).
   static bool get isOnlineOnly => !isOfflineModeEnabled;
 
+  /// Indica se o erro corresponde a falha de conectividade/rede (e não resposta HTTP 4xx/5xx do servidor).
+  static bool isConnectivityError(Object error) {
+    if (error is SocketException) return true;
+    if (error is DioException) {
+      if (error.response != null) return false;
+      return error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.sendTimeout ||
+          error.error is SocketException ||
+          error.response == null;
+    }
+    return false;
+  }
+
   /// Garante que o modo offline está habilitado; em celulares lança [OfflineDisabledException].
   static void ensureOfflineAllowed([String? customMessage]) {
     if (!isOfflineModeEnabled) {
@@ -56,7 +72,18 @@ class OfflinePolicy {
     }
   }
 
-  /// Remove arquivos legados de banco SQLite local, staging de uploads e anexos temporários
+  /// Garante que exportação de arquivos locais (PDF/CSV) está permitida no dispositivo.
+  /// Restrita aos computadores da clínica para impedir retenção de PHI na memória de celulares.
+  static void ensureLocalExportAllowed([String? customMessage]) {
+    if (!isOfflineModeEnabled) {
+      throw OfflineDisabledException(
+        customMessage ??
+            'A exportação de arquivos locais (PDF/CSV) está disponível apenas nos computadores da clínica para proteger os dados dos pacientes.',
+      );
+    }
+  }
+
+  /// Remove arquivos legados de banco SQLite local, PDFs/relatórios, staging de uploads e anexos temporários
   /// no aparelho quando o modo offline está desativado (celulares).
   static Future<void> purgeMobileLocalArtifacts() async {
     if (isOfflineModeEnabled || kIsWeb) return;
@@ -71,11 +98,28 @@ class OfflinePolicy {
           } catch (_) {}
         }
       }
-      final legacyTextsDir = Directory(p.join(docsDir.path, 'SIGOdonto_Anexos'));
-      if (await legacyTextsDir.exists()) {
-        try {
-          await legacyTextsDir.delete(recursive: true);
-        } catch (_) {}
+      for (final folderName in const ['SIGOdonto_Anexos', 'SIGOdonto_PDFs']) {
+        final legacyDir = Directory(p.join(docsDir.path, folderName));
+        if (await legacyDir.exists()) {
+          try {
+            await legacyDir.delete(recursive: true);
+          } catch (_) {}
+        }
+      }
+      if (await docsDir.exists()) {
+        await for (final entity in docsDir.list(followLinks: false)) {
+          if (entity is File) {
+            final name = p.basename(entity.path).toLowerCase();
+            if (name.startsWith('relatorio_producao_academica_') ||
+                name.startsWith('relatorio_academico_') ||
+                name.startsWith('relatorio_estatistico_') ||
+                name.startsWith('estudo_estatistico_anonimizado_')) {
+              try {
+                await entity.delete();
+              } catch (_) {}
+            }
+          }
+        }
       }
     } catch (_) {}
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -6,6 +7,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:logging/logging.dart';
 import 'package:promt/core/router/app_router.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/core/theme/theme_viewmodel.dart';
 import 'package:promt/core/network/sync_service.dart';
@@ -18,6 +20,11 @@ void main() async {
     Logger.root.onRecord.listen((record) {
       debugPrint('${record.level.name}: ${record.time}: ${record.message}');
     });
+
+    // Em celulares (modo somente online), garante limpeza imediata de artefatos locais/temporários na abertura.
+    if (!OfflinePolicy.isOfflineModeEnabled) {
+      unawaited(OfflinePolicy.purgeMobileLocalArtifacts());
+    }
 
     // Inicializa localização e define como padrão
     await initializeDateFormatting('pt_BR', null);
@@ -45,11 +52,38 @@ void main() async {
   }
 }
 
-class OdontoClinicaApp extends ConsumerWidget {
+class OdontoClinicaApp extends ConsumerStatefulWidget {
   const OdontoClinicaApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<OdontoClinicaApp> createState() => _OdontoClinicaAppState();
+}
+
+class _OdontoClinicaAppState extends ConsumerState<OdontoClinicaApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Limpa arquivos temporários de anexos/DICOM apenas no encerramento do app (detached),
+    // preservando o arquivo durante paused/inactive enquanto o visualizador externo abre.
+    if (state == AppLifecycleState.detached && !OfflinePolicy.isOfflineModeEnabled) {
+      unawaited(OfflinePolicy.purgeMobileLocalArtifacts());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeViewModelProvider);
 

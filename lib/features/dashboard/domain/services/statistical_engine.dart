@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/utils/pdf_font_helper.dart';
 
 class StatisticalVariableSpec {
@@ -548,9 +549,10 @@ class StatisticalEngine {
 
     if (kIsWeb) {
       throw UnsupportedError(
-        'Exportação local de arquivo CSV está disponível nos aplicativos Desktop/Mobile.',
+        'Exportação local de arquivo CSV está disponível apenas nos computadores da clínica.',
       );
     }
+    OfflinePolicy.ensureLocalExportAllowed();
 
     String escapeCsv(dynamic val) {
       if (val == null) return '';
@@ -589,9 +591,10 @@ class StatisticalEngine {
   static Future<File> exportStatisticalSummaryPdf(Map<String, dynamic> payload) async {
     if (kIsWeb) {
       throw UnsupportedError(
-        'Exportação local de arquivo PDF está disponível nos aplicativos Desktop/Mobile.',
+        'Exportação local de arquivo PDF está disponível apenas nos computadores da clínica.',
       );
     }
+    OfflinePolicy.ensureLocalExportAllowed();
     final doc = await PdfFontHelper.createDocument();
     final epi = _asMap(payload['epidemiological']);
     final odo = _asMap(epi['odontogram']);

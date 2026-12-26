@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/core/utils/pdf_font_helper.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
@@ -19,6 +20,7 @@ class ProntuarioPdfService {
   static final _dateTimeFmt = DateFormat('dd/MM/yyyy HH:mm');
 
   static Future<Directory> _ensureExportDirectory() async {
+    OfflinePolicy.ensureLocalExportAllowed();
     final base = await getApplicationDocumentsDirectory();
     final dir = Directory(p.join(base.path, 'SIGOdonto_PDFs'));
     if (!await dir.exists()) {

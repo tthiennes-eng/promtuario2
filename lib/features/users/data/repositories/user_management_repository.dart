@@ -54,10 +54,20 @@ class UserManagementRepository implements IUserManagementRepository {
       if (status == 401 || status == 403) {
         rethrow;
       }
-      OfflinePolicy.ensureOfflineAllowed();
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       return _readLocalUsers(role: role, query: query, demoOnly: false);
-    } catch (_) {
-      OfflinePolicy.ensureOfflineAllowed();
+    } catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       return _readLocalUsers(role: role, query: query, demoOnly: false);
     }
   }

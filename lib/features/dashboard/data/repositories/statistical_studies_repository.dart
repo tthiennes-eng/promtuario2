@@ -63,11 +63,17 @@ class StatisticalStudiesRepository {
           rethrow;
         }
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
-      } catch (_) {
+      } catch (e) {
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         // Fallback para agregação local via SQLite quando offline ou servidor desatualizado
       }

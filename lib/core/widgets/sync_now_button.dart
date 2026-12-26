@@ -32,10 +32,13 @@ class SyncNowButton extends ConsumerWidget {
       return;
     }
 
-    final hasPending = remaining.total > 0;
+    final isOfflineEnabled = OfflinePolicy.isOfflineModeEnabled;
+    final hasPending = isOfflineEnabled && remaining.total > 0;
     final message = hasPending
         ? 'Dados atualizados (${res.patientsCount} paciente(s)). Ainda há ${remaining.total} pendência(s): ${remaining.breakdown}.'
-        : 'Sincronizado em tempo real! ${res.patientsCount} paciente(s) e ${res.appointmentsCount} agendamento(s) atualizados.';
+        : (isOfflineEnabled
+            ? 'Sincronizado em tempo real! ${res.patientsCount} paciente(s) e ${res.appointmentsCount} agendamento(s) atualizados.'
+            : 'Dados atualizados do servidor! ${res.patientsCount} paciente(s) e ${res.appointmentsCount} agendamento(s) carregados.');
 
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(

@@ -160,10 +160,20 @@ final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData
       if (status == 401 || status == 403) {
         rethrow;
       }
-      OfflinePolicy.ensureOfflineAllowed();
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       // Fallback para cache local SQLite apenas em indisponibilidade de rede/servidor (computadores)
-    } catch (_) {
-      OfflinePolicy.ensureOfflineAllowed();
+    } catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       // Fallback para cache local SQLite quando offline (computadores)
     }
   }

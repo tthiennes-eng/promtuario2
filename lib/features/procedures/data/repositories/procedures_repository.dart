@@ -170,7 +170,10 @@ class ProceduresRepository implements IProceduresRepository {
         lastClinicsError = e.toString();
       }
       if (!offlineAllowed) {
-        throw const OfflineDisabledException();
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
       }
       debugPrint('Erro ao carregar clínicas da API (usando cache local/padrão): $lastClinicsError');
       return _loadLocalOrDefaultClinics(onlyActive: onlyActive);

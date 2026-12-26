@@ -205,12 +205,18 @@ class AttachmentRepository implements IAttachmentRepository {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Erro ao buscar anexos remotos: $e');
       } catch (e) {
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Erro ao buscar anexos remotos: $e');
       }

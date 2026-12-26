@@ -11,6 +11,7 @@ import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart'
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class InstitutionalAgendaScreen extends ConsumerStatefulWidget {
   const InstitutionalAgendaScreen({super.key});
@@ -69,7 +70,10 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                 return _buildGrid(state.clinics, appointments);
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Erro: $err')),
+              error: (err, _) => ClinicalSheetErrorView(
+                error: err,
+                onRetry: () => notifier.fetchInstitutionalData(),
+              ),
             ),
           ),
         ],

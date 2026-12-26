@@ -94,11 +94,17 @@ class WaitListRepository implements IWaitListRepository {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
-      } catch (_) {
+      } catch (e) {
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
       }
     }

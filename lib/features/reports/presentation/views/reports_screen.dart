@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/core/utils/pdf_font_helper.dart';
 import 'package:promt/core/widgets/server_ip_dialog.dart';
@@ -606,11 +607,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Future<void> _exportCsv(BuildContext context, ReportsState state) async {
-    if (kIsWeb) {
+    if (kIsWeb || !OfflinePolicy.isOfflineModeEnabled) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Exportação local em arquivo CSV está disponível nos aplicativos Desktop/Mobile.'),
+            content: Text(
+              'A exportação local de arquivos CSV está disponível apenas nos computadores da clínica.',
+            ),
             backgroundColor: Colors.orange,
           ),
         );
@@ -649,11 +652,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Future<void> _exportPdf(BuildContext context, ReportsState state) async {
-    if (kIsWeb) {
+    if (kIsWeb || !OfflinePolicy.isOfflineModeEnabled) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Exportação local em arquivo PDF está disponível nos aplicativos Desktop/Mobile.'),
+            content: Text(
+              'A exportação local de arquivos PDF está disponível apenas nos computadores da clínica.',
+            ),
             backgroundColor: Colors.orange,
           ),
         );

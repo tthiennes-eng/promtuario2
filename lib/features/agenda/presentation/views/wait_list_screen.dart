@@ -9,6 +9,7 @@ import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class WaitListScreen extends ConsumerWidget {
   final String clinicId;
@@ -46,7 +47,10 @@ class WaitListScreen extends ConsumerWidget {
                 },
               ),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Erro ao carregar lista: $err')),
+        error: (err, _) => ClinicalSheetErrorView(
+          error: err,
+          onRetry: () => ref.invalidate(waitListViewModelProvider(clinicId)),
+        ),
       ),
       floatingActionButton: canManageAgenda
           ? FloatingActionButton.extended(

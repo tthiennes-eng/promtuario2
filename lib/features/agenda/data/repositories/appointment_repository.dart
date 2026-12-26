@@ -144,12 +144,18 @@ class AppointmentRepository implements IAppointmentRepository {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
       if (!offlineAllowed) {
-        throw const OfflineDisabledException();
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
       }
       _logger.warning('Erro na busca remota: $e');
     } catch (e) {
       if (!offlineAllowed) {
-        throw const OfflineDisabledException();
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
       }
       _logger.warning('Erro na busca remota: $e');
     }
@@ -302,12 +308,18 @@ class AppointmentRepository implements IAppointmentRepository {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Usando fila local de ordem de cadastro (falha remota): $e');
       } catch (e) {
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Usando fila local de ordem de cadastro (falha remota): $e');
       }

@@ -207,12 +207,18 @@ class ProntuarioRepository implements IProntuarioRepository {
           return _initialOdontogram(patientId);
         }
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       } catch (e) {
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
@@ -1340,13 +1346,23 @@ class ProntuarioRepository implements IProntuarioRepository {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
-      OfflinePolicy.ensureOfflineAllowed();
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       final cached = await _getLocalPrescriptions(patientId);
       final pending = await _getPendingLocalPrescriptions(patientId);
       final cachedIds = cached.map((e) => e.id).toSet();
       return [...pending.where((p) => !cachedIds.contains(p.id)), ...cached];
-    } catch (_) {
-      OfflinePolicy.ensureOfflineAllowed();
+    } catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       final cached = await _getLocalPrescriptions(patientId);
       final pending = await _getPendingLocalPrescriptions(patientId);
       final cachedIds = cached.map((e) => e.id).toSet();
@@ -1382,13 +1398,23 @@ class ProntuarioRepository implements IProntuarioRepository {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
-      OfflinePolicy.ensureOfflineAllowed();
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       final cached = await _getLocalCertificates(patientId);
       final pending = await _getPendingLocalCertificates(patientId);
       final cachedIds = cached.map((e) => e.id).toSet();
       return [...pending.where((c) => !cachedIds.contains(c.id)), ...cached];
-    } catch (_) {
-      OfflinePolicy.ensureOfflineAllowed();
+    } catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       final cached = await _getLocalCertificates(patientId);
       final pending = await _getPendingLocalCertificates(patientId);
       final cachedIds = cached.map((e) => e.id).toSet();
@@ -1443,12 +1469,18 @@ class ProntuarioRepository implements IProntuarioRepository {
           return [];
         }
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       } catch (e) {
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
@@ -1673,12 +1705,18 @@ class ProntuarioRepository implements IProntuarioRepository {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura de evoluções no prontuário: $e');
       } catch (e) {
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura de evoluções no prontuário: $e');
       }
@@ -1728,7 +1766,15 @@ class ProntuarioRepository implements IProntuarioRepository {
       );
       return;
     }
-    final response = await _apiClient.instance.post('Evolutions/$evolutionId/sign', data: {});
+    final Response<dynamic> response;
+    try {
+      response = await _apiClient.instance.post('Evolutions/$evolutionId/sign', data: {});
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
     if (!OfflinePolicy.isOfflineModeEnabled) return;
     try {
       final map = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : <String, dynamic>{};
@@ -1895,12 +1941,18 @@ class ProntuarioRepository implements IProntuarioRepository {
           return null;
         }
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       } catch (e) {
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
@@ -2021,12 +2073,18 @@ class ProntuarioRepository implements IProntuarioRepository {
           return null;
         }
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       } catch (e) {
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
@@ -2113,12 +2171,18 @@ class ProntuarioRepository implements IProntuarioRepository {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       } catch (e) {
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
@@ -2195,12 +2259,18 @@ class ProntuarioRepository implements IProntuarioRepository {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       } catch (e) {
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
@@ -2315,12 +2385,18 @@ class ProntuarioRepository implements IProntuarioRepository {
         final status = e.response?.statusCode;
         if (status == 401 || status == 403) rethrow;
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       } catch (e) {
         if (!OfflinePolicy.isOfflineModeEnabled) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
@@ -2674,19 +2750,31 @@ class ProntuarioRepository implements IProntuarioRepository {
             return [];
           }
           if (!offlineAllowed) {
-            throw const OfflineDisabledException();
+            if (OfflinePolicy.isConnectivityError(inner)) {
+              throw const OfflineDisabledException();
+            }
+            rethrow;
           }
-        } catch (_) {
+        } catch (inner) {
           if (!offlineAllowed) {
-            throw const OfflineDisabledException();
+            if (OfflinePolicy.isConnectivityError(inner)) {
+              throw const OfflineDisabledException();
+            }
+            rethrow;
           }
         }
       } else if (!offlineAllowed) {
-        throw const OfflineDisabledException();
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
       }
-    } catch (_) {
+    } catch (e) {
       if (!offlineAllowed) {
-        throw const OfflineDisabledException();
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
       }
     }
 

@@ -184,8 +184,20 @@ class PatientRepository implements IPatientRepository {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       debugPrint('Erro ao buscar pacientes na API: $e');
     } catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       debugPrint('Erro ao buscar pacientes na API: $e');
     }
 
@@ -765,12 +777,18 @@ class PatientRepository implements IPatientRepository {
           if (status == 404) {
             throw StateError('Paciente não encontrado: $trimmedId');
           }
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         debugPrint('Aviso ao buscar paciente $trimmedId na API (usando cache local): $e');
       } catch (e) {
         if (!offlineAllowed) {
-          throw const OfflineDisabledException();
+          if (OfflinePolicy.isConnectivityError(e)) {
+            throw const OfflineDisabledException();
+          }
+          rethrow;
         }
         debugPrint('Aviso ao buscar paciente $trimmedId na API (usando cache local): $e');
       }
@@ -804,11 +822,17 @@ class PatientRepository implements IPatientRepository {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
       if (!OfflinePolicy.isOfflineModeEnabled) {
-        throw const OfflineDisabledException();
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
       }
-    } catch (_) {
+    } catch (e) {
       if (!OfflinePolicy.isOfflineModeEnabled) {
-        throw const OfflineDisabledException();
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
       }
     }
     return [];

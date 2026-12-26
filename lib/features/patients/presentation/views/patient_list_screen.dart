@@ -16,6 +16,7 @@ import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class PatientListScreen extends ConsumerStatefulWidget {
   const PatientListScreen({super.key});
@@ -158,7 +159,17 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Erro: $err')),
+              error: (err, _) => ClinicalSheetErrorView(
+                error: err,
+                onRetry: () {
+                  final q = _searchController.text.trim();
+                  if (q.isEmpty) {
+                    ref.read(patientViewModelProvider.notifier).refresh();
+                  } else {
+                    ref.read(patientViewModelProvider.notifier).searchPatients(q);
+                  }
+                },
+              ),
             ),
           ),
         ],

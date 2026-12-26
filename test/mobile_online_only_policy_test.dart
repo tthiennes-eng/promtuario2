@@ -23,12 +23,14 @@ import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart'
 import 'package:promt/features/auth/presentation/views/login_screen.dart';
 import 'package:promt/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
+import 'package:promt/features/dashboard/domain/services/statistical_engine.dart';
 import 'package:promt/features/patients/data/repositories/patient_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/procedures/data/repositories/procedures_repository.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 import 'package:promt/features/prontuario/data/repositories/prontuario_repository.dart';
+import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
 import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
@@ -572,6 +574,91 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Sincronizar'), findsOneWidget);
+    });
+
+    test('OfflinePolicy.isConnectivityError diferencia falha de rede de resposta HTTP do servidor', () {
+      final req = RequestOptions(path: '/patients');
+      final connErr = DioException(
+        requestOptions: req,
+        type: DioExceptionType.connectionError,
+      );
+      final server500 = DioException(
+        requestOptions: req,
+        type: DioExceptionType.badResponse,
+        response: Response(requestOptions: req, statusCode: 500, data: {'message': 'Erro interno'}),
+      );
+
+      expect(OfflinePolicy.isConnectivityError(connErr), isTrue);
+      expect(OfflinePolicy.isConnectivityError(const SocketException('No route')), isTrue);
+      expect(OfflinePolicy.isConnectivityError(server500), isFalse);
+      expect(OfflinePolicy.isConnectivityError(const FormatException('bad json')), isFalse);
+    });
+
+    test('No celular, HTTP 500 do servidor propaga DioException real e não é mascarado como sem Wi-Fi', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final api500 = _buildMockApiClient((options, handler) async {
+        handler.reject(
+          DioException(
+            requestOptions: options,
+            type: DioExceptionType.badResponse,
+            response: Response(
+              requestOptions: options,
+              statusCode: 500,
+              data: {'message': 'Erro interno no servidor'},
+            ),
+          ),
+        );
+      });
+
+      final patientRepo = PatientRepository(api500, db);
+      await expectLater(patientRepo.getPatients(), throwsA(isA<DioException>()));
+
+      final apptRepo = AppointmentRepository(api500, db);
+      await expectLater(
+        apptRepo.getAppointments(start: DateTime(2026, 12, 1), end: DateTime(2026, 12, 31)),
+        throwsA(isA<DioException>()),
+      );
+
+      final prontRepo = ProntuarioRepository(api500, db);
+      await expectLater(prontRepo.getOdontogram('p-1'), throwsA(isA<DioException>()));
+      await expectLater(prontRepo.signEvolution('evo-1'), throwsA(isA<DioException>()));
+
+      final procRepo = ProceduresRepository(api500, db);
+      await expectLater(procRepo.getClinics(), throwsA(isA<DioException>()));
+
+      final reportsRepo = ReportsRepository(api500, db);
+      await expectLater(
+        reportsRepo.getClinicMetrics(start: DateTime(2026, 12, 1), end: DateTime(2026, 12, 31)),
+        throwsA(isA<DioException>()),
+      );
+    });
+
+    test('ProntuarioRepository.signEvolution lança OfflineDisabledException sem Wi-Fi no celular', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final offlineRepo = ProntuarioRepository(_buildOfflineApiClient(), db);
+      await expectLater(
+        offlineRepo.signEvolution('evo-1'),
+        throwsA(isA<OfflineDisabledException>()),
+      );
+    });
+
+    test('Exportações locais de PDF e CSV são bloqueadas no celular', () async {
+      await expectLater(
+        ProntuarioPdfService.generateTreatmentPlansPdf(patientName: 'Maria Teste', plans: const []),
+        throwsA(isA<OfflineDisabledException>()),
+      );
+      await expectLater(
+        StatisticalEngine.exportAnonymizedCsv(const []),
+        throwsA(isA<OfflineDisabledException>()),
+      );
+      await expectLater(
+        StatisticalEngine.exportStatisticalSummaryPdf(const {}),
+        throwsA(isA<OfflineDisabledException>()),
+      );
     });
   });
 }

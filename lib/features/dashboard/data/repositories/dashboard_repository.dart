@@ -110,8 +110,20 @@ class DashboardRepository implements IDashboardRepository {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status == 401 || status == 403) rethrow;
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       _logger.fine('Usando resumo local do dashboard (falha ao consultar servidor): $e');
     } catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        if (OfflinePolicy.isConnectivityError(e)) {
+          throw const OfflineDisabledException();
+        }
+        rethrow;
+      }
       _logger.fine('Usando resumo local do dashboard (falha ao consultar servidor): $e');
     }
     return null;
