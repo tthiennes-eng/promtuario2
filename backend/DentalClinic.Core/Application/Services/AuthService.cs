@@ -66,30 +66,30 @@ public class AuthService : IAuthService
             return Result<TokenDto>.Failure("Credenciais inválidas.");
         }
 
-        // Verifica senha ANTES de expor estado de bloqueio/inatividade (evita account state oracle)
-        var passwordMatches = _passwordHasher.VerifyPassword(loginDto.Password, user.PasswordHash);
-        if (!passwordMatches)
+        // Verifica bloqueio/inatividade sem revelar se a senha informada confere (evita password oracle e account state oracle)
+        if (!user.IsActive || user.IsLockedOut)
         {
-            _logger.LogWarning("Falha de autenticação para usuário {UserId}: senha incorreta.", user.Id);
-            if (user.IsActive && !user.IsLockedOut)
+            // Executa verificação dummy/constante para mitigar timing side-channel
+            _ = _passwordHasher.VerifyPassword(loginDto.Password, user.PasswordHash);
+            if (!user.IsActive)
             {
-                user.IncrementFailedLogin();
-                await _userRepository.UpdateAsync(user);
+                _logger.LogWarning("Falha de autenticação para usuário {UserId}: conta inativa.", user.Id);
+            }
+            else
+            {
+                var remaining = Math.Max(1, (int)Math.Ceiling((user.BlockedAt!.Value - DateTime.UtcNow).TotalMinutes));
+                _logger.LogWarning("Falha de autenticação para usuário {UserId}: conta temporariamente bloqueada ({Remaining} min).", user.Id, remaining);
             }
             return Result<TokenDto>.Failure("Credenciais inválidas.");
         }
 
-        if (!user.IsActive)
+        var passwordMatches = _passwordHasher.VerifyPassword(loginDto.Password, user.PasswordHash);
+        if (!passwordMatches)
         {
-            _logger.LogWarning("Falha de autenticação para usuário {UserId}: conta inativa.", user.Id);
-            return Result<TokenDto>.Failure("Sua conta está inativa ou bloqueada.");
-        }
-
-        if (user.IsLockedOut)
-        {
-            var remaining = Math.Max(1, (int)Math.Ceiling((user.BlockedAt!.Value - DateTime.UtcNow).TotalMinutes));
-            _logger.LogWarning("Falha de autenticação para usuário {UserId}: conta temporariamente bloqueada ({Remaining} min).", user.Id, remaining);
-            return Result<TokenDto>.Failure($"Conta temporariamente bloqueada por excesso de tentativas. Tente novamente em {remaining} minuto(s).");
+            _logger.LogWarning("Falha de autenticação para usuário {UserId}: senha incorreta.", user.Id);
+            user.IncrementFailedLogin();
+            await _userRepository.UpdateAsync(user);
+            return Result<TokenDto>.Failure("Credenciais inválidas.");
         }
 
         var refreshToken = _tokenService.GenerateRefreshToken();

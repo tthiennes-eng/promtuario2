@@ -135,12 +135,19 @@ class UserManagementRepository implements IUserManagementRepository {
       );
       return;
     }
-    await _apiClient.instance.post('/users', data: {
-      'name': user.name.trim(),
-      'email': normalizedEmail,
-      'password': password,
-      'role': user.role.name,
-    });
+    try {
+      await _apiClient.instance.post('/users', data: {
+        'name': user.name.trim(),
+        'email': normalizedEmail,
+        'password': password,
+        'role': user.role.name,
+      });
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -151,7 +158,14 @@ class UserManagementRepository implements IUserManagementRepository {
       );
       return;
     }
-    await _apiClient.instance.patch('/users/$userId/status', data: {'active': active});
+    try {
+      await _apiClient.instance.patch('/users/$userId/status', data: {'active': active});
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -162,7 +176,14 @@ class UserManagementRepository implements IUserManagementRepository {
       );
       return;
     }
-    await _apiClient.instance.patch('/users/$userId/role', data: {'role': role.name});
+    try {
+      await _apiClient.instance.patch('/users/$userId/role', data: {'role': role.name});
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
   }
 
   Future<void> _updateLocalCache(List<User> users, {bool replaceAll = false}) async {

@@ -194,32 +194,13 @@ public class UsersController : ControllerBase
 
         try
         {
-            DentalClinic.Core.Domain.ValueObjects.Address? address = null;
-            if (!string.IsNullOrWhiteSpace(request.Street)
-                || !string.IsNullOrWhiteSpace(request.Number)
-                || !string.IsNullOrWhiteSpace(request.Complement)
-                || !string.IsNullOrWhiteSpace(request.Neighborhood)
-                || !string.IsNullOrWhiteSpace(request.City)
-                || !string.IsNullOrWhiteSpace(request.State)
-                || !string.IsNullOrWhiteSpace(request.ZipCode))
-            {
-                address = new DentalClinic.Core.Domain.ValueObjects.Address(
-                    request.Street?.Trim() ?? string.Empty,
-                    request.Number?.Trim() ?? string.Empty,
-                    string.IsNullOrWhiteSpace(request.Complement) ? null : request.Complement.Trim(),
-                    request.Neighborhood?.Trim() ?? string.Empty,
-                    request.City?.Trim() ?? string.Empty,
-                    request.State?.Trim().ToUpperInvariant() ?? string.Empty,
-                    request.ZipCode?.Trim() ?? string.Empty);
-            }
-
             var user = DentalClinic.Core.Domain.Entities.User.Create(
                 trimmedName,
                 normalizedEmail,
                 request.CPF ?? string.Empty,
                 request.DateOfBirth,
                 trimmedPhone,
-                address,
+                address: null,
                 role
             );
 
@@ -331,14 +312,7 @@ public record CreateUserRequest(
     string Role,
     string? CPF = null,
     DateTime? DateOfBirth = null,
-    string? Phone = null,
-    string? Street = null,
-    string? Number = null,
-    string? Complement = null,
-    string? Neighborhood = null,
-    string? City = null,
-    string? State = null,
-    string? ZipCode = null
+    string? Phone = null
 );
 
 public record ToggleStatusRequest(bool Active);

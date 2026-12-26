@@ -608,10 +608,31 @@ public class PatientsController : ControllerBase
             var existing = await _patientRepository.GetByIdAsync(id);
             if (existing == null) return NotFound();
 
-            await _patientRepository.AnonymizeAsync(id);
+            var activeRanges = _appointmentRepository != null
+                ? (await _appointmentRepository.GetByPatientIdAsync(id))
+                    .Where(a => a.Status == AppointmentStatus.Scheduled ||
+                                a.Status == AppointmentStatus.Confirmed ||
+                                a.Status == AppointmentStatus.Arrived ||
+                                a.Status == AppointmentStatus.InProgress)
+                    .Select(a => (a.StartTime, a.EndTime))
+                    .ToList()
+                : new List<(DateTime, DateTime)>();
+
+            if (activeRanges.Count > 0)
+            {
+                using (await AppointmentsController.AcquireBookingLockAsync(activeRanges))
+                {
+                    await _patientRepository.AnonymizeAsync(id);
+                }
+            }
+            else
+            {
+                await _patientRepository.AnonymizeAsync(id);
+            }
 
             try
             {
+                await ClinicHub.RevokePatientGroupAllAsync(_hubContext, id);
                 await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientDeleted", id);
             }
             catch (Exception hubEx)

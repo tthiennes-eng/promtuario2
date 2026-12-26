@@ -152,6 +152,40 @@ public class ProntuarioRepository : IProntuarioRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task<bool> TrySignEvolutionAsync(Guid evolutionId, Guid professorId, DateTime signedAt)
+    {
+        var nowUtc = DateTime.UtcNow;
+        if (_context.Database.IsRelational())
+        {
+            var affected = await _context.Evolutions
+                .Where(e => e.Id == evolutionId && !e.IsSignedByProfessor)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(e => e.ProfessorId, professorId)
+                    .SetProperty(e => e.IsSignedByProfessor, true)
+                    .SetProperty(e => e.SignedAt, signedAt)
+                    .SetProperty(e => e.UpdatedAt, nowUtc));
+            return affected > 0;
+        }
+
+        // Fallback para provedor InMemory (testes unitários): verifica valor original no ChangeTracker antes de persistir
+        var existing = await _context.Evolutions.FirstOrDefaultAsync(e => e.Id == evolutionId);
+        if (existing == null)
+            return false;
+
+        var wasAlreadySigned = _context.Entry(existing)
+            .OriginalValues
+            .GetValue<bool>(nameof(Evolution.IsSignedByProfessor));
+        if (wasAlreadySigned)
+            return false;
+
+        if (!existing.IsSignedByProfessor)
+        {
+            existing.Sign(professorId, allowOverride: true);
+        }
+        await _context.SaveChangesAsync();
+        return true;
+    }
+
     public async Task DeleteEvolutionAsync(Evolution evolution)
     {
         _context.Evolutions.Remove(evolution);

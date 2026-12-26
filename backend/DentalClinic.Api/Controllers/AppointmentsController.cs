@@ -74,10 +74,10 @@ public class AppointmentsController : ControllerBase
         }
     }
 
-    private static Task<IDisposable> AcquireBookingLockAsync(DateTime startTimeUtc, DateTime endTimeUtc) =>
+    internal static Task<IDisposable> AcquireBookingLockAsync(DateTime startTimeUtc, DateTime endTimeUtc) =>
         AcquireBookingLockAsync(new[] { (startTimeUtc, endTimeUtc) });
 
-    private static async Task<IDisposable> AcquireBookingLockAsync(IEnumerable<(DateTime StartUtc, DateTime EndUtc)> ranges)
+    internal static async Task<IDisposable> AcquireBookingLockAsync(IEnumerable<(DateTime StartUtc, DateTime EndUtc)> ranges)
     {
         // Trava por data global (cross-clinic) pois paciente, dupla e professor são verificados entre todas as clínicas (HIGH-09)
         var stripeIndices = new SortedSet<int>();
@@ -419,8 +419,20 @@ public class AppointmentsController : ControllerBase
                             a.Status == AppointmentStatus.Confirmed ||
                             a.Status == AppointmentStatus.Arrived ||
                             a.Status == AppointmentStatus.InProgress)
-                .OrderBy(a => a.Status == AppointmentStatus.InProgress ? 0 :
-                              a.Status == AppointmentStatus.Arrived ? 1 : 2)
+                .OrderBy(a =>
+                {
+                    if (isStudentOnly && currentStudentId.HasValue)
+                    {
+                        if (a.StudentId == currentStudentId.Value) return 0;
+                        if (a.Status == AppointmentStatus.Arrived &&
+                            (!a.StudentId.HasValue || a.StudentId.Value == Guid.Empty))
+                            return 1;
+                        return 2;
+                    }
+                    return 0;
+                })
+                .ThenBy(a => a.Status == AppointmentStatus.InProgress ? 0 :
+                             a.Status == AppointmentStatus.Arrived ? 1 : 2)
                 .ThenBy(a => a.StartTime)
                 .ToList();
 
@@ -899,9 +911,35 @@ public class AppointmentsController : ControllerBase
         {
             await ResolvePatientWaitListAsync(appointment.PatientId, appointment.ClinicId);
         }
+        if (!DentalClinic.Api.Infrastructure.PatientAccessGuard.IsGrantingAppointmentStatus(status)
+            && appointment.StudentId.HasValue
+            && appointment.StudentId.Value != Guid.Empty)
+        {
+            await RevokeStudentPatientGroupIfUnlinkedAsync(appointment.StudentId.Value, appointment.PatientId);
+        }
         await NotifyAppointmentUpdatedAsync(appointment.Id);
 
         return NoContent();
+    }
+
+    private async Task RevokeStudentPatientGroupIfUnlinkedAsync(Guid studentId, Guid patientId)
+    {
+        if (studentId == Guid.Empty || patientId == Guid.Empty) return;
+        try
+        {
+            var remainingAppts = await _appointmentRepository.GetByPatientIdAsync(patientId);
+            var stillLinked = remainingAppts.Any(a =>
+                a.StudentId == studentId &&
+                DentalClinic.Api.Infrastructure.PatientAccessGuard.IsGrantingAppointmentStatus(a.Status));
+            if (!stillLinked)
+            {
+                await ClinicHub.RevokePatientGroupForUserAsync(_hubContext, studentId, patientId);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Falha ao revogar grupo SignalR do paciente {PatientId} para o aluno {StudentId}.", patientId, studentId);
+        }
     }
 
     private async Task ResolvePatientWaitListAsync(Guid patientId, Guid clinicId)
@@ -1361,6 +1399,7 @@ public class AppointmentsController : ControllerBase
         }
 
         Appointment? appointment = null;
+        Guid? previousStudentId = null;
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
@@ -1395,6 +1434,7 @@ public class AppointmentsController : ControllerBase
                     return Conflict(new { message = "Este aluno ou dupla já possui outro atendimento ativo neste horário." });
                 }
 
+                previousStudentId = appointment.StudentId;
                 appointment.AssignStudent(request.StudentId, resolvedStudentName);
                 await _appointmentRepository.UpdateAsync(appointment);
                 break;
@@ -1403,6 +1443,13 @@ public class AppointmentsController : ControllerBase
 
         if (appointment == null)
             return Conflict(new { message = "O agendamento foi alterado concorrentemente. Tente novamente." });
+
+        if (previousStudentId.HasValue
+            && previousStudentId.Value != Guid.Empty
+            && previousStudentId.Value != request.StudentId)
+        {
+            await RevokeStudentPatientGroupIfUnlinkedAsync(previousStudentId.Value, appointment.PatientId);
+        }
 
         string? clinicName = null;
         if (_clinicRepository != null)

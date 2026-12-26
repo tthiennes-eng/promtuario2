@@ -175,6 +175,25 @@ public class ReportsController : ControllerBase
         return Ok(items);
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Queue<DateTime>> StatsRateWindows = new();
+    private const int StatsNonPrivilegedMaxPerMinute = 20;
+
+    private static bool IsStatsRateLimited(string callerKey)
+    {
+        var now = DateTime.UtcNow;
+        var cutoff = now.AddMinutes(-1);
+        var queue = StatsRateWindows.GetOrAdd(callerKey, _ => new Queue<DateTime>());
+        lock (queue)
+        {
+            while (queue.Count > 0 && queue.Peek() < cutoff)
+                queue.Dequeue();
+            if (queue.Count >= StatsNonPrivilegedMaxPerMinute)
+                return true;
+            queue.Enqueue(now);
+            return false;
+        }
+    }
+
     /// <summary>
     /// Consolida todos os indicadores dos 5 grupos de estudos estatísticos (Epidemiológico,
     /// Associações/Risco, Longitudinal, Gestão/Fluxo e Qualidade/LGPD) + base anonimizada.
@@ -187,13 +206,25 @@ public class ReportsController : ControllerBase
     {
         try
         {
-            var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
-            var payload = await _reportRepository.GetStatisticalStudiesAsync(start, end, resolvedClinicId);
-
             var isPrivileged = User?.Identity?.IsAuthenticated == true &&
                                (User.IsInRole("Admin") ||
                                 User.IsInRole("Coordinator") ||
                                 User.IsInRole("Professor"));
+
+            if (!isPrivileged)
+            {
+                var callerId = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                    ?? HttpContext?.Connection?.RemoteIpAddress?.ToString()
+                    ?? "anon";
+                if (IsStatsRateLimited(callerId))
+                {
+                    return StatusCode(429, new { message = "Muitas consultas estatísticas em sequência. Aguarde um momento e tente novamente." });
+                }
+            }
+
+            var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
+            var payload = await _reportRepository.GetStatisticalStudiesAsync(start, end, resolvedClinicId);
+
             if (!isPrivileged && payload != null)
             {
                 var totalPatients = ExtractTotalPatients(payload);

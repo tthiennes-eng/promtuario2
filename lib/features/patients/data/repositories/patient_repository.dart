@@ -307,15 +307,23 @@ class PatientRepository implements IPatientRepository {
         data: _mapEntityToJson(patientWithId),
       );
     } on DioException catch (e) {
+      if (OfflinePolicy.isConnectivityError(e)) {
+        if (!offlineAllowed) {
+          throw const OfflineDisabledException();
+        }
+        // No computador (modo offline), mantém o paciente salvo localmente com isSynced=false para sincronizar depois.
+        debugPrint('Sem conexão ao criar paciente; mantido na fila offline local: $e');
+        return patientWithId.copyWith(isSynced: false);
+      }
       if (offlineAllowed) {
         await _deleteLocalPatientData(id);
-      } else if (e.response == null) {
-        throw const OfflineDisabledException();
       }
       final data = e.response?.data;
       String? message;
       if (data is Map) {
         message = data['message']?.toString() ?? data['title']?.toString() ?? data['error']?.toString();
+      } else if (data is String && data.trim().isNotEmpty) {
+        message = data.trim();
       }
       throw Exception(message ?? 'Falha ao salvar o paciente no servidor');
     }

@@ -341,9 +341,19 @@ class AuthViewModel extends StateNotifier<AuthState> {
       return;
     }
     unawaited(ref.read(realtimeServiceProvider).stop().catchError((_) {}));
-    unawaited(
-      ref.read(databaseProvider).clearSyncedUserCache(clearAll: false).catchError((_) {}),
-    );
+    if (!OfflinePolicy.isOfflineModeEnabled) {
+      unawaited(
+        ref.read(databaseProvider).clearSyncedUserCache(clearAll: true).catchError((_) {}),
+      );
+      unawaited(
+        ref.read(storageServiceProvider).savePendingQueueOwnerId(null).catchError((_) {}),
+      );
+      unawaited(OfflinePolicy.purgeMobileLocalArtifacts().catchError((_) {}));
+    } else {
+      unawaited(
+        ref.read(databaseProvider).clearSyncedUserCache(clearAll: false).catchError((_) {}),
+      );
+    }
     if (state.user != null) {
       state = AuthState(
         isInitialized: true,

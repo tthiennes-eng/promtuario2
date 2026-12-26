@@ -647,10 +647,18 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     }
 
     final file = File(path);
-    if (!await _validateFileSize(file)) return;
+    try {
+      if (!await _validateFileSize(file)) return;
 
-    if (mounted) {
-      await _uploadFile(file, AttachmentType.xRay, description: p.basename(path));
+      if (mounted) {
+        await _uploadFile(file, AttachmentType.xRay, description: p.basename(path));
+      }
+    } finally {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        try {
+          await FilePicker.clearTemporaryFiles();
+        } catch (_) {}
+      }
     }
   }
 
@@ -678,12 +686,20 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     if (path == null || path.isEmpty) return;
 
     final file = File(path);
-    if (!await _validateFileSize(file)) return;
+    try {
+      if (!await _validateFileSize(file)) return;
 
-    final defaultType = imagesOnly ? AttachmentType.image : AttachmentType.document;
-    final type = imagesOnly ? await _selectAttachmentType(initial: defaultType) : AttachmentType.document;
-    if (type != null && mounted) {
-      await _uploadFile(file, type, description: p.basename(path));
+      final defaultType = imagesOnly ? AttachmentType.image : AttachmentType.document;
+      final type = imagesOnly ? await _selectAttachmentType(initial: defaultType) : AttachmentType.document;
+      if (type != null && mounted) {
+        await _uploadFile(file, type, description: p.basename(path));
+      }
+    } finally {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        try {
+          await FilePicker.clearTemporaryFiles();
+        } catch (_) {}
+      }
     }
   }
 
@@ -708,10 +724,20 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     }
     if (photo == null) return;
     final file = File(photo.path);
-    if (!await _validateFileSize(file)) return;
-    final type = await _selectAttachmentType(initial: AttachmentType.image);
-    if (type != null && mounted) {
-      await _uploadFile(file, type, description: p.basename(photo.path));
+    try {
+      if (!await _validateFileSize(file)) return;
+      final type = await _selectAttachmentType(initial: AttachmentType.image);
+      if (type != null && mounted) {
+        await _uploadFile(file, type, description: p.basename(photo.path));
+      }
+    } finally {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        try {
+          if (await file.exists()) {
+            await file.delete();
+          }
+        } catch (_) {}
+      }
     }
   }
 

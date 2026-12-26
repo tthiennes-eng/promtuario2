@@ -285,7 +285,7 @@ class SyncService {
       allOk = false;
       _logger.severe('Erro crítico durante a sincronização: $e');
     } finally {
-      if (!_syncCompletedController.isClosed) {
+      if (allOk && !_syncCompletedController.isClosed) {
         _syncCompletedController.add(DateTime.now());
       }
     }

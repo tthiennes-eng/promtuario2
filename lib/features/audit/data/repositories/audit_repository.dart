@@ -135,22 +135,29 @@ class AuditRepository implements IAuditRepository {
       );
     }
 
-    final response = await _apiClient.instance.get('Logs', queryParameters: {
-      'page': safePage,
-      'pageSize': safePageSize,
-      if (userId != null && userId.trim().isNotEmpty) 'userId': userId.trim(),
-      if (action != null && action.trim().isNotEmpty) 'action': action.trim(),
-      if (resourceId != null && resourceId.trim().isNotEmpty)
-        'resourceId': resourceId.trim(),
-    });
-    final items = _parseLogsPayload(response.data);
-    final total = _parseTotal(response.data, items.length);
-    return AuditLogsPage(
-      items: items,
-      total: total,
-      page: safePage,
-      pageSize: safePageSize,
-    );
+    try {
+      final response = await _apiClient.instance.get('Logs', queryParameters: {
+        'page': safePage,
+        'pageSize': safePageSize,
+        if (userId != null && userId.trim().isNotEmpty) 'userId': userId.trim(),
+        if (action != null && action.trim().isNotEmpty) 'action': action.trim(),
+        if (resourceId != null && resourceId.trim().isNotEmpty)
+          'resourceId': resourceId.trim(),
+      });
+      final items = _parseLogsPayload(response.data);
+      final total = _parseTotal(response.data, items.length);
+      return AuditLogsPage(
+        items: items,
+        total: total,
+        page: safePage,
+        pageSize: safePageSize,
+      );
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
   }
 
   Future<List<AuditLog>> getAuditLogs({String? resourceId, String? userId}) async {

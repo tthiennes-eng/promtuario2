@@ -24,6 +24,7 @@ import 'package:promt/features/auth/presentation/views/login_screen.dart';
 import 'package:promt/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
 import 'package:promt/features/dashboard/domain/services/statistical_engine.dart';
+import 'package:promt/features/notifications/data/repositories/notification_repository.dart';
 import 'package:promt/features/patients/data/repositories/patient_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/procedures/data/repositories/procedures_repository.dart';
@@ -676,6 +677,134 @@ void main() {
         StatisticalEngine.exportStatisticalSummaryPdf(const {}),
         throwsA(isA<OfflineDisabledException>()),
       );
+    });
+
+    test('Desktop offline: PatientRepository.createPatient mantém paciente local em falha de rede e reverte em HTTP 400', () async {
+      OfflinePolicy.debugOverrideOfflineEnabled = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final offlineRepo = PatientRepository(_buildOfflineApiClient(), db);
+      final pOffline = Patient(
+        id: '99999999-9999-4999-8999-999999999991',
+        fullName: 'Paciente Offline Desktop',
+        cpf: '52998224725',
+        birthDate: DateTime(1992, 3, 15),
+        phone: '98999990001',
+        createdAt: DateTime(2026, 12, 26),
+      );
+      final saved = await offlineRepo.createPatient(pOffline);
+      expect(saved.isSynced, isFalse);
+      final rowsAfterOffline = await db.select(db.patientsLocal).get();
+      expect(rowsAfterOffline.any((r) => r.id == pOffline.id && !r.isSynced), isTrue);
+
+      final api400 = _buildMockApiClient((options, handler) async {
+        handler.reject(
+          DioException(
+            requestOptions: options,
+            type: DioExceptionType.badResponse,
+            response: Response(
+              requestOptions: options,
+              statusCode: 400,
+              data: {'message': 'CPF inválido'},
+            ),
+          ),
+        );
+      });
+      final repo400 = PatientRepository(api400, db);
+      final pRejected = pOffline.copyWith(id: '99999999-9999-4999-8999-999999999992');
+      await expectLater(repo400.createPatient(pRejected), throwsException);
+      final rowsAfter400 = await db.select(db.patientsLocal).get();
+      expect(rowsAfter400.any((r) => r.id == pRejected.id), isFalse);
+    });
+
+    test('Mobile: ProntuarioRepository envia X-Responsible-Pair em mutações do Plano via mapa em memória', () async {
+      OfflinePolicy.debugOverrideOfflineEnabled = false;
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      const patientId = '11111111-1111-4111-8111-111111111111';
+      const planId = '22222222-2222-4222-8222-222222222222';
+      final capturedHeaders = <String?>[];
+
+      final api = _buildMockApiClient((options, handler) async {
+        if (options.path.contains('TreatmentPlans/patient/')) {
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: [
+                {
+                  'id': planId,
+                  'patientId': patientId,
+                  'description': 'Plano Mobile',
+                  'status': 'draft',
+                  'createdAt': '2026-12-26T10:00:00Z',
+                  'items': [],
+                },
+              ],
+            ),
+          );
+          return;
+        }
+        capturedHeaders.add(options.headers['X-Responsible-Pair']?.toString());
+        handler.resolve(
+          Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: {
+              'id': planId,
+              'patientId': patientId,
+              'description': 'Plano Mobile',
+              'status': 'approved',
+              'createdAt': '2026-12-26T10:00:00Z',
+              'items': [],
+            },
+          ),
+        );
+      });
+
+      final repo = ProntuarioRepository(
+        api,
+        db,
+        null,
+        (pid) => pid == patientId ? 'Ana / Carlos' : null,
+      );
+
+      final loaded = await repo.getTreatmentPlans(patientId);
+      expect(loaded, hasLength(1));
+
+      await repo.approveTreatmentPlan(planId);
+      await repo.updateTreatmentItemStatus(planId, 'item-1', 'completed');
+      await repo.removeTreatmentItem(planId, 'item-1');
+
+      expect(capturedHeaders, hasLength(3));
+      for (final h in capturedHeaders) {
+        expect(Uri.decodeComponent(h ?? ''), 'Ana / Carlos');
+      }
+      // Garante zero gravação em SQLite no celular
+      expect(await db.select(db.odontogramLocal).get(), isEmpty);
+    });
+
+    test('Mobile: NotificationRepository, AuditRepository e UserManagementRepository lançam OfflineDisabledException sem Wi-Fi', () async {
+      OfflinePolicy.debugOverrideOfflineEnabled = false;
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final offlineApi = _buildOfflineApiClient();
+
+      final notifRepo = NotificationRepository(offlineApi);
+      await expectLater(notifRepo.getNotifications(), throwsA(isA<OfflineDisabledException>()));
+      await expectLater(notifRepo.markAsRead('n-1'), throwsA(isA<OfflineDisabledException>()));
+      await expectLater(notifRepo.deleteAllNotifications(), throwsA(isA<OfflineDisabledException>()));
+
+      final auditRepo = AuditRepository(offlineApi, db);
+      await expectLater(auditRepo.getLogsPage(), throwsA(isA<OfflineDisabledException>()));
+
+      final userRepo = UserManagementRepository(offlineApi, db);
+      const u = User(id: 'u-2', name: 'Novo', email: 'novo@ufma.br', role: UserRole.aluno);
+      await expectLater(userRepo.createUser(u, 'Senha123!'), throwsA(isA<OfflineDisabledException>()));
+      await expectLater(userRepo.toggleUserStatus('u-2', false), throwsA(isA<OfflineDisabledException>()));
+      await expectLater(userRepo.updateUserRole('u-2', UserRole.professor), throwsA(isA<OfflineDisabledException>()));
     });
   });
 }

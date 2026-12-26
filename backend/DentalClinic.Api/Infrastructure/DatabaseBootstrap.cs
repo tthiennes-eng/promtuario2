@@ -321,30 +321,20 @@ public static class DatabaseBootstrap
                 ON public.patient_change_logs (patient_id, timestamp DESC);
         ", "patient_change_logs");
 
-        // Garante que tabelas legadas recebam dupla_responsavel e índices de sessão/auditoria/fila
-        ExecRawDdl(@"
-            ALTER TABLE IF EXISTS public.odontogramas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.evolucoes ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.anexos ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.receitas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.atestados ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.patient_change_logs ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.""TreatmentPlans"" ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
-            ALTER TABLE IF EXISTS public.""UserSessions"" ALTER COLUMN ""IsRevoked"" SET DEFAULT false;
-            ALTER TABLE IF EXISTS public.evolucoes ALTER COLUMN assinatura_professor_digital SET DEFAULT '';
-            ALTER TABLE IF EXISTS public.lista_espera ALTER COLUMN resolvido SET DEFAULT false;
-            ALTER TABLE IF EXISTS public.notificacoes ALTER COLUMN lida SET DEFAULT false;
-            ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN consentimento_lgpd SET DEFAULT false;
-            ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN ordem_cadastro SET DEFAULT 0;
-            ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN ativo SET DEFAULT true;
-            ALTER TABLE IF EXISTS public.procedimentos ALTER COLUMN valor_base SET DEFAULT 0;
-            ALTER TABLE IF EXISTS public.clinicas ALTER COLUMN localizacao SET DEFAULT '';
-            ALTER TABLE IF EXISTS public.usuarios ALTER COLUMN ativo SET DEFAULT true;
-            CREATE UNIQUE INDEX IF NOT EXISTS ix_user_sessions_token ON public.""UserSessions"" (""Token"");
-            CREATE INDEX IF NOT EXISTS ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");
-            CREATE INDEX IF NOT EXISTS ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);
-            CREATE INDEX IF NOT EXISTS ix_lista_espera_resolvido ON public.lista_espera (resolvido);
-        ", "aux_columns_and_indexes");
+        // Garante que tabelas legadas recebam dupla_responsavel (cada comando isolado para evitar rollback em cascata)
+        foreach (var (stepName, ddl) in new (string, string)[]
+        {
+            ("odontogramas_dupla", @"ALTER TABLE IF EXISTS public.odontogramas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;"),
+            ("evolucoes_dupla", @"ALTER TABLE IF EXISTS public.evolucoes ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;"),
+            ("anexos_dupla", @"ALTER TABLE IF EXISTS public.anexos ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;"),
+            ("receitas_dupla", @"ALTER TABLE IF EXISTS public.receitas ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;"),
+            ("atestados_dupla", @"ALTER TABLE IF EXISTS public.atestados ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;"),
+            ("change_logs_dupla", @"ALTER TABLE IF EXISTS public.patient_change_logs ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;"),
+            ("treatment_plans_pair", @"ALTER TABLE IF EXISTS public.""TreatmentPlans"" ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;"),
+        })
+        {
+            ExecRawDdl(ddl, stepName);
+        }
 
         // Sequência atômica para ordem_cadastro (o setval definitivo ocorre APÓS o backfill abaixo - MED-01)
         ExecRawDdl(@"
@@ -424,6 +414,28 @@ public static class DatabaseBootstrap
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS ativo boolean NOT NULL DEFAULT true;", "add_ativo");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS criado_em timestamp with time zone NOT NULL DEFAULT now();", "add_criado_em");
         ExecClinicSql("ALTER TABLE IF EXISTS public.clinicas ADD COLUMN IF NOT EXISTS atualizado_em timestamp with time zone NULL;", "add_atualizado_em");
+
+        // Defaults e índices auxiliares executados isoladamente após criação das tabelas/colunas
+        foreach (var (stepName, ddl) in new (string, string)[]
+        {
+            ("default_user_sessions_revoked", @"ALTER TABLE IF EXISTS public.""UserSessions"" ALTER COLUMN ""IsRevoked"" SET DEFAULT false;"),
+            ("default_evolucoes_assinatura", @"ALTER TABLE IF EXISTS public.evolucoes ALTER COLUMN assinatura_professor_digital SET DEFAULT '';"),
+            ("default_lista_espera_resolvido", @"ALTER TABLE IF EXISTS public.lista_espera ALTER COLUMN resolvido SET DEFAULT false;"),
+            ("default_notificacoes_lida", @"ALTER TABLE IF EXISTS public.notificacoes ALTER COLUMN lida SET DEFAULT false;"),
+            ("default_pacientes_lgpd", @"ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN consentimento_lgpd SET DEFAULT false;"),
+            ("default_pacientes_ordem", @"ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN ordem_cadastro SET DEFAULT 0;"),
+            ("default_pacientes_ativo", @"ALTER TABLE IF EXISTS public.pacientes ALTER COLUMN ativo SET DEFAULT true;"),
+            ("default_procedimentos_valor", @"ALTER TABLE IF EXISTS public.procedimentos ALTER COLUMN valor_base SET DEFAULT 0;"),
+            ("default_clinicas_localizacao", @"ALTER TABLE IF EXISTS public.clinicas ALTER COLUMN localizacao SET DEFAULT '';"),
+            ("default_usuarios_ativo", @"ALTER TABLE IF EXISTS public.usuarios ALTER COLUMN ativo SET DEFAULT true;"),
+            ("idx_user_sessions_token", @"CREATE UNIQUE INDEX IF NOT EXISTS ix_user_sessions_token ON public.""UserSessions"" (""Token"");"),
+            ("idx_user_sessions_user_id", @"CREATE INDEX IF NOT EXISTS ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");"),
+            ("idx_logs_auditoria_data_hora", @"CREATE INDEX IF NOT EXISTS ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);"),
+            ("idx_lista_espera_resolvido", @"CREATE INDEX IF NOT EXISTS ix_lista_espera_resolvido ON public.lista_espera (resolvido);"),
+        })
+        {
+            ExecRawDdl(ddl, stepName);
+        }
 
         ExecClinicSql(@"
             DO $$

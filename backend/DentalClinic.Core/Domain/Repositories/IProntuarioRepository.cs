@@ -14,6 +14,8 @@ public interface IProntuarioRepository
     Task<IEnumerable<Evolution>> GetPendingEvolutionsAsync(Guid? clinicId = null);
     Task<Evolution?> GetEvolutionByIdAsync(Guid id);
     Task UpdateEvolutionAsync(Evolution evolution);
+    Task<bool> TrySignEvolutionAsync(Guid evolutionId, Guid professorId, DateTime signedAt) =>
+        Task.FromResult(false);
     Task DeleteEvolutionAsync(Evolution evolution);
 
     // Documentos

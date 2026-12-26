@@ -309,6 +309,13 @@ public class ReportRepository : IReportRepository
             .ToList();
     }
 
+    private const int StatsLockStripeCount = 16;
+    private static readonly SemaphoreSlim[] StatsLoadLocks =
+        Enumerable.Range(0, StatsLockStripeCount).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim GetStatsLock(string key) =>
+        StatsLoadLocks[(int)((uint)StringComparer.Ordinal.GetHashCode(key) % StatsLockStripeCount)];
+
     public async Task<Dictionary<string, object>> GetStatisticalStudiesAsync(DateTime? start, DateTime? end, Guid? clinicId)
     {
         DateTime? startUtc = start.HasValue ? NormalizeUtc(start.Value) : null;
@@ -326,12 +333,35 @@ public class ReportRepository : IReportRepository
             }
         }
 
-        var cacheKey = $"stats:v4:{startUtc?.ToString("yyyyMMdd") ?? "all"}:{endUtc?.ToString("yyyyMMdd") ?? "all"}:{clinicId?.ToString() ?? "all"}";
+        // Precisão até segundos em UTC evita colisão entre janelas de fuso Brasília (ex.: 02:59:59Z) e UTC (23:59:59Z)
+        var cacheKey = $"stats:v5:{startUtc?.ToString("yyyyMMddHHmmss") ?? "all"}:{endUtc?.ToString("yyyyMMddHHmmss") ?? "all"}:{clinicId?.ToString() ?? "all"}";
         if (_cache != null && _cache.TryGetValue(cacheKey, out Dictionary<string, object>? cached) && cached != null)
         {
             return cached;
         }
 
+        var statsLock = GetStatsLock(cacheKey);
+        await statsLock.WaitAsync();
+        try
+        {
+            if (_cache != null && _cache.TryGetValue(cacheKey, out cached) && cached != null)
+            {
+                return cached;
+            }
+            return await ComputeStatisticalStudiesInternalAsync(startUtc, endUtc, clinicId, cacheKey);
+        }
+        finally
+        {
+            statsLock.Release();
+        }
+    }
+
+    private async Task<Dictionary<string, object>> ComputeStatisticalStudiesInternalAsync(
+        DateTime? startUtc,
+        DateTime? endUtc,
+        Guid? clinicId,
+        string cacheKey)
+    {
         var hadLoadError = false;
         void MarkLoadError() => hadLoadError = true;
 

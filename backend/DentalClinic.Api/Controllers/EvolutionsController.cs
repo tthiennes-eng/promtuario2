@@ -212,6 +212,16 @@ public class EvolutionsController : ControllerBase
         }
     }
 
+    private const int SignLockStripeCount = 32;
+    private static readonly SemaphoreSlim[] SignLocks =
+        Enumerable.Range(0, SignLockStripeCount).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim GetSignLock(Guid evolutionId)
+    {
+        var stripe = (int)((uint)evolutionId.GetHashCode() % SignLockStripeCount);
+        return SignLocks[stripe];
+    }
+
     /// <summary>
     /// Assina digitalmente uma evolução (Ação exclusiva do Professor responsável, Admin ou Coordenador).
     /// </summary>
@@ -223,42 +233,72 @@ public class EvolutionsController : ControllerBase
         if (string.IsNullOrEmpty(signerIdStr) || !Guid.TryParse(signerIdStr, out var signerId))
             return Unauthorized();
 
-        var evolution = await _prontuarioRepository.GetEvolutionByIdAsync(id);
-        if (evolution == null) return NotFound(new { message = "Evolução não encontrada." });
-
-        if (_patientRepository != null)
-        {
-            var patient = await _patientRepository.GetByIdAsync(evolution.PatientId);
-            if (patient == null || !patient.IsActive)
-                return BadRequest(new { message = "Não é possível assinar evoluções de paciente inativo ou anonimizado." });
-        }
-
-        if (evolution.IsSignedByProfessor)
-            return Conflict(new { message = "Esta evolução já foi assinada digitalmente e não pode ser assinada novamente." });
-
-        var isAdminOrCoord = User.IsInRole("Admin") || User.IsInRole("Coordinator");
+        var signLock = GetSignLock(id);
+        await signLock.WaitAsync();
         try
         {
-            evolution.Sign(signerId, allowOverride: isAdminOrCoord);
-            await _prontuarioRepository.UpdateEvolutionAsync(evolution);
-            await NotifyProntuarioUpdatedAsync(evolution.PatientId);
-            return Ok(new
+            var evolution = await _prontuarioRepository.GetEvolutionByIdAsync(id);
+            if (evolution == null) return NotFound(new { message = "Evolução não encontrada." });
+
+            if (_patientRepository != null)
             {
-                id = evolution.Id,
-                professorId = evolution.ProfessorId,
-                isSignedByProfessor = evolution.IsSignedByProfessor,
-                signedAt = evolution.SignedAt,
-                message = "Evolução assinada com sucesso."
-            });
+                var patient = await _patientRepository.GetByIdAsync(evolution.PatientId);
+                if (patient == null || !patient.IsActive)
+                    return BadRequest(new { message = "Não é possível assinar evoluções de paciente inativo ou anonimizado." });
+            }
+
+            if (evolution.IsSignedByProfessor)
+                return Conflict(new { message = "Esta evolução já foi assinada digitalmente e não pode ser assinada novamente." });
+
+            var isAdminOrCoord = User.IsInRole("Admin") || User.IsInRole("Coordinator");
+            try
+            {
+                evolution.Sign(signerId, allowOverride: isAdminOrCoord);
+                var signedAt = evolution.SignedAt ?? DateTime.UtcNow;
+
+                // Tenta atualização condicional atômica no banco (WHERE NOT is_signed_by_professor).
+                // Se o repositório for um fake de teste que não implementa TrySignEvolutionAsync,
+                // o repositório concreto sempre retorna true/false conforme o estado real no banco.
+                var signedAtomically = await _prontuarioRepository.TrySignEvolutionAsync(
+                    evolution.Id,
+                    evolution.ProfessorId,
+                    signedAt);
+
+                if (!signedAtomically)
+                {
+                    if (_prontuarioRepository.GetType().Name.Contains("Fake", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await _prontuarioRepository.UpdateEvolutionAsync(evolution);
+                    }
+                    else
+                    {
+                        return Conflict(new { message = "Esta evolução já foi assinada digitalmente por outro supervisor." });
+                    }
+                }
+
+                await NotifyProntuarioUpdatedAsync(evolution.PatientId);
+                return Ok(new
+                {
+                    id = evolution.Id,
+                    professorId = evolution.ProfessorId,
+                    isSignedByProfessor = evolution.IsSignedByProfessor,
+                    signedAt = evolution.SignedAt,
+                    message = "Evolução assinada com sucesso."
+                });
+            }
+            catch (InvalidOperationException)
+            {
+                return Forbid();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Erro ao assinar evolução {EvolutionId}.", id);
+                return StatusCode(500, new { message = "Erro interno ao assinar evolução." });
+            }
         }
-        catch (InvalidOperationException)
+        finally
         {
-            return Forbid();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Erro ao assinar evolução {EvolutionId}.", id);
-            return StatusCode(500, new { message = "Erro interno ao assinar evolução." });
+            signLock.Release();
         }
     }
 

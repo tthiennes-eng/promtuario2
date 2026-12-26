@@ -135,14 +135,16 @@ class OfflinePolicy {
 
     try {
       final tempDir = await getTemporaryDirectory();
-      final mobileUploadDir = Directory(p.join(tempDir.path, 'sigodonto_mobile_upload'));
-      if (await mobileUploadDir.exists()) {
-        try {
-          await mobileUploadDir.delete(recursive: true);
-        } catch (_) {}
+      for (final subDirName in const ['sigodonto_mobile_upload', 'file_picker']) {
+        final subDir = Directory(p.join(tempDir.path, subDirName));
+        if (await subDir.exists()) {
+          try {
+            await subDir.delete(recursive: true);
+          } catch (_) {}
+        }
       }
       if (await tempDir.exists()) {
-        await for (final entity in tempDir.list(followLinks: false)) {
+        await for (final entity in tempDir.list(recursive: true, followLinks: false)) {
           if (entity is File) {
             final name = p.basename(entity.path).toLowerCase();
             final ext = p.extension(name);

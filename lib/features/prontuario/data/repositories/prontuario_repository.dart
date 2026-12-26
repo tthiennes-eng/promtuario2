@@ -791,6 +791,25 @@ class ProntuarioRepository implements IProntuarioRepository {
     return null;
   }
 
+  final Map<String, String> _planIdToPatientId = <String, String>{};
+
+  void _rememberPlanOwner(TreatmentPlan plan) {
+    if (plan.id.isNotEmpty && plan.patientId.isNotEmpty) {
+      _planIdToPatientId[plan.id] = plan.patientId;
+    }
+  }
+
+  Future<String?> _resolvePlanPatientId(String planId) async {
+    final cached = _planIdToPatientId[planId];
+    if (cached != null && cached.isNotEmpty) return cached;
+    final local = await _findLocalTreatmentPlanById(planId);
+    if (local != null) {
+      _rememberPlanOwner(local);
+      return local.patientId;
+    }
+    return null;
+  }
+
   Future<TreatmentPlan?> _findLocalTreatmentPlanById(String planId) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return null;
     try {
@@ -809,6 +828,7 @@ class ProntuarioRepository implements IProntuarioRepository {
 
   @override
   Future<void> saveTreatmentPlan(TreatmentPlan plan) async {
+    _rememberPlanOwner(plan);
     if (OfflineDemoSession.isActive) {
       await _saveLocalTreatmentPlan(plan, isSynced: true);
       return;
@@ -961,14 +981,23 @@ class ProntuarioRepository implements IProntuarioRepository {
       }
       return updated;
     }
-    final localPlan = await _findLocalTreatmentPlanById(planId);
-    final response = await _apiClient.instance.patch(
-      'TreatmentPlans/$planId/items/$itemId/status',
-      data: {'status': status},
-      options: localPlan != null ? _pairOptions(localPlan.patientId) : null,
-    );
+    final patientId = await _resolvePlanPatientId(planId);
+    final Response<dynamic> response;
+    try {
+      response = await _apiClient.instance.patch(
+        'TreatmentPlans/$planId/items/$itemId/status',
+        data: {'status': status},
+        options: patientId != null ? _pairOptions(patientId) : null,
+      );
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
     if (response.data is Map) {
       final updated = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      _rememberPlanOwner(updated);
       await _saveLocalTreatmentPlan(updated, isSynced: true);
       if (status.toLowerCase() == 'completed') {
         await _syncLocalAgendaAfterProcedureCompleted(updated, itemId);
@@ -987,13 +1016,22 @@ class ProntuarioRepository implements IProntuarioRepository {
       await _saveLocalTreatmentPlan(updated, isSynced: true);
       return updated;
     }
-    final localPlan = await _findLocalTreatmentPlanById(planId);
-    final response = await _apiClient.instance.patch(
-      'TreatmentPlans/$planId/approve',
-      options: localPlan != null ? _pairOptions(localPlan.patientId) : null,
-    );
+    final patientId = await _resolvePlanPatientId(planId);
+    final Response<dynamic> response;
+    try {
+      response = await _apiClient.instance.patch(
+        'TreatmentPlans/$planId/approve',
+        options: patientId != null ? _pairOptions(patientId) : null,
+      );
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
     if (response.data is Map) {
       final updated = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      _rememberPlanOwner(updated);
       await _saveLocalTreatmentPlan(updated, isSynced: true);
       return updated;
     }
@@ -1011,13 +1049,22 @@ class ProntuarioRepository implements IProntuarioRepository {
       await _saveLocalTreatmentPlan(updated, isSynced: true);
       return updated;
     }
-    final localPlan = await _findLocalTreatmentPlanById(planId);
-    final response = await _apiClient.instance.delete(
-      'TreatmentPlans/$planId/items/$itemId',
-      options: localPlan != null ? _pairOptions(localPlan.patientId) : null,
-    );
+    final patientId = await _resolvePlanPatientId(planId);
+    final Response<dynamic> response;
+    try {
+      response = await _apiClient.instance.delete(
+        'TreatmentPlans/$planId/items/$itemId',
+        options: patientId != null ? _pairOptions(patientId) : null,
+      );
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
     if (response.data is Map) {
       final updated = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+      _rememberPlanOwner(updated);
       await _saveLocalTreatmentPlan(updated, isSynced: true);
       return updated;
     }
@@ -2722,6 +2769,9 @@ class ProntuarioRepository implements IProntuarioRepository {
           await clearStaleSyncedPlan();
           return [];
         }
+        for (final p in plans) {
+          _rememberPlanOwner(p);
+        }
         await _saveLocalTreatmentPlan(plans.first, isSynced: true);
         return plans;
       }
@@ -2737,6 +2787,7 @@ class ProntuarioRepository implements IProntuarioRepository {
           final response = await _apiClient.instance.get('TreatmentPlans/active/$id');
           if (response.statusCode != 204 && response.data is Map) {
             final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
+            _rememberPlanOwner(plan);
             await _saveLocalTreatmentPlan(plan, isSynced: true);
             return [plan];
           }

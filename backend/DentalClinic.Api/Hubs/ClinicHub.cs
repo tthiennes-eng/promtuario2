@@ -132,6 +132,81 @@ public class ClinicHub : Hub
         }
     }
 
+    /// <summary>
+    /// Remove imediatamente todas as conexões ativas de um usuário específico do grupo `patient_{patientId}`
+    /// (usado quando um aluno perde vínculo com o paciente por cancelamento ou reatribuição de agendamento).
+    /// </summary>
+    public static async Task RevokePatientGroupForUserAsync(IHubContext<ClinicHub>? hubContext, Guid userId, Guid patientId)
+    {
+        if (userId == Guid.Empty || patientId == Guid.Empty) return;
+        var groupName = PatientGroup(patientId);
+        List<string> matchingConnectionIds;
+        lock (ConnectionRegistryLock)
+        {
+            if (!ActiveConnectionsByUser.TryGetValue(userId, out var userConnections) || userConnections.Count == 0)
+                return;
+
+            matchingConnectionIds = new List<string>();
+            foreach (var (connId, record) in userConnections)
+            {
+                if (record.Groups.Remove(groupName))
+                {
+                    matchingConnectionIds.Add(connId);
+                }
+            }
+        }
+
+        if (hubContext == null || matchingConnectionIds.Count == 0) return;
+        foreach (var connId in matchingConnectionIds)
+        {
+            try
+            {
+                await hubContext.Groups.RemoveFromGroupAsync(connId, groupName);
+            }
+            catch
+            {
+                // Ignora conexão já encerrada
+            }
+        }
+    }
+
+    /// <summary>
+    /// Remove todas as conexões ativas de qualquer usuário do grupo `patient_{patientId}`
+    /// (usado na anonimização LGPD do paciente).
+    /// </summary>
+    public static async Task RevokePatientGroupAllAsync(IHubContext<ClinicHub>? hubContext, Guid patientId)
+    {
+        if (patientId == Guid.Empty) return;
+        var groupName = PatientGroup(patientId);
+        var matchingConnectionIds = new List<string>();
+        lock (ConnectionRegistryLock)
+        {
+            foreach (var userConnections in ActiveConnectionsByUser.Values)
+            {
+                foreach (var (connId, record) in userConnections)
+                {
+                    if (record.Groups.Remove(groupName))
+                    {
+                        matchingConnectionIds.Add(connId);
+                    }
+                }
+            }
+        }
+
+        if (hubContext == null || matchingConnectionIds.Count == 0) return;
+        foreach (var connId in matchingConnectionIds)
+        {
+            try
+            {
+                await hubContext.Groups.RemoveFromGroupAsync(connId, groupName);
+            }
+            catch
+            {
+                // Ignora conexão já encerrada
+            }
+        }
+    }
+
     private static bool TrackGroup(string connectionId, string groupName)
     {
         lock (ConnectionRegistryLock)

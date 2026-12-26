@@ -155,11 +155,19 @@ public class TreatmentPlansController : ControllerBase
 
                 if (matchingAppt != null)
                 {
-                    matchingAppt.RegisterFinish();
-                    await _appointmentRepository.UpdateAsync(matchingAppt);
-                    finishedApptId = matchingAppt.Id;
+                    using (await AppointmentsController.AcquireBookingLockAsync(matchingAppt.StartTime, matchingAppt.EndTime))
+                    {
+                        var locked = await _appointmentRepository.ReloadByIdAsync(matchingAppt.Id);
+                        if (locked != null &&
+                            (locked.Status == AppointmentStatus.InProgress || locked.Status == AppointmentStatus.Arrived))
+                        {
+                            locked.RegisterFinish();
+                            await _appointmentRepository.UpdateAsync(locked);
+                            finishedApptId = locked.Id;
+                        }
+                    }
 
-                    if (_waitListRepository != null)
+                    if (finishedApptId.HasValue && _waitListRepository != null)
                     {
                         var waitEntries = (await _waitListRepository.GetActiveByClinicAsync(matchingAppt.ClinicId))
                             .Where(w => w.PatientId == plan.PatientId && !w.IsResolved)

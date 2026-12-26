@@ -1805,6 +1805,165 @@ public class SecurityAndRegressionTests
         Assert.Equal(user.Id, replayResult.SecurityRevokedUserId);
     }
 
+    [Fact]
+    public async Task AuthService_LockedOutOrInactiveUser_ReturnsUniformErrorWithoutPasswordOracle()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var hasher = new StubHasher();
+        var user = NewUser("Bloqueado", "locked@ufma.br", UserRole.Student, hasher.HashPassword("SenhaCerta123!"));
+        for (var i = 0; i < 5; i++) user.IncrementFailedLogin(maxAttempts: 5, lockoutMinutes: 15);
+        Assert.True(user.IsLockedOut);
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var cfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "SuperChaveSecretaDeTestesAutomatizadosComMaisDe32Caracteres!",
+                ["Jwt:Issuer"] = "TestIssuer",
+                ["Jwt:Audience"] = "TestAudience"
+            }).Build();
+        var authService = new AuthService(
+            new UserRepository(db),
+            new UserSessionRepository(db),
+            new TokenService(cfg),
+            hasher,
+            NullLogger<AuthService>.Instance,
+            cfg);
+
+        var wrongRes = await authService.AuthenticateAsync(new LoginDto("locked@ufma.br", "SenhaErrada!"));
+        var rightRes = await authService.AuthenticateAsync(new LoginDto("locked@ufma.br", "SenhaCerta123!"));
+
+        Assert.False(wrongRes.Success);
+        Assert.False(rightRes.Success);
+        Assert.Equal("Credenciais inválidas.", wrongRes.Message);
+        Assert.Equal(wrongRes.Message, rightRes.Message);
+    }
+
+    [Fact]
+    public async Task EvolutionsController_Sign_RejectsDuplicateSignAndPreservesOriginalProfessor()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Sign", "", 5, 8, 18);
+        var student = NewUser("Aluno Sign", "alunosign@ufma.br", UserRole.Student, "hash");
+        var prof1 = NewUser("Prof 1", "prof1@ufma.br", UserRole.Professor, "hash");
+        var prof2 = NewUser("Prof 2", "prof2@ufma.br", UserRole.Professor, "hash");
+        var patient = NewPatient("Paciente Sign", "52998224725");
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(student, prof1, prof2);
+        db.Patients.Add(patient);
+        var evo = Evolution.Create(patient.Id, student.Id, student.Id, clinic.Id, "Procedimento clínico");
+        db.Evolutions.Add(evo);
+        await db.SaveChangesAsync();
+
+        var prontRepo = new ProntuarioRepository(db);
+        var patientRepo = new PatientRepository(db);
+        var ctrl1 = new EvolutionsController(
+            prontRepo,
+            NullLogger<EvolutionsController>.Instance,
+            null!,
+            patientRepository: patientRepo).WithUser("Professor", prof1.Id);
+        var ctrl2 = new EvolutionsController(
+            prontRepo,
+            NullLogger<EvolutionsController>.Instance,
+            null!,
+            patientRepository: patientRepo).WithUser("Professor", prof2.Id);
+
+        Assert.IsType<OkObjectResult>(await ctrl1.Sign(evo.Id));
+        Assert.IsType<ConflictObjectResult>(await ctrl2.Sign(evo.Id));
+
+        var saved = await db.Evolutions.FindAsync(evo.Id);
+        Assert.NotNull(saved);
+        Assert.True(saved!.IsSignedByProfessor);
+        Assert.Equal(prof1.Id, saved.ProfessorId);
+    }
+
+    [Fact]
+    public async Task ReportRepository_StatisticalStudies_CacheKeyDistinguishesBrazilOneDayFromTwoDayUtc()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Cache", "", 5, 8, 18);
+        var doctor = NewUser("Prof Cache", "profcache@ufma.br", UserRole.Professor, "hash");
+        var patient = NewPatient("Paciente Cache", "52998224725");
+        db.Clinics.Add(clinic);
+        db.Users.Add(doctor);
+        db.Patients.Add(patient);
+        // Agendamento no dia 2026-05-02 15:00 UTC (fora do dia 2026-05-01 horário de Brasília, mas dentro de 2026-05-01..02 UTC)
+        db.Appointments.Add(Appointment.Create(
+            patient.Id, doctor.Id,
+            new DateTime(2026, 5, 2, 15, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 5, 2, 16, 0, 0, DateTimeKind.Utc),
+            clinic.Id,
+            "Restauração"));
+        await db.SaveChangesAsync();
+
+        using var cache = new Microsoft.Extensions.Caching.Memory.MemoryCache(
+            new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions { SizeLimit = 32 });
+        var repo = new ReportRepository(db, cache, NullLogger<ReportRepository>.Instance);
+
+        // 1 dia no fuso de Brasília: 2026-05-01T03:00Z .. 2026-05-01T03:00Z -> endUtc = 2026-05-02T02:59:59Z
+        var oneBrazilDay = await repo.GetStatisticalStudiesAsync(
+            new DateTime(2026, 5, 1, 3, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 5, 1, 3, 0, 0, DateTimeKind.Utc),
+            null);
+
+        // 2 dias em UTC: 2026-05-01T00:00Z .. 2026-05-02T00:00Z -> endUtc = 2026-05-02T23:59:59Z
+        var twoUtcDays = await repo.GetStatisticalStudiesAsync(
+            new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 5, 2, 0, 0, 0, DateTimeKind.Utc),
+            null);
+
+        var flow1 = (Dictionary<string, object>)oneBrazilDay["management"];
+        var flow2 = (Dictionary<string, object>)twoUtcDays["management"];
+        Assert.Equal(0, Convert.ToInt32(flow1["totalAppointments"]));
+        Assert.Equal(1, Convert.ToInt32(flow2["totalAppointments"]));
+    }
+
+    [Fact]
+    public async Task AppointmentsController_GetRegistrationQueue_ShowsClaimableArrivedEvenWhenAnotherStudentIsInProgress()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Fila", "", 5, 8, 18);
+        var doctor = NewUser("Prof Fila", "proffila@ufma.br", UserRole.Professor, "hash");
+        var studentA = NewUser("Aluno A", "alunoa@ufma.br", UserRole.Student, "hash");
+        var studentB = NewUser("Aluno B", "alunob@ufma.br", UserRole.Student, "hash");
+        var patient = NewPatient("Paciente Fila", "52998224725");
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(doctor, studentA, studentB);
+        db.Patients.Add(patient);
+
+        var apptOtherInProgress = Appointment.Create(
+            patient.Id, doctor.Id,
+            DateTime.UtcNow.AddHours(-1), DateTime.UtcNow, clinic.Id, "Restauração",
+            studentName: studentA.Name, studentId: studentA.Id);
+        apptOtherInProgress.UpdateStatus(AppointmentStatus.InProgress);
+
+        var apptClaimableArrived = Appointment.Create(
+            patient.Id, doctor.Id,
+            DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2), clinic.Id, "Profilaxia");
+        apptClaimableArrived.RegisterArrival();
+
+        db.Appointments.AddRange(apptOtherInProgress, apptClaimableArrived);
+        await db.SaveChangesAsync();
+
+        var ctrl = new AppointmentsController(
+            new AppointmentRepository(db),
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            null!,
+            new WaitListRepository(db),
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db)).WithUser("Student", studentB.Id);
+
+        var res = Assert.IsType<OkObjectResult>(await ctrl.GetRegistrationQueue(clinic.Id));
+        var items = Assert.IsAssignableFrom<IEnumerable<RegistrationQueueItemDto>>(res.Value).ToList();
+        Assert.Single(items);
+        Assert.Equal(apptClaimableArrived.Id, items[0].NextAppointmentId);
+        Assert.Null(items[0].NextAppointmentStudentId);
+    }
+
     private sealed class StubAuthService : Microsoft.AspNetCore.Authentication.IAuthenticationService
     {
         public Task<Microsoft.AspNetCore.Authentication.AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) =>

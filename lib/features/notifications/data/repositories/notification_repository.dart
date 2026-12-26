@@ -1,5 +1,7 @@
+import 'package:dio/dio.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/notifications/domain/entities/notification_item.dart';
 import 'package:promt/features/notifications/domain/repositories/i_notification_repository.dart';
 
@@ -19,26 +21,39 @@ class NotificationRepository implements INotificationRepository {
 
   NotificationRepository(this._apiClient);
 
+  Future<T> _runApi<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
+  }
+
   @override
   Future<List<NotificationItem>> getNotifications() async {
     if (OfflineDemoSession.isActive) {
       return List<NotificationItem>.from(_demoItems);
     }
-    final response = await _apiClient.instance.get('/notifications');
-    final raw = response.data;
-    final List<dynamic> data;
-    if (raw is List) {
-      data = raw;
-    } else if (raw is Map) {
-      final items = raw['items'] ?? raw['Items'];
-      data = items is List ? items : const [];
-    } else {
-      data = const [];
-    }
-    return data
-        .whereType<Map>()
-        .map((json) => NotificationItem.fromJson(Map<String, dynamic>.from(json)))
-        .toList();
+    return _runApi(() async {
+      final response = await _apiClient.instance.get('/notifications');
+      final raw = response.data;
+      final List<dynamic> data;
+      if (raw is List) {
+        data = raw;
+      } else if (raw is Map) {
+        final items = raw['items'] ?? raw['Items'];
+        data = items is List ? items : const [];
+      } else {
+        data = const [];
+      }
+      return data
+          .whereType<Map>()
+          .map((json) => NotificationItem.fromJson(Map<String, dynamic>.from(json)))
+          .toList();
+    });
   }
 
   @override
@@ -58,7 +73,7 @@ class NotificationRepository implements INotificationRepository {
       }
       return;
     }
-    await _apiClient.instance.patch('/notifications/$notificationId/read');
+    await _runApi(() => _apiClient.instance.patch('/notifications/$notificationId/read'));
   }
 
   @override
@@ -77,7 +92,7 @@ class NotificationRepository implements INotificationRepository {
       }
       return;
     }
-    await _apiClient.instance.post('/notifications/mark-all-read');
+    await _runApi(() => _apiClient.instance.post('/notifications/mark-all-read'));
   }
 
   @override
@@ -86,7 +101,7 @@ class NotificationRepository implements INotificationRepository {
       _demoItems.removeWhere((e) => e.id == notificationId);
       return;
     }
-    await _apiClient.instance.delete('/notifications/$notificationId');
+    await _runApi(() => _apiClient.instance.delete('/notifications/$notificationId'));
   }
 
   @override
@@ -95,6 +110,6 @@ class NotificationRepository implements INotificationRepository {
       _demoItems.clear();
       return;
     }
-    await _apiClient.instance.delete('/notifications/all');
+    await _runApi(() => _apiClient.instance.delete('/notifications/all'));
   }
 }

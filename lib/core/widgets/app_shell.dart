@@ -671,92 +671,98 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (sheetCtx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: cs.outlineVariant,
-                    borderRadius: BorderRadius.circular(2),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(sheetCtx).size.height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: cs.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-              ),
-              ...overflowItems.map((item) {
-                final active = _isSelected(item.route);
-                return ListTile(
+                ...overflowItems.map((item) {
+                  final active = _isSelected(item.route);
+                  return ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    tileColor: active
+                        ? cs.primary.withValues(alpha: 0.14)
+                        : null,
+                    leading: Icon(
+                      active ? item.selectedIcon : item.icon,
+                      color: active ? cs.primary : cs.onSurfaceVariant,
+                    ),
+                    title: Text(
+                      item.label,
+                      style: TextStyle(
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                        color: active ? cs.primary : cs.onSurface,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetCtx);
+                      context.go(item.route);
+                    },
+                  );
+                }),
+                const Divider(height: 16),
+                ListTile(
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  tileColor: active
-                      ? cs.primary.withValues(alpha: 0.14)
-                      : null,
                   leading: Icon(
-                    active ? item.selectedIcon : item.icon,
-                    color: active ? cs.primary : cs.onSurfaceVariant,
+                    isDark
+                        ? Icons.light_mode_outlined
+                        : Icons.dark_mode_outlined,
+                    color: cs.primary,
                   ),
                   title: Text(
-                    item.label,
-                    style: TextStyle(
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                      color: active ? cs.primary : cs.onSurface,
-                    ),
+                    isDark ? 'Alternar para Modo Claro' : 'Alternar para Modo Escuro',
                   ),
                   onTap: () {
                     Navigator.pop(sheetCtx);
-                    context.go(item.route);
+                    ref
+                        .read(themeViewModelProvider.notifier)
+                        .toggleLightDark(theme.brightness);
                   },
-                );
-              }),
-              const Divider(height: 16),
-              ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
                 ),
-                leading: Icon(
-                  isDark
-                      ? Icons.light_mode_outlined
-                      : Icons.dark_mode_outlined,
-                  color: cs.primary,
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  leading: Icon(Icons.logout_rounded, color: cs.error),
+                  title: Text(
+                    () {
+                      final trimmed = user?.name.trim() ?? '';
+                      final first = trimmed.isNotEmpty
+                          ? trimmed.split(RegExp(r'\s+')).first
+                          : 'Usuário';
+                      return 'Sair ($first)';
+                    }(),
+                    style: TextStyle(color: cs.error, fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    ref.read(authViewModelProvider.notifier).logout();
+                  },
                 ),
-                title: Text(
-                  isDark ? 'Alternar para Modo Claro' : 'Alternar para Modo Escuro',
-                ),
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  ref
-                      .read(themeViewModelProvider.notifier)
-                      .toggleLightDark(theme.brightness);
-                },
-              ),
-              ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                leading: Icon(Icons.logout_rounded, color: cs.error),
-                title: Text(
-                  () {
-                    final trimmed = user?.name.trim() ?? '';
-                    final first = trimmed.isNotEmpty
-                        ? trimmed.split(RegExp(r'\s+')).first
-                        : 'Usuário';
-                    return 'Sair ($first)';
-                  }(),
-                  style: TextStyle(color: cs.error, fontWeight: FontWeight.w600),
-                ),
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  ref.read(authViewModelProvider.notifier).logout();
-                },
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

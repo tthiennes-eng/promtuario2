@@ -311,7 +311,14 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
 
     return queueAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => _buildErrorState(err.toString(), notifier),
+      error: (err, _) => _buildErrorState(
+        err.toString(),
+        notifier,
+        onRetry: () {
+          ref.invalidate(agendaRegistrationQueueProvider);
+          notifier.refresh();
+        },
+      ),
       data: (allItems) {
         final pendingItems = allItems.where((i) => !i.isProcedureCompleted).toList()
           ..sort((a, b) => a.registrationOrder.compareTo(b.registrationOrder));
@@ -2099,17 +2106,32 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     );
   }
 
-  Widget _buildErrorState(String error, AppointmentViewModel notifier) {
+  Widget _buildErrorState(
+    String error,
+    AppointmentViewModel notifier, {
+    VoidCallback? onRetry,
+  }) {
     final cs = Theme.of(context).colorScheme;
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.cloud_off, color: cs.error, size: 48),
-          const SizedBox(height: 16),
-          Text('Erro na conexão: $error', style: TextStyle(color: cs.error)),
-          TextButton(onPressed: () => notifier.refresh(), child: const Text('Tentar Novamente')),
-        ],
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.cloud_off, color: cs.error, size: 48),
+            const SizedBox(height: 16),
+            Text(
+              'Erro na conexão: $error',
+              style: TextStyle(color: cs.error),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: onRetry ?? () => notifier.refresh(),
+              child: const Text('Tentar Novamente'),
+            ),
+          ],
+        ),
       ),
     );
   }

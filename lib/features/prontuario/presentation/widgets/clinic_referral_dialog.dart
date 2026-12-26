@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -45,7 +46,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
   Clinic? _destinationClinic;
   String _specialty = 'Endodontia';
   String _priority = 'Normal';
-  bool _generatePdf = true;
+  bool _generatePdf = OfflinePolicy.isOfflineModeEnabled;
   bool _isSaving = false;
   bool _waitListAdded = false;
   String? _createdEntryId;
@@ -165,18 +166,23 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
       }
 
       String? pdfPath;
-      if (_generatePdf) {
-        final file = await ProntuarioPdfService.generateReferralGuidePdf(
-          patient: widget.patient,
-          originClinic: origin,
-          destinationClinic: dest.name,
-          specialty: _specialty,
-          priority: _priority,
-          reason: reason,
-          toothOrRegion: tooth,
-          requestedBy: requester,
-        );
-        pdfPath = file.path;
+      String? pdfWarning;
+      if (_generatePdf && OfflinePolicy.isOfflineModeEnabled) {
+        try {
+          final file = await ProntuarioPdfService.generateReferralGuidePdf(
+            patient: widget.patient,
+            originClinic: origin,
+            destinationClinic: dest.name,
+            specialty: _specialty,
+            priority: _priority,
+            reason: reason,
+            toothOrRegion: tooth,
+            requestedBy: requester,
+          );
+          pdfPath = file.path;
+        } catch (pdfErr) {
+          pdfWarning = pdfErr.toString();
+        }
       }
 
       if (mounted) {
@@ -186,9 +192,11 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
             content: Text(
               pdfPath != null
                   ? 'Encaminhado para ${dest.name} (Fila de Espera) e Guia PDF salva em: $pdfPath'
-                  : 'Paciente encaminhado para a Fila de Espera de ${dest.name}!',
+                  : (pdfWarning != null
+                      ? 'Paciente encaminhado para ${dest.name}, mas não foi possível gerar o PDF: $pdfWarning'
+                      : 'Paciente encaminhado para a Fila de Espera de ${dest.name}!'),
             ),
-            backgroundColor: Colors.green,
+            backgroundColor: pdfWarning != null ? Colors.orange.shade800 : Colors.green,
             duration: const Duration(seconds: 6),
           ),
         );
@@ -336,15 +344,17 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
                   validator: (v) =>
                       (v == null || v.trim().length < 5) ? 'Descreva o motivo do encaminhamento' : null,
                 ),
-                const SizedBox(height: 8),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _generatePdf,
-                  onChanged: (v) => setState(() => _generatePdf = v ?? true),
-                  title: const Text('Gerar Guia de Encaminhamento em PDF', style: TextStyle(fontSize: 13)),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  dense: true,
-                ),
+                if (OfflinePolicy.isOfflineModeEnabled) ...[
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _generatePdf,
+                    onChanged: (v) => setState(() => _generatePdf = v ?? true),
+                    title: const Text('Gerar Guia de Encaminhamento em PDF', style: TextStyle(fontSize: 13)),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    dense: true,
+                  ),
+                ],
               ],
             ),
           ),
