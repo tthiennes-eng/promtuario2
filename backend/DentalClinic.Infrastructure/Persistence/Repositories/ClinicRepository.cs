@@ -275,6 +275,32 @@ public class ClinicRepository : IClinicRepository
         }
     }
 
+    public async Task<Clinic?> GetByIdNoTrackingAsync(Guid id)
+    {
+        try
+        {
+            return await _context.Set<Clinic>()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == id);
+        }
+        catch (Exception ex) when (IsMissingColumnError(ex))
+        {
+            Console.WriteLine($">>> AVISO em ClinicRepository.GetByIdNoTrackingAsync (auto-corrigindo schema 42703): {ex.Message}");
+            await EnsureClinicColumnsAsync();
+            try
+            {
+                return await _context.Set<Clinic>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == id);
+            }
+            catch
+            {
+                var all = await ReadClinicsSchemaSafeAsync(includeInactive: true);
+                return all.FirstOrDefault(c => c.Id == id);
+            }
+        }
+    }
+
     public async Task AddAsync(Clinic clinic)
     {
         try
@@ -286,6 +312,15 @@ public class ClinicRepository : IClinicRepository
         {
             await EnsureClinicColumnsAsync();
             await _context.SaveChangesAsync();
+        }
+        catch
+        {
+            var entry = _context.Entry(clinic);
+            if (entry.State == EntityState.Added)
+            {
+                entry.State = EntityState.Detached;
+            }
+            throw;
         }
     }
 

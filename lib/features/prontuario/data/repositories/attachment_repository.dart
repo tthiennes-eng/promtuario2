@@ -8,6 +8,7 @@ import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/security/offline_policy.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 import 'package:promt/features/prontuario/domain/repositories/i_attachment_repository.dart';
 import 'package:uuid/uuid.dart';
@@ -17,9 +18,15 @@ class AttachmentRepository implements IAttachmentRepository {
   final AppDatabase _localDb;
   final String? Function(String patientId)? _resolveResponsiblePair;
   final Future<bool> Function()? _canUseUnsyncedLocalFn;
+  final UserRole? Function()? _getCurrentRole;
   final _logger = Logger('AttachmentRepository');
 
   static const String stagingFolderName = 'pending_uploads';
+  static const List<String> administrativeApiTypes = [
+    'Documento Administrativo',
+    'TCLE',
+    'Encaminhamento',
+  ];
 
   /// Retorna o diretório privado do aplicativo usado para cópias de anexos pendentes offline.
   static Future<Directory> resolveStagingDirectory() async {
@@ -83,6 +90,7 @@ class AttachmentRepository implements IAttachmentRepository {
     this._localDb, [
     this._resolveResponsiblePair,
     this._canUseUnsyncedLocalFn,
+    this._getCurrentRole,
   ]);
 
   Future<bool> _canUseUnsyncedLocal() async {
@@ -126,7 +134,22 @@ class AttachmentRepository implements IAttachmentRepository {
     return '$origin$normalizedPath';
   }
 
-  String _typeToApiLabel(AttachmentType type) {
+  String _typeToApiLabel(AttachmentType type, {String? apiType}) {
+    final role = _getCurrentRole?.call();
+    final trimmedOverride = apiType?.trim();
+    if (role != null && role.isAdministrativeOnly) {
+      if (trimmedOverride != null && trimmedOverride.isNotEmpty) {
+        for (final allowed in administrativeApiTypes) {
+          if (allowed.toLowerCase() == trimmedOverride.toLowerCase()) {
+            return allowed;
+          }
+        }
+      }
+      return 'Documento Administrativo';
+    }
+    if (trimmedOverride != null && trimmedOverride.isNotEmpty) {
+      return trimmedOverride;
+    }
     return switch (type) {
       AttachmentType.xRay => 'Radiografia',
       AttachmentType.image => 'Foto',
@@ -142,7 +165,11 @@ class AttachmentRepository implements IAttachmentRepository {
       return AttachmentType.xRay;
     }
     if (s.contains('foto') || s.contains('image')) return AttachmentType.image;
-    if (s.contains('doc') || s.contains('laudo') || s.contains('pdf')) {
+    if (s.contains('doc') ||
+        s.contains('laudo') ||
+        s.contains('pdf') ||
+        s.contains('tcle') ||
+        s.contains('encaminha')) {
       return AttachmentType.document;
     }
     if (s.contains('video')) return AttachmentType.video;
@@ -332,6 +359,7 @@ class AttachmentRepository implements IAttachmentRepository {
     File file,
     AttachmentType type, {
     String? description,
+    String? apiType,
   }) async {
     final displayTitle = (description != null && description.trim().isNotEmpty)
         ? description.trim()
@@ -359,7 +387,7 @@ class AttachmentRepository implements IAttachmentRepository {
       });
       final response = await _apiClient.instance.post(
         'Anexos/upload/$patientId',
-        queryParameters: {'tipo': _typeToApiLabel(type)},
+        queryParameters: {'tipo': _typeToApiLabel(type, apiType: apiType)},
         data: formData,
         options: _pairOptions(patientId),
       );

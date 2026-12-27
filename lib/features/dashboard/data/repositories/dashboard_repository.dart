@@ -55,8 +55,9 @@ class DashboardRepository implements IDashboardRepository {
         } else {
           _logger.severe('Erro no dashboard: $error');
         }
-      } catch (error) {
+      } catch (error, stackTrace) {
         _logger.severe('Erro no dashboard: $error');
+        if (!controller.isClosed) controller.addError(error, stackTrace);
       } finally {
         isEmitting = false;
         if (pendingEmit && !controller.isClosed) {

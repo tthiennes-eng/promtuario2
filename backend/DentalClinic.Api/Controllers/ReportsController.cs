@@ -177,11 +177,54 @@ public class ReportsController : ControllerBase
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Queue<DateTime>> StatsRateWindows = new();
     private const int StatsNonPrivilegedMaxPerMinute = 20;
+    private const int MaxStatsRateEntries = 4096;
+
+    private static void PruneStatsRateWindows(DateTime cutoff)
+    {
+        if (StatsRateWindows.Count <= MaxStatsRateEntries) return;
+        foreach (var kv in StatsRateWindows)
+        {
+            bool empty;
+            lock (kv.Value)
+            {
+                while (kv.Value.Count > 0 && kv.Value.Peek() < cutoff)
+                    kv.Value.Dequeue();
+                empty = kv.Value.Count == 0;
+            }
+            if (empty)
+            {
+                StatsRateWindows.TryRemove(kv.Key, out _);
+            }
+        }
+        if (StatsRateWindows.Count > MaxStatsRateEntries)
+        {
+            var excess = StatsRateWindows.Count - (MaxStatsRateEntries / 2);
+            var oldestKeys = StatsRateWindows
+                .Select(kv =>
+                {
+                    DateTime oldest;
+                    lock (kv.Value)
+                    {
+                        oldest = kv.Value.Count > 0 ? kv.Value.Peek() : DateTime.MinValue;
+                    }
+                    return (kv.Key, oldest);
+                })
+                .OrderBy(x => x.oldest)
+                .Take(excess)
+                .Select(x => x.Key)
+                .ToList();
+            foreach (var key in oldestKeys)
+            {
+                StatsRateWindows.TryRemove(key, out _);
+            }
+        }
+    }
 
     private static bool IsStatsRateLimited(string callerKey)
     {
         var now = DateTime.UtcNow;
         var cutoff = now.AddMinutes(-1);
+        PruneStatsRateWindows(cutoff);
         var queue = StatsRateWindows.GetOrAdd(callerKey, _ => new Queue<DateTime>());
         lock (queue)
         {
@@ -239,21 +282,127 @@ public class ReportsController : ControllerBase
         return filtered;
     }
 
+    private static readonly HashSet<string> CohortSizeKeys = new(StringComparer.Ordinal)
+    {
+        "evaluatedPatients",
+        "evaluatedSheets",
+        "pairedPatients",
+        "samples",
+        "patientsWithFiles",
+        "count",
+        "total",
+        "totalPatients"
+    };
+
     private static Dictionary<string, object> SuppressSmallCellsDeep(IDictionary<string, object> source, int threshold)
     {
+        // Detecta sub-coortes cuja amostra < threshold para zerar também médias/medianas/taxas derivadas
+        var hasSmallCohort = false;
+        foreach (var cohortKey in CohortSizeKeys)
+        {
+            if (source.TryGetValue(cohortKey, out var rawCohort) &&
+                TryExtractIntCount(rawCohort, out var cohortVal) &&
+                cohortVal < threshold)
+            {
+                hasSmallCohort = true;
+                break;
+            }
+        }
+
+        // Chaves double específicas dependentes de numeradores/amostras específicas no mesmo dicionário
+        var suppressedDoubleKeys = new HashSet<string>(StringComparer.Ordinal);
+        if (source.TryGetValue("hasCurrentPain", out var painRaw) && TryExtractIntCount(painRaw, out var painCnt) && painCnt < threshold)
+        {
+            suppressedDoubleKeys.Add("avgPainIntensity");
+        }
+        if (source.TryGetValue("totalCertificates", out var certRaw) && TryExtractIntCount(certRaw, out var certCnt) && certCnt < threshold)
+        {
+            suppressedDoubleKeys.Add("avgRestDays");
+        }
+        if (source.TryGetValue("totalPlans", out var plansRaw) && TryExtractIntCount(plansRaw, out var plansCnt))
+        {
+            var compPlansCnt = 0;
+            var hasCompletedPlans = source.TryGetValue("completedPlans", out var compPlansRaw) && TryExtractIntCount(compPlansRaw, out compPlansCnt);
+            if (plansCnt < threshold || (hasCompletedPlans && compPlansCnt > 0 && compPlansCnt < threshold))
+                suppressedDoubleKeys.Add("completionRate");
+            if (!hasCompletedPlans || compPlansCnt < threshold)
+                suppressedDoubleKeys.Add("avgDaysToComplete");
+        }
+        if (source.TryGetValue("totalAppointments", out var apptsRaw) && TryExtractIntCount(apptsRaw, out var apptsCnt))
+        {
+            if (apptsCnt < threshold ||
+                (source.TryGetValue("missedAppointments", out var missedApptsRaw) && TryExtractIntCount(missedApptsRaw, out var missedApptsCnt) && missedApptsCnt > 0 && missedApptsCnt < threshold))
+            {
+                suppressedDoubleKeys.Add("absenteeismRate");
+            }
+            if (apptsCnt < threshold ||
+                (source.TryGetValue("completedAppointments", out var compApptsRaw) && TryExtractIntCount(compApptsRaw, out var compApptsCnt) && compApptsCnt > 0 && compApptsCnt < threshold))
+            {
+                suppressedDoubleKeys.Add("completionRate");
+            }
+        }
+        if (source.TryGetValue("missed", out var missedRaw) && TryExtractIntCount(missedRaw, out var missedCnt) && missedCnt > 0 && missedCnt < threshold)
+        {
+            suppressedDoubleKeys.Add("rate");
+            suppressedDoubleKeys.Add("absenteeismRate");
+        }
+        if (source.TryGetValue("totalEvolutions", out var evosRaw) && TryExtractIntCount(evosRaw, out var evosCnt))
+        {
+            var signedCnt = 0;
+            var hasSigned = source.TryGetValue("signedEvolutions", out var signedRaw) && TryExtractIntCount(signedRaw, out signedCnt);
+            if (evosCnt < threshold || (hasSigned && signedCnt > 0 && signedCnt < threshold))
+                suppressedDoubleKeys.Add("signedRate");
+            if (!hasSigned || signedCnt < threshold)
+                suppressedDoubleKeys.Add("avgHoursToSign");
+        }
+        if (source.TryGetValue("adherentPatients", out var adhRaw) && TryExtractIntCount(adhRaw, out var adhCnt))
+        {
+            var complementSmall = source.TryGetValue("totalPatients", out var totRaw) &&
+                TryExtractIntCount(totRaw, out var totCnt) &&
+                (totCnt - adhCnt) > 0 && (totCnt - adhCnt) < threshold;
+            if ((adhCnt > 0 && adhCnt < threshold) || complementSmall)
+            {
+                suppressedDoubleKeys.Add("adherenceRate");
+            }
+        }
+
         var copy = new Dictionary<string, object>(source.Count);
         foreach (var kv in source)
         {
-            copy[kv.Key] = kv.Value switch
+            if (kv.Value is IDictionary<string, int> intMap)
             {
-                IDictionary<string, int> intMap => SuppressSmallCountMap(intMap, threshold),
-                IDictionary<string, Dictionary<string, int>> nestedIntMaps => nestedIntMaps.ToDictionary(
+                copy[kv.Key] = SuppressSmallCountMap(intMap, threshold);
+            }
+            else if (kv.Value is IDictionary<string, Dictionary<string, int>> nestedIntMaps)
+            {
+                copy[kv.Key] = nestedIntMaps.ToDictionary(
                     outer => outer.Key,
-                    outer => SuppressSmallCountMap(outer.Value, threshold)),
-                IDictionary<string, object> nestedObj => SuppressSmallCellsDeep(nestedObj, threshold),
-                List<Dictionary<string, object>> dictList => SuppressSmallCountList(dictList, threshold),
-                _ => kv.Value
-            };
+                    outer => SuppressSmallCountMap(outer.Value, threshold));
+            }
+            else if (kv.Value is IDictionary<string, object> nestedObj)
+            {
+                copy[kv.Key] = SuppressSmallCellsDeep(nestedObj, threshold);
+            }
+            else if (kv.Value is List<Dictionary<string, object>> dictList)
+            {
+                copy[kv.Key] = SuppressSmallCountList(dictList, threshold);
+            }
+            else if (TryExtractIntCount(kv.Value, out var intVal))
+            {
+                copy[kv.Key] = (!string.Equals(kv.Key, "kAnonymityThreshold", StringComparison.Ordinal) && intVal > 0 && intVal < threshold)
+                    ? 0
+                    : kv.Value;
+            }
+            else if (kv.Value is double or float or decimal)
+            {
+                copy[kv.Key] = (hasSmallCohort || suppressedDoubleKeys.Contains(kv.Key))
+                    ? 0.0
+                    : kv.Value;
+            }
+            else
+            {
+                copy[kv.Key] = kv.Value;
+            }
         }
         return copy;
     }
@@ -376,51 +525,46 @@ public class ReportsController : ControllerBase
                 }
 
                 if (redacted.TryGetValue("management", out var rawMgmt) &&
-                    rawMgmt is Dictionary<string, object> mgmt)
+                    rawMgmt is IDictionary<string, object> mgmt)
                 {
                     var mgmtCopy = new Dictionary<string, object>(mgmt)
                     {
                         ["productivityByStudent"] = new List<Dictionary<string, object>>(),
                         ["productivityByProfessor"] = new List<Dictionary<string, object>>()
                     };
-                    if (isKAnonSuppressed && mgmtCopy.ContainsKey("referrals"))
+                    var hadReferrals = mgmtCopy.ContainsKey("referrals");
+                    mgmtCopy = SuppressSmallCellsDeep(mgmtCopy, StatisticalKAnonymityThreshold);
+                    if (isKAnonSuppressed && hadReferrals)
                     {
                         mgmtCopy["referrals"] = new Dictionary<string, object> { ["suppressed"] = true };
-                    }
-                    else if (!isKAnonSuppressed &&
-                             mgmtCopy.TryGetValue("referrals", out var rawRefs) &&
-                             rawRefs is IDictionary<string, object> refsDict)
-                    {
-                        mgmtCopy["referrals"] = SuppressSmallCellsDeep(refsDict, StatisticalKAnonymityThreshold);
                     }
                     redacted["management"] = mgmtCopy;
                 }
 
                 if (redacted.TryGetValue("quality", out var rawQuality) &&
-                    rawQuality is Dictionary<string, object> quality)
+                    rawQuality is IDictionary<string, object> quality)
                 {
                     var qualityCopy = new Dictionary<string, object>(quality);
-                    if (isKAnonSuppressed)
-                    {
-                        if (qualityCopy.ContainsKey("completeness"))
-                            qualityCopy["completeness"] = new Dictionary<string, object> { ["suppressed"] = true };
-                        if (qualityCopy.ContainsKey("lgpd"))
-                            qualityCopy["lgpd"] = new Dictionary<string, object> { ["suppressed"] = true };
-                        if (qualityCopy.ContainsKey("attachments"))
-                            qualityCopy["attachments"] = new Dictionary<string, object> { ["suppressed"] = true };
-                    }
-                    else if (qualityCopy.TryGetValue("attachments", out var rawAtt) &&
-                             rawAtt is IDictionary<string, object> attDict)
-                    {
-                        qualityCopy["attachments"] = SuppressSmallCellsDeep(attDict, StatisticalKAnonymityThreshold);
-                    }
+                    var hadCompleteness = qualityCopy.ContainsKey("completeness");
+                    var hadLgpd = qualityCopy.ContainsKey("lgpd");
+                    var hadAttachments = qualityCopy.ContainsKey("attachments");
                     if (qualityCopy.TryGetValue("audit", out var rawAudit) &&
-                        rawAudit is Dictionary<string, object> audit)
+                        rawAudit is IDictionary<string, object> audit)
                     {
                         qualityCopy["audit"] = new Dictionary<string, object>(audit)
                         {
                             ["topEditors"] = new List<Dictionary<string, object>>()
                         };
+                    }
+                    qualityCopy = SuppressSmallCellsDeep(qualityCopy, StatisticalKAnonymityThreshold);
+                    if (isKAnonSuppressed)
+                    {
+                        if (hadCompleteness)
+                            qualityCopy["completeness"] = new Dictionary<string, object> { ["suppressed"] = true };
+                        if (hadLgpd)
+                            qualityCopy["lgpd"] = new Dictionary<string, object> { ["suppressed"] = true };
+                        if (hadAttachments)
+                            qualityCopy["attachments"] = new Dictionary<string, object> { ["suppressed"] = true };
                     }
                     redacted["quality"] = qualityCopy;
                 }

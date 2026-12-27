@@ -37,6 +37,24 @@ public class PatientRepository : IPatientRepository
             .FirstOrDefaultAsync(p => p.Id == id);
     }
 
+    public async Task<Patient?> GetByIdNoTrackingAsync(Guid id)
+    {
+        return await _context.Patients
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == id);
+    }
+
+    public async Task<Patient?> ReloadByIdAsync(Guid id)
+    {
+        var tracked = _context.Patients.Local.FirstOrDefault(p => p.Id == id);
+        if (tracked != null)
+        {
+            await _context.Entry(tracked).ReloadAsync();
+            return _context.Entry(tracked).State == EntityState.Detached ? null : tracked;
+        }
+        return await _context.Patients.FirstOrDefaultAsync(p => p.Id == id);
+    }
+
     private static readonly SemaphoreSlim RegistrationOrderLock = new(1, 1);
 
     public Task<IEnumerable<Patient>> GetAllAsync(int page, int pageSize, string? searchTerm) =>

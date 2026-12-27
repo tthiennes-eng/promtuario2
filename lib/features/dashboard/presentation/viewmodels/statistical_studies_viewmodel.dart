@@ -79,12 +79,14 @@ final statisticalStudiesRepositoryProvider = Provider<StatisticalStudiesReposito
     db,
     getCurrentRole: () => ref.read(authViewModelProvider).user?.role,
     canUseUnsyncedLocal: () async {
+      if (currentUserId == null || currentUserId.isEmpty) {
+        return false;
+      }
       final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
-      return ownerId != null &&
-          ownerId.isNotEmpty &&
-          currentUserId != null &&
-          currentUserId.isNotEmpty &&
-          ownerId == currentUserId;
+      if (ownerId == null || ownerId.isEmpty) {
+        return true;
+      }
+      return ownerId == currentUserId;
     },
   );
 });

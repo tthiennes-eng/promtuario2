@@ -184,7 +184,10 @@ final pendingApprovalsProvider = FutureProvider.autoDispose<PendingApprovalsData
   final storage = ref.read(storageServiceProvider);
   final pendingOwnerId = isDemo ? null : await storage.getPendingQueueOwnerId();
   final canUseUnsynced = isDemo ||
-      (pendingOwnerId != null && pendingOwnerId.isNotEmpty && pendingOwnerId == user.id);
+      (user.id.isNotEmpty &&
+          (pendingOwnerId == null ||
+              pendingOwnerId.isEmpty ||
+              pendingOwnerId == user.id));
 
   final localPatients = await db.select(db.patientsLocal).get();
   final patientNames = <String, String>{

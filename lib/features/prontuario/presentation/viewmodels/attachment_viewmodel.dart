@@ -36,7 +36,12 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
     ref.invalidate(clinicalTimelineProvider(patientId));
   }
 
-  Future<void> uploadFile(File file, AttachmentType type, {String? description}) async {
+  Future<void> uploadFile(
+    File file,
+    AttachmentType type, {
+    String? description,
+    String? apiType,
+  }) async {
     if (!mounted) return;
     final link = _keepAlive?.call();
     final repo = ref.read(attachmentRepositoryProvider);
@@ -47,6 +52,7 @@ class AttachmentViewModel extends StateNotifier<AsyncValue<List<Attachment>>> {
         file,
         type,
         description: description,
+        apiType: apiType,
       );
       if (!mounted) return;
       final updated = await repo.getAttachments(patientId);

@@ -319,15 +319,17 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   @override
   Widget build(BuildContext context) {
     final attachmentsAsync = ref.watch(attachmentViewModelProvider(widget.patientId));
-    final canManageDocs =
-        ref.watch(authViewModelProvider).user?.role.canManageProntuarioDocuments ?? false;
+    final userRole = ref.watch(authViewModelProvider).user?.role;
+    final canManageDocs = userRole?.canManageProntuarioDocuments ?? false;
+    final isAdminOnly = userRole?.isAdministrativeOnly ?? false;
+    final effectiveFilter = (isAdminOnly && _filter == 'images') ? 'all' : _filter;
 
     return Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Exames & Fotos'),
+            Text(isAdminOnly ? 'Documentos Administrativos' : 'Exames & Fotos'),
             Text(widget.patientName, style: const TextStyle(fontSize: 12)),
           ],
         ),
@@ -345,7 +347,9 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
           ? FloatingActionButton.extended(
               onPressed: _isUploading ? null : _showUploadOptions,
               label: Text(
-                _isUploading ? 'Enviando...' : 'Anexar Exame / Arquivo',
+                _isUploading
+                    ? 'Enviando...'
+                    : (isAdminOnly ? 'Anexar Documento' : 'Anexar Exame / Arquivo'),
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               icon: _isUploading
@@ -388,6 +392,34 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                 ],
               ),
             ),
+          if (isAdminOnly)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.45),
+                border: Border(
+                  bottom: BorderSide(
+                    color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.35),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.description_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Perfil administrativo: visualize e anexe documentos administrativos (TCLE, Encaminhamento ou Documento Administrativo). Exames clínicos e imagens DICOM são restritos à equipe clínica.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Container(
             width: double.infinity,
             decoration: BoxDecoration(
@@ -405,17 +437,18 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
               children: [
                 ChoiceChip(
                   label: const Text('Todos'),
-                  selected: _filter == 'all',
+                  selected: effectiveFilter == 'all',
                   onSelected: (_) => setState(() => _filter = 'all'),
                 ),
-                ChoiceChip(
-                  label: const Text('Imagens, Radiografias & DICOM'),
-                  selected: _filter == 'images',
-                  onSelected: (_) => setState(() => _filter = 'images'),
-                ),
+                if (!isAdminOnly)
+                  ChoiceChip(
+                    label: const Text('Imagens, Radiografias & DICOM'),
+                    selected: effectiveFilter == 'images',
+                    onSelected: (_) => setState(() => _filter = 'images'),
+                  ),
                 ChoiceChip(
                   label: const Text('Arquivos de Texto & Documentos'),
-                  selected: _filter == 'texts',
+                  selected: effectiveFilter == 'texts',
                   onSelected: (_) => setState(() => _filter = 'texts'),
                 ),
               ],
@@ -425,16 +458,18 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
             child: attachmentsAsync.when(
               data: (attachments) {
                 final filtered = attachments.where((a) {
-                  if (_filter == 'images') return a.isImageFile || a.isDicomFile;
-                  if (_filter == 'texts') return a.isTextFile || a.isDocumentFile || (!a.isImageFile && !a.isDicomFile);
+                  if (effectiveFilter == 'images') return a.isImageFile || a.isDicomFile;
+                  if (effectiveFilter == 'texts') return a.isTextFile || a.isDocumentFile || (!a.isImageFile && !a.isDicomFile);
                   return true;
                 }).toList();
 
                 if (filtered.isEmpty) {
-                  return const Center(
+                  return Center(
                     child: Text(
-                      'Nenhuma imagem, radiografia ou arquivo de texto anexado.',
-                      style: TextStyle(color: Colors.grey),
+                      isAdminOnly
+                          ? 'Nenhum documento administrativo anexado.'
+                          : 'Nenhuma imagem, radiografia ou arquivo de texto anexado.',
+                      style: const TextStyle(color: Colors.grey),
                     ),
                   );
                 }
@@ -520,57 +555,162 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   }
 
   void _showUploadOptions() {
+    final isAdminOnly =
+        ref.read(authViewModelProvider).user?.role.isAdministrativeOnly ?? false;
     showModalBottomSheet(
       context: context,
       builder: (context) => SafeArea(
         child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF006494)),
-              title: const Text('Selecionar Imagem / Radiografia'),
-              subtitle: const Text('JPG, PNG, WEBP, BMP, GIF, HEIC'),
-              onTap: () {
-                Navigator.pop(context);
-                _handleFilePick(imagesOnly: true);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.view_in_ar_outlined, color: Color(0xFF006494)),
-              title: const Text('Selecionar Exame DICOM (Tomografia / RX)'),
-              subtitle: const Text('DCM, DICOM • até 20 MB por arquivo'),
-              onTap: () {
-                Navigator.pop(context);
-                _handleDicomPick();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.description_outlined, color: Color(0xFF006494)),
-              title: const Text('Selecionar Arquivo de Texto / Laudo'),
-              subtitle: const Text('TXT, MD, CSV, JSON, XML, PDF, DOC, DOCX, XLS, XLSX, TIF'),
-              onTap: () {
-                Navigator.pop(context);
-                _handleFilePick(imagesOnly: false);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.note_add_outlined, color: Color(0xFF006494)),
-              title: const Text('Escrever Laudo / Texto (.txt)'),
-              subtitle: const Text('Criar e anexar um arquivo de texto diretamente no app'),
-              onTap: () {
-                Navigator.pop(context);
-                _showCreateTextAttachmentDialog();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.camera_alt_outlined, color: Colors.blueGrey),
-              title: const Text('Tirar Foto Clínica (Câmera)'),
-              onTap: () {
-                Navigator.pop(context);
-                _handleCameraUpload();
-              },
-            ),
-          ],
+          children: isAdminOnly
+              ? [
+                  ListTile(
+                    leading: const Icon(Icons.description_outlined, color: Color(0xFF006494)),
+                    title: const Text('Selecionar Documento Administrativo'),
+                    subtitle: const Text('PDF, DOC, DOCX, XLS, XLSX, TXT, MD, CSV, RTF'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _handleAdministrativeDocumentPick();
+                    },
+                  ),
+                ]
+              : [
+                  ListTile(
+                    leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF006494)),
+                    title: const Text('Selecionar Imagem / Radiografia'),
+                    subtitle: const Text('JPG, PNG, WEBP, BMP, GIF, HEIC'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _handleFilePick(imagesOnly: true);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.view_in_ar_outlined, color: Color(0xFF006494)),
+                    title: const Text('Selecionar Exame DICOM (Tomografia / RX)'),
+                    subtitle: const Text('DCM, DICOM • até 20 MB por arquivo'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _handleDicomPick();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.description_outlined, color: Color(0xFF006494)),
+                    title: const Text('Selecionar Arquivo de Texto / Laudo'),
+                    subtitle: const Text('TXT, MD, CSV, JSON, XML, PDF, DOC, DOCX, XLS, XLSX, TIF'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _handleFilePick(imagesOnly: false);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.note_add_outlined, color: Color(0xFF006494)),
+                    title: const Text('Escrever Laudo / Texto (.txt)'),
+                    subtitle: const Text('Criar e anexar um arquivo de texto diretamente no app'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _showCreateTextAttachmentDialog();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.camera_alt_outlined, color: Colors.blueGrey),
+                    title: const Text('Tirar Foto Clínica (Câmera)'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _handleCameraUpload();
+                    },
+                  ),
+                ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _handleAdministrativeDocumentPick() async {
+    const allowedAdminDocExtensions = [
+      'pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'md', 'csv', 'rtf',
+    ];
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: allowedAdminDocExtensions,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Não foi possível abrir o seletor de arquivos: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (result == null || result.files.isEmpty) return;
+    try {
+      final path = result.files.first.path;
+      if (path == null || path.isEmpty) return;
+
+      final ext = p.extension(path).replaceFirst('.', '').toLowerCase();
+      if (_allowedDicomExtensions.contains(ext)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Arquivos DICOM são restritos à equipe clínica.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+
+      final file = File(path);
+      if (!await _validateFileSize(file)) return;
+
+      final selectedApiType = await _selectAdministrativeApiType();
+      if (selectedApiType != null && mounted) {
+        await _uploadFile(
+          file,
+          AttachmentType.document,
+          description: p.basename(path),
+          apiType: selectedApiType,
+        );
+      }
+    } finally {
+      if (!OfflinePolicy.isOfflineModeEnabled) {
+        try {
+          await FilePicker.clearTemporaryFiles();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<String?> _selectAdministrativeApiType() async {
+    const options = [
+      'Documento Administrativo',
+      'TCLE',
+      'Encaminhamento',
+    ];
+    return showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Tipo de Documento Administrativo'),
+        children: options.map((label) {
+          return SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, label),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontWeight: label == 'Documento Administrativo'
+                      ? FontWeight.bold
+                      : FontWeight.normal,
+                ),
+              ),
+            ),
+          );
+        }).toList(),
       ),
     );
   }
@@ -797,12 +937,17 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     }
   }
 
-  Future<void> _uploadFile(File file, AttachmentType type, {String? description}) async {
+  Future<void> _uploadFile(
+    File file,
+    AttachmentType type, {
+    String? description,
+    String? apiType,
+  }) async {
     setState(() => _isUploading = true);
     try {
       await ref
           .read(attachmentViewModelProvider(widget.patientId).notifier)
-          .uploadFile(file, type, description: description);
+          .uploadFile(file, type, description: description, apiType: apiType);
       if (!mounted) return;
       ref.invalidate(prontuarioSummaryProvider(widget.patientId));
       ref.invalidate(clinicalTimelineProvider(widget.patientId));

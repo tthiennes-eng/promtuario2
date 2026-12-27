@@ -101,7 +101,7 @@ public class PatientsController : ControllerBase
         var result = new List<Patient>(list.Count);
         foreach (var p in list)
         {
-            if (linkedIds.Contains(p.Id))
+            if (p.IsActive && linkedIds.Contains(p.Id))
             {
                 result.Add(p);
             }
@@ -422,134 +422,140 @@ public class PatientsController : ControllerBase
         if (request.Id.HasValue && request.Id.Value != Guid.Empty && id != request.Id.Value)
             return BadRequest();
 
-        var existing = await _patientRepository.GetByIdAsync(id);
-        if (existing == null) return NotFound();
-
-        if (IsAnonymizedPatient(existing))
-        {
-            return Conflict(new { message = "Este paciente foi anonimizado conforme a LGPD e não pode ser editado ou reativado." });
-        }
-
-        if (request.IsActive.HasValue && request.IsActive.Value != existing.IsActive)
-        {
-            var canToggleActive = User?.IsInRole("Admin") == true || User?.IsInRole("Coordinator") == true;
-            if (!canToggleActive)
-                return Forbid();
-        }
-
-        var effectiveIsActive = request.IsActive ?? existing.IsActive;
-        var shouldClearAddress = request.ClearAddress || (request.Address != null && IsAddressEmpty(request.Address));
-
-        var patient = new Patient
-        {
-            Id = id,
-            FullName = request.FullName ?? string.Empty,
-            SocialName = request.SocialName,
-            CPF = request.CPF ?? string.Empty,
-            SusNumber = request.SusNumber,
-            ProntuarioCode = request.ProntuarioCode,
-            Email = request.Email,
-            Phone = request.Phone,
-            BirthDate = request.BirthDate,
-            Gender = request.Gender,
-            Address = shouldClearAddress ? null : request.Address,
-            LgpdConsent = request.LgpdConsent,
-            IsActive = effectiveIsActive
-        };
-
-        var validationError = ValidatePatient(patient);
-        if (validationError != null)
-            return BadRequest(new { message = validationError });
-
-        var normalizedBirthDate = NormalizeUtc(patient.BirthDate);
-
-        // Comparar campos e gerar log de alterações se houver mudanças
         var changes = new Dictionary<string, object>();
+        Guid updatedPatientId;
 
-        if (existing.FullName != patient.FullName)
-            changes["FullName"] = new { old = existing.FullName, @new = patient.FullName };
-
-        if (existing.SocialName != patient.SocialName)
-            changes["SocialName"] = new { old = existing.SocialName, @new = patient.SocialName };
-
-        if (existing.CPF != patient.CPF)
-            changes["CPF"] = new { old = existing.CPF, @new = patient.CPF };
-
-        if (existing.SusNumber != patient.SusNumber)
-            changes["SusNumber"] = new { old = existing.SusNumber, @new = patient.SusNumber };
-
-        if (existing.Email != patient.Email)
-            changes["Email"] = new { old = existing.Email, @new = patient.Email };
-
-        if (existing.Phone != patient.Phone)
-            changes["Phone"] = new { old = existing.Phone, @new = patient.Phone };
-
-        if (existing.BirthDate != normalizedBirthDate)
-            changes["BirthDate"] = new { old = existing.BirthDate, @new = normalizedBirthDate };
-
-        if (existing.Gender != patient.Gender)
-            changes["Gender"] = new { old = existing.Gender, @new = patient.Gender };
-
-        if (shouldClearAddress)
+        using (await AppointmentBookingLocks.AcquirePatientLockAsync(id))
         {
-            if (existing.Address != null)
-                changes["Address"] = new { old = existing.Address, @new = (object?)null };
-        }
-        else if (patient.Address != null)
-        {
-            var existingAddressJson = JsonSerializer.Serialize(existing.Address);
-            var newAddressJson = JsonSerializer.Serialize(patient.Address);
-            if (existingAddressJson != newAddressJson)
-                changes["Address"] = new { old = existing.Address, @new = patient.Address };
-        }
+            var existing = await _patientRepository.ReloadByIdAsync(id);
+            if (existing == null) return NotFound();
 
-        if (existing.LgpdConsent != patient.LgpdConsent)
-            changes["LgpdConsent"] = new { old = existing.LgpdConsent, @new = patient.LgpdConsent };
-
-        if (existing.IsActive != patient.IsActive)
-            changes["IsActive"] = new { old = existing.IsActive, @new = patient.IsActive };
-
-        // Atualizar campos no registro já rastreado pelo EF Core para evitar conflito de tracking
-        existing.FullName = patient.FullName;
-        existing.SocialName = patient.SocialName;
-        existing.CPF = patient.CPF;
-        existing.SusNumber = patient.SusNumber;
-        existing.Email = patient.Email;
-        existing.Phone = patient.Phone;
-        existing.BirthDate = normalizedBirthDate;
-        existing.Gender = patient.Gender;
-        if (shouldClearAddress)
-        {
-            existing.Address = null;
-        }
-        else if (patient.Address != null)
-        {
-            existing.Address = patient.Address;
-        }
-        existing.LgpdConsent = patient.LgpdConsent;
-        existing.IsActive = patient.IsActive;
-        existing.LastModifiedAt = DateTime.UtcNow;
-
-        try
-        {
-            await _patientRepository.UpdateAsync(existing);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return BadRequest(new { message = ex.Message });
-        }
-        catch (Exception ex)
-        {
-            var root = ex;
-            while (root.InnerException != null) root = root.InnerException;
-            if (root.Message.Contains("23505", StringComparison.OrdinalIgnoreCase) &&
-                root.Message.Contains("cpf", StringComparison.OrdinalIgnoreCase))
+            if (IsAnonymizedPatient(existing))
             {
-                return Conflict(new { message = "Já existe outro paciente cadastrado com este CPF." });
+                return Conflict(new { message = "Este paciente foi anonimizado conforme a LGPD e não pode ser editado ou reativado." });
             }
-            _logger.LogError(ex, "Erro ao atualizar paciente {PatientId}", id);
-            // Erros inesperados retornam 500 para o cliente não descartar o registro offline (HIGH-21)
-            return StatusCode(500, new { message = "Erro interno temporário ao atualizar os dados do paciente." });
+
+            if (request.IsActive.HasValue && request.IsActive.Value != existing.IsActive)
+            {
+                var canToggleActive = User?.IsInRole("Admin") == true || User?.IsInRole("Coordinator") == true;
+                if (!canToggleActive)
+                    return Forbid();
+            }
+
+            var effectiveIsActive = request.IsActive ?? existing.IsActive;
+            var shouldClearAddress = request.ClearAddress || (request.Address != null && IsAddressEmpty(request.Address));
+
+            var patient = new Patient
+            {
+                Id = id,
+                FullName = request.FullName ?? string.Empty,
+                SocialName = request.SocialName,
+                CPF = request.CPF ?? string.Empty,
+                SusNumber = request.SusNumber,
+                ProntuarioCode = request.ProntuarioCode,
+                Email = request.Email,
+                Phone = request.Phone,
+                BirthDate = request.BirthDate,
+                Gender = request.Gender,
+                Address = shouldClearAddress ? null : request.Address,
+                LgpdConsent = request.LgpdConsent,
+                IsActive = effectiveIsActive
+            };
+
+            var validationError = ValidatePatient(patient);
+            if (validationError != null)
+                return BadRequest(new { message = validationError });
+
+            var normalizedBirthDate = NormalizeUtc(patient.BirthDate);
+
+            // Comparar campos e gerar log de alterações se houver mudanças
+            if (existing.FullName != patient.FullName)
+                changes["FullName"] = new { old = existing.FullName, @new = patient.FullName };
+
+            if (existing.SocialName != patient.SocialName)
+                changes["SocialName"] = new { old = existing.SocialName, @new = patient.SocialName };
+
+            if (existing.CPF != patient.CPF)
+                changes["CPF"] = new { old = existing.CPF, @new = patient.CPF };
+
+            if (existing.SusNumber != patient.SusNumber)
+                changes["SusNumber"] = new { old = existing.SusNumber, @new = patient.SusNumber };
+
+            if (existing.Email != patient.Email)
+                changes["Email"] = new { old = existing.Email, @new = patient.Email };
+
+            if (existing.Phone != patient.Phone)
+                changes["Phone"] = new { old = existing.Phone, @new = patient.Phone };
+
+            if (existing.BirthDate != normalizedBirthDate)
+                changes["BirthDate"] = new { old = existing.BirthDate, @new = normalizedBirthDate };
+
+            if (existing.Gender != patient.Gender)
+                changes["Gender"] = new { old = existing.Gender, @new = patient.Gender };
+
+            if (shouldClearAddress)
+            {
+                if (existing.Address != null)
+                    changes["Address"] = new { old = existing.Address, @new = (object?)null };
+            }
+            else if (patient.Address != null)
+            {
+                var existingAddressJson = JsonSerializer.Serialize(existing.Address);
+                var newAddressJson = JsonSerializer.Serialize(patient.Address);
+                if (existingAddressJson != newAddressJson)
+                    changes["Address"] = new { old = existing.Address, @new = patient.Address };
+            }
+
+            if (existing.LgpdConsent != patient.LgpdConsent)
+                changes["LgpdConsent"] = new { old = existing.LgpdConsent, @new = patient.LgpdConsent };
+
+            if (existing.IsActive != patient.IsActive)
+                changes["IsActive"] = new { old = existing.IsActive, @new = patient.IsActive };
+
+            // Atualizar campos no registro já rastreado pelo EF Core para evitar conflito de tracking
+            existing.FullName = patient.FullName;
+            existing.SocialName = patient.SocialName;
+            existing.CPF = patient.CPF;
+            existing.SusNumber = patient.SusNumber;
+            existing.Email = patient.Email;
+            existing.Phone = patient.Phone;
+            existing.BirthDate = normalizedBirthDate;
+            existing.Gender = patient.Gender;
+            if (shouldClearAddress)
+            {
+                existing.Address = null;
+            }
+            else if (patient.Address != null)
+            {
+                existing.Address = patient.Address;
+            }
+            existing.LgpdConsent = patient.LgpdConsent;
+            existing.IsActive = patient.IsActive;
+            existing.LastModifiedAt = DateTime.UtcNow;
+
+            try
+            {
+                await _patientRepository.UpdateAsync(existing);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                var root = ex;
+                while (root.InnerException != null) root = root.InnerException;
+                if (root.Message.Contains("23505", StringComparison.OrdinalIgnoreCase) &&
+                    root.Message.Contains("cpf", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Conflict(new { message = "Já existe outro paciente cadastrado com este CPF." });
+                }
+                _logger.LogError(ex, "Erro ao atualizar paciente {PatientId}", id);
+                // Erros inesperados retornam 500 para o cliente não descartar o registro offline (HIGH-21)
+                return StatusCode(500, new { message = "Erro interno temporário ao atualizar os dados do paciente." });
+            }
+
+            updatedPatientId = existing.Id;
         }
 
         // Se houver mudanças, criar log de alteração
@@ -567,7 +573,7 @@ public class PatientsController : ControllerBase
                     var responsiblePair = DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ExtractFromHeader(Request);
                     var changeLog = new PatientChangeLog
                     {
-                        PatientId = existing.Id,
+                        PatientId = updatedPatientId,
                         UserId = userId,
                         UserName = userNameClaim,
                         ResponsiblePair = responsiblePair,
@@ -581,17 +587,17 @@ public class PatientsController : ControllerBase
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Falha ao criar log de alteração do paciente {PatientId}", existing.Id);
+                _logger.LogWarning(ex, "Falha ao criar log de alteração do paciente {PatientId}", updatedPatientId);
             }
         }
 
         try
         {
-            await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientUpdated", new { id = existing.Id });
+            await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientUpdated", new { id = updatedPatientId });
         }
         catch (Exception hubEx)
         {
-            _logger.LogWarning(hubEx, "Paciente {PatientId} atualizado, mas falhou a notificação SignalR.", existing.Id);
+            _logger.LogWarning(hubEx, "Paciente {PatientId} atualizado, mas falhou a notificação SignalR.", updatedPatientId);
         }
 
         return NoContent();
@@ -608,7 +614,7 @@ public class PatientsController : ControllerBase
         {
             using (await AppointmentBookingLocks.AcquirePatientLockAsync(id))
             {
-                var existing = await _patientRepository.GetByIdAsync(id);
+                var existing = await _patientRepository.GetByIdNoTrackingAsync(id);
                 if (existing == null) return NotFound();
 
                 var activeRanges = _appointmentRepository != null

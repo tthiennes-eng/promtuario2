@@ -952,7 +952,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Registrar Consentimento (TCLE)'), findsOneWidget);
 
-      // 2. ExamsScreen exibe FAB de upload para Recepcionista
+      // 2. ExamsScreen exibe FAB e opções administrativas alinhadas ao RBAC do AnexosController
       await tester.pumpWidget(
         ProviderScope(
           key: UniqueKey(),
@@ -966,7 +966,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Anexar Exame / Arquivo'), findsOneWidget);
+      expect(find.text('Anexar Documento'), findsOneWidget);
+      await tester.tap(find.text('Anexar Documento'));
+      await tester.pumpAndSettle();
+      expect(find.text('Selecionar Documento Administrativo'), findsOneWidget);
+      expect(find.text('Selecionar Exame DICOM (Tomografia / RX)'), findsNothing);
+      expect(find.text('Tirar Foto Clínica (Câmera)'), findsNothing);
+      Navigator.of(tester.element(find.text('Selecionar Documento Administrativo'))).pop();
+      await tester.pumpAndSettle();
 
       // 3. ProntuarioScreen oculta fichas clínicas/receitas e exibe ações administrativas + diálogo seguro
       final patient = Patient(
@@ -1488,6 +1495,7 @@ class _FakeAttachmentRepo implements IAttachmentRepository {
     File file,
     AttachmentType type, {
     String? description,
+    String? apiType,
   }) {
     throw UnimplementedError();
   }

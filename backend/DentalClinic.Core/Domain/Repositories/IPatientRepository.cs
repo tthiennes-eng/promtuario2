@@ -8,6 +8,8 @@ namespace DentalClinic.Core.Domain.Repositories;
 public interface IPatientRepository
 {
     Task<Patient?> GetByIdAsync(Guid id);
+    Task<Patient?> GetByIdNoTrackingAsync(Guid id) => GetByIdAsync(id);
+    Task<Patient?> ReloadByIdAsync(Guid id) => GetByIdAsync(id);
     Task<IEnumerable<Patient>> GetAllAsync(int page, int pageSize, string? searchTerm);
     Task<IEnumerable<Patient>> GetAllWithCpfScopeAsync(int page, int pageSize, string? searchTerm, IReadOnlyCollection<Guid>? cpfAllowedPatientIds)
         => GetAllAsync(page, pageSize, searchTerm);

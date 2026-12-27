@@ -589,7 +589,7 @@ public class AppointmentsController : ControllerBase
             }
             catch (Microsoft.EntityFrameworkCore.DbUpdateException)
             {
-                clinic = await _clinicRepository.GetByIdAsync(request.ClinicId);
+                clinic = await _clinicRepository.GetByIdNoTrackingAsync(request.ClinicId);
                 if (clinic == null)
                     return Conflict(new { message = "Conflito ao criar clínica simultaneamente. Tente novamente." });
             }
@@ -675,11 +675,11 @@ public class AppointmentsController : ControllerBase
         using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(request.PatientId))
         using (await AcquireBookingLockAsync(startTime, endTime))
         {
-            var freshPatient = await _patientRepository.GetByIdAsync(request.PatientId);
+            var freshPatient = await _patientRepository.GetByIdNoTrackingAsync(request.PatientId);
             if (freshPatient == null || !freshPatient.IsActive)
                 return BadRequest("Não é possível agendar atendimento para um paciente inativo ou inexistente.");
 
-            var freshClinic = await _clinicRepository.GetByIdAsync(effectiveClinicId);
+            var freshClinic = await _clinicRepository.GetByIdNoTrackingAsync(effectiveClinicId);
             if (freshClinic == null || !freshClinic.IsActive)
                 return BadRequest("Não é possível agendar atendimento em uma clínica inativa.");
 
@@ -867,14 +867,18 @@ public class AppointmentsController : ControllerBase
         Appointment? appointment = null;
         for (var lockAttempt = 0; lockAttempt < 3; lockAttempt++)
         {
+            var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
+            // Adquire lock do paciente SEMPRE antes do lock de data (mesma ordem de Create e PatientsController.Delete)
+            // para evitar corrida com anonimização LGPD sem risco de deadlock
+            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
             using (await AcquireBookingLockAsync(lockStart, lockEnd))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound();
 
-                if (locked.StartTime != lockStart || locked.EndTime != lockEnd)
+                if (locked.PatientId != lockPatientId || locked.StartTime != lockStart || locked.EndTime != lockEnd)
                 {
                     probe = locked;
                     if (lockAttempt == 2)
@@ -898,7 +902,7 @@ public class AppointmentsController : ControllerBase
                 if (isReactivating)
                 {
                     var clinic = _clinicRepository != null
-                        ? await _clinicRepository.GetByIdAsync(appointment.ClinicId)
+                        ? await _clinicRepository.GetByIdNoTrackingAsync(appointment.ClinicId)
                         : null;
                     var clinicCapacity = Math.Max(1, clinic?.MaxCapacity ?? 1);
                     var conflict = await CheckSchedulingConflictAsync(
@@ -996,13 +1000,13 @@ public class AppointmentsController : ControllerBase
     {
         if (_clinicRepository != null)
         {
-            var clinicCheck = await _clinicRepository.GetByIdAsync(clinicId);
+            var clinicCheck = await _clinicRepository.GetByIdNoTrackingAsync(clinicId);
             if (clinicCheck != null && !clinicCheck.IsActive)
                 return BadRequest(new { message = $"Não é possível {actionLabel} em uma clínica inativa." });
         }
         if (_patientRepository != null)
         {
-            var patientCheck = await _patientRepository.GetByIdAsync(patientId);
+            var patientCheck = await _patientRepository.GetByIdNoTrackingAsync(patientId);
             if (patientCheck != null && !patientCheck.IsActive)
                 return BadRequest(new { message = $"Não é possível {actionLabel} para um paciente inativo ou anonimizado." });
         }

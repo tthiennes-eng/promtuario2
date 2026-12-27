@@ -74,7 +74,7 @@ public class AuthController : ControllerBase
     }
 
     private const int MaxRateLimitEntries = 4096;
-    private static readonly ConcurrentDictionary<string, DateTime> ForgotPasswordEmailCooldown = new();
+    private static readonly ConcurrentDictionary<string, (DateTime StartedAt, int ThrottledHits)> ForgotPasswordEmailCooldown = new();
     private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> ForgotPasswordIpRate = new();
     private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> LoginIpRate = new();
     private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> LoginAccountRate = new();
@@ -121,18 +121,18 @@ public class AuthController : ControllerBase
         }
     }
 
-    private static void PruneCooldownDict(ConcurrentDictionary<string, DateTime> dict, TimeSpan window, DateTime now)
+    private static void PruneCooldownDict(ConcurrentDictionary<string, (DateTime StartedAt, int ThrottledHits)> dict, TimeSpan window, DateTime now)
     {
         if (dict.Count <= MaxRateLimitEntries) return;
         foreach (var kv in dict)
         {
-            if (now - kv.Value > window)
+            if (now - kv.Value.StartedAt > window)
                 dict.TryRemove(kv.Key, out _);
         }
         if (dict.Count > MaxRateLimitEntries)
         {
             var excess = dict.Count - (MaxRateLimitEntries / 2);
-            foreach (var key in dict.OrderBy(k => k.Value).Take(excess).Select(k => k.Key).ToList())
+            foreach (var key in dict.OrderBy(k => k.Value.StartedAt).Take(excess).Select(k => k.Key).ToList())
             {
                 dict.TryRemove(key, out _);
             }
@@ -187,7 +187,7 @@ public class AuthController : ControllerBase
         return state.Count <= RefreshIpMaxPerWindow;
     }
 
-    private static bool TryConsumeForgotPasswordQuota(string normalizedEmail, string clientIp)
+    private static (bool Allowed, bool FirstThrottleHit) TryConsumeForgotPasswordQuota(string normalizedEmail, string clientIp)
     {
         var now = DateTime.UtcNow;
         PruneCooldownDict(ForgotPasswordEmailCooldown, ForgotEmailCooldownWindow, now);
@@ -202,29 +202,20 @@ public class AuthController : ControllerBase
                     ? (1, now)
                     : (existing.Count + 1, existing.WindowStart));
             if (ipState.Count > ForgotIpMaxPerWindow)
-                return false;
+                return (false, ipState.Count == ForgotIpMaxPerWindow + 1);
         }
 
-        var allowed = false;
-        ForgotPasswordEmailCooldown.AddOrUpdate(
+        var emailState = ForgotPasswordEmailCooldown.AddOrUpdate(
             normalizedEmail,
-            _ =>
-            {
-                allowed = true;
-                return now;
-            },
-            (_, existing) =>
-            {
-                if (now - existing < ForgotEmailCooldownWindow)
-                {
-                    allowed = false;
-                    return existing;
-                }
-                allowed = true;
-                return now;
-            });
+            _ => (now, 0),
+            (_, existing) => now - existing.StartedAt < ForgotEmailCooldownWindow
+                ? (existing.StartedAt, existing.ThrottledHits + 1)
+                : (now, 0));
 
-        return allowed;
+        if (emailState.ThrottledHits == 0)
+            return (true, false);
+
+        return (false, emailState.ThrottledHits == 1);
     }
 
     private async Task TryWriteAuthAuditAsync(Guid? userId, string action, string detailsJson)
@@ -371,7 +362,7 @@ public class AuthController : ControllerBase
 
         var normalizedEmail = rawEmail.ToLowerInvariant();
         var clientIp = ResolveClientIp() ?? string.Empty;
-        var allowed = TryConsumeForgotPasswordQuota(normalizedEmail, clientIp);
+        var (allowed, firstForgotThrottle) = TryConsumeForgotPasswordQuota(normalizedEmail, clientIp);
 
         if (allowed)
         {
@@ -428,7 +419,10 @@ public class AuthController : ControllerBase
         else
         {
             _logger.LogWarning("Solicitação de recuperação de senha throttled para {Email} (IP: {Ip}).", normalizedEmail, clientIp);
-            await TryWriteAuthAuditAsync(null, "FORGOT_PASSWORD_THROTTLED", JsonSerializer.Serialize(new { email = normalizedEmail }));
+            if (firstForgotThrottle)
+            {
+                await TryWriteAuthAuditAsync(null, "FORGOT_PASSWORD_THROTTLED", JsonSerializer.Serialize(new { email = normalizedEmail }));
+            }
         }
 
         return Ok(new

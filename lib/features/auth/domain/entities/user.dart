@@ -90,6 +90,11 @@ enum UserRole {
   /// Edição de TCLE, upload de exames/fotos e encaminhamentos internos.
   bool get canManageProntuarioDocuments => this != UserRole.aluno;
 
+  /// Perfis exclusivamente administrativos (Recepcionista e Secretaria),
+  /// restritos a documentos administrativos (TCLE, Encaminhamento, Documento Administrativo).
+  bool get isAdministrativeOnly =>
+      this == UserRole.recepcionista || this == UserRole.secretaria;
+
   /// Preenchimento e edição de fichas clínicas do prontuário (anamnese, odontograma, periograma, etc.).
   bool get canEditClinicalSheets =>
       this == UserRole.admin ||

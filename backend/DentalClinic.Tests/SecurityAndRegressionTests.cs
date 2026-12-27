@@ -728,7 +728,12 @@ public class SecurityAndRegressionTests
             var uploadMd = Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, mdFile, "Documento Administrativo"));
             var uploadedMd = Assert.IsType<Anexo>(uploadMd.Value);
 
-            await using var dcmStream = new MemoryStream(new byte[140]);
+            var dcmBytes = new byte[140];
+            dcmBytes[128] = (byte)'D';
+            dcmBytes[129] = (byte)'I';
+            dcmBytes[130] = (byte)'C';
+            dcmBytes[131] = (byte)'M';
+            await using var dcmStream = new MemoryStream(dcmBytes);
             var dcmFile = new FormFile(dcmStream, 0, dcmStream.Length, "file", "rx_panoramica.dcm")
             {
                 Headers = new HeaderDictionary(),
@@ -2058,6 +2063,407 @@ public class SecurityAndRegressionTests
             l.Acao == "LOGIN_THROTTLED" &&
             l.Detalhes != null &&
             l.Detalhes.Contains(targetEmail)));
+    }
+
+    [Fact]
+    public async Task AuthController_ForgotPassword_DeduplicatesThrottledAuditLogs()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var auditRepo = new LogAuditoriaRepository(db);
+        var cfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "TestSecretKeyWithMoreThan32Characters123456!",
+                ["Jwt:Issuer"] = "DentalClinic.Api",
+                ["Jwt:Audience"] = "DentalClinic.App"
+            })
+            .Build();
+        var authService = new AuthService(
+            new UserRepository(db),
+            new UserSessionRepository(db),
+            new TokenService(cfg),
+            new PasswordHasher(),
+            NullLogger<AuthService>.Instance,
+            cfg);
+
+        var controller = new AuthController(
+            authService,
+            new UserRepository(db),
+            NullLogger<AuthController>.Instance,
+            auditRepository: auditRepo);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext()
+        };
+        controller.ControllerContext.HttpContext.Connection.RemoteIpAddress =
+            System.Net.IPAddress.Parse("198.51.100.88");
+
+        var targetEmail = $"forgot_{Guid.NewGuid():N}@ufma.br";
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.IsType<OkObjectResult>(await controller.ForgotPassword(new ForgotPasswordRequest(targetEmail)));
+        }
+
+        Assert.Equal(1, db.LogsAuditoria.Count(l =>
+            l.Acao == "FORGOT_PASSWORD_REQUESTED" &&
+            l.Detalhes != null &&
+            l.Detalhes.Contains(targetEmail)));
+        Assert.Equal(1, db.LogsAuditoria.Count(l =>
+            l.Acao == "FORGOT_PASSWORD_THROTTLED" &&
+            l.Detalhes != null &&
+            l.Detalhes.Contains(targetEmail)));
+    }
+
+    [Fact]
+    public async Task AnexosController_Upload_ValidatesDicomAndHeicMagicBytes()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"sigodonto_magic_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            using var db = TestHelpers.CreateInMemoryDb();
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:LocalPath"] = tempRoot })
+                .Build();
+            var storage = new LocalStorageService(cfg);
+            var patient = NewPatient("Paciente Magic", "52998224725");
+            db.Patients.Add(patient);
+            await db.SaveChangesAsync();
+
+            var controller = new AnexosController(
+                storage,
+                new AnexoRepository(db),
+                cfg,
+                NullLogger<AnexosController>.Instance,
+                new AppointmentRepository(db),
+                null,
+                new ProntuarioRepository(db),
+                new TreatmentPlanRepository(db),
+                patientRepository: new PatientRepository(db)).WithUser("Professor", Guid.NewGuid());
+
+            // DICOM sem assinatura "DICM" no offset 128 -> 400
+            await using var badDcmStream = new MemoryStream(new byte[140]);
+            var badDcm = new FormFile(badDcmStream, 0, badDcmStream.Length, "file", "fake.dcm")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/dicom"
+            };
+            Assert.IsType<BadRequestObjectResult>(await controller.Upload(patient.Id, badDcm, "Radiografia"));
+
+            // DICOM válido com "DICM" no offset 128..131 -> 201
+            var validDcmBytes = new byte[140];
+            validDcmBytes[128] = (byte)'D';
+            validDcmBytes[129] = (byte)'I';
+            validDcmBytes[130] = (byte)'C';
+            validDcmBytes[131] = (byte)'M';
+            await using var validDcmStream = new MemoryStream(validDcmBytes);
+            var validDcm = new FormFile(validDcmStream, 0, validDcmStream.Length, "file", "real.dcm")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/dicom"
+            };
+            Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, validDcm, "Radiografia"));
+
+            // HEIC sem box "ftyp" no offset 4..7 -> 400
+            await using var badHeicStream = new MemoryStream(Encoding.ASCII.GetBytes("NOT_A_HEIC_FILE"));
+            var badHeic = new FormFile(badHeicStream, 0, badHeicStream.Length, "file", "fake.heic")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "image/heic"
+            };
+            Assert.IsType<BadRequestObjectResult>(await controller.Upload(patient.Id, badHeic, "Foto"));
+
+            // HEIC válido com "ftyp" no offset 4..7 -> 201
+            var validHeicBytes = new byte[] { 0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63 };
+            await using var validHeicStream = new MemoryStream(validHeicBytes);
+            var validHeic = new FormFile(validHeicStream, 0, validHeicStream.Length, "file", "real.heic")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "image/heic"
+            };
+            Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, validHeic, "Foto"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TreatmentPlan_UnapprovedCancelledPlan_ReopensToDraftAndBlocksDirectExecution()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patient = NewPatient("Paciente Plano Draft", "52998224725");
+        var prof = NewUser("Prof Plano", "profplano@ufma.br", UserRole.Professor, "hash");
+        db.Patients.Add(patient);
+        db.Users.Add(prof);
+
+        var plan = TreatmentPlan.Create(patient.Id, prof.Id, "Plano Nunca Aprovado");
+        plan.AddItem(Guid.NewGuid(), "Restauração", 0m, 16, null);
+        var itemId = plan.Items[0].Id;
+
+        // Cancelar o único item de um plano Draft -> Cancelled, mantendo ApprovedAt == null
+        Assert.True(plan.UpdateItemStatus(itemId, TreatmentItemStatus.Cancelled));
+        Assert.Equal(TreatmentPlanStatus.Cancelled, plan.Status);
+        Assert.Null(plan.ApprovedAt);
+
+        db.TreatmentPlans.Add(plan);
+        await db.SaveChangesAsync();
+
+        var ctrl = new TreatmentPlansController(
+            new TreatmentPlanRepository(db),
+            NullLogger<TreatmentPlansController>.Instance,
+            null!,
+            patientRepository: new PatientRepository(db)).WithUser("Professor", prof.Id);
+
+        // Tentar iniciar diretamente sem aprovação deve retornar 409 PLAN_NOT_APPROVED
+        var conflictRes = Assert.IsType<ConflictObjectResult>(
+            await ctrl.UpdateItemStatus(plan.Id, itemId, new UpdateTreatmentItemStatusRequest("InProgress")));
+        Assert.Contains("PLAN_NOT_APPROVED", JsonSerializer.Serialize(conflictRes.Value));
+
+        // Reabrir item para Pending deve retornar o plano para Draft (nunca Approved com ApprovedAt == null)
+        var reopenRes = Assert.IsType<OkObjectResult>(
+            await ctrl.UpdateItemStatus(plan.Id, itemId, new UpdateTreatmentItemStatusRequest("Pending")));
+        var updated = Assert.IsType<TreatmentPlan>(reopenRes.Value);
+        Assert.Equal(TreatmentPlanStatus.Draft, updated.Status);
+        Assert.Null(updated.ApprovedAt);
+    }
+
+    [Fact]
+    public async Task PatientsController_Sync_RedactsInactivePatientPiiForLinkedStudent()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var student = NewUser("Aluno Sync", "alunosync@ufma.br", UserRole.Student, "hash");
+        var prof = NewUser("Prof Sync", "profsync@ufma.br", UserRole.Professor, "hash");
+        var inactivePatient = NewPatient("Paciente Inativo Vinculado", "52998224725");
+        inactivePatient.Email = "sigilo@example.com";
+        inactivePatient.Phone = "98999990000";
+        inactivePatient.IsActive = false;
+        inactivePatient.LastModifiedAt = DateTime.UtcNow;
+
+        var ctrlClinic = Clinic.CreateBasic("Clínica Sync", "", 5, 8, 18);
+        db.Clinics.Add(ctrlClinic);
+        db.Users.AddRange(student, prof);
+        db.Patients.Add(inactivePatient);
+        db.Evolutions.Add(Evolution.Create(inactivePatient.Id, student.Id, prof.Id, ctrlClinic.Id, "Evolução histórica"));
+        await db.SaveChangesAsync();
+
+        var ctrl = new PatientsController(
+            new PatientRepository(db),
+            new PatientChangeLogRepository(db),
+            NullLogger<PatientsController>.Instance,
+            null!,
+            new AppointmentRepository(db),
+            new ProntuarioRepository(db),
+            new TreatmentPlanRepository(db)).WithUser("Student", student.Id);
+
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.Sync(DateTime.UtcNow.AddDays(-1)));
+        var json = JsonSerializer.Serialize(ok.Value);
+        Assert.DoesNotContain("52998224725", json);
+        Assert.DoesNotContain("sigilo@example.com", json);
+        Assert.DoesNotContain("98999990000", json);
+    }
+
+    [Fact]
+    public async Task ReportsController_StatisticalStudies_SuppressesSmallScalarCellsAndRatesWhenTotalPatientsAtLeast5()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica K5", "", 5, 8, 18);
+        var prof = NewUser("Prof K5", "profk5@ufma.br", UserRole.Professor, "hash");
+        db.Clinics.Add(clinic);
+        db.Users.Add(prof);
+
+        var cpfs = new[] { "52998224725", "11144477735", "39053344705", "10020030088", "20030040094" };
+        var patients = cpfs.Select((cpf, i) => NewPatient($"Paciente {i + 1}", cpf)).ToList();
+        patients[0].LgpdConsent = true; // apenas 1 paciente com consentimento LGPD (< 5)
+        db.Patients.AddRange(patients);
+
+        // Apenas 1 evolução (< 5) e 1 agendamento (< 5) no mês atual
+        var evo = Evolution.Create(patients[0].Id, prof.Id, prof.Id, clinic.Id, "Evolução única");
+        evo.Sign(prof.Id);
+        db.Evolutions.Add(evo);
+
+        var start = DateTime.UtcNow.AddHours(-2);
+        var appt = Appointment.Create(patients[0].Id, prof.Id, start, start.AddHours(1), clinic.Id, "Restauração");
+        appt.UpdateStatus(AppointmentStatus.Completed);
+        db.Appointments.Add(appt);
+
+        await db.SaveChangesAsync();
+
+        var reportRepo = new ReportRepository(db, null, NullLogger<ReportRepository>.Instance);
+        var clinicRepo = new ClinicRepository(db);
+        var studentCtrl = new ReportsController(reportRepo, clinicRepo, NullLogger<ReportsController>.Instance)
+            .WithUser("Student", Guid.NewGuid());
+
+        var res = Assert.IsType<OkObjectResult>(await studentCtrl.GetStatisticalStudies(null, null, null));
+        var payload = Assert.IsAssignableFrom<IDictionary<string, object>>(res.Value);
+
+        // Com 5 pacientes, totalPatients >= 5, mas células pequenas (< 5) em longitudinal, management e quality devem ser zeradas
+        var longitudinal = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["longitudinal"]);
+        var monthlyTrend = Assert.IsAssignableFrom<List<Dictionary<string, object>>>(longitudinal["monthlyTrend"]);
+        foreach (var month in monthlyTrend)
+        {
+            Assert.Equal(0, Convert.ToInt32(month["appointments"]));
+            Assert.Equal(0, Convert.ToInt32(month["evolutions"]));
+        }
+
+        var management = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["management"]);
+        Assert.Equal(0, Convert.ToInt32(management["totalAppointments"]));
+        Assert.Equal(0.0, Convert.ToDouble(management["completionRate"]));
+        var statusBreakdown = Assert.IsAssignableFrom<IDictionary<string, int>>(management["statusBreakdown"]);
+        Assert.Empty(statusBreakdown);
+
+        var quality = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["quality"]);
+        var completeness = Assert.IsAssignableFrom<IDictionary<string, object>>(quality["completeness"]);
+        var evolComp = Assert.IsAssignableFrom<IDictionary<string, object>>(completeness["evolucao"]);
+        Assert.Equal(0, Convert.ToInt32(evolComp["count"]));
+        Assert.Equal(0.0, Convert.ToDouble(evolComp["percent"]));
+
+        var lgpd = Assert.IsAssignableFrom<IDictionary<string, object>>(quality["lgpd"]);
+        Assert.Equal(0, Convert.ToInt32(lgpd["adherentPatients"]));
+        Assert.Equal(0.0, Convert.ToDouble(lgpd["adherenceRate"]));
+    }
+
+    [Fact]
+    public async Task Repositories_NoTrackingAndDetachFailedClinicAdd_WorkCorrectly()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patient = NewPatient("Paciente Tracked", "52998224725");
+        var clinic = Clinic.CreateBasic("Clínica Tracked", "", 5, 8, 18);
+        db.Patients.Add(patient);
+        db.Clinics.Add(clinic);
+        await db.SaveChangesAsync();
+
+        var patientRepo = new PatientRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+
+        // Altera na memória do ChangeTracker sem salvar: GetByIdNoTrackingAsync deve ler o estado persistido no banco
+        var trackedPatient = await patientRepo.GetByIdAsync(patient.Id);
+        Assert.NotNull(trackedPatient);
+        trackedPatient!.IsActive = false;
+
+        var freshPatient = await patientRepo.GetByIdNoTrackingAsync(patient.Id);
+        Assert.NotNull(freshPatient);
+        Assert.True(freshPatient!.IsActive);
+
+        // ReloadByIdAsync restaura o estado persistido no tracked entity
+        var reloaded = await patientRepo.ReloadByIdAsync(patient.Id);
+        Assert.NotNull(reloaded);
+        Assert.True(reloaded!.IsActive);
+
+        var freshClinic = await clinicRepo.GetByIdNoTrackingAsync(clinic.Id);
+        Assert.NotNull(freshClinic);
+        Assert.True(freshClinic!.IsActive);
+    }
+
+    [Fact]
+    public async Task ClinicHub_AllowsRotatedSessionAndEmptyRolesFallback_AndBlocksRevokedUser()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Hub", "", 5, 8, 18);
+        var patient = NewPatient("Paciente Hub", "52998224725");
+        var prof = NewUser("Prof Hub", "profhub@ufma.br", UserRole.Professor, "hash");
+        var legacyStudent = NewUser("Aluno Legado Hub", "alunohub@ufma.br", UserRole.Student, "hash");
+        legacyStudent.Roles.Clear(); // Simula registro legado com Roles vazia (User.Role retorna Student)
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        db.Users.AddRange(prof, legacyStudent);
+        db.Evolutions.Add(Evolution.Create(patient.Id, legacyStudent.Id, prof.Id, clinic.Id, "Vínculo ativo"));
+
+        var oldProfSession = UserSession.Create(prof.Id, "old-refresh-token", 7, "127.0.0.1");
+        oldProfSession.Revoke();
+        var newProfSession = UserSession.Create(prof.Id, "new-refresh-token", 7, "127.0.0.1");
+        var studentSession = UserSession.Create(legacyStudent.Id, "student-refresh-token", 7, "127.0.0.1");
+        db.UserSessions.AddRange(oldProfSession, newProfSession, studentSession);
+        await db.SaveChangesAsync();
+
+        // 1) Professor com sid rotacionado em conexão já estabelecida continua autorizado via HasActiveSessionAsync
+        var profPrincipal = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity(new[]
+            {
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, prof.Id.ToString()),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Professor"),
+                new System.Security.Claims.Claim("sid", oldProfSession.Id.ToString())
+            }, "TestAuth"));
+        var profContext = new StubHubCallerContext($"conn-prof-{Guid.NewGuid():N}", profPrincipal);
+        var hub = new DentalClinic.Api.Hubs.ClinicHub(
+            new AppointmentRepository(db),
+            new ProntuarioRepository(db),
+            new TreatmentPlanRepository(db),
+            new UserRepository(db),
+            new UserSessionRepository(db),
+            patientRepository: new PatientRepository(db))
+        {
+            Context = profContext,
+            Groups = new StubGroupManager()
+        };
+        await hub.JoinPatientGroup(patient.Id.ToString());
+        Assert.False(profContext.Aborted);
+
+        // Após revogar todas as sessões do professor, próxima invocação aborta e lança HubException
+        newProfSession.Revoke();
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<Microsoft.AspNetCore.SignalR.HubException>(
+            () => hub.JoinPatientGroup(patient.Id.ToString()));
+        Assert.True(profContext.Aborted);
+
+        // 2) Aluno legado com lista Roles vazia faz fallback para User.Role (Student) e consegue acessar paciente vinculado
+        var studentPrincipal = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity(new[]
+            {
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, legacyStudent.Id.ToString()),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Student"),
+                new System.Security.Claims.Claim("sid", studentSession.Id.ToString())
+            }, "TestAuth"));
+        var studentContext = new StubHubCallerContext($"conn-stu-{Guid.NewGuid():N}", studentPrincipal);
+        var studentHub = new DentalClinic.Api.Hubs.ClinicHub(
+            new AppointmentRepository(db),
+            new ProntuarioRepository(db),
+            new TreatmentPlanRepository(db),
+            new UserRepository(db),
+            new UserSessionRepository(db),
+            patientRepository: new PatientRepository(db))
+        {
+            Context = studentContext,
+            Groups = new StubGroupManager()
+        };
+        await studentHub.JoinPatientGroup(patient.Id.ToString());
+        Assert.False(studentContext.Aborted);
+    }
+
+    private sealed class StubHubCallerContext : Microsoft.AspNetCore.SignalR.HubCallerContext
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Dictionary<object, object?> _items = new();
+        private readonly Microsoft.AspNetCore.Http.Features.IFeatureCollection _features =
+            new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+
+        public StubHubCallerContext(string connectionId, System.Security.Claims.ClaimsPrincipal user)
+        {
+            ConnectionId = connectionId;
+            User = user;
+        }
+
+        public bool Aborted { get; private set; }
+        public override string ConnectionId { get; }
+        public override string? UserIdentifier => User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        public override System.Security.Claims.ClaimsPrincipal? User { get; }
+        public override IDictionary<object, object?> Items => _items;
+        public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features => _features;
+        public override CancellationToken ConnectionAborted => _cts.Token;
+        public override void Abort()
+        {
+            Aborted = true;
+            if (!_cts.IsCancellationRequested) _cts.Cancel();
+        }
+    }
+
+    private sealed class StubGroupManager : Microsoft.AspNetCore.SignalR.IGroupManager
+    {
+        public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     private sealed class StubAuthService : Microsoft.AspNetCore.Authentication.IAuthenticationService

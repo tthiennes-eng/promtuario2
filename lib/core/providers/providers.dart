@@ -120,6 +120,7 @@ final attachmentRepositoryProvider = Provider<IAttachmentRepository>((ref) {
     localDb,
     (patientId) => ref.read(effectiveResponsiblePairProvider(patientId)),
     _buildQueueOwnerCheck(ref, currentUserId),
+    () => ref.read(authViewModelProvider).user?.role,
   );
 });
 

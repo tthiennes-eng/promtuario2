@@ -261,7 +261,12 @@ public class ClinicHub : Hub
         _patientRepository = patientRepository;
     }
 
-    private async Task<User?> ValidateActiveConnectionAsync(bool requireClinicalRole = false)
+    private static IReadOnlyList<UserRole> GetEffectiveRoles(User user) =>
+        user.Roles != null && user.Roles.Count > 0
+            ? user.Roles
+            : new[] { user.Role };
+
+    private async Task<User?> ValidateActiveConnectionAsync(bool requireClinicalRole = false, bool strictSessionMatch = false)
     {
         var userIdRaw = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (!Guid.TryParse(userIdRaw, out var userId) || userId == Guid.Empty)
@@ -277,6 +282,13 @@ public class ClinicHub : Hub
             if (Guid.TryParse(sidRaw, out var sessionId) && sessionId != Guid.Empty)
             {
                 sessionOk = await _userSessionRepository.IsSessionActiveAsync(sessionId, userId);
+                if (!sessionOk && !strictSessionMatch)
+                {
+                    // Em conexões SignalR já estabelecidas, a rotação do refresh token revoga o sid
+                    // do handshake inicial e cria uma nova sessão ativa para o mesmo usuário.
+                    // Logout, desativação ou replay revogam todas as sessões e encerram a conexão.
+                    sessionOk = await _userSessionRepository.HasActiveSessionAsync(userId);
+                }
             }
             else
             {
@@ -301,7 +313,7 @@ public class ClinicHub : Hub
 
             if (requireClinicalRole)
             {
-                var hasLiveClinicalRole = user.Roles.Any(r =>
+                var hasLiveClinicalRole = GetEffectiveRoles(user).Any(r =>
                     r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor or UserRole.Student);
                 if (!hasLiveClinicalRole)
                 {
@@ -350,7 +362,7 @@ public class ClinicHub : Hub
 
         try
         {
-            var liveUser = await ValidateActiveConnectionAsync(requireClinicalRole: false);
+            var liveUser = await ValidateActiveConnectionAsync(requireClinicalRole: false, strictSessionMatch: true);
 
             if (Context.ConnectionAborted.IsCancellationRequested || !IsConnectionRegistered(Context.ConnectionId))
             {
@@ -361,7 +373,7 @@ public class ClinicHub : Hub
             await TryAddToTrackedGroupAsync(UserGroup(userId));
 
             var isSupervisor = liveUser != null
-                ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor)
+                ? GetEffectiveRoles(liveUser).Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor)
                 : PatientAccessGuard.IsSupervisorOrAdmin(Context.User);
             if (isSupervisor)
             {
@@ -369,7 +381,7 @@ public class ClinicHub : Hub
             }
 
             var isClinical = liveUser != null
-                ? liveUser.Roles.Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor or UserRole.Student)
+                ? GetEffectiveRoles(liveUser).Any(r => r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor or UserRole.Student)
                 : PatientAccessGuard.IsClinicalRole(Context.User);
             if (isClinical)
             {
@@ -427,17 +439,18 @@ public class ClinicHub : Hub
         // Pacientes inativos/anonimizados (LGPD) não podem ter grupos em tempo real nem atualizações de odontograma
         if (_patientRepository != null)
         {
-            var patient = await _patientRepository.GetByIdAsync(patientId);
+            var patient = await _patientRepository.GetByIdNoTrackingAsync(patientId);
             if (patient == null || !patient.IsActive)
                 return false;
         }
 
         if (liveUser != null)
         {
-            var isLiveSupervisor = liveUser.Roles.Any(r =>
+            var effectiveRoles = GetEffectiveRoles(liveUser);
+            var isLiveSupervisor = effectiveRoles.Any(r =>
                 r is UserRole.Admin or UserRole.Coordinator or UserRole.Professor);
             if (isLiveSupervisor) return true;
-            if (!liveUser.Roles.Contains(UserRole.Student)) return false;
+            if (!effectiveRoles.Contains(UserRole.Student)) return false;
 
             // Mesmo se o token antigo tiver claim de supervisor, verifica vínculo real quando rebaixado para Student
             var appointments = await _appointmentRepository.GetByPatientIdAsync(patientId);

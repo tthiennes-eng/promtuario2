@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
@@ -7,9 +8,12 @@ import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
 import 'package:promt/features/procedures/data/repositories/procedures_repository.dart';
+import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 import 'package:promt/features/prontuario/data/repositories/prontuario_repository.dart';
+import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 
 class _MemStorage extends StorageService {
   String? _ownerId;
@@ -117,6 +121,133 @@ void main() {
         .getSingle();
     expect(preservedExtra.isSynced, isFalse);
     expect(preservedExtra.dataJson, contains('Rascunho Usuario A'));
+  });
+
+  test('ProntuarioRepository keeps own offline draft visible when pendingQueueOwnerId is null', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    const userId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const patientId = '33333333-3333-4333-8333-333333333333';
+    // Simula estado após descarte parcial quando pendingQueueOwnerId foi limpo para null
+    await storage.savePendingQueueOwnerId(null);
+
+    await db.into(db.anamneseLocal).insert(
+          AnamneseLocalCompanion.insert(
+            patientId: patientId,
+            responsesJson: jsonEncode({
+              'id': 'local-own-anam',
+              'patientId': patientId,
+              'responses': {'queixaPrincipal': 'Rascunho próprio preservado'},
+            }),
+            lastUpdated: DateTime(2026, 4, 2),
+            isSynced: const Value(false),
+          ),
+        );
+
+    final user = User(
+      id: userId,
+      name: 'Prof A',
+      email: 'profa@ufma.br',
+      role: UserRole.professor,
+      isActive: true,
+    );
+    final apiClient = ApiClient(storage, '127.0.0.1:1');
+    apiClient.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) => handler.reject(
+          DioException(requestOptions: options, type: DioExceptionType.connectionError),
+        ),
+      ),
+    );
+
+    final repo = ProntuarioRepository(
+      apiClient,
+      db,
+      user,
+      null,
+      () => storage.getPendingQueueOwnerId(),
+    );
+
+    final anamneses = await repo.getAnamneses(patientId);
+    expect(anamneses, isNotEmpty);
+    expect(anamneses.first.responses['queixaPrincipal'], equals('Rascunho próprio preservado'));
+  });
+
+  test('DashboardRepository.watchSummary emits error on unexpected non-Dio exception instead of hanging', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    final apiClient = ApiClient(storage, '127.0.0.1:1');
+    apiClient.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) => handler.reject(
+          DioException(requestOptions: options, type: DioExceptionType.connectionError),
+        ),
+      ),
+    );
+
+    final repo = DashboardRepository(
+      db,
+      apiClient,
+      () async => throw StateError('falha inesperada no dashboard'),
+    );
+    await expectLater(
+      repo.watchSummary().first.timeout(const Duration(seconds: 3)),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('AttachmentRepository sends Documento Administrativo for administrative roles and respects TCLE/Encaminhamento', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    final sentTipos = <String?>[];
+    final apiClient = ApiClient(storage, '127.0.0.1:1');
+    apiClient.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          sentTipos.add(options.queryParameters['tipo']?.toString());
+          return handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 201,
+            data: {
+              'id': '44444444-4444-4444-8444-444444444444',
+              'nome': 'doc.pdf',
+              'tipo': options.queryParameters['tipo'],
+              'url': '/uploads/doc.pdf',
+            },
+          ));
+        },
+      ),
+    );
+
+    final tmpDir = await Directory.systemTemp.createTemp('sigodonto_admin_att_');
+    addTearDown(() async {
+      if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    });
+    final tmpFile = File('${tmpDir.path}/termo.pdf');
+    await tmpFile.writeAsBytes([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34]);
+
+    final recepRepo = AttachmentRepository(
+      apiClient,
+      db,
+      null,
+      () async => true,
+      () => UserRole.recepcionista,
+    );
+
+    await recepRepo.uploadAttachment('p-1', tmpFile, AttachmentType.document);
+    await recepRepo.uploadAttachment('p-1', tmpFile, AttachmentType.document, apiType: 'TCLE');
+    await recepRepo.uploadAttachment('p-1', tmpFile, AttachmentType.xRay, apiType: 'Radiografia');
+
+    expect(sentTipos, equals(['Documento Administrativo', 'TCLE', 'Documento Administrativo']));
   });
 
   test('StatisticalStudiesRepository applies local LGPD k-anonymity suppression for non-privileged small cohort', () async {

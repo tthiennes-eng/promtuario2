@@ -126,8 +126,14 @@ public class AnexosController : ControllerBase
 
     private static async Task<bool> ValidateMagicBytesAsync(Stream stream, string normalizedExt)
     {
-        var header = new byte[12];
-        var read = await stream.ReadAsync(header.AsMemory(0, header.Length));
+        var header = new byte[132];
+        var read = 0;
+        while (read < header.Length)
+        {
+            var chunk = await stream.ReadAsync(header.AsMemory(read, header.Length - read));
+            if (chunk == 0) break;
+            read += chunk;
+        }
         if (stream.CanSeek) stream.Position = 0;
         if (read == 0) return false;
 
@@ -144,6 +150,8 @@ public class AnexosController : ControllerBase
                                                || (header[0] == 0x4D && header[1] == 0x4D && header[2] == 0x00 && header[3] == 0x2A)),
             ".webp" => read >= 12 && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46
                                   && header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50,
+            ".heic" => read >= 12 && header[4] == 0x66 && header[5] == 0x74 && header[6] == 0x79 && header[7] == 0x70,
+            ".dcm" or ".dicom" => read >= 132 && header[128] == 0x44 && header[129] == 0x49 && header[130] == 0x43 && header[131] == 0x4D,
             ".docx" or ".xlsx" => read >= 4 && header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04,
             ".doc" or ".xls" => read >= 8 && header[0] == 0xD0 && header[1] == 0xCF && header[2] == 0x11 && header[3] == 0xE0,
             _ => true

@@ -153,6 +153,14 @@ public sealed class TreatmentPlan : Entity
             return;
         }
 
+        // Plano cancelado que nunca foi aprovado (ApprovedAt == null) retorna a Draft ao reabrir item,
+        // impedindo promoção indevida para Approved/InProgress/Completed sem aprovação docente.
+        if (Status == TreatmentPlanStatus.Cancelled && !ApprovedAt.HasValue)
+        {
+            Status = TreatmentPlanStatus.Draft;
+            return;
+        }
+
         // Se estava cancelado e um item foi reaberto (activeItems.Count > 0), recalcula o status ativo
         if (activeItems.TrueForAll(i => i.Status == TreatmentItemStatus.Completed))
         {

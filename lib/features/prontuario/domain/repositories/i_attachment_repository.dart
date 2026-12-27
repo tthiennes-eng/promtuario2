@@ -6,7 +6,7 @@ abstract class IAttachmentRepository {
   /// Faz o upload de um arquivo associado a um paciente.
   Future<Attachment> uploadAttachment(
       String patientId, File file, AttachmentType type,
-      {String? description});
+      {String? description, String? apiType});
 
   /// Reenvia um anexo pendente sem adicionar uma entrada duplicada à fila local.
   Future<bool> syncPendingAttachment(String attachmentId);

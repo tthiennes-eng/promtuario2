@@ -30,6 +30,7 @@ class _InMemoryAttachmentRepo implements IAttachmentRepository {
     File file,
     AttachmentType type, {
     String? description,
+    String? apiType,
   }) async {
     throw UnimplementedError();
   }

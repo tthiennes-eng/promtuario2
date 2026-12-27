@@ -614,8 +614,10 @@ public class TreatmentPlansController : ControllerBase
                 return Forbid();
             }
 
-            // Em plano em rascunho (aguardando aprovação docente), não é permitido iniciar ou concluir procedimentos
-            if (plan.Status == TreatmentPlanStatus.Draft &&
+            // Em plano não aprovado (rascunho ou cancelado sem aprovação prévia), não é permitido iniciar ou concluir procedimentos
+            var isUnapprovedPlan = plan.Status == TreatmentPlanStatus.Draft ||
+                (plan.Status == TreatmentPlanStatus.Cancelled && !plan.ApprovedAt.HasValue);
+            if (isUnapprovedPlan &&
                 (parsedStatus == TreatmentItemStatus.InProgress || parsedStatus == TreatmentItemStatus.Completed))
             {
                 if (!IsSupervisor())

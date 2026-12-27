@@ -51,7 +51,7 @@ public static class PatientAccessGuard
         // Pacientes inativos/anonimizados (LGPD): bloqueia acesso clínico para perfis abaixo de Admin/Coordinator
         if (patientRepository != null && !IsAdminOrCoordinator(user))
         {
-            var patient = await patientRepository.GetByIdAsync(patientId);
+            var patient = await patientRepository.GetByIdNoTrackingAsync(patientId);
             if (patient == null || !patient.IsActive)
                 return false;
         }

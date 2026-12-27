@@ -37,14 +37,15 @@ class ProntuarioRepository implements IProntuarioRepository {
     if (OfflineDemoSession.isActive) return true;
     final getOwner = _getPendingQueueOwnerId;
     if (getOwner == null) return true;
-    final ownerId = await getOwner();
-    if (ownerId == null || ownerId.isEmpty) {
+    final currentUserId = _currentUser?.id;
+    if (currentUserId == null || currentUserId.isEmpty) {
       return false;
     }
-    final currentUserId = _currentUser?.id;
-    return currentUserId != null &&
-        currentUserId.isNotEmpty &&
-        ownerId == currentUserId;
+    final ownerId = await getOwner();
+    if (ownerId == null || ownerId.isEmpty) {
+      return true;
+    }
+    return ownerId == currentUserId;
   }
 
   String? _resolvedPair(String patientId, [String? explicit]) {
