@@ -148,7 +148,12 @@ final waitListRepositoryProvider = Provider<IWaitListRepository>((ref) {
 final proceduresRepositoryProvider = Provider<IProceduresRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  return ProceduresRepository(apiClient, localDb);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  return ProceduresRepository(
+    apiClient,
+    localDb,
+    _buildQueueOwnerCheck(ref, currentUserId),
+  );
 });
 
 final reportsRepositoryProvider = Provider<IReportsRepository>((ref) {

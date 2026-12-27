@@ -103,13 +103,38 @@ class ProntuarioRepository implements IProntuarioRepository {
         preferredClinicId != _emptyGuid) {
       return preferredClinicId;
     }
-    try {
-      final response = await _apiClient.instance.get('Clinics');
-      if (response.data is List && (response.data as List).isNotEmpty) {
-        return response.data[0]['id'].toString();
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get(
+          'Clinics',
+          queryParameters: {'onlyActive': true},
+        );
+        if (response.data is List) {
+          for (final item in response.data as List) {
+            if (item is Map && item['isActive'] != false) {
+              final id = item['id']?.toString() ?? '';
+              if (id.isNotEmpty && id != _emptyGuid) {
+                return id;
+              }
+            }
+          }
+        }
+      } catch (e) {
+        _logger.warning('Falha de sincronização/leitura no prontuário: $e');
       }
-    } catch (e) {
-      _logger.warning('Falha de sincronização/leitura no prontuário: $e');
+    }
+    if (OfflinePolicy.isOfflineModeEnabled) {
+      try {
+        final activeLocal = await (_localDb.select(_localDb.clinicsLocal)
+              ..where((t) => t.isActive.equals(true))
+              ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+            .get();
+        for (final c in activeLocal) {
+          if (c.id.isNotEmpty && c.id != _emptyGuid) {
+            return c.id;
+          }
+        }
+      } catch (_) {}
     }
     return _emptyGuid;
   }
@@ -192,7 +217,9 @@ class ProntuarioRepository implements IProntuarioRepository {
         final jsonData = response.data is String ? jsonDecode(response.data) : response.data;
         if (jsonData is Map) {
           final odontogram = Odontogram.fromJson(Map<String, dynamic>.from(jsonData));
-          await _saveLocalOdontogram(odontogram, true);
+          if (existingLocal == null || existingLocal.isSynced) {
+            await _saveLocalOdontogram(odontogram, true);
+          }
           return odontogram;
         }
       } on DioException catch (e) {
@@ -1506,7 +1533,9 @@ class ProntuarioRepository implements IProntuarioRepository {
         final raw = response.data is String ? jsonDecode(response.data as String) : response.data;
         if (raw is Map) {
           final map = Map<String, dynamic>.from(raw);
-          await _saveLocalAnamnese(patientId, map, true);
+          if (existingLocal == null || existingLocal.isSynced) {
+            await _saveLocalAnamnese(patientId, map, true);
+          }
           return [Anamnese.fromJson(map)];
         }
         return [];
@@ -1978,7 +2007,9 @@ class ProntuarioRepository implements IProntuarioRepository {
             : response.data;
         if (decoded is Map) {
           final map = Map<String, dynamic>.from(decoded);
-          await _saveLocalEndo(patientId, map, isSynced: true);
+          if (existingLocal == null || existingLocal.isSynced) {
+            await _saveLocalEndo(patientId, map, isSynced: true);
+          }
           return map;
         }
         return null;
@@ -2110,7 +2141,9 @@ class ProntuarioRepository implements IProntuarioRepository {
             : response.data;
         if (decoded is Map) {
           final map = Map<String, dynamic>.from(decoded);
-          await _saveLocalPeri(patientId, map, isSynced: true);
+          if (existingLocal == null || existingLocal.isSynced) {
+            await _saveLocalPeri(patientId, map, isSynced: true);
+          }
           return map;
         }
         return null;
@@ -2778,7 +2811,9 @@ class ProntuarioRepository implements IProntuarioRepository {
         for (final p in plans) {
           _rememberPlanOwner(p);
         }
-        await _saveLocalTreatmentPlan(plans.first, isSynced: true);
+        if (localRow == null || localRow.isSynced) {
+          await _saveLocalTreatmentPlan(plans.first, isSynced: true);
+        }
         return plans;
       }
       if (!offlineAllowed) {
@@ -2794,7 +2829,9 @@ class ProntuarioRepository implements IProntuarioRepository {
           if (response.statusCode != 204 && response.data is Map) {
             final plan = TreatmentPlan.fromJson(Map<String, dynamic>.from(response.data));
             _rememberPlanOwner(plan);
-            await _saveLocalTreatmentPlan(plan, isSynced: true);
+            if (localRow == null || localRow.isSynced) {
+              await _saveLocalTreatmentPlan(plan, isSynced: true);
+            }
             return [plan];
           }
           await clearStaleSyncedPlan();

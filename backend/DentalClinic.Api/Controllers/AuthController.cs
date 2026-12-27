@@ -139,7 +139,7 @@ public class AuthController : ControllerBase
         }
     }
 
-    private static bool TryConsumeLoginQuota(string normalizedEmail, string clientIp)
+    private static (bool Allowed, bool FirstThrottleHit) TryConsumeLoginQuota(string normalizedEmail, string clientIp)
     {
         var now = DateTime.UtcNow;
         PruneWindowedDict(LoginIpRate, LoginRateWindow, now);
@@ -154,7 +154,7 @@ public class AuthController : ControllerBase
                     ? (1, now)
                     : (existing.Count + 1, existing.WindowStart));
             if (ipState.Count > LoginIpMaxPerWindow)
-                return false;
+                return (false, ipState.Count == LoginIpMaxPerWindow + 1);
         }
 
         if (!string.IsNullOrWhiteSpace(normalizedEmail))
@@ -167,10 +167,10 @@ public class AuthController : ControllerBase
                     ? (1, now)
                     : (existing.Count + 1, existing.WindowStart));
             if (acctState.Count > LoginAccountMaxPerWindow)
-                return false;
+                return (false, acctState.Count == LoginAccountMaxPerWindow + 1);
         }
 
-        return true;
+        return (true, false);
     }
 
     private static bool TryConsumeRefreshQuota(string clientIp)
@@ -271,10 +271,14 @@ public class AuthController : ControllerBase
         var normalizedEmail = rawEmail.ToLowerInvariant();
         var clientIp = ResolveClientIp() ?? string.Empty;
 
-        if (!TryConsumeLoginQuota(normalizedEmail, clientIp))
+        var (loginAllowed, firstLoginThrottle) = TryConsumeLoginQuota(normalizedEmail, clientIp);
+        if (!loginAllowed)
         {
             _logger.LogWarning("Login throttled para {Email} (IP: {Ip}).", normalizedEmail, clientIp);
-            await TryWriteAuthAuditAsync(null, "LOGIN_THROTTLED", JsonSerializer.Serialize(new { email = normalizedEmail }));
+            if (firstLoginThrottle)
+            {
+                await TryWriteAuthAuditAsync(null, "LOGIN_THROTTLED", JsonSerializer.Serialize(new { email = normalizedEmail }));
+            }
             return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "Muitas tentativas de login. Aguarde alguns minutos e tente novamente." });
         }
 

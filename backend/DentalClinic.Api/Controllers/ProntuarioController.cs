@@ -176,6 +176,31 @@ public class ProntuarioController : ControllerBase
         return Ok(MapOdontogram(odontogram));
     }
 
+    private const int MaxClinicalJsonBytes = 1_048_576; // 1 MB
+
+    private static bool IsValidFdiToothNumber(int t) =>
+        (t >= 11 && t <= 18) ||
+        (t >= 21 && t <= 28) ||
+        (t >= 31 && t <= 38) ||
+        (t >= 41 && t <= 48) ||
+        (t >= 51 && t <= 55) ||
+        (t >= 61 && t <= 65) ||
+        (t >= 71 && t <= 75) ||
+        (t >= 81 && t <= 85);
+
+    private IActionResult? ValidateClinicalJsonPayload(JsonElement payload, string label, out string rawJson)
+    {
+        rawJson = string.Empty;
+        if (payload.ValueKind != JsonValueKind.Object)
+            return BadRequest(new { message = $"Os dados de {label} devem ser um objeto JSON válido." });
+
+        rawJson = payload.GetRawText();
+        if (System.Text.Encoding.UTF8.GetByteCount(rawJson) > MaxClinicalJsonBytes)
+            return BadRequest(new { message = $"Os dados de {label} excedem o limite máximo permitido (1 MB)." });
+
+        return null;
+    }
+
     [HttpPost("odontogram")]
     [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> SaveOdontogram([FromBody] SaveOdontogramRequest request)
@@ -202,8 +227,8 @@ public class ProntuarioController : ControllerBase
             foreach (var item in request.Teeth)
             {
                 if (item == null) continue;
-                if (item.ToothNumber < 1 || item.ToothNumber > 99)
-                    return BadRequest(new { message = $"Número do dente inválido: {item.ToothNumber}." });
+                if (!IsValidFdiToothNumber(item.ToothNumber))
+                    return BadRequest(new { message = $"Número do dente FDI inválido: {item.ToothNumber}." });
                 if (item.Observation != null && item.Observation.Trim().Length > 1000)
                     return BadRequest(new { message = "A observação do dente deve ter no máximo 1000 caracteres." });
 
@@ -271,8 +296,8 @@ public class ProntuarioController : ControllerBase
             return Unauthorized();
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
-        if (responses.ValueKind != JsonValueKind.Object)
-            return BadRequest(new { message = "Os dados da anamnese devem ser um objeto JSON válido." });
+        var payloadError = ValidateClinicalJsonPayload(responses, "anamnese", out var json);
+        if (payloadError != null) return payloadError;
 
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
@@ -281,7 +306,6 @@ public class ProntuarioController : ControllerBase
         if (patientError != null) return patientError;
 
         var responsiblePair = await ResolveResponsiblePairAsync(patientId, userId);
-        var json = responses.GetRawText();
         try
         {
             await _prontuarioRepository.SaveAnamneseWithSheetAsync(patientId, json, userId, responsiblePair);
@@ -316,8 +340,8 @@ public class ProntuarioController : ControllerBase
             return Unauthorized();
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
-        if (data.ValueKind != JsonValueKind.Object)
-            return BadRequest(new { message = "Os dados da ficha de endodontia devem ser um objeto JSON válido." });
+        var payloadError = ValidateClinicalJsonPayload(data, "ficha de endodontia", out var rawJson);
+        if (payloadError != null) return payloadError;
 
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
@@ -329,7 +353,7 @@ public class ProntuarioController : ControllerBase
         ClinicalSheetRecord saved;
         try
         {
-            saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "endodontia", data.GetRawText(), userId, responsiblePair);
+            saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "endodontia", rawJson, userId, responsiblePair);
         }
         catch (Exception ex) when (ex is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
         {
@@ -361,8 +385,8 @@ public class ProntuarioController : ControllerBase
             return Unauthorized();
         if (patientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
-        if (data.ValueKind != JsonValueKind.Object)
-            return BadRequest(new { message = "Os dados do periograma devem ser um objeto JSON válido." });
+        var payloadError = ValidateClinicalJsonPayload(data, "periograma", out var rawJson);
+        if (payloadError != null) return payloadError;
 
         if (!await CanAccessPatientClinicallyAsync(patientId))
             return Forbid();
@@ -374,7 +398,7 @@ public class ProntuarioController : ControllerBase
         ClinicalSheetRecord saved;
         try
         {
-            saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "periograma", data.GetRawText(), userId, responsiblePair);
+            saved = await _prontuarioRepository.SaveClinicalSheetAsync(patientId, "periograma", rawJson, userId, responsiblePair);
         }
         catch (Exception ex) when (ex is InvalidOperationException or Microsoft.EntityFrameworkCore.DbUpdateException)
         {
@@ -441,8 +465,8 @@ public class ProntuarioController : ControllerBase
             !AllowedClinicalSheetTypes.Contains(trimmedSheetType))
             return BadRequest(new { message = "Tipo de ficha clínica inválido ou não suportado." });
 
-        if (data.ValueKind != JsonValueKind.Object)
-            return BadRequest(new { message = "Os dados da ficha clínica devem ser um objeto JSON válido." });
+        var payloadError = ValidateClinicalJsonPayload(data, "ficha clínica", out _);
+        if (payloadError != null) return payloadError;
 
         if (IsAdministrativeSheetType(trimmedSheetType))
         {

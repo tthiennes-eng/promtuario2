@@ -13,6 +13,7 @@ import 'package:promt/features/procedures/domain/repositories/i_procedures_repos
 class ProceduresRepository implements IProceduresRepository {
   final ApiClient _apiClient;
   final drift_db.AppDatabase _localDb;
+  final Future<bool> Function()? _canUseUnsyncedLocal;
 
   static const String _pendingSyncKey = '_pendingSync';
   static const String _pendingCreateKey = '_pendingCreate';
@@ -20,7 +21,17 @@ class ProceduresRepository implements IProceduresRepository {
   /// Último erro retornado pela API ao carregar clínicas (usado para diagnóstico na UI).
   static String? lastClinicsError;
 
-  ProceduresRepository(this._apiClient, this._localDb);
+  ProceduresRepository(this._apiClient, this._localDb, [this._canUseUnsyncedLocal]);
+
+  Future<bool> _canReadUnsynced() async {
+    final check = _canUseUnsyncedLocal;
+    if (check == null) return true;
+    try {
+      return await check();
+    } catch (_) {
+      return false;
+    }
+  }
 
   Map<String, dynamic>? _decodeMetadata(String? raw, {bool stripInternal = true}) {
     if (raw == null || raw.trim().isEmpty) return null;
@@ -184,11 +195,14 @@ class ProceduresRepository implements IProceduresRepository {
   Future<List<Clinic>> _loadLocalOrDefaultClinics({required bool onlyActive}) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return const [];
     try {
+      final isDemo = OfflineDemoSession.isActive;
+      final canUseUnsynced = isDemo || await _canReadUnsynced();
       final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
       final scopedClinics = localClinics.where((row) {
-        return OfflineDemoSession.isActive
+        final inScope = isDemo
             ? OfflineDemoSession.isDemoId(row.id)
             : !OfflineDemoSession.isDemoId(row.id);
+        return inScope && (!_isPendingRow(row) || canUseUnsynced);
       }).toList();
       if (scopedClinics.isNotEmpty) {
         final mapped = Clinic.sortBySequence(
@@ -426,8 +440,8 @@ class ProceduresRepository implements IProceduresRepository {
           }
         } on DioException catch (e) {
           final status = e.response?.statusCode;
-          // Nunca apaga edição pendente em 403/5xx/rede; mantém pendente para usuário autorizado.
-          if (status == 403 || status == null || status >= 500) {
+          // Nunca apaga edição pendente em 401/403/5xx/rede; mantém pendente para usuário autorizado.
+          if (status == 401 || status == 403 || status == null || status >= 500) {
             continue;
           }
           // Rejeição permanente (400/404/409): desbloqueia fila local e reconcilia com o servidor ao final.

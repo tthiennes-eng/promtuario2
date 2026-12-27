@@ -1975,6 +1975,91 @@ public class SecurityAndRegressionTests
         Assert.Null(items[0].NextAppointmentStudentId);
     }
 
+    [Fact]
+    public async Task ProntuarioController_RejectsNonFdiToothNumberAndOversizedClinicalJson()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var patient = NewPatient("Pac Validacao", "52998224725");
+        var prof = NewUser("Prof Validacao", "profvalid@ufma.br", UserRole.Professor, "hash");
+        db.Patients.Add(patient);
+        db.Users.Add(prof);
+        await db.SaveChangesAsync();
+
+        var controller = new ProntuarioController(
+            new ProntuarioRepository(db),
+            new TreatmentPlanRepository(db),
+            new AnexoRepository(db),
+            new AppointmentRepository(db),
+            null!,
+            new UserRepository(db),
+            null,
+            NullLogger<ProntuarioController>.Instance,
+            new PatientRepository(db))
+            .WithUser("Professor", prof.Id);
+
+        // Número de dente 99 não é FDI válido -> 400 BadRequest
+        var invalidToothRes = await controller.SaveOdontogram(new SaveOdontogramRequest(
+            patient.Id,
+            new List<OdontogramToothDto> { new(99, new List<string>(), "Caries", null) }));
+        Assert.IsType<BadRequestObjectResult>(invalidToothRes);
+
+        // Payload > 1 MB em ficha clínica -> 400 BadRequest
+        var hugeValue = new string('A', 1_100_000);
+        using var hugeDoc = System.Text.Json.JsonDocument.Parse($"{{\"obs\":\"{hugeValue}\"}}");
+        var hugeSheetRes = await controller.SaveClinicalSheet(patient.Id, "extraoral", hugeDoc.RootElement);
+        Assert.IsType<BadRequestObjectResult>(hugeSheetRes);
+    }
+
+    [Fact]
+    public async Task AuthController_LoginThrottle_WritesAuditOnlyOncePerWindow()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var auditRepo = new LogAuditoriaRepository(db);
+        var hasher = new PasswordHasher();
+        var cfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "TestSecretKeyWithMoreThan32Characters123456!",
+                ["Jwt:Issuer"] = "DentalClinic.Api",
+                ["Jwt:Audience"] = "DentalClinic.App"
+            })
+            .Build();
+        var authService = new AuthService(
+            new UserRepository(db),
+            new UserSessionRepository(db),
+            new TokenService(cfg),
+            hasher,
+            NullLogger<AuthService>.Instance,
+            cfg);
+
+        var controller = new AuthController(
+            authService,
+            new UserRepository(db),
+            NullLogger<AuthController>.Instance,
+            auditRepository: auditRepo);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext()
+        };
+        controller.ControllerContext.HttpContext.Connection.RemoteIpAddress =
+            System.Net.IPAddress.Parse("198.51.100.77");
+
+        var targetEmail = $"throttle_{Guid.NewGuid():N}@ufma.br";
+        var throttledResponses = 0;
+        for (var i = 0; i < 16; i++)
+        {
+            var res = await controller.Login(new LoginDto(targetEmail, "SenhaErrada123!"));
+            if (res is ObjectResult obj && obj.StatusCode == StatusCodes.Status429TooManyRequests)
+                throttledResponses++;
+        }
+
+        Assert.True(throttledResponses >= 4);
+        Assert.Equal(1, db.LogsAuditoria.Count(l =>
+            l.Acao == "LOGIN_THROTTLED" &&
+            l.Detalhes != null &&
+            l.Detalhes.Contains(targetEmail)));
+    }
+
     private sealed class StubAuthService : Microsoft.AspNetCore.Authentication.IAuthenticationService
     {
         public Task<Microsoft.AspNetCore.Authentication.AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) =>

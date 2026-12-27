@@ -223,11 +223,16 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
     final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? Clinic.defaultClinics())
         .where((c) => c.isActive)
         .toList();
+    final originNames = <String>[];
+    for (final c in clinics) {
+      if (!originNames.contains(c.name)) {
+        originNames.add(c.name);
+      }
+    }
     final safeDest = _destinationClinic != null && clinics.contains(_destinationClinic)
         ? _destinationClinic
         : null;
-    final safeOrigin = (_originClinicName != null &&
-            clinics.any((c) => c.name == _originClinicName))
+    final safeOrigin = (_originClinicName != null && originNames.contains(_originClinicName))
         ? _originClinicName
         : null;
 
@@ -254,7 +259,7 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
-                  key: ValueKey('ref_origin_${safeOrigin ?? ''}'),
+                  key: ValueKey('ref_origin_${safeOrigin ?? ''}_${originNames.length}'),
                   initialValue: safeOrigin,
                   isExpanded: true,
                   decoration: const InputDecoration(
@@ -262,8 +267,8 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
-                  items: clinics
-                      .map((c) => DropdownMenuItem(value: c.name, child: Text(c.name)))
+                  items: originNames
+                      .map((name) => DropdownMenuItem(value: name, child: Text(name)))
                       .toList(),
                   onChanged: (v) => setState(() => _originClinicName = v),
                 ),

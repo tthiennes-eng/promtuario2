@@ -1191,7 +1191,7 @@ class StatisticalStudiesRepository {
 
     final odontogramEvaluated = patientDataset.where((r) => r['hasOdontogram'] == true).length;
 
-    return {
+    final payload = <String, dynamic>{
       'generatedAt': DateTime.now().toIso8601String(),
       'source': 'local_sqlite',
       'epidemiological': {
@@ -1447,6 +1447,39 @@ class StatisticalStudiesRepository {
       },
       'patientDataset': canSeeSensitive ? patientDataset : <Map<String, dynamic>>[],
     };
+
+    if (!canSeeSensitive && scopedCount > 0 && scopedCount < 5) {
+      payload['kAnonymitySuppressed'] = true;
+      payload['kAnonymityThreshold'] = 5;
+      payload['epidemiological'] = <String, dynamic>{
+        'totalPatients': scopedCount,
+      };
+      payload['longitudinal'] = <String, dynamic>{};
+      payload['management'] = <String, dynamic>{
+        'totalAppointments': filteredAppts.length,
+        'completedAppointments': completedAppts,
+        'missedAppointments': missedAppts,
+        'cancelledAppointments': cancelledAppts,
+        'absenteeismRate': _pct(missedAppts, filteredAppts.length),
+        'completionRate': _pct(completedAppts, filteredAppts.length),
+        'productivityByStudent': <Map<String, dynamic>>[],
+        'productivityByProfessor': <Map<String, dynamic>>[],
+      };
+      payload['quality'] = <String, dynamic>{
+        'completeness': <String, dynamic>{},
+        'lgpd': <String, dynamic>{
+          'totalPatients': scopedCount,
+        },
+        'audit': <String, dynamic>{
+          'totalChangeLogs': 0,
+          'patientsWithChanges': 0,
+          'recentChanges30d': 0,
+          'topEditors': <Map<String, dynamic>>[],
+        },
+      };
+    }
+
+    return payload;
   }
 
   static bool _isTruthy(dynamic value) {
