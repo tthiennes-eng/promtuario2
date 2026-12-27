@@ -28,7 +28,7 @@ class _StaticAuthNotifier extends AuthViewModel {
 
 class _FakeProceduresRepository implements IProceduresRepository {
   @override
-  Future<List<Clinic>> getClinics({bool onlyActive = false}) async => const [
+  Future<List<Clinic>> getClinics({bool onlyActive = false, bool throwOnRemoteError = false}) async => const [
         Clinic(
           id: 'clinic-1',
           name: 'Clínica I',
@@ -78,6 +78,7 @@ class _FakeAppointmentRepository implements IAppointmentRepository {
     required DateTime start,
     required DateTime end,
     String? clinicId,
+    bool throwOnRemoteError = false,
   }) async {
     return store.where((a) {
       if (clinicId != null && a.clinicId != clinicId) return false;

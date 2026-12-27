@@ -137,7 +137,7 @@ public class DocumentosController : ControllerBase
     public async Task<IActionResult> GetPrescriptions(Guid patientId)
     {
         if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository))
+                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository))
         {
             return Forbid();
         }
@@ -210,7 +210,7 @@ public class DocumentosController : ControllerBase
     public async Task<IActionResult> GetCertificates(Guid patientId)
     {
         if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository))
+                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository))
         {
             return Forbid();
         }

@@ -40,7 +40,7 @@ class _FakeProceduresRepository implements IProceduresRepository {
   _FakeProceduresRepository(this.clinics);
 
   @override
-  Future<List<Clinic>> getClinics({bool onlyActive = false}) async => clinics;
+  Future<List<Clinic>> getClinics({bool onlyActive = false, bool throwOnRemoteError = false}) async => clinics;
 
   @override
   Future<List<Procedure>> getAllProcedures() async => const [];
@@ -65,6 +65,7 @@ class _LiveQueueAppointmentRepository implements IAppointmentRepository {
     required DateTime start,
     required DateTime end,
     String? clinicId,
+    bool throwOnRemoteError = false,
   }) async {
     return appointments.where((a) {
       if (clinicId != null && a.clinicId != clinicId) return false;

@@ -1171,6 +1171,9 @@ class ProntuarioRepository implements IProntuarioRepository {
         data: data,
         options: _pairOptions(prescription.patientId, pair),
       );
+      if (response.data is! Map) {
+        throw const FormatException('Resposta inválida do servidor ao criar receita.');
+      }
       final saved = Prescription.fromJson(Map<String, dynamic>.from(response.data as Map));
       if (OfflinePolicy.isOfflineModeEnabled) {
         final existing = await _getLocalPrescriptions(prescription.patientId);
@@ -1244,6 +1247,9 @@ class ProntuarioRepository implements IProntuarioRepository {
         data: data,
         options: _pairOptions(certificate.patientId, pair),
       );
+      if (response.data is! Map) {
+        throw const FormatException('Resposta inválida do servidor ao criar atestado.');
+      }
       final saved = MedicalCertificate.fromJson(Map<String, dynamic>.from(response.data as Map));
       if (OfflinePolicy.isOfflineModeEnabled) {
         final existing = await _getLocalCertificates(certificate.patientId);

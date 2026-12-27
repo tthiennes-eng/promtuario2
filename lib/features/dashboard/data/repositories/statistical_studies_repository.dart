@@ -453,7 +453,16 @@ class StatisticalStudiesRepository {
 
     for (final p in scopedPatients) {
       final age = _computeAge(p.birthDate, now);
-      if (age >= 0 && age <= 120) {
+      final isPlaceholderLocal = p.birthDate.year < 1900 ||
+          (p.birthDate.year == 1900 && p.birthDate.month == 1 && p.birthDate.day == 1);
+      final utcBirth = p.birthDate.toUtc();
+      final isPlaceholderUtc = utcBirth.year < 1900 ||
+          (utcBirth.year == 1900 && utcBirth.month == 1 && utcBirth.day == 1);
+      final isPiiRedacted = p.cpf.trim().isEmpty &&
+          (p.gender == null || p.gender!.trim().isEmpty) &&
+          (isPlaceholderLocal || isPlaceholderUtc);
+      final hasValidAge = age >= 0 && age <= 120 && !isPiiRedacted;
+      if (hasValidAge) {
         ages.add(age.toDouble());
         final grp = _ageGroup(age);
         ageGroups[grp] = (ageGroups[grp] ?? 0) + 1;
@@ -967,8 +976,8 @@ class StatisticalStudiesRepository {
 
       patientDataset.add({
         'code': 'P${idx.toString().padLeft(3, '0')}',
-        'age': age,
-        'ageGroup': _ageGroup(age),
+        'age': hasValidAge ? age : null,
+        'ageGroup': hasValidAge ? _ageGroup(age) : 'Não informada',
         'gender': gender,
         'city': city,
         'cpod': pCpod,
@@ -1011,8 +1020,8 @@ class StatisticalStudiesRepository {
         'attachmentsCount': patientAttachments,
         'referralsCount': patientReferralsCount,
         'isFemale': gender == 'Feminino',
-        'isChildOrTeen': age < 18,
-        'isElderly': age >= 60,
+        'isChildOrTeen': hasValidAge && age < 18,
+        'isElderly': hasValidAge && age >= 60,
         'hasAnamnese': anam != null,
         'hasOdontogram': odo != null || hasOdontogramFindings,
         'hasOclusal': oclusal != null,

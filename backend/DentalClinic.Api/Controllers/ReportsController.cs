@@ -194,11 +194,97 @@ public class ReportsController : ControllerBase
         }
     }
 
+    private static DateTime QuantizeStartToMonthBoundaryUtc(DateTime start)
+    {
+        var brt = DentalClinic.Core.Common.BrazilTimeHelper.ToBrazilTime(start);
+        return DentalClinic.Core.Common.BrazilTimeHelper.BrazilDateToUtcStart(new DateTime(brt.Year, brt.Month, 1));
+    }
+
+    private static DateTime QuantizeEndToMonthBoundaryUtc(DateTime end)
+    {
+        var brt = DentalClinic.Core.Common.BrazilTimeHelper.ToBrazilTime(end);
+        var lastDay = DateTime.DaysInMonth(brt.Year, brt.Month);
+        return DentalClinic.Core.Common.BrazilTimeHelper.BrazilDateToUtcEndInclusive(new DateTime(brt.Year, brt.Month, lastDay));
+    }
+
+    private static bool TryExtractIntCount(object? raw, out int count)
+    {
+        switch (raw)
+        {
+            case int i:
+                count = i;
+                return true;
+            case long l:
+                count = (int)l;
+                return true;
+            case short s:
+                count = s;
+                return true;
+            default:
+                count = 0;
+                return false;
+        }
+    }
+
+    private static Dictionary<string, int> SuppressSmallCountMap(IDictionary<string, int> source, int threshold)
+    {
+        var filtered = new Dictionary<string, int>();
+        foreach (var kv in source)
+        {
+            if (kv.Value >= threshold)
+            {
+                filtered[kv.Key] = kv.Value;
+            }
+        }
+        return filtered;
+    }
+
+    private static Dictionary<string, object> SuppressSmallCellsDeep(IDictionary<string, object> source, int threshold)
+    {
+        var copy = new Dictionary<string, object>(source.Count);
+        foreach (var kv in source)
+        {
+            copy[kv.Key] = kv.Value switch
+            {
+                IDictionary<string, int> intMap => SuppressSmallCountMap(intMap, threshold),
+                IDictionary<string, Dictionary<string, int>> nestedIntMaps => nestedIntMaps.ToDictionary(
+                    outer => outer.Key,
+                    outer => SuppressSmallCountMap(outer.Value, threshold)),
+                IDictionary<string, object> nestedObj => SuppressSmallCellsDeep(nestedObj, threshold),
+                List<Dictionary<string, object>> dictList => SuppressSmallCountList(dictList, threshold),
+                _ => kv.Value
+            };
+        }
+        return copy;
+    }
+
+    private static List<Dictionary<string, object>> SuppressSmallCountList(
+        List<Dictionary<string, object>> source,
+        int threshold)
+    {
+        var result = new List<Dictionary<string, object>>(source.Count);
+        foreach (var item in source)
+        {
+            if (item.TryGetValue("count", out var countObj) && TryExtractIntCount(countObj, out var countVal))
+            {
+                if (countVal < threshold) continue;
+            }
+            else if (item.TryGetValue("total", out var totalObj) && TryExtractIntCount(totalObj, out var totalVal))
+            {
+                if (totalVal < threshold) continue;
+            }
+
+            result.Add(SuppressSmallCellsDeep(item, threshold));
+        }
+        return result;
+    }
+
     /// <summary>
     /// Consolida todos os indicadores dos 5 grupos de estudos estatísticos (Epidemiológico,
     /// Associações/Risco, Longitudinal, Gestão/Fluxo e Qualidade/LGPD) + base anonimizada.
     /// </summary>
     [HttpGet("statistical-studies")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> GetStatisticalStudies(
         [FromQuery] DateTime? start,
         [FromQuery] DateTime? end,
@@ -206,11 +292,19 @@ public class ReportsController : ControllerBase
     {
         try
         {
+            if (User?.Identity?.IsAuthenticated == true &&
+                !DentalClinic.Api.Infrastructure.PatientAccessGuard.IsClinicalRole(User))
+            {
+                return Forbid();
+            }
+
             var isPrivileged = User?.Identity?.IsAuthenticated == true &&
                                (User.IsInRole("Admin") ||
                                 User.IsInRole("Coordinator") ||
                                 User.IsInRole("Professor"));
 
+            DateTime? effectiveStart = start;
+            DateTime? effectiveEnd = end;
             if (!isPrivileged)
             {
                 var callerId = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
@@ -220,10 +314,16 @@ public class ReportsController : ControllerBase
                 {
                     return StatusCode(429, new { message = "Muitas consultas estatísticas em sequência. Aguarde um momento e tente novamente." });
                 }
+
+                // Quantiza janelas de data para meses calendário fechados para impedir ataques de diferenciação temporal
+                if (effectiveStart.HasValue)
+                    effectiveStart = QuantizeStartToMonthBoundaryUtc(effectiveStart.Value);
+                if (effectiveEnd.HasValue)
+                    effectiveEnd = QuantizeEndToMonthBoundaryUtc(effectiveEnd.Value);
             }
 
             var resolvedClinicId = await ResolveClinicIdAsync(clinicId);
-            var payload = await _reportRepository.GetStatisticalStudiesAsync(start, end, resolvedClinicId);
+            var payload = await _reportRepository.GetStatisticalStudiesAsync(effectiveStart, effectiveEnd, resolvedClinicId);
 
             if (!isPrivileged && payload != null)
             {
@@ -254,6 +354,26 @@ public class ReportsController : ControllerBase
                         redacted["longitudinal"] = new Dictionary<string, object> { ["suppressed"] = true };
                     }
                 }
+                else
+                {
+                    // Mesmo com amostra >= 5, aplica supressão de células pequenas (< 5) em quebras sensíveis para impedir reidentificação por diferenciação
+                    redacted["kAnonymityThreshold"] = StatisticalKAnonymityThreshold;
+                    if (redacted.TryGetValue("epidemiological", out var rawEpi) &&
+                        rawEpi is IDictionary<string, object> epiDict)
+                    {
+                        redacted["epidemiological"] = SuppressSmallCellsDeep(epiDict, StatisticalKAnonymityThreshold);
+                    }
+                    if (redacted.TryGetValue("clinicalAssociations", out var rawAssoc) &&
+                        rawAssoc is IDictionary<string, object> assocDict)
+                    {
+                        redacted["clinicalAssociations"] = SuppressSmallCellsDeep(assocDict, StatisticalKAnonymityThreshold);
+                    }
+                    if (redacted.TryGetValue("longitudinal", out var rawLong) &&
+                        rawLong is IDictionary<string, object> longDict)
+                    {
+                        redacted["longitudinal"] = SuppressSmallCellsDeep(longDict, StatisticalKAnonymityThreshold);
+                    }
+                }
 
                 if (redacted.TryGetValue("management", out var rawMgmt) &&
                     rawMgmt is Dictionary<string, object> mgmt)
@@ -266,6 +386,12 @@ public class ReportsController : ControllerBase
                     if (isKAnonSuppressed && mgmtCopy.ContainsKey("referrals"))
                     {
                         mgmtCopy["referrals"] = new Dictionary<string, object> { ["suppressed"] = true };
+                    }
+                    else if (!isKAnonSuppressed &&
+                             mgmtCopy.TryGetValue("referrals", out var rawRefs) &&
+                             rawRefs is IDictionary<string, object> refsDict)
+                    {
+                        mgmtCopy["referrals"] = SuppressSmallCellsDeep(refsDict, StatisticalKAnonymityThreshold);
                     }
                     redacted["management"] = mgmtCopy;
                 }
@@ -282,6 +408,11 @@ public class ReportsController : ControllerBase
                             qualityCopy["lgpd"] = new Dictionary<string, object> { ["suppressed"] = true };
                         if (qualityCopy.ContainsKey("attachments"))
                             qualityCopy["attachments"] = new Dictionary<string, object> { ["suppressed"] = true };
+                    }
+                    else if (qualityCopy.TryGetValue("attachments", out var rawAtt) &&
+                             rawAtt is IDictionary<string, object> attDict)
+                    {
+                        qualityCopy["attachments"] = SuppressSmallCellsDeep(attDict, StatisticalKAnonymityThreshold);
                     }
                     if (qualityCopy.TryGetValue("audit", out var rawAudit) &&
                         rawAudit is Dictionary<string, object> audit)

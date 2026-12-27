@@ -73,7 +73,7 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
             .Include(p => p.Patient)
             .Include(p => p.CreatedBy)
             .Include(p => p.Items)
-            .Where(p => p.Status == TreatmentPlanStatus.Draft)
+            .Where(p => p.Status == TreatmentPlanStatus.Draft && p.Patient != null && p.Patient.IsActive)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync();
     }

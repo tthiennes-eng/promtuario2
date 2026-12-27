@@ -14,6 +14,8 @@ import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/core/utils/pdf_font_helper.dart';
 import 'package:promt/core/widgets/server_ip_dialog.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../viewmodels/reports_viewmodel.dart';
 import '../../domain/entities/report_data.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
@@ -36,6 +38,49 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final state = ref.watch(reportsViewModelProvider);
     final notifier = ref.read(reportsViewModelProvider.notifier);
     final serverIp = ref.watch(serverIpProvider);
+    final userRole = ref.watch(authViewModelProvider).user?.role;
+    final canViewClinicMetrics =
+        userRole == UserRole.admin || userRole == UserRole.coordenador;
+
+    final appBarActions = [
+      IconButton(
+        icon: const Icon(Icons.table_chart_outlined),
+        tooltip: 'Exportar CSV',
+        onPressed: () => _exportCsv(context, state),
+      ),
+      IconButton(
+        icon: const Icon(Icons.picture_as_pdf_outlined),
+        tooltip: 'Exportar PDF',
+        onPressed: () => _exportPdf(context, state),
+      ),
+      IconButton(
+        icon: const Icon(Icons.dns_outlined),
+        tooltip: 'Configurar Servidor',
+        onPressed: () => showServerIpDialog(context, ref),
+      ),
+      IconButton(
+        icon: const Icon(Icons.refresh),
+        tooltip: 'Recarregar',
+        onPressed: () => notifier.refresh(),
+      ),
+    ];
+
+    if (!canViewClinicMetrics) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Produção Acadêmica'),
+          actions: appBarActions,
+        ),
+        body: Column(
+          children: [
+            _buildFilters(context, state, notifier),
+            Expanded(
+              child: _buildAcademicProductionTab(context, state, notifier),
+            ),
+          ],
+        ),
+      );
+    }
 
     return DefaultTabController(
       length: 2,
@@ -51,28 +96,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               Tab(icon: Icon(Icons.school_outlined, size: 18), text: 'Produção por Aluno / Professor'),
             ],
           ),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.table_chart_outlined),
-              tooltip: 'Exportar CSV',
-              onPressed: () => _exportCsv(context, state),
-            ),
-            IconButton(
-              icon: const Icon(Icons.picture_as_pdf_outlined),
-              tooltip: 'Exportar PDF',
-              onPressed: () => _exportPdf(context, state),
-            ),
-            IconButton(
-              icon: const Icon(Icons.dns_outlined),
-              tooltip: 'Configurar Servidor',
-              onPressed: () => showServerIpDialog(context, ref),
-            ),
-            IconButton(
-              icon: const Icon(Icons.refresh),
-              tooltip: 'Recarregar',
-              onPressed: () => notifier.refresh(),
-            ),
-          ],
+          actions: appBarActions,
         ),
         body: Column(
           children: [
@@ -225,10 +249,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 alignment: WrapAlignment.spaceBetween,
                 children: [
                   SegmentedButton<String>(
+                    showSelectedIcon: false,
                     segments: [
-                      ButtonSegment(value: 'Todos', label: Text('Todos (${items.length})')),
-                      ButtonSegment(value: 'Aluno', label: Text('Alunos ($studentsCount)')),
-                      ButtonSegment(value: 'Professor', label: Text('Professores ($professorsCount)')),
+                      ButtonSegment(
+                        value: 'Todos',
+                        label: Text('Todos (${items.length})', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      ButtonSegment(
+                        value: 'Aluno',
+                        label: Text('Alunos ($studentsCount)', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      ButtonSegment(
+                        value: 'Professor',
+                        label: Text('Prof. ($professorsCount)', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
                     ],
                     selected: {_roleFilter},
                     onSelectionChanged: (sel) => setState(() => _roleFilter = sel.first),
@@ -236,7 +270,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('Meta do semestre:', style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+                      Flexible(
+                        child: Text(
+                          'Meta do semestre:',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       DropdownButton<int>(
                         value: _semesterGoal,
@@ -395,7 +436,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         children: [
           Icon(icon, size: 15, color: color),
           const SizedBox(width: 6),
-          Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+            ),
+          ),
         ],
       ),
     );
@@ -518,13 +566,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final cols = constraints.maxWidth < 600 ? 1 : 3;
-        return GridView.count(
+        return GridView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: cols,
-          crossAxisSpacing: 14,
-          mainAxisSpacing: 14,
-          childAspectRatio: cols == 1 ? 3.2 : 1.7,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            crossAxisSpacing: 14,
+            mainAxisSpacing: 14,
+            mainAxisExtent: 124,
+          ),
           children: [
             _reportStat(context, 'Total Atendimentos', '${metrics.totalProceduresThisMonth}', Icons.check_circle, cs.primary),
             _reportStat(context, 'Taxa de Ocupação', '${occupancyPct.toStringAsFixed(1)}%', Icons.pie_chart, AppTheme.warningColor(context)),
@@ -544,14 +594,30 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         side: BorderSide(color: cs.outlineVariant),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, color: color, size: 26),
             const SizedBox(height: 6),
-            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: cs.onSurface)),
-            Text(title, textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: cs.onSurface),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+            ),
           ],
         ),
       ),

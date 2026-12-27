@@ -81,6 +81,8 @@ class AuditViewModel extends StateNotifier<AsyncValue<List<AuditLog>>> {
       if (!mounted) return;
       if (!append) {
         state = AsyncValue.error(e, st);
+      } else {
+        rethrow;
       }
     } finally {
       _isLoadingMore = false;

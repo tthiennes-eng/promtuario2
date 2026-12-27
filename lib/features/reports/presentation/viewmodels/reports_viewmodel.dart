@@ -64,13 +64,21 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
   final Ref ref;
   int _requestSeq = 0;
 
-  bool _canLoadReports() {
+  bool _canLoadClinicMetrics() {
     final user = ref.read(authViewModelProvider).user;
     return user != null && (user.role == UserRole.admin || user.role == UserRole.coordenador);
   }
 
+  bool _canLoadAcademicProduction() {
+    final user = ref.read(authViewModelProvider).user;
+    return user != null &&
+        (user.role == UserRole.admin ||
+            user.role == UserRole.coordenador ||
+            user.role == UserRole.professor);
+  }
+
   Future<void> _loadClinics() async {
-    if (!mounted || !_canLoadReports()) return;
+    if (!mounted || !_canLoadAcademicProduction()) return;
     try {
       final proceduresRepo = ref.read(proceduresRepositoryProvider);
       final clinics = await proceduresRepo.getClinics(onlyActive: false);
@@ -90,7 +98,7 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
   }
 
   Future<void> _init() async {
-    if (!_canLoadReports()) {
+    if (!_canLoadAcademicProduction()) {
       state = state.copyWith(
         metrics: const AsyncValue.data(null),
         academicProduction: const AsyncValue.data(<AcademicProductionItem>[]),
@@ -123,7 +131,7 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
 
   Future<void> refresh() async {
     if (!mounted) return;
-    if (!_canLoadReports()) {
+    if (!_canLoadAcademicProduction()) {
       state = state.copyWith(
         metrics: const AsyncValue.data(null),
         academicProduction: const AsyncValue.data(<AcademicProductionItem>[]),
@@ -132,8 +140,9 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
     }
 
     final seq = ++_requestSeq;
+    final loadMetrics = _canLoadClinicMetrics();
     state = state.copyWith(
-      metrics: const AsyncValue.loading(),
+      metrics: loadMetrics ? const AsyncValue.loading() : const AsyncValue.data(null),
       academicProduction: const AsyncValue.loading(),
     );
     if (state.clinics.isEmpty) {
@@ -144,12 +153,21 @@ class ReportsViewModel extends StateNotifier<ReportsState> {
     final start = state.startDate;
     final end = state.endDate;
     final clinicId = state.selectedClinic?.id;
-    final metricsFuture = AsyncValue.guard(() => repo.getClinicMetrics(
+    final academicFuture = AsyncValue.guard(() => repo.getAcademicProduction(
           start: start,
           end: end,
           clinicId: clinicId,
         ));
-    final academicFuture = AsyncValue.guard(() => repo.getAcademicProduction(
+    if (!loadMetrics) {
+      final academicResult = await academicFuture;
+      if (!mounted || seq != _requestSeq) return;
+      state = state.copyWith(
+        metrics: const AsyncValue.data(null),
+        academicProduction: academicResult,
+      );
+      return;
+    }
+    final metricsFuture = AsyncValue.guard(() => repo.getClinicMetrics(
           start: start,
           end: end,
           clinicId: clinicId,

@@ -130,7 +130,8 @@ public class EvolutionsController : ControllerBase
                 request.PatientId,
                 _appointmentRepository,
                 _prontuarioRepository,
-                _treatmentPlanRepository);
+                _treatmentPlanRepository,
+                _patientRepository);
             if (!canAccess)
                 return Forbid();
         }
@@ -314,51 +315,73 @@ public class EvolutionsController : ControllerBase
         if (string.IsNullOrEmpty(currentUserIdStr) || !Guid.TryParse(currentUserIdStr, out var currentUserId))
             return Unauthorized();
 
-        var evolution = await _prontuarioRepository.GetEvolutionByIdAsync(id);
-        if (evolution == null) return NotFound(new { message = "Evolução não encontrada." });
-
-        if (_patientRepository != null)
-        {
-            var patient = await _patientRepository.GetByIdAsync(evolution.PatientId);
-            if (patient == null || !patient.IsActive)
-                return BadRequest(new { message = "Não é possível excluir evoluções de paciente inativo ou anonimizado." });
-        }
-
-        var isAdminOrCoord = User.IsInRole("Admin") || User.IsInRole("Coordinator");
-        if (evolution.IsSignedByProfessor && !isAdminOrCoord)
-            return Forbid();
-
-        var isProfessor = User.IsInRole("Professor");
-        if (!isAdminOrCoord)
-        {
-            if (isProfessor)
-            {
-                // Usa IsUnassignedStudentEvolution() para impedir exclusão de evolução própria de outro docente (HIGH-10)
-                var isUnassigned = evolution.IsUnassignedStudentEvolution();
-                var canDeleteAsProfessor = evolution.ProfessorId == currentUserId ||
-                                           evolution.StudentId == currentUserId ||
-                                           isUnassigned;
-                if (!canDeleteAsProfessor)
-                    return Forbid();
-            }
-            else if (evolution.StudentId != currentUserId)
-            {
-                return Forbid();
-            }
-        }
-
+        Guid deletedPatientId;
+        var signLock = GetSignLock(id);
+        await signLock.WaitAsync();
         try
         {
-            var patientId = evolution.PatientId;
-            await _prontuarioRepository.DeleteEvolutionAsync(evolution);
-            await NotifyProntuarioUpdatedAsync(patientId);
-            return NoContent();
+            var evolution = await _prontuarioRepository.GetEvolutionByIdAsync(id);
+            if (evolution == null) return NotFound(new { message = "Evolução não encontrada." });
+
+            if (_patientRepository != null)
+            {
+                var patient = await _patientRepository.GetByIdAsync(evolution.PatientId);
+                if (patient == null || !patient.IsActive)
+                    return BadRequest(new { message = "Não é possível excluir evoluções de paciente inativo ou anonimizado." });
+            }
+
+            var isAdminOrCoord = User.IsInRole("Admin") || User.IsInRole("Coordinator");
+            if (evolution.IsSignedByProfessor && !isAdminOrCoord)
+                return Forbid();
+
+            var isProfessor = User.IsInRole("Professor");
+            if (!isAdminOrCoord)
+            {
+                if (isProfessor)
+                {
+                    // Usa IsUnassignedStudentEvolution() para impedir exclusão de evolução própria de outro docente (HIGH-10)
+                    var isUnassigned = evolution.IsUnassignedStudentEvolution();
+                    var canDeleteAsProfessor = evolution.ProfessorId == currentUserId ||
+                                               evolution.StudentId == currentUserId ||
+                                               isUnassigned;
+                    if (!canDeleteAsProfessor)
+                        return Forbid();
+                }
+                else if (evolution.StudentId != currentUserId)
+                {
+                    return Forbid();
+                }
+            }
+
+            try
+            {
+                deletedPatientId = evolution.PatientId;
+                if (isAdminOrCoord)
+                {
+                    await _prontuarioRepository.DeleteEvolutionAsync(evolution);
+                }
+                else
+                {
+                    var deletedAtomically = await _prontuarioRepository.TryDeleteUnsignedEvolutionAsync(evolution.Id);
+                    if (!deletedAtomically)
+                    {
+                        return Forbid();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Erro ao remover evolução {EvolutionId}.", id);
+                return StatusCode(500, new { message = "Erro interno ao remover evolução." });
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            _logger.LogError(ex, "Erro ao remover evolução {EvolutionId}.", id);
-            return StatusCode(500, new { message = "Erro interno ao remover evolução." });
+            signLock.Release();
         }
+
+        await NotifyProntuarioUpdatedAsync(deletedPatientId);
+        return NoContent();
     }
 }
 

@@ -22,6 +22,8 @@ public class TreatmentPlanConfiguration : IEntityTypeConfiguration<TreatmentPlan
         builder.Property(p => p.ResponsiblePair)
             .HasMaxLength(255);
 
+        builder.Property(p => p.ApprovedAt);
+
         builder.Property(p => p.CreatedByUserId)
             .IsRequired();
 

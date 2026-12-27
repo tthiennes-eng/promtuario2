@@ -5,6 +5,7 @@ import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/database/local_database.dart' as drift_db;
 import 'package:promt/core/security/offline_policy.dart';
+import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/core/utils/prontuario_code_generator.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart' as entity;
 import 'package:promt/features/patients/domain/repositories/i_patient_repository.dart';
@@ -65,20 +66,7 @@ class PatientRepository implements IPatientRepository {
     return maxOrder > 0 ? maxOrder + 1 : existingRows.length + 1;
   }
 
-  DateTime _safeParseDate(dynamic v) {
-    if (v == null || v.toString().trim().isEmpty || v.toString() == 'null') {
-      return DateTime.now();
-    }
-    try {
-      if (v is DateTime) return v.isUtc ? v.toLocal() : v;
-      final s = v.toString();
-      final dateStr = s.contains('T') || s.contains(' ') ? s : '${s}T00:00:00';
-      final dt = DateTime.parse(dateStr);
-      return dt.isUtc ? dt.toLocal() : dt;
-    } catch (e) {
-      return DateTime.now();
-    }
-  }
+  DateTime _safeParseDate(dynamic v) => SafeDateParser.parse(v);
 
   static String _normalizeSearch(String input) {
     return input
@@ -126,6 +114,7 @@ class PatientRepository implements IPatientRepository {
   Future<List<entity.Patient>> getPatients({
     int page = 1,
     String? query,
+    bool throwOnRemoteError = false,
   }) async {
     List<entity.Patient>? apiPatients;
     try {
@@ -183,7 +172,7 @@ class PatientRepository implements IPatientRepository {
       }
     } on DioException catch (e) {
       final status = e.response?.statusCode;
-      if (status == 401 || status == 403) rethrow;
+      if (status == 401 || status == 403 || throwOnRemoteError) rethrow;
       if (!OfflinePolicy.isOfflineModeEnabled) {
         if (OfflinePolicy.isConnectivityError(e)) {
           throw const OfflineDisabledException();
@@ -192,6 +181,7 @@ class PatientRepository implements IPatientRepository {
       }
       debugPrint('Erro ao buscar pacientes na API: $e');
     } catch (e) {
+      if (throwOnRemoteError) rethrow;
       if (!OfflinePolicy.isOfflineModeEnabled) {
         if (OfflinePolicy.isConnectivityError(e)) {
           throw const OfflineDisabledException();
@@ -513,7 +503,7 @@ class PatientRepository implements IPatientRepository {
           ? ProntuarioCodeGenerator.normalize(rawCode!)
           : null,
       registrationOrder: (parsedOrder != null && parsedOrder > 0) ? parsedOrder : null,
-      birthDate: _safeParseDate(json['birthDate'] ?? json['BirthDate']),
+      birthDate: SafeDateParser.parseDateOnly(json['birthDate'] ?? json['BirthDate']),
       email: (json['email'] ?? json['Email'])?.toString(),
       phone: (json['phone'] ?? json['Phone'])?.toString(),
       gender: (json['gender'] ?? json['Gender'])?.toString(),
@@ -545,7 +535,7 @@ class PatientRepository implements IPatientRepository {
       registrationOrder: (row.registrationOrder != null && row.registrationOrder! > 0)
           ? row.registrationOrder
           : null,
-      birthDate: row.birthDate,
+      birthDate: DateTime(row.birthDate.year, row.birthDate.month, row.birthDate.day),
       email: row.email,
       phone: row.phone,
       gender: row.gender,
@@ -630,7 +620,7 @@ class PatientRepository implements IPatientRepository {
             susNumber: Value(patient.susNumber),
             prontuarioCode: Value(patient.displayProntuarioCode),
             registrationOrder: Value(patient.registrationOrder),
-            birthDate: patient.birthDate,
+            birthDate: DateTime(patient.birthDate.year, patient.birthDate.month, patient.birthDate.day),
             createdAt: patient.createdAt,
             email: Value(patient.email),
             phone: Value(patient.phone),

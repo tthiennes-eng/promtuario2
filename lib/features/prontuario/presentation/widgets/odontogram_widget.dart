@@ -246,8 +246,7 @@ class _ToothTile extends StatelessWidget {
 
   void _showFaceEditor(BuildContext context, ToothSurface surface) {
     final existing = toothConditions.firstWhere(
-      (c) => c.surfaces.contains(surface) ||
-          (surface == ToothSurface.palatal && c.surfaces.contains(ToothSurface.lingual)),
+      (c) => c.surfaces.any((s) => surfacesEquivalent(s, surface)),
       orElse: () => ToothCondition(
         toothNumber: number,
         surfaces: [surface],
@@ -417,14 +416,8 @@ class ToothPainter extends CustomPainter {
     for (final c in conditions) {
       if (c.surfaces.contains(surface)) return c;
     }
-    if (surface == ToothSurface.palatal) {
-      for (final c in conditions) {
-        if (c.surfaces.contains(ToothSurface.lingual)) return c;
-      }
-    } else if (surface == ToothSurface.lingual) {
-      for (final c in conditions) {
-        if (c.surfaces.contains(ToothSurface.palatal)) return c;
-      }
+    for (final c in conditions) {
+      if (c.surfaces.any((s) => surfacesEquivalent(s, surface))) return c;
     }
     return null;
   }
@@ -484,7 +477,7 @@ class _FaceActionSheetState extends State<_FaceActionSheet> {
 
   void _onSurfaceChanged(ToothSurface next) {
     final existing = widget.allToothConditions.firstWhere(
-      (c) => c.surfaces.contains(next),
+      (c) => c.surfaces.any((s) => surfacesEquivalent(s, next)),
       orElse: () => ToothCondition(
         toothNumber: widget.toothNumber,
         surfaces: [next],

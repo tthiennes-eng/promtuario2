@@ -92,7 +92,7 @@ class _FakeEndoNotifier extends EndodontiaViewModel {
 
 class _FakePatientRepository implements IPatientRepository {
   @override
-  Future<List<Patient>> getPatients({int page = 1, String? query}) async => const [];
+  Future<List<Patient>> getPatients({int page = 1, String? query, bool throwOnRemoteError = false}) async => const [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -119,7 +119,7 @@ class _FakeProceduresRepository implements IProceduresRepository {
   _FakeProceduresRepository(this.clinics);
 
   @override
-  Future<List<Clinic>> getClinics({bool onlyActive = false}) async => clinics;
+  Future<List<Clinic>> getClinics({bool onlyActive = false, bool throwOnRemoteError = false}) async => clinics;
 
   @override
   Future<void> saveClinic(Clinic clinic) async {}
@@ -146,6 +146,7 @@ class _FakeAppointmentRepository implements IAppointmentRepository {
     required DateTime start,
     required DateTime end,
     String? clinicId,
+    bool throwOnRemoteError = false,
   }) async =>
       items;
 

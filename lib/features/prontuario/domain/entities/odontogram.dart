@@ -3,6 +3,14 @@ import 'package:promt/core/utils/date_utils.dart';
 enum ToothSurface { mesial, distal, occlusal, buccal, lingual, palatal, root }
 enum ConditionType { healthy, decayed, restored, missing, implant, endodontic, prosthesis, extracted }
 
+/// Trata `palatal` e `lingual` como equivalentes em ambas as direções
+/// para manter compatibilidade com registros legados do odontograma.
+bool surfacesEquivalent(ToothSurface a, ToothSurface b) {
+  if (a == b) return true;
+  return (a == ToothSurface.palatal && b == ToothSurface.lingual) ||
+      (a == ToothSurface.lingual && b == ToothSurface.palatal);
+}
+
 class ToothCondition {
   final int toothNumber;
   final List<ToothSurface> surfaces;

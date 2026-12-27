@@ -32,6 +32,15 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
   final TextEditingController _searchController = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    final activeQuery = ref.read(patientViewModelProvider.notifier).activeQuery;
+    if (activeQuery.isNotEmpty) {
+      _searchController.text = activeQuery;
+    }
+  }
+
+  @override
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
@@ -39,6 +48,7 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
   }
 
   void _onSearchChanged(String val) {
+    setState(() {});
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 350), () {
       if (!mounted) return;

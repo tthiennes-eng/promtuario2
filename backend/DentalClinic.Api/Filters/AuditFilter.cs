@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using System.Security.Claims;
@@ -56,8 +57,13 @@ public class AuditFilter : IAsyncActionFilter
             {
                 var statusCode = resultContext.Exception != null && !resultContext.ExceptionHandled
                     ? 500
-                    : (resultContext.Result as IStatusCodeActionResult)?.StatusCode
-                      ?? context.HttpContext.Response.StatusCode;
+                    : resultContext.Result switch
+                    {
+                        ForbidResult => StatusCodes.Status403Forbidden,
+                        ChallengeResult => StatusCodes.Status401Unauthorized,
+                        IStatusCodeActionResult s when s.StatusCode.HasValue => s.StatusCode.Value,
+                        _ => context.HttpContext.Response.StatusCode
+                    };
 
                 var rawAcao = $"{method} {path}";
                 var acao = rawAcao.Length > 100 ? rawAcao[..100] : rawAcao;

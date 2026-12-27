@@ -143,9 +143,9 @@ builder.Services.AddAuthentication(x =>
             if (userRepo == null) return;
 
             var user = await userRepo.GetByIdAsync(userId);
-            if (user == null || !user.IsActive || user.IsLockedOut)
+            if (user == null || !user.IsActive)
             {
-                context.Fail("Usuário inativo, bloqueado ou inexistente.");
+                context.Fail("Usuário inativo ou inexistente.");
                 return;
             }
 
@@ -221,6 +221,7 @@ builder.Services.AddCors(options =>
             policy.WithOrigins(allowedOrigins)
                 .AllowAnyMethod()
                 .AllowAnyHeader()
+                .WithExposedHeaders("X-Total-Count")
                 .AllowCredentials();
         }
         else if (builder.Environment.IsDevelopment())
@@ -228,13 +229,15 @@ builder.Services.AddCors(options =>
             policy.SetIsOriginAllowed(origin => IsSafeDevOrigin(origin, allowLanInDev))
                 .AllowAnyMethod()
                 .AllowAnyHeader()
+                .WithExposedHeaders("X-Total-Count")
                 .AllowCredentials();
         }
         else
         {
             policy.WithOrigins("https://localhost")
                 .AllowAnyMethod()
-                .AllowAnyHeader();
+                .AllowAnyHeader()
+                .WithExposedHeaders("X-Total-Count");
         }
     });
 });

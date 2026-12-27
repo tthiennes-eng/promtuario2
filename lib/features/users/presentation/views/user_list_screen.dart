@@ -21,6 +21,15 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
   final _searchController = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    final activeQuery = ref.read(userManagementViewModelProvider.notifier).activeQuery;
+    if (activeQuery != null && activeQuery.isNotEmpty) {
+      _searchController.text = activeQuery;
+    }
+  }
+
+  @override
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
@@ -28,6 +37,7 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
   }
 
   void _onSearchChanged(String value) {
+    setState(() {});
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 300), () {
       if (mounted) {
@@ -41,7 +51,9 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
     final usersAsync = ref.watch(userManagementViewModelProvider);
     final currentUser = ref.watch(authViewModelProvider).user;
     final isCurrentAdmin = currentUser?.role == UserRole.admin;
-    final activeRole = ref.read(userManagementViewModelProvider.notifier).activeRole;
+    final notifier = ref.read(userManagementViewModelProvider.notifier);
+    final activeRole = notifier.activeRole;
+    final activeQuery = notifier.activeQuery;
 
     return Scaffold(
       appBar: AppBar(
@@ -65,17 +77,50 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
               controller: _searchController,
               hintText: 'Buscar por nome ou e-mail...',
               leading: const Icon(Icons.search),
+              trailing: [
+                if (_searchController.text.isNotEmpty || (activeQuery != null && activeQuery.isNotEmpty))
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    tooltip: 'Limpar busca',
+                    onPressed: () {
+                      _searchDebounce?.cancel();
+                      _searchController.clear();
+                      setState(() {});
+                      notifier.search('');
+                    },
+                  ),
+              ],
               onChanged: _onSearchChanged,
             ),
           ),
-          if (activeRole != null)
+          if (activeRole != null || (activeQuery != null && activeQuery.isNotEmpty))
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: InputChip(
-                  label: Text('Perfil: ${activeRole.displayName}'),
-                  onDeleted: () => ref.read(userManagementViewModelProvider.notifier).filterByRole(null),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (activeRole != null)
+                      InputChip(
+                        label: Text('Perfil: ${activeRole.displayName}'),
+                        onDeleted: () {
+                          notifier.filterByRole(null);
+                          setState(() {});
+                        },
+                      ),
+                    if (activeQuery != null && activeQuery.isNotEmpty)
+                      InputChip(
+                        label: Text('Busca: "$activeQuery"'),
+                        onDeleted: () {
+                          _searchDebounce?.cancel();
+                          _searchController.clear();
+                          notifier.search('');
+                          setState(() {});
+                        },
+                      ),
+                  ],
                 ),
               ),
             ),

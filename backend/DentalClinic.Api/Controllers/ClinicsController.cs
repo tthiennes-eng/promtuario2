@@ -177,6 +177,23 @@ public class ClinicsController : ControllerBase
         return null;
     }
 
+    private static readonly SemaphoreSlim ClinicMutationLock = new(1, 1);
+
+    private static bool IsUniqueViolation(Microsoft.EntityFrameworkCore.DbUpdateException ex)
+    {
+        Exception? cur = ex;
+        while (cur != null)
+        {
+            if (cur is Npgsql.PostgresException pg && pg.SqlState == "23505")
+                return true;
+            if (cur.Message.Contains("23505", StringComparison.OrdinalIgnoreCase) ||
+                cur.Message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase))
+                return true;
+            cur = cur.InnerException;
+        }
+        return false;
+    }
+
     /// <summary>
     /// Cadastra uma nova clínica/departamento.
     /// </summary>
@@ -190,6 +207,7 @@ public class ClinicsController : ControllerBase
         var metadataJson = SerializeMetadata(request.Metadata, request.MetadataJson, out var hasMetadata);
         var specialty = ParseSpecialty(request.Specialty);
 
+        await ClinicMutationLock.WaitAsync();
         try
         {
             var allClinics = (await _repository.GetAllAsync(includeInactive: true)).ToList();
@@ -251,6 +269,14 @@ public class ClinicsController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            return Conflict(new { message = "Já existe uma clínica cadastrada com este nome." });
+        }
+        finally
+        {
+            ClinicMutationLock.Release();
+        }
     }
 
     /// <summary>
@@ -263,28 +289,29 @@ public class ClinicsController : ControllerBase
         var validationError = ValidateRequest(request, out var startHour, out var endHour, out var slotDuration);
         if (validationError != null) return BadRequest(new { message = validationError });
 
-        var allClinics = (await _repository.GetAllAsync(includeInactive: true)).ToList();
-        var clinic = await _repository.GetByIdAsync(id);
-        if (clinic == null && LegacyDeterministicClinicNames.TryGetValue(id, out var legacyName))
-        {
-            var legacyTarget = NormalizeClinicName(legacyName);
-            var matched = allClinics.FirstOrDefault(c => NormalizeClinicName(c.Name) == legacyTarget);
-            if (matched != null)
-            {
-                clinic = await _repository.GetByIdAsync(matched.Id);
-            }
-        }
-        if (clinic == null) return NotFound();
-
-        var normalizedName = NormalizeClinicName(request.Name);
-        if (allClinics.Any(c => c.Id != clinic.Id && NormalizeClinicName(c.Name) == normalizedName))
-            return Conflict(new { message = "Já existe outra clínica cadastrada com este nome." });
-
         var metadataJson = SerializeMetadata(request.Metadata, request.MetadataJson, out var hasMetadata);
         var specialty = ParseSpecialty(request.Specialty);
 
+        await ClinicMutationLock.WaitAsync();
         try
         {
+            var allClinics = (await _repository.GetAllAsync(includeInactive: true)).ToList();
+            var clinic = await _repository.GetByIdAsync(id);
+            if (clinic == null && LegacyDeterministicClinicNames.TryGetValue(id, out var legacyName))
+            {
+                var legacyTarget = NormalizeClinicName(legacyName);
+                var matched = allClinics.FirstOrDefault(c => NormalizeClinicName(c.Name) == legacyTarget);
+                if (matched != null)
+                {
+                    clinic = await _repository.GetByIdAsync(matched.Id);
+                }
+            }
+            if (clinic == null) return NotFound();
+
+            var normalizedName = NormalizeClinicName(request.Name);
+            if (allClinics.Any(c => c.Id != clinic.Id && NormalizeClinicName(c.Name) == normalizedName))
+                return Conflict(new { message = "Já existe outra clínica cadastrada com este nome." });
+
             clinic.UpdateBasic(
                 request.Name,
                 request.Description,
@@ -306,6 +333,14 @@ public class ClinicsController : ControllerBase
         catch (InvalidOperationException ex)
         {
             return BadRequest(new { message = ex.Message });
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            return Conflict(new { message = "Já existe outra clínica cadastrada com este nome." });
+        }
+        finally
+        {
+            ClinicMutationLock.Release();
         }
     }
 

@@ -41,6 +41,7 @@ import '../../features/settings/presentation/views/settings_screen.dart';
 import '../../features/notifications/presentation/views/notification_list_screen.dart';
 import '../../features/audit/presentation/views/audit_log_screen.dart';
 import '../../features/patients/presentation/views/patient_history_screen.dart';
+import '../../features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import '../providers/providers.dart';
 import '../widgets/app_shell.dart';
 
@@ -105,11 +106,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         final isAdminOrCoordinator =
             role == UserRole.admin || role == UserRole.coordenador;
         final isSupervisor = isAdminOrCoordinator || role == UserRole.professor;
-        if (location.startsWith('/dashboard/pending-approvals') && !isSupervisor) {
+        if ((location.startsWith('/dashboard/pending-approvals') ||
+                location.startsWith('/dashboard/reports')) &&
+            !isSupervisor) {
           return '/dashboard';
         }
         if ((location.startsWith('/dashboard/users') ||
-                location.startsWith('/dashboard/reports') ||
                 location.startsWith('/dashboard/clinics')) &&
             !isAdminOrCoordinator) {
           return '/dashboard';
@@ -275,7 +277,7 @@ class _ProntuarioRouteResolver extends ConsumerStatefulWidget {
 }
 
 class _ProntuarioRouteResolverState extends ConsumerState<_ProntuarioRouteResolver> {
-  late Future<Patient?> _patientFuture;
+  late Future<Patient> _patientFuture;
 
   @override
   void initState() {
@@ -291,24 +293,33 @@ class _ProntuarioRouteResolverState extends ConsumerState<_ProntuarioRouteResolv
     }
   }
 
-  Future<Patient?> _loadPatient() async {
-    try {
-      return await ref
-          .read(patientRepositoryProvider)
-          .getPatientById(widget.patientId);
-    } catch (_) {
-      return null;
-    }
+  Future<Patient> _loadPatient() {
+    return ref.read(patientRepositoryProvider).getPatientById(widget.patientId);
+  }
+
+  void _retry() {
+    setState(() {
+      _patientFuture = _loadPatient();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<Patient?>(
+    return FutureBuilder<Patient>(
       future: _patientFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (snapshot.hasError) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Prontuário')),
+            body: ClinicalSheetErrorView(
+              error: snapshot.error!,
+              onRetry: _retry,
+            ),
           );
         }
         final patient = snapshot.data;

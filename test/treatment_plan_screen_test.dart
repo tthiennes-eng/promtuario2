@@ -14,7 +14,7 @@ import 'package:promt/features/prontuario/presentation/views/treatment_plan_scre
 
 class _FakeProceduresRepo implements IProceduresRepository {
   @override
-  Future<List<Clinic>> getClinics({bool onlyActive = false}) async => const [];
+  Future<List<Clinic>> getClinics({bool onlyActive = false, bool throwOnRemoteError = false}) async => const [];
   @override
   Future<List<Procedure>> getAllProcedures() async => const [];
   @override

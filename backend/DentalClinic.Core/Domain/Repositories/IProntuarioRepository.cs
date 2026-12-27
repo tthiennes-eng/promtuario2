@@ -16,6 +16,8 @@ public interface IProntuarioRepository
     Task UpdateEvolutionAsync(Evolution evolution);
     Task<bool> TrySignEvolutionAsync(Guid evolutionId, Guid professorId, DateTime signedAt) =>
         Task.FromResult(false);
+    Task<bool> TryDeleteUnsignedEvolutionAsync(Guid evolutionId) =>
+        Task.FromResult(false);
     Task DeleteEvolutionAsync(Evolution evolution);
 
     // Documentos

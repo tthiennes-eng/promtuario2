@@ -140,6 +140,20 @@ public static class DatabaseBootstrap
             }
         }
 
+        // Helper idempotente que evita criar índices duplicados em bancos novos onde o EF Core já criou "IX_*"
+        static string EnsureIndexSql(string tableName, string legacyIndexName, string efIndexName, string createIndexStatement) => $@"
+            DO $$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_indexes
+                    WHERE schemaname = 'public'
+                      AND lower(tablename) = lower('{tableName}')
+                      AND lower(indexname) IN (lower('{legacyIndexName}'), lower('{efIndexName}'))
+                ) THEN
+                    {createIndexStatement}
+                END IF;
+            END $$;";
+
         // Garante colunas opcionais e índices em bancos legados de pacientes
         ExecRawDdl(@"
             ALTER TABLE IF EXISTS public.pacientes
@@ -173,10 +187,12 @@ public static class DatabaseBootstrap
                 ALTER COLUMN endereco_cidade DROP NOT NULL,
                 ALTER COLUMN endereco_estado DROP NOT NULL,
                 ALTER COLUMN endereco_cep DROP NOT NULL;
-            CREATE UNIQUE INDEX IF NOT EXISTS ix_pacientes_codigo_prontuario
-                ON public.pacientes (codigo_prontuario)
-                WHERE codigo_prontuario IS NOT NULL AND codigo_prontuario <> '';
-        ", "pacientes_schema");
+        " + EnsureIndexSql(
+            "pacientes",
+            "ix_pacientes_codigo_prontuario",
+            "IX_pacientes_codigo_prontuario",
+            "CREATE UNIQUE INDEX ix_pacientes_codigo_prontuario ON public.pacientes (codigo_prontuario) WHERE codigo_prontuario IS NOT NULL AND codigo_prontuario <> '';"),
+            "pacientes_schema");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.prontuario_fichas (
@@ -192,9 +208,12 @@ public static class DatabaseBootstrap
             );
             ALTER TABLE IF EXISTS public.prontuario_fichas
                 ADD COLUMN IF NOT EXISTS dupla_responsavel character varying(255) NULL;
-            CREATE UNIQUE INDEX IF NOT EXISTS ix_prontuario_fichas_paciente_tipo_versao
-                ON public.prontuario_fichas (paciente_id, tipo, versao);
-        ", "prontuario_fichas");
+        " + EnsureIndexSql(
+            "prontuario_fichas",
+            "ix_prontuario_fichas_paciente_tipo_versao",
+            "IX_prontuario_fichas_paciente_id_tipo_versao",
+            "CREATE UNIQUE INDEX ix_prontuario_fichas_paciente_tipo_versao ON public.prontuario_fichas (paciente_id, tipo, versao);"),
+            "prontuario_fichas");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.odontogramas (
@@ -206,9 +225,12 @@ public static class DatabaseBootstrap
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
-            CREATE UNIQUE INDEX IF NOT EXISTS ix_odontogramas_paciente_id
-                ON public.odontogramas (paciente_id);
-        ", "odontogramas");
+        " + EnsureIndexSql(
+            "odontogramas",
+            "ix_odontogramas_paciente_id",
+            "IX_odontogramas_paciente_id",
+            "CREATE UNIQUE INDEX ix_odontogramas_paciente_id ON public.odontogramas (paciente_id);"),
+            "odontogramas");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.anamneses (
@@ -219,9 +241,12 @@ public static class DatabaseBootstrap
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
-            CREATE UNIQUE INDEX IF NOT EXISTS ix_anamneses_paciente_id
-                ON public.anamneses (paciente_id);
-        ", "anamneses");
+        " + EnsureIndexSql(
+            "anamneses",
+            "ix_anamneses_paciente_id",
+            "IX_anamneses_paciente_id",
+            "CREATE UNIQUE INDEX ix_anamneses_paciente_id ON public.anamneses (paciente_id);"),
+            "anamneses");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.receitas (
@@ -261,12 +286,14 @@ public static class DatabaseBootstrap
                 ""CreatedByUserId"" uuid NOT NULL,
                 ""Status"" integer NOT NULL DEFAULT 1,
                 ""ResponsiblePair"" character varying(255) NULL,
+                ""ApprovedAt"" timestamp with time zone NULL,
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT now(),
                 ""UpdatedAt"" timestamp with time zone NULL
             );
             ALTER TABLE IF EXISTS public.""TreatmentPlans""
                 ADD COLUMN IF NOT EXISTS ""CreatedByUserId"" uuid NULL,
-                ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL;
+                ADD COLUMN IF NOT EXISTS ""ResponsiblePair"" character varying(255) NULL,
+                ADD COLUMN IF NOT EXISTS ""ApprovedAt"" timestamp with time zone NULL;
             DO $$
             BEGIN
                 IF EXISTS (
@@ -284,9 +311,12 @@ public static class DatabaseBootstrap
                  WHERE ""CreatedByUserId"" IS NULL;
                 ALTER TABLE public.""TreatmentPlans"" ALTER COLUMN ""CreatedByUserId"" SET NOT NULL;
             END $$;
-            CREATE INDEX IF NOT EXISTS ix_treatment_plans_patient_id
-                ON public.""TreatmentPlans"" (""PatientId"");
-        ", "TreatmentPlans");
+        " + EnsureIndexSql(
+            "TreatmentPlans",
+            "ix_treatment_plans_patient_id",
+            "IX_TreatmentPlans_PatientId",
+            @"CREATE INDEX ix_treatment_plans_patient_id ON public.""TreatmentPlans"" (""PatientId"");"),
+            "TreatmentPlans");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.""TreatmentItems"" (
@@ -303,9 +333,12 @@ public static class DatabaseBootstrap
             );
             ALTER TABLE IF EXISTS public.""TreatmentItems""
                 ADD COLUMN IF NOT EXISTS ""Observation"" character varying(1000) NULL;
-            CREATE INDEX IF NOT EXISTS ix_treatment_items_plan_id
-                ON public.""TreatmentItems"" (""TreatmentPlanId"");
-        ", "TreatmentItems");
+        " + EnsureIndexSql(
+            "TreatmentItems",
+            "ix_treatment_items_plan_id",
+            "IX_TreatmentItems_TreatmentPlanId",
+            @"CREATE INDEX ix_treatment_items_plan_id ON public.""TreatmentItems"" (""TreatmentPlanId"");"),
+            "TreatmentItems");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.patient_change_logs (
@@ -317,9 +350,12 @@ public static class DatabaseBootstrap
                 changes_json jsonb NOT NULL DEFAULT '{}'::jsonb,
                 dupla_responsavel character varying(255) NULL
             );
-            CREATE INDEX IF NOT EXISTS ix_patient_change_logs_patient_id
-                ON public.patient_change_logs (patient_id, timestamp DESC);
-        ", "patient_change_logs");
+        " + EnsureIndexSql(
+            "patient_change_logs",
+            "ix_patient_change_logs_patient_id",
+            "IX_patient_change_logs_patient_id_timestamp",
+            "CREATE INDEX ix_patient_change_logs_patient_id ON public.patient_change_logs (patient_id, timestamp DESC);"),
+            "patient_change_logs");
 
         // Garante que tabelas legadas recebam dupla_responsavel (cada comando isolado para evitar rollback em cascata)
         foreach (var (stepName, ddl) in new (string, string)[]
@@ -353,9 +389,12 @@ public static class DatabaseBootstrap
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
-            CREATE INDEX IF NOT EXISTS ix_notificacoes_usuario_lida
-                ON public.notificacoes (usuario_id, lida);
-        ", "notificacoes");
+        " + EnsureIndexSql(
+            "notificacoes",
+            "ix_notificacoes_usuario_lida",
+            "IX_notificacoes_usuario_id_lida",
+            "CREATE INDEX ix_notificacoes_usuario_lida ON public.notificacoes (usuario_id, lida);"),
+            "notificacoes");
 
         ExecRawDdl(@"
             CREATE TABLE IF NOT EXISTS public.procedimentos (
@@ -368,9 +407,12 @@ public static class DatabaseBootstrap
                 criado_em timestamp with time zone NOT NULL DEFAULT now(),
                 atualizado_em timestamp with time zone NULL
             );
-            CREATE INDEX IF NOT EXISTS ix_procedimentos_codigo
-                ON public.procedimentos (codigo);
-        ", "procedimentos");
+        " + EnsureIndexSql(
+            "procedimentos",
+            "ix_procedimentos_codigo",
+            "IX_procedimentos_codigo",
+            "CREATE INDEX ix_procedimentos_codigo ON public.procedimentos (codigo);"),
+            "procedimentos");
 
         // Bloco isolado: executa CADA comando DDL/UPDATE de public.clinicas em transação independente
         void ExecClinicSql(string sql, string step)
@@ -428,10 +470,10 @@ public static class DatabaseBootstrap
             ("default_procedimentos_valor", @"ALTER TABLE IF EXISTS public.procedimentos ALTER COLUMN valor_base SET DEFAULT 0;"),
             ("default_clinicas_localizacao", @"ALTER TABLE IF EXISTS public.clinicas ALTER COLUMN localizacao SET DEFAULT '';"),
             ("default_usuarios_ativo", @"ALTER TABLE IF EXISTS public.usuarios ALTER COLUMN ativo SET DEFAULT true;"),
-            ("idx_user_sessions_token", @"CREATE UNIQUE INDEX IF NOT EXISTS ix_user_sessions_token ON public.""UserSessions"" (""Token"");"),
-            ("idx_user_sessions_user_id", @"CREATE INDEX IF NOT EXISTS ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");"),
-            ("idx_logs_auditoria_data_hora", @"CREATE INDEX IF NOT EXISTS ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);"),
-            ("idx_lista_espera_resolvido", @"CREATE INDEX IF NOT EXISTS ix_lista_espera_resolvido ON public.lista_espera (resolvido);"),
+            ("idx_user_sessions_token", EnsureIndexSql("UserSessions", "ix_user_sessions_token", "IX_UserSessions_Token", @"CREATE UNIQUE INDEX ix_user_sessions_token ON public.""UserSessions"" (""Token"");")),
+            ("idx_user_sessions_user_id", EnsureIndexSql("UserSessions", "ix_user_sessions_user_id", "IX_UserSessions_UserId", @"CREATE INDEX ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");")),
+            ("idx_logs_auditoria_data_hora", EnsureIndexSql("logs_auditoria", "ix_logs_auditoria_data_hora", "IX_logs_auditoria_data_hora", "CREATE INDEX ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);")),
+            ("idx_lista_espera_resolvido", EnsureIndexSql("lista_espera", "ix_lista_espera_resolvido", "IX_lista_espera_resolvido", "CREATE INDEX ix_lista_espera_resolvido ON public.lista_espera (resolvido);")),
         })
         {
             ExecRawDdl(ddl, stepName);
@@ -518,7 +560,14 @@ public static class DatabaseBootstrap
                              SELECT 1 FROM public.""TreatmentPlans"" tp WHERE tp.""Id"" = ti.""TreatmentPlanId""
                          );
                         IF NOT EXISTS (
-                            SELECT 1 FROM pg_constraint WHERE conname = 'fk_treatment_items_treatment_plans'
+                            SELECT 1
+                            FROM pg_constraint con
+                            JOIN pg_class rel ON rel.oid = con.conrelid
+                            JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+                            WHERE ns.nspname = 'public'
+                              AND rel.relname = 'TreatmentItems'
+                              AND con.contype = 'f'
+                              AND lower(con.conname) IN ('fk_treatment_items_treatment_plans', 'fk_treatmentitems_treatmentplans_treatmentplanid')
                         ) THEN
                             ALTER TABLE public.""TreatmentItems""
                                 ADD CONSTRAINT fk_treatment_items_treatment_plans
@@ -594,9 +643,17 @@ public static class DatabaseBootstrap
                     ALTER TABLE public.evolucoes DROP CONSTRAINT evolucoes_prontuario_id_fkey;
                 END IF;
             END $$;
-            CREATE INDEX IF NOT EXISTS ix_evolucoes_data_atendimento ON public.evolucoes (data_atendimento DESC);
-            CREATE INDEX IF NOT EXISTS ix_evolucoes_assinatura ON public.evolucoes (assinatura_professor_digital);
-        ", "evolucoes_schema");
+        " + EnsureIndexSql(
+            "evolucoes",
+            "ix_evolucoes_data_atendimento",
+            "IX_evolucoes_data_atendimento",
+            "CREATE INDEX ix_evolucoes_data_atendimento ON public.evolucoes (data_atendimento DESC);")
+          + EnsureIndexSql(
+            "evolucoes",
+            "ix_evolucoes_assinatura",
+            "IX_evolucoes_assinatura_professor_digital",
+            "CREATE INDEX ix_evolucoes_assinatura ON public.evolucoes (assinatura_professor_digital);"),
+            "evolucoes_schema");
 
         // Backfill idempotente de código de prontuário e ordem_cadastro (sem qualquer limpeza destrutiva - CRIT-01)
         try
@@ -682,10 +739,12 @@ public static class DatabaseBootstrap
                     END IF;
                 END IF;
             END $$;
-            CREATE UNIQUE INDEX IF NOT EXISTS ix_pacientes_ordem_cadastro
-                ON public.pacientes (ordem_cadastro)
-                WHERE ordem_cadastro > 0;
-        ", "pacientes_ordem_cadastro_seq_sync");
+        " + EnsureIndexSql(
+            "pacientes",
+            "ix_pacientes_ordem_cadastro",
+            "IX_pacientes_ordem_cadastro",
+            "CREATE UNIQUE INDEX ix_pacientes_ordem_cadastro ON public.pacientes (ordem_cadastro) WHERE ordem_cadastro > 0;"),
+            "pacientes_ordem_cadastro_seq_sync");
 
         var defaultClinicNames = new[]
         {
@@ -946,6 +1005,29 @@ public static class DatabaseBootstrap
         {
             logger.LogWarning(legacyClinicEx, "Aviso ao migrar clínicas legadas.");
         }
+
+        // Garante índice único case-insensitive em public.clinicas (apenas se não houver duplicatas legadas)
+        ExecRawDdl(@"
+            DO $$
+            BEGIN
+                IF to_regclass('public.clinicas') IS NOT NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM pg_indexes
+                       WHERE schemaname = 'public'
+                         AND lower(tablename) = 'clinicas'
+                         AND lower(indexname) = 'ix_clinicas_nome_lower_unique'
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM public.clinicas
+                       GROUP BY lower(trim(nome))
+                       HAVING count(*) > 1
+                   ) THEN
+                    CREATE UNIQUE INDEX ix_clinicas_nome_lower_unique
+                        ON public.clinicas (lower(trim(nome)));
+                END IF;
+            END $$;
+        ", "idx_clinicas_nome_lower_unique");
 
         // Seed de usuários opt-in estritamente via configuração/variáveis de ambiente (sem senhas hardcoded - CRIT-06)
         var enableDefaultAdmin = config.GetValue<bool>("Seed:EnableDefaultAdmin", false);

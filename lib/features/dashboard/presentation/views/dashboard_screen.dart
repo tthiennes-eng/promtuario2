@@ -216,13 +216,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 final cols = constraints.maxWidth > 760
                     ? 3
                     : (constraints.maxWidth > 480 ? 2 : 1);
-                return GridView.count(
+                return GridView(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  crossAxisCount: cols,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 14,
-                  childAspectRatio: cols == 1 ? 3.2 : (cols == 2 ? 2.4 : 2.35),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 14,
+                    mainAxisExtent: 118,
+                  ),
                   children: [
                     _buildStatCard(
                       'Pacientes',

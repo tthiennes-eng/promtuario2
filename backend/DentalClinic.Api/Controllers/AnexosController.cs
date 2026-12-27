@@ -53,6 +53,38 @@ public class AnexosController : ControllerBase
         _patientRepository = patientRepository;
     }
 
+    private static readonly HashSet<string> AdministrativeAttachmentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TCLE",
+        "Encaminhamento",
+        "Documento Administrativo"
+    };
+
+    private static bool IsAdministrativeOnly(ClaimsPrincipal? user) =>
+        PatientAccessGuard.IsAdministrativeRole(user) && !PatientAccessGuard.IsClinicalRole(user);
+
+    private static bool IsDicomExtension(string? fileNameOrExt)
+    {
+        if (string.IsNullOrWhiteSpace(fileNameOrExt)) return false;
+        var ext = fileNameOrExt.StartsWith('.') ? fileNameOrExt : Path.GetExtension(fileNameOrExt);
+        return ext.Equals(".dcm", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".dicom", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsAllowedForAdministrativeRole(string? tipo, string? nome, string? url = null) =>
+        !string.IsNullOrWhiteSpace(tipo)
+        && AdministrativeAttachmentTypes.Contains(tipo.Trim())
+        && !IsDicomExtension(nome)
+        && !IsDicomExtension(url);
+
+    private async Task<bool> IsPatientActiveForNonAdminAsync(Guid pacienteId)
+    {
+        if (_patientRepository == null || PatientAccessGuard.IsAdminOrCoordinator(User))
+            return true;
+        var patient = await _patientRepository.GetByIdAsync(pacienteId);
+        return patient != null && patient.IsActive;
+    }
+
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff",
@@ -161,13 +193,6 @@ public class AnexosController : ControllerBase
         if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var parsedUserId))
             return Unauthorized();
 
-        if (_patientRepository != null)
-        {
-            var patient = await _patientRepository.GetByIdAsync(pacienteId);
-            if (patient == null || !patient.IsActive)
-                return NotFound(new { message = "Paciente não encontrado ou inativo." });
-        }
-
         var normalizedExt = extension.ToLowerInvariant();
         var resolvedTipo = string.IsNullOrWhiteSpace(tipo)
             ? (normalizedExt is ".txt" or ".md" or ".csv" or ".json" or ".xml" or ".log" or ".rtf" or ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx"
@@ -176,6 +201,19 @@ public class AnexosController : ControllerBase
             : tipo.Trim();
         if (resolvedTipo.Length > 50)
             resolvedTipo = resolvedTipo[..50];
+
+        if (IsAdministrativeOnly(User) &&
+            (!AdministrativeAttachmentTypes.Contains(resolvedTipo) || IsDicomExtension(normalizedExt)))
+        {
+            return Forbid();
+        }
+
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(pacienteId);
+            if (patient == null || !patient.IsActive)
+                return NotFound(new { message = "Paciente não encontrado ou inativo." });
+        }
 
         var safeNome = Path.GetFileName(file.FileName);
         if (safeNome.Length > 255)
@@ -244,15 +282,27 @@ public class AnexosController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> GetByPaciente(Guid pacienteId)
     {
-        var canAccess = PatientAccessGuard.IsAdministrativeRole(User)
-            || await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
-        if (!canAccess)
+        var isAdminOnly = IsAdministrativeOnly(User);
+        if (isAdminOnly)
         {
-            return Forbid();
+            if (!await IsPatientActiveForNonAdminAsync(pacienteId))
+                return Forbid();
+        }
+        else
+        {
+            var canAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository);
+            if (!canAccess)
+                return Forbid();
         }
 
         var anexos = await _anexoRepository.GetByPacienteIdAsync(pacienteId);
+        if (isAdminOnly)
+        {
+            anexos = anexos
+                .Where(a => IsAllowedForAdministrativeRole(a.Tipo, a.Nome, a.Url))
+                .ToList();
+        }
         return Ok(anexos);
     }
 
@@ -266,12 +316,20 @@ public class AnexosController : ControllerBase
         var anexo = await _anexoRepository.GetByIdAsync(id);
         if (anexo == null) return NotFound();
 
-        var canAccess = PatientAccessGuard.IsAdministrativeRole(User)
-            || await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
-        if (!canAccess)
+        if (IsAdministrativeOnly(User))
         {
-            return Forbid();
+            if (!await IsPatientActiveForNonAdminAsync(anexo.PacienteId))
+                return Forbid();
+
+            if (!IsAllowedForAdministrativeRole(anexo.Tipo, anexo.Nome, anexo.Url))
+                return Forbid();
+        }
+        else
+        {
+            var canAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository);
+            if (!canAccess)
+                return Forbid();
         }
 
         var safeFileName = Path.GetFileName(anexo.Url);

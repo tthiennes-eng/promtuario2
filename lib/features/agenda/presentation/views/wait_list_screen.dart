@@ -9,6 +9,8 @@ import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 class WaitListScreen extends ConsumerWidget {
@@ -23,7 +25,39 @@ class WaitListScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final waitListAsync = ref.watch(waitListViewModelProvider(clinicId));
+    final normalizedClinicId = clinicId.trim();
+    if (normalizedClinicId.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Fila de Espera'),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.local_hospital_outlined, size: 56, color: Colors.grey),
+                const SizedBox(height: 12),
+                const Text(
+                  'Selecione uma clínica na Agenda para visualizar a Fila de Espera.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 15),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () => context.go('/dashboard/agenda'),
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  label: const Text('Ir para a Agenda'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final waitListAsync = ref.watch(waitListViewModelProvider(normalizedClinicId));
     final canManageAgenda =
         ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? false;
 
@@ -41,7 +75,7 @@ class WaitListScreen extends ConsumerWidget {
                   final entry = entries[index];
                   return _WaitListCard(
                     entry: entry,
-                    clinicId: clinicId,
+                    clinicId: normalizedClinicId,
                     canManageAgenda: canManageAgenda,
                   );
                 },
@@ -49,12 +83,12 @@ class WaitListScreen extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => ClinicalSheetErrorView(
           error: err,
-          onRetry: () => ref.invalidate(waitListViewModelProvider(clinicId)),
+          onRetry: () => ref.invalidate(waitListViewModelProvider(normalizedClinicId)),
         ),
       ),
       floatingActionButton: canManageAgenda
           ? FloatingActionButton.extended(
-              onPressed: () => _showAddEntryDialog(context, ref),
+              onPressed: () => _showAddEntryDialog(context, ref, normalizedClinicId),
               label: const Text('Adicionar à Fila'),
               icon: const Icon(Icons.person_add_alt_1),
             )
@@ -75,12 +109,12 @@ class WaitListScreen extends ConsumerWidget {
     );
   }
 
-  void _showAddEntryDialog(BuildContext context, WidgetRef ref) {
+  void _showAddEntryDialog(BuildContext context, WidgetRef ref, String effectiveClinicId) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     showDialog<void>(
       context: context,
       builder: (_) => _AddWaitListDialog(
-        clinicId: clinicId,
+        clinicId: effectiveClinicId,
         messenger: messenger,
       ),
     );
@@ -128,74 +162,76 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
     final livePatientsAsync = ref.watch(patientViewModelProvider);
     return AlertDialog(
       title: const Text('Adicionar à Lista de Espera'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          livePatientsAsync.when(
-            data: (patients) {
-              final safeSelectedId = patients.any((p) => p.id == _selectedPatientId)
-                  ? _selectedPatientId
-                  : null;
-              return DropdownButtonFormField<String>(
-                key: ValueKey('waitlist_patient_$safeSelectedId'),
-                initialValue: safeSelectedId,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Paciente'),
-                items: patients
-                    .map(
-                      (p) => DropdownMenuItem(
-                        value: p.id,
-                        child: Text(p.fullName, overflow: TextOverflow.ellipsis),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (val) {
-                  if (val == null) return;
-                  final match = patients.where((p) => p.id == val).firstOrNull;
-                  setState(() {
-                    _selectedPatientId = val;
-                    _selectedPatientName = match?.fullName ?? 'Paciente';
-                  });
-                },
-              );
-            },
-            loading: () => const LinearProgressIndicator(),
-            error: (err, _) => Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Erro ao carregar pacientes: $err',
-                    style: const TextStyle(color: Colors.red),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            livePatientsAsync.when(
+              data: (patients) {
+                final safeSelectedId = patients.any((p) => p.id == _selectedPatientId)
+                    ? _selectedPatientId
+                    : null;
+                return DropdownButtonFormField<String>(
+                  key: ValueKey('waitlist_patient_$safeSelectedId'),
+                  initialValue: safeSelectedId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Paciente'),
+                  items: patients
+                      .map(
+                        (p) => DropdownMenuItem(
+                          value: p.id,
+                          child: Text(p.fullName, overflow: TextOverflow.ellipsis),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (val) {
+                    if (val == null) return;
+                    final match = patients.where((p) => p.id == val).firstOrNull;
+                    setState(() {
+                      _selectedPatientId = val;
+                      _selectedPatientName = match?.fullName ?? 'Paciente';
+                    });
+                  },
+                );
+              },
+              loading: () => const LinearProgressIndicator(),
+              error: (err, _) => Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Erro ao carregar pacientes: $err',
+                      style: const TextStyle(color: Colors.red),
+                    ),
                   ),
-                ),
-                TextButton(
-                  onPressed: () => ref.read(patientViewModelProvider.notifier).refresh(),
-                  child: const Text('Tentar novamente'),
-                ),
-              ],
+                  TextButton(
+                    onPressed: () => ref.read(patientViewModelProvider.notifier).refresh(),
+                    child: const Text('Tentar novamente'),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<String>(
-            initialValue: _selectedPriority,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Prioridade'),
-            items: ['Normal', 'Prioritário', 'Urgente']
-                .map((p) => DropdownMenuItem(value: p, child: Text(p)))
-                .toList(),
-            onChanged: (val) => setState(() => _selectedPriority = val ?? 'Normal'),
-          ),
-          const SizedBox(height: 16),
-          TextFormField(
-            decoration: const InputDecoration(labelText: 'Especialidade Necessária'),
-            onChanged: (val) => _specialty = val,
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _obsController,
-            decoration: const InputDecoration(labelText: 'Observações'),
-          ),
-        ],
+            const SizedBox(height: 16),
+            DropdownButtonFormField<String>(
+              initialValue: _selectedPriority,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Prioridade'),
+              items: ['Normal', 'Prioritário', 'Urgente']
+                  .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                  .toList(),
+              onChanged: (val) => setState(() => _selectedPriority = val ?? 'Normal'),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              decoration: const InputDecoration(labelText: 'Especialidade Necessária'),
+              onChanged: (val) => _specialty = val,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _obsController,
+              decoration: const InputDecoration(labelText: 'Observações'),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -267,9 +303,13 @@ class _WaitListCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final patients = ref.watch(patientViewModelProvider).valueOrNull ?? const <Patient>[];
-    final orderMap = computePatientRegistrationOrderMap(patients);
+    final fullOrderMap = ref.read(patientViewModelProvider.notifier).fullRegistrationOrderMap;
+    final orderMap = <String, int>{
+      ...computePatientRegistrationOrderMap(patients),
+      ...fullOrderMap,
+    };
     final matchedPatient = patients.where((p) => p.id == entry.patientId).firstOrNull;
-    final regOrder = orderMap[entry.patientId];
+    final regOrder = matchedPatient?.registrationOrder ?? orderMap[entry.patientId];
     final code = matchedPatient?.displayProntuarioCode;
 
     return Card(
@@ -330,9 +370,13 @@ class _WaitListCard extends ConsumerWidget {
             ? PopupMenuButton<String>(
                 onSelected: (val) async {
                   if (val == 'schedule') {
+                    final clinics =
+                        ref.read(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
+                    final matchedClinic = clinics.where((c) => c.id == clinicId).firstOrNull;
                     context.push(
                       '/dashboard/agenda/add',
                       extra: {
+                        if (matchedClinic != null) 'clinic': matchedClinic,
                         'patientId': entry.patientId,
                         'patientName': entry.patientName,
                       },

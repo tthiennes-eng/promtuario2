@@ -16,7 +16,7 @@ import 'package:promt/features/prontuario/presentation/views/prontuario_screen.d
 
 class _FakeProceduresRepository implements IProceduresRepository {
   @override
-  Future<List<Clinic>> getClinics({bool onlyActive = false}) async => const [];
+  Future<List<Clinic>> getClinics({bool onlyActive = false, bool throwOnRemoteError = false}) async => const [];
 
   @override
   Future<void> saveClinic(Clinic clinic) async {}

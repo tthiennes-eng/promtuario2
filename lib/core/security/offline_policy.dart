@@ -53,12 +53,15 @@ class OfflinePolicy {
     if (error is SocketException) return true;
     if (error is DioException) {
       if (error.response != null) return false;
+      if (error.type == DioExceptionType.badCertificate ||
+          error.type == DioExceptionType.cancel) {
+        return false;
+      }
       return error.type == DioExceptionType.connectionTimeout ||
           error.type == DioExceptionType.connectionError ||
           error.type == DioExceptionType.receiveTimeout ||
           error.type == DioExceptionType.sendTimeout ||
-          error.error is SocketException ||
-          error.response == null;
+          error.error is SocketException;
     }
     return false;
   }
@@ -135,7 +138,11 @@ class OfflinePolicy {
 
     try {
       final tempDir = await getTemporaryDirectory();
-      for (final subDirName in const ['sigodonto_mobile_upload', 'file_picker']) {
+      for (final subDirName in const [
+        'sigodonto_mobile_upload',
+        'sigodonto_mobile_preview',
+        'file_picker',
+      ]) {
         final subDir = Directory(p.join(tempDir.path, subDirName));
         if (await subDir.exists()) {
           try {
@@ -152,6 +159,7 @@ class OfflinePolicy {
               '.dcm', '.dicom', '.pdf', '.doc', '.docx', '.xls', '.xlsx',
               '.txt', '.md', '.csv', '.json', '.xml', '.rtf', '.tif', '.tiff',
               '.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif', '.heic',
+              '.log', '.bin',
             }.contains(ext)) {
               try {
                 await entity.delete();

@@ -63,7 +63,24 @@ public class ProntuarioController : ControllerBase
             patientId,
             _appointmentRepository,
             _prontuarioRepository,
-            _treatmentPlanRepository);
+            _treatmentPlanRepository,
+            _patientRepository);
+
+    private async Task<bool> CanAccessAdministrativeSheetAsync(Guid patientId)
+    {
+        var isAdminOrStaff = DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
+                             || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
+        if (!isAdminOrStaff)
+            return await CanAccessPatientClinicallyAsync(patientId);
+
+        if (_patientRepository != null && !DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdminOrCoordinator(User))
+        {
+            var patient = await _patientRepository.GetByIdAsync(patientId);
+            if (patient == null || !patient.IsActive)
+                return false;
+        }
+        return true;
+    }
 
     private static bool IsAdministrativeSheetType(string sheetType) =>
         string.Equals(sheetType, "tcle", StringComparison.OrdinalIgnoreCase) ||
@@ -378,9 +395,7 @@ public class ProntuarioController : ControllerBase
 
         if (IsAdministrativeSheetType(trimmed))
         {
-            var isAdminOrStaff = DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
-                                 || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
-            if (!isAdminOrStaff && !await CanAccessPatientClinicallyAsync(patientId))
+            if (!await CanAccessAdministrativeSheetAsync(patientId))
                 return Forbid();
         }
         else
@@ -490,9 +505,7 @@ public class ProntuarioController : ControllerBase
 
         if (IsAdministrativeSheetType(trimmed))
         {
-            var isAdminOrStaff = DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
-                                 || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
-            if (!isAdminOrStaff && !await CanAccessPatientClinicallyAsync(patientId))
+            if (!await CanAccessAdministrativeSheetAsync(patientId))
                 return Forbid();
         }
         else if (!await CanAccessPatientClinicallyAsync(patientId))

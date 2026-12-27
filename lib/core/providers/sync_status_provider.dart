@@ -374,7 +374,9 @@ class SyncCoordinator {
       }
     }
 
-    // Limpa o proprietário da fila offline quando não restarem pendências, liberando o próximo usuário.
+    // Limpa o proprietário da fila offline quando não restarem pendências;
+    // _buildQueueOwnerCheck permite novos rascunhos da sessão atual com ownerId == null,
+    // e logout()/handleSessionExpired()/login() carimbam o proprietário se surgirem novas pendências.
     final remaining = await computePendingSyncSummary(db);
     if (remaining.total == 0) {
       await _ref.read(storageServiceProvider).savePendingQueueOwnerId(null);

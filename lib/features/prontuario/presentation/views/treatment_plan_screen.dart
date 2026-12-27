@@ -1184,12 +1184,13 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
     final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[])
         .where((c) => c.isActive)
         .toList();
-    final users = ref.watch(userManagementViewModelProvider).valueOrNull ?? const <User>[];
+    final users = ref.watch(activeUsersLookupProvider).valueOrNull ?? const <User>[];
     final supervisors = users
         .where((u) =>
-            u.role == UserRole.professor ||
-            u.role == UserRole.admin ||
-            u.role == UserRole.coordenador)
+            u.isActive &&
+            (u.role == UserRole.professor ||
+                u.role == UserRole.admin ||
+                u.role == UserRole.coordenador))
         .toList();
 
     final safeProcedure =

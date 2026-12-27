@@ -340,6 +340,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
     if (OfflineDemoSession.isActive || OfflineDemoSession.isDemoUserId(state.user?.id)) {
       return;
     }
+    final expiringUser = state.user;
     unawaited(ref.read(realtimeServiceProvider).stop().catchError((_) {}));
     if (!OfflinePolicy.isOfflineModeEnabled) {
       unawaited(
@@ -350,17 +351,29 @@ class AuthViewModel extends StateNotifier<AuthState> {
       );
       unawaited(OfflinePolicy.purgeMobileLocalArtifacts().catchError((_) {}));
     } else {
-      unawaited(
-        ref.read(databaseProvider).clearSyncedUserCache(clearAll: false).catchError((_) {}),
-      );
+      unawaited(_cleanupDesktopOnSessionExpired(expiringUser));
     }
-    if (state.user != null) {
+    if (expiringUser != null) {
       state = AuthState(
         isInitialized: true,
         errorMessage: 'Sua sessão expirou. Faça login novamente.',
       );
       _resetSessionUiState();
     }
+  }
+
+  Future<void> _cleanupDesktopOnSessionExpired(User? expiringUser) async {
+    try {
+      final db = ref.read(databaseProvider);
+      final storage = ref.read(storageServiceProvider);
+      await db.clearSyncedUserCache(clearAll: false);
+      if (expiringUser != null && await db.hasUnsyncedLocalData()) {
+        final currentOwner = await storage.getPendingQueueOwnerId();
+        if (currentOwner == null || currentOwner.isEmpty) {
+          await storage.savePendingQueueOwnerId(expiringUser.id);
+        }
+      }
+    } catch (_) {}
   }
 }
 

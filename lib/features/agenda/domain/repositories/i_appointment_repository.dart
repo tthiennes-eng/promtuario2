@@ -8,6 +8,7 @@ abstract class IAppointmentRepository {
     required DateTime start,
     required DateTime end,
     String? clinicId,
+    bool throwOnRemoteError = false,
   });
 
   /// Recupera a fila de pacientes na ordem cronológica de cadastro,

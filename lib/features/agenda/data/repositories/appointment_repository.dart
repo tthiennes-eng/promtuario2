@@ -78,6 +78,7 @@ class AppointmentRepository implements IAppointmentRepository {
     required DateTime start,
     required DateTime end,
     String? clinicId,
+    bool throwOnRemoteError = false,
   }) async {
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
     final remoteClinicNames = <String, String>{};
@@ -142,7 +143,7 @@ class AppointmentRepository implements IAppointmentRepository {
       );
     } on DioException catch (e) {
       final status = e.response?.statusCode;
-      if (status == 401 || status == 403) rethrow;
+      if (status == 401 || status == 403 || throwOnRemoteError) rethrow;
       if (!offlineAllowed) {
         if (OfflinePolicy.isConnectivityError(e)) {
           throw const OfflineDisabledException();
@@ -151,6 +152,7 @@ class AppointmentRepository implements IAppointmentRepository {
       }
       _logger.warning('Erro na busca remota: $e');
     } catch (e) {
+      if (throwOnRemoteError) rethrow;
       if (!offlineAllowed) {
         if (OfflinePolicy.isConnectivityError(e)) {
           throw const OfflineDisabledException();
@@ -565,19 +567,47 @@ class AppointmentRepository implements IAppointmentRepository {
             );
           } on DioException catch (rescheduleErr) {
             final rs = rescheduleErr.response?.statusCode;
-            if (rs == 404) rethrow; // Deixa cair no fluxo de criação offline abaixo
-            if (rs == 403) {
-              // Mantém pendente (isSynced=false) para usuário autorizado sincronizar.
-              _logger.info('Reagendamento offline ${entity.id} mantido pendente após HTTP 403.');
-              continue;
-            }
-            if (rs == 400 || rs == 409) {
+            if (rs == 404) {
+              rethrow; // Deixa cair no fluxo de criação offline abaixo
+            } else if (rs == 403) {
+              // Se o horário no servidor já coincide com o local, não houve reagendamento
+              // (ex.: Aluno iniciou/finalizou atendimento offline): prossegue para PATCH /start|/finish|/arrival.
+              bool timesMatchServer = false;
+              try {
+                final serverRes = await _apiClient.instance.get('/appointments/${entity.id}');
+                if (serverRes.statusCode == 200 && serverRes.data is Map) {
+                  final serverAppt = _appointmentFromJson(
+                    Map<String, dynamic>.from(serverRes.data as Map),
+                  );
+                  final startDiff = serverAppt.startTime
+                      .toUtc()
+                      .difference(entity.startTime.toUtc())
+                      .inSeconds
+                      .abs();
+                  final endDiff = serverAppt.endTime
+                      .toUtc()
+                      .difference(entity.endTime.toUtc())
+                      .inSeconds
+                      .abs();
+                  timesMatchServer = startDiff <= 1 && endDiff <= 1;
+                }
+              } catch (_) {}
+              if (!timesMatchServer) {
+                // Mantém pendente (isSynced=false) para usuário autorizado sincronizar o reagendamento.
+                _logger.info('Reagendamento offline ${entity.id} mantido pendente após HTTP 403.');
+                continue;
+              }
+              _logger.info(
+                'PUT /reschedule retornou 403 para ${entity.id}, mas horários coincidem com o servidor; prosseguindo para sincronizar status.',
+              );
+            } else if (rs == 400 || rs == 409) {
               // Horário rejeitado pelo servidor: reconcilia do servidor em vez de marcar horário rejeitado como sincronizado.
               await _reconcileFromServer(entity.id, allowDeleteOnNotFound: false);
               _logger.info('Reagendamento ${entity.id} rejeitado (HTTP $rs) e reconciliado com o servidor.');
               continue;
+            } else {
+              rethrow;
             }
-            rethrow;
           }
         }
 

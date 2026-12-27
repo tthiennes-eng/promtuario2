@@ -21,10 +21,10 @@ public class UserSessionRepository : IUserSessionRepository
         var raw = token.Trim();
         var hashed = UserSession.HashToken(raw);
 
-        // Retorna também sessões revogadas para detecção de reuso/replay (HIGH-04)
-        // Suporta correspondência por hash SHA-256 (padrão) e legado em texto plano para transição suave.
+        // Retorna também sessões revogadas para detecção de reuso/replay (HIGH-04).
+        // Compara exclusivamente contra o hash SHA-256 para impedir ataques Pass-the-Hash caso hashes vazem do banco.
         return await _context.UserSessions
-            .FirstOrDefaultAsync(s => s.Token == hashed || s.Token == raw);
+            .FirstOrDefaultAsync(s => s.Token == hashed);
     }
 
     public async Task<bool> HasActiveSessionAsync(Guid userId)

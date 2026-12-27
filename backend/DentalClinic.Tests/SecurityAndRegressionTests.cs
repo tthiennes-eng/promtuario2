@@ -711,20 +711,21 @@ public class SecurityAndRegressionTests
             await db.SaveChangesAsync();
 
             var receptionistId = Guid.NewGuid();
+            var professorId = Guid.NewGuid();
             var unlinkedStudentId = Guid.NewGuid();
             var controller = new AnexosController(
                 storage, anexoRepo, cfg, NullLogger<AnexosController>.Instance,
                 apptRepo, null, prontRepo, planRepo);
 
-            // Recepcionista envia .md e .dcm (extensões antes divergentes entre Controller e LocalStorageService)
+            // Recepcionista envia .md como Documento Administrativo (permitido) e é bloqueado em .dcm / Radiografia
             controller.WithUser("Receptionist", receptionistId);
-            await using var mdStream = new MemoryStream(Encoding.UTF8.GetBytes("# Laudo radiográfico\nSem alterações."));
-            var mdFile = new FormFile(mdStream, 0, mdStream.Length, "file", "laudo.md")
+            await using var mdStream = new MemoryStream(Encoding.UTF8.GetBytes("# Termo administrativo\nAssinado."));
+            var mdFile = new FormFile(mdStream, 0, mdStream.Length, "file", "termo.md")
             {
                 Headers = new HeaderDictionary(),
                 ContentType = "text/markdown"
             };
-            var uploadMd = Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, mdFile, "Documento"));
+            var uploadMd = Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, mdFile, "Documento Administrativo"));
             var uploadedMd = Assert.IsType<Anexo>(uploadMd.Value);
 
             await using var dcmStream = new MemoryStream(new byte[140]);
@@ -733,14 +734,24 @@ public class SecurityAndRegressionTests
                 Headers = new HeaderDictionary(),
                 ContentType = "application/dicom"
             };
-            Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, dcmFile, "Radiografia"));
+            Assert.IsType<ForbidResult>(await controller.Upload(patient.Id, dcmFile, "Radiografia"));
+            Assert.IsType<ForbidResult>(await controller.Upload(patient.Id, dcmFile, "TCLE"));
 
-            // Recepcionista consegue listar e baixar o exame que enviou
+            // Professor envia .dcm (Radiografia clínica) confirmando alinhamento entre Controller e LocalStorageService
+            controller.WithUser("Professor", professorId);
+            dcmStream.Position = 0;
+            var uploadDcm = Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, dcmFile, "Radiografia"));
+            var uploadedDcm = Assert.IsType<Anexo>(uploadDcm.Value);
+
+            // Recepcionista lista e baixa apenas o documento administrativo, nunca a radiografia clínica
+            controller.WithUser("Receptionist", receptionistId);
             var listRes = Assert.IsType<OkObjectResult>(await controller.GetByPaciente(patient.Id));
             var list = Assert.IsAssignableFrom<IEnumerable<Anexo>>(listRes.Value).ToList();
-            Assert.Equal(2, list.Count);
+            Assert.Single(list);
+            Assert.Equal(uploadedMd.Id, list[0].Id);
             var fileRes = Assert.IsType<PhysicalFileResult>(await controller.GetFile(uploadedMd.Id));
-            Assert.Equal("laudo.md", fileRes.FileDownloadName);
+            Assert.Equal("termo.md", fileRes.FileDownloadName);
+            Assert.IsType<ForbidResult>(await controller.GetFile(uploadedDcm.Id));
 
             // Aluno sem vínculo continua bloqueado (IDOR protegido)
             controller.WithUser("Student", unlinkedStudentId);

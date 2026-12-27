@@ -606,18 +606,20 @@ public class AppointmentsController : ControllerBase
             ? request.ProfessorId.Value
             : null;
 
+        User? studentUser = null;
         if (effectiveStudentId.HasValue)
         {
-            var studentUser = await _userRepository.GetByIdAsync(effectiveStudentId.Value);
+            studentUser = await _userRepository.GetByIdAsync(effectiveStudentId.Value);
             if (studentUser == null || !studentUser.IsActive)
                 return BadRequest("O aluno selecionado não existe ou está inativo.");
             if (!HasRole(studentUser, UserRole.Student))
                 return BadRequest("O usuário selecionado para aluno não possui perfil de Aluno.");
         }
 
+        User? professorUser = null;
         if (effectiveProfessorId.HasValue)
         {
-            var professorUser = await _userRepository.GetByIdAsync(effectiveProfessorId.Value);
+            professorUser = await _userRepository.GetByIdAsync(effectiveProfessorId.Value);
             if (professorUser == null || !professorUser.IsActive)
                 return BadRequest("O professor selecionado não existe ou está inativo.");
             if (!HasRole(professorUser, UserRole.Professor)
@@ -625,6 +627,18 @@ public class AppointmentsController : ControllerBase
                 && !HasRole(professorUser, UserRole.Admin))
                 return BadRequest("O usuário selecionado para supervisão não possui perfil docente.");
         }
+
+        var resolvedStudentName = !string.IsNullOrWhiteSpace(request.StudentName)
+            ? request.StudentName.Trim()
+            : studentUser?.Name?.Trim();
+        if (resolvedStudentName != null && resolvedStudentName.Length > 200)
+            return BadRequest("O nome do aluno/dupla deve ter no máximo 200 caracteres.");
+
+        var resolvedProfessorName = !string.IsNullOrWhiteSpace(request.ProfessorName)
+            ? request.ProfessorName.Trim()
+            : professorUser?.Name?.Trim();
+        if (resolvedProfessorName != null && resolvedProfessorName.Length > 200)
+            return BadRequest("O nome do professor supervisor deve ter no máximo 200 caracteres.");
 
         var doctorId = Guid.Empty;
         var seenDoctorCandidates = new HashSet<Guid>();
@@ -657,16 +671,26 @@ public class AppointmentsController : ControllerBase
 
         var effectiveClinicId = clinic.Id;
         Appointment appointment;
+        // Adquire lock de paciente SEMPRE antes dos locks de data para evitar corrida com anonimização LGPD sem deadlock
+        using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(request.PatientId))
         using (await AcquireBookingLockAsync(startTime, endTime))
         {
+            var freshPatient = await _patientRepository.GetByIdAsync(request.PatientId);
+            if (freshPatient == null || !freshPatient.IsActive)
+                return BadRequest("Não é possível agendar atendimento para um paciente inativo ou inexistente.");
+
+            var freshClinic = await _clinicRepository.GetByIdAsync(effectiveClinicId);
+            if (freshClinic == null || !freshClinic.IsActive)
+                return BadRequest("Não é possível agendar atendimento em uma clínica inativa.");
+
             var conflict = await CheckSchedulingConflictAsync(
                 effectiveClinicId,
-                clinic.MaxCapacity,
+                freshClinic.MaxCapacity,
                 request.PatientId,
                 effectiveStudentId,
-                request.StudentName,
+                resolvedStudentName,
                 effectiveProfessorId,
-                request.ProfessorName,
+                resolvedProfessorName,
                 startTime,
                 endTime);
             if (conflict != null)
@@ -681,9 +705,9 @@ public class AppointmentsController : ControllerBase
                 safeProcedure,
                 safeNotes,
                 effectiveStudentId,
-                request.StudentName,
+                resolvedStudentName,
                 effectiveProfessorId,
-                request.ProfessorName);
+                resolvedProfessorName);
 
             await _appointmentRepository.AddAsync(appointment);
         }

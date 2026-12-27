@@ -159,7 +159,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
         scrollDirection: Axis.vertical,
         child: DataTable(
           columnSpacing: 20,
-          headingRowHeight: 60,
+          headingRowHeight: 68,
           dataRowMinHeight: 76,
           dataRowMaxHeight: 84,
           headingRowColor: WidgetStateProperty.all(
@@ -175,9 +175,20 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(c.name, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      Text(
+                        c.name,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
                       if (c.location.isNotEmpty)
-                        Text(c.location, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.normal, color: Colors.grey)),
+                        Text(
+                          c.location,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.normal, color: Colors.grey),
+                        ),
                     ],
                   ),
                 ),
@@ -357,137 +368,144 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (sheetCtx) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      builder: (sheetCtx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(sheetCtx).size.height * 0.88,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(appt.patientName.toUpperCase(), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Color(0xFF006494))),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(appt.patientName.toUpperCase(), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Color(0xFF006494))),
+                    ),
+                    Chip(label: Text(appt.status.displayName, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                  ],
                 ),
-                Chip(label: Text(appt.status.displayName, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                const SizedBox(height: 18),
+                if (appt.patientRegistrationOrder != null || appt.patientProntuarioCode != null)
+                  _infoRow(
+                    Icons.badge_outlined,
+                    'Prontuário / Ordem de Cadastro',
+                    [
+                      if (appt.patientProntuarioCode != null) appt.patientProntuarioCode!,
+                      if (appt.patientRegistrationOrder != null) 'Cadastro #${appt.patientRegistrationOrder}',
+                    ].join(' • '),
+                  ),
+                _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime.toLocal())} às ${DateFormat('HH:mm').format(appt.endTime.toLocal())}'),
+                _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
+                _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Aguardando aluno'),
+                _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),
+                if (appt.notes != null && appt.notes!.isNotEmpty) _infoRow(Icons.notes, 'Observações', appt.notes!),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetCtx);
+                        _openProntuarioFor(appt);
+                      },
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494)),
+                      icon: const Icon(Icons.folder_shared_outlined, size: 18),
+                      label: const Text('Abrir Prontuário'),
+                    ),
+                    if (canStudentClaim)
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: Colors.teal.shade700),
+                        onPressed: () async {
+                          Navigator.pop(sheetCtx);
+                          final claimed = await showClaimAppointmentDialog(
+                            context: context,
+                            ref: ref,
+                            appointment: appt,
+                          );
+                          if (claimed && mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Atendimento de ${appt.patientName} assumido! Prontuário liberado.'),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.assignment_ind_outlined, size: 18),
+                        label: const Text('Assumir Atendimento'),
+                      ),
+                    if (canManageAgenda && !isTerminal)
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(sheetCtx);
+                          final assigned = await showAssignStudentDialog(
+                            context: context,
+                            ref: ref,
+                            appointment: appt,
+                          );
+                          if (assigned && mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Aluno atribuído ao agendamento com sucesso.'),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.school_outlined, size: 18),
+                        label: Text(isUnassigned ? 'Atribuir Aluno' : 'Trocar Aluno'),
+                      ),
+                    if (canManageAgenda &&
+                        appt.arrivalTime == null &&
+                        !isTerminal)
+                      OutlinedButton.icon(
+                        onPressed: () => _runAction(sheetCtx, () => notifier.registerArrival(appt.id), 'Chegada registrada.'),
+                        icon: const Icon(Icons.hail, size: 18),
+                        label: const Text('Chegada'),
+                      ),
+                    if (canActOnStartFinish &&
+                        (appt.status == AppointmentStatus.scheduled ||
+                            appt.status == AppointmentStatus.confirmed ||
+                            appt.status == AppointmentStatus.arrived))
+                      OutlinedButton.icon(
+                        onPressed: () => _runAction(sheetCtx, () => notifier.registerStart(appt.id), 'Atendimento iniciado.'),
+                        icon: const Icon(Icons.play_arrow, size: 18),
+                        label: const Text('Iniciar'),
+                      ),
+                    if (canActOnStartFinish && appt.status == AppointmentStatus.inProgress)
+                      OutlinedButton.icon(
+                        onPressed: () => _runAction(sheetCtx, () => notifier.registerFinish(appt.id), 'Atendimento finalizado.'),
+                        icon: const Icon(Icons.done_all, size: 18),
+                        label: const Text('Finalizar'),
+                      ),
+                    if (canManageAgenda &&
+                        appt.status != AppointmentStatus.noShow &&
+                        appt.status != AppointmentStatus.missed &&
+                        appt.status != AppointmentStatus.cancelled &&
+                        appt.status != AppointmentStatus.completed)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                        onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.noShow), 'Falta registrada.'),
+                        icon: const Icon(Icons.person_off, size: 18),
+                        label: const Text('Falta'),
+                      ),
+                    if (canManageAgenda && appt.status != AppointmentStatus.cancelled && appt.status != AppointmentStatus.completed)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: Colors.grey.shade700),
+                        onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.cancelled), 'Agendamento cancelado.'),
+                        icon: const Icon(Icons.cancel, size: 18),
+                        label: const Text('Cancelar'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
               ],
             ),
-            const SizedBox(height: 18),
-            if (appt.patientRegistrationOrder != null || appt.patientProntuarioCode != null)
-              _infoRow(
-                Icons.badge_outlined,
-                'Prontuário / Ordem de Cadastro',
-                [
-                  if (appt.patientProntuarioCode != null) appt.patientProntuarioCode!,
-                  if (appt.patientRegistrationOrder != null) 'Cadastro #${appt.patientRegistrationOrder}',
-                ].join(' • '),
-              ),
-            _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime.toLocal())} às ${DateFormat('HH:mm').format(appt.endTime.toLocal())}'),
-            _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
-            _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Aguardando aluno'),
-            _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),
-            if (appt.notes != null && appt.notes!.isNotEmpty) _infoRow(Icons.notes, 'Observações', appt.notes!),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  onPressed: () {
-                    Navigator.pop(sheetCtx);
-                    _openProntuarioFor(appt);
-                  },
-                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF006494)),
-                  icon: const Icon(Icons.folder_shared_outlined, size: 18),
-                  label: const Text('Abrir Prontuário'),
-                ),
-                if (canStudentClaim)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: Colors.teal.shade700),
-                    onPressed: () async {
-                      Navigator.pop(sheetCtx);
-                      final claimed = await showClaimAppointmentDialog(
-                        context: context,
-                        ref: ref,
-                        appointment: appt,
-                      );
-                      if (claimed && mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Atendimento de ${appt.patientName} assumido! Prontuário liberado.'),
-                            backgroundColor: Colors.green,
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.assignment_ind_outlined, size: 18),
-                    label: const Text('Assumir Atendimento'),
-                  ),
-                if (canManageAgenda && !isTerminal)
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(sheetCtx);
-                      final assigned = await showAssignStudentDialog(
-                        context: context,
-                        ref: ref,
-                        appointment: appt,
-                      );
-                      if (assigned && mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Aluno atribuído ao agendamento com sucesso.'),
-                            backgroundColor: Colors.green,
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.school_outlined, size: 18),
-                    label: Text(isUnassigned ? 'Atribuir Aluno' : 'Trocar Aluno'),
-                  ),
-                if (canManageAgenda &&
-                    appt.arrivalTime == null &&
-                    !isTerminal)
-                  OutlinedButton.icon(
-                    onPressed: () => _runAction(sheetCtx, () => notifier.registerArrival(appt.id), 'Chegada registrada.'),
-                    icon: const Icon(Icons.hail, size: 18),
-                    label: const Text('Chegada'),
-                  ),
-                if (canActOnStartFinish &&
-                    (appt.status == AppointmentStatus.scheduled ||
-                        appt.status == AppointmentStatus.confirmed ||
-                        appt.status == AppointmentStatus.arrived))
-                  OutlinedButton.icon(
-                    onPressed: () => _runAction(sheetCtx, () => notifier.registerStart(appt.id), 'Atendimento iniciado.'),
-                    icon: const Icon(Icons.play_arrow, size: 18),
-                    label: const Text('Iniciar'),
-                  ),
-                if (canActOnStartFinish && appt.status == AppointmentStatus.inProgress)
-                  OutlinedButton.icon(
-                    onPressed: () => _runAction(sheetCtx, () => notifier.registerFinish(appt.id), 'Atendimento finalizado.'),
-                    icon: const Icon(Icons.done_all, size: 18),
-                    label: const Text('Finalizar'),
-                  ),
-                if (canManageAgenda &&
-                    appt.status != AppointmentStatus.noShow &&
-                    appt.status != AppointmentStatus.missed &&
-                    appt.status != AppointmentStatus.cancelled &&
-                    appt.status != AppointmentStatus.completed)
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
-                    onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.noShow), 'Falta registrada.'),
-                    icon: const Icon(Icons.person_off, size: 18),
-                    label: const Text('Falta'),
-                  ),
-                if (canManageAgenda && appt.status != AppointmentStatus.cancelled && appt.status != AppointmentStatus.completed)
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.grey.shade700),
-                    onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.cancelled), 'Agendamento cancelado.'),
-                    icon: const Icon(Icons.cancel, size: 18),
-                    label: const Text('Cancelar'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-          ],
+          ),
         ),
       ),
     );

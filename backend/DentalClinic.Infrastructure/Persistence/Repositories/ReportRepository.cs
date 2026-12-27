@@ -83,7 +83,7 @@ public class ReportRepository : IReportRepository
 
         var pendingAlerts = await _context.Evolutions
             .AsNoTracking()
-            .CountAsync(e => !e.IsSignedByProfessor);
+            .CountAsync(e => !e.IsSignedByProfessor && e.Patient != null && e.Patient.IsActive);
 
         // Consulta única dos últimos 6 meses em vez de 6 CountAsync sequenciais (LOW-02)
         var firstMonthBrazil = new DateTime(todayBrazil.Year, todayBrazil.Month, 1).AddMonths(-5);
@@ -570,6 +570,13 @@ public class ReportRepository : IReportRepository
 
         var scopedPatientIds = patients.Select(p => p.Id).ToHashSet();
         var scopedPatients = patients;
+
+        // Exclui registros de pacientes inativos/anonimizados das 5 coleções carregadas antes do escopo de pacientes
+        filteredAppointments = filteredAppointments.Where(a => scopedPatientIds.Contains(a.PatientId)).ToList();
+        filteredEvolutions = filteredEvolutions.Where(e => scopedPatientIds.Contains(e.PatientId)).ToList();
+        filteredPrescriptions = filteredPrescriptions.Where(p => scopedPatientIds.Contains(p.PatientId)).ToList();
+        filteredCertificates = filteredCertificates.Where(c => scopedPatientIds.Contains(c.PatientId)).ToList();
+        filteredWaitList = filteredWaitList.Where(w => scopedPatientIds.Contains(w.PatientId)).ToList();
 
         var filteredPlans = periodPlans.Where(p => scopedPatientIds.Contains(p.PatientId)).ToList();
         var odontograms = periodOdontograms.Where(o => scopedPatientIds.Contains(o.PatientId)).ToList();
@@ -1751,7 +1758,11 @@ public class ReportRepository : IReportRepository
             ["patientDataset"] = patientDataset,
         };
 
-        if (!hadLoadError)
+        if (hadLoadError)
+        {
+            payload["partialData"] = true;
+        }
+        else
         {
             _cache?.Set(cacheKey, payload, new MemoryCacheEntryOptions
             {
@@ -1769,16 +1780,31 @@ public class ReportRepository : IReportRepository
                 ? dt.ToUniversalTime()
                 : DateTime.SpecifyKind(dt, DateTimeKind.Utc);
 
+    private static bool IsMissingSchemaError(Exception ex)
+    {
+        Exception? cur = ex;
+        while (cur != null)
+        {
+            if (cur is Npgsql.PostgresException pg &&
+                (pg.SqlState == "42P01" || pg.SqlState == "42703"))
+            {
+                return true;
+            }
+            cur = cur.InnerException;
+        }
+        return false;
+    }
+
     private async Task<List<T>> SafeLoadAsync<T>(Func<Task<List<T>>> loader, Action? onError = null)
     {
         try
         {
             return await loader();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsMissingSchemaError(ex))
         {
             onError?.Invoke();
-            _logger?.LogWarning(ex, "Falha ao carregar dados de {EntityType} para relatório.", typeof(T).Name);
+            _logger?.LogWarning(ex, "Tabela ou coluna ausente ao carregar dados de {EntityType} para relatório (SqlState 42P01/42703).", typeof(T).Name);
             return new List<T>();
         }
     }

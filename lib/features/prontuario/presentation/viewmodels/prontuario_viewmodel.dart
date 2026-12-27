@@ -44,12 +44,12 @@ class ProntuarioViewModel extends StateNotifier<AsyncValue<Odontogram?>> {
       final List<ToothCondition> updatedTeeth = List.from(current.teeth);
       final surfacesToUpdate = newCondition.surfaces.toSet();
 
-      // 1. Remove as faces atualizadas de qualquer registro existente deste dente
+      // 1. Remove as faces atualizadas (e equivalentes palatal/lingual) de qualquer registro existente deste dente
       for (int i = 0; i < updatedTeeth.length; i++) {
         if (updatedTeeth[i].toothNumber == newCondition.toothNumber) {
           final remaining = updatedTeeth[i]
               .surfaces
-              .where((s) => !surfacesToUpdate.contains(s))
+              .where((s) => !surfacesToUpdate.any((target) => surfacesEquivalent(s, target)))
               .toList();
           if (remaining.length != updatedTeeth[i].surfaces.length) {
             if (remaining.isEmpty) {

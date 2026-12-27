@@ -51,12 +51,14 @@ class Patient {
   /// Indica se os dados pessoais sensíveis (CPF, nascimento, sexo) foram ocultados
   /// pela proteção LGPD para aluno sem vínculo clínico com o paciente.
   bool get isPiiRedacted {
+    final isPlaceholderLocal = birthDate.year < 1900 ||
+        (birthDate.year == 1900 && birthDate.month == 1 && birthDate.day == 1);
     final utcBirth = birthDate.toUtc();
-    final isPlaceholderBirth = utcBirth.year < 1900 ||
+    final isPlaceholderUtc = utcBirth.year < 1900 ||
         (utcBirth.year == 1900 && utcBirth.month == 1 && utcBirth.day == 1);
     return cpf.trim().isEmpty &&
         (gender == null || gender!.trim().isEmpty) &&
-        isPlaceholderBirth;
+        (isPlaceholderLocal || isPlaceholderUtc);
   }
 
   Patient copyWith({
@@ -129,7 +131,7 @@ class Patient {
           ? ProntuarioCodeGenerator.normalize(rawCode!)
           : null,
       registrationOrder: (parsedOrder != null && parsedOrder > 0) ? parsedOrder : null,
-      birthDate: SafeDateParser.parse(json['birthDate'] ?? json['BirthDate']),
+      birthDate: SafeDateParser.parseDateOnly(json['birthDate'] ?? json['BirthDate']),
       email: (json['email'] ?? json['Email'])?.toString(),
       phone: (json['phone'] ?? json['Phone'])?.toString(),
       gender: (json['gender'] ?? json['Gender'])?.toString(),

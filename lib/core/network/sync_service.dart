@@ -157,13 +157,19 @@ class SyncService {
     final pullFailures = <String>[];
 
     try {
-      await _ref.read(proceduresRepositoryProvider).getClinics(onlyActive: false);
+      await _ref.read(proceduresRepositoryProvider).getClinics(
+            onlyActive: false,
+            throwOnRemoteError: true,
+          );
     } catch (e) {
       _logger.warning('Aviso ao baixar clínicas na sincronização: $e');
       pullFailures.add('clínicas');
     }
     try {
-      final patients = await _ref.read(patientRepositoryProvider).getPatients(page: 1);
+      final patients = await _ref.read(patientRepositoryProvider).getPatients(
+            page: 1,
+            throwOnRemoteError: true,
+          );
       patientsCount = patients.length;
     } catch (e) {
       _logger.warning('Aviso ao baixar pacientes na sincronização: $e');
@@ -174,6 +180,7 @@ class SyncService {
       final appointments = await _ref.read(appointmentRepositoryProvider).getAppointments(
             start: now.subtract(const Duration(days: 365)),
             end: now.add(const Duration(days: 180)),
+            throwOnRemoteError: true,
           );
       appointmentsCount = appointments.length;
     } catch (e) {

@@ -119,7 +119,7 @@ internal sealed class TrackingUserSessionRepo : IUserSessionRepository
     public Task<UserSession?> GetByTokenAsync(string token)
     {
         var hashed = UserSession.HashToken(token);
-        var match = _sessions.FirstOrDefault(s => s.Token == hashed || s.Token == token);
+        var match = _sessions.FirstOrDefault(s => s.Token == hashed);
         return Task.FromResult(match);
     }
 

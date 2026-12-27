@@ -120,7 +120,7 @@ public class ProntuarioRepository : IProntuarioRepository
             .Include(e => e.Professor)
             .Include(e => e.Student)
             .Include(e => e.Clinic)
-            .Where(e => !e.IsSignedByProfessor);
+            .Where(e => !e.IsSignedByProfessor && e.Patient != null && e.Patient.IsActive);
 
         if (clinicId.HasValue && clinicId.Value != Guid.Empty)
         {
@@ -182,6 +182,25 @@ public class ProntuarioRepository : IProntuarioRepository
         {
             existing.Sign(professorId, allowOverride: true);
         }
+        await _context.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<bool> TryDeleteUnsignedEvolutionAsync(Guid evolutionId)
+    {
+        if (_context.Database.IsRelational())
+        {
+            var affected = await _context.Evolutions
+                .Where(e => e.Id == evolutionId && !e.IsSignedByProfessor)
+                .ExecuteDeleteAsync();
+            return affected > 0;
+        }
+
+        var existing = await _context.Evolutions.FirstOrDefaultAsync(e => e.Id == evolutionId);
+        if (existing == null || existing.IsSignedByProfessor)
+            return false;
+
+        _context.Evolutions.Remove(existing);
         await _context.SaveChangesAsync();
         return true;
     }

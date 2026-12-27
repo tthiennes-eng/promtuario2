@@ -241,6 +241,7 @@ public class ClinicHub : Hub
     private readonly IUserRepository? _userRepository;
     private readonly IUserSessionRepository? _userSessionRepository;
     private readonly ILogAuditoriaRepository? _auditRepository;
+    private readonly IPatientRepository? _patientRepository;
 
     public ClinicHub(
         IAppointmentRepository appointmentRepository,
@@ -248,7 +249,8 @@ public class ClinicHub : Hub
         ITreatmentPlanRepository treatmentPlanRepository,
         IUserRepository? userRepository = null,
         IUserSessionRepository? userSessionRepository = null,
-        ILogAuditoriaRepository? auditRepository = null)
+        ILogAuditoriaRepository? auditRepository = null,
+        IPatientRepository? patientRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _prontuarioRepository = prontuarioRepository;
@@ -256,6 +258,7 @@ public class ClinicHub : Hub
         _userRepository = userRepository;
         _userSessionRepository = userSessionRepository;
         _auditRepository = auditRepository;
+        _patientRepository = patientRepository;
     }
 
     private async Task<User?> ValidateActiveConnectionAsync(bool requireClinicalRole = false)
@@ -290,10 +293,10 @@ public class ClinicHub : Hub
         if (_userRepository != null)
         {
             var user = await _userRepository.GetByIdAsync(userId);
-            if (user == null || !user.IsActive || user.IsLockedOut)
+            if (user == null || !user.IsActive)
             {
                 Context.Abort();
-                throw new HubException("Usuário inativo ou bloqueado.");
+                throw new HubException("Usuário inativo ou inexistente.");
             }
 
             if (requireClinicalRole)
@@ -421,6 +424,14 @@ public class ClinicHub : Hub
 
     private async Task<bool> CanAccessPatientAsync(Guid patientId, User? liveUser)
     {
+        // Pacientes inativos/anonimizados (LGPD) não podem ter grupos em tempo real nem atualizações de odontograma
+        if (_patientRepository != null)
+        {
+            var patient = await _patientRepository.GetByIdAsync(patientId);
+            if (patient == null || !patient.IsActive)
+                return false;
+        }
+
         if (liveUser != null)
         {
             var isLiveSupervisor = liveUser.Roles.Any(r =>
@@ -444,7 +455,8 @@ public class ClinicHub : Hub
             patientId,
             _appointmentRepository,
             _prontuarioRepository,
-            _treatmentPlanRepository);
+            _treatmentPlanRepository,
+            _patientRepository);
     }
 
     /// <summary>
@@ -465,12 +477,24 @@ public class ClinicHub : Hub
             return;
 
         var group = PatientGroup(parsedId);
-        await Groups.AddToGroupAsync(Context.ConnectionId, group, Context.ConnectionAborted);
+        await TryAddToTrackedGroupAsync(group);
         if (Context.ConnectionAborted.IsCancellationRequested)
             return;
 
-        // Só rastreia se a conexão ainda estiver registrada (evita vazamento após OnDisconnectedAsync)
-        TrackGroup(Context.ConnectionId, group);
+        // Revalida após adicionar/rastrear o grupo para fechar janela TOCTOU com anonimização ou perda de vínculo
+        if (!await CanAccessPatientAsync(parsedId, liveUser))
+        {
+            UntrackGroup(Context.ConnectionId, group);
+            try
+            {
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, group);
+            }
+            catch
+            {
+                // Ignora conexão já encerrada
+            }
+            throw new HubException("Acesso negado ao grupo clínico deste paciente.");
+        }
     }
 
     /// <summary>

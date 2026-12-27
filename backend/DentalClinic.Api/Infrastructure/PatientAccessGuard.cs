@@ -11,6 +11,10 @@ namespace DentalClinic.Api.Infrastructure;
 /// </summary>
 public static class PatientAccessGuard
 {
+    public static bool IsAdminOrCoordinator(ClaimsPrincipal? user) =>
+        user?.Identity?.IsAuthenticated == true &&
+        (user.IsInRole("Admin") || user.IsInRole("Coordinator"));
+
     public static bool IsSupervisorOrAdmin(ClaimsPrincipal? user) =>
         user?.Identity?.IsAuthenticated == true &&
         (user.IsInRole("Admin") || user.IsInRole("Coordinator") || user.IsInRole("Professor"));
@@ -39,9 +43,19 @@ public static class PatientAccessGuard
         Guid patientId,
         IAppointmentRepository? appointmentRepository,
         IProntuarioRepository? prontuarioRepository,
-        ITreatmentPlanRepository? treatmentPlanRepository)
+        ITreatmentPlanRepository? treatmentPlanRepository,
+        IPatientRepository? patientRepository = null)
     {
         if (user?.Identity?.IsAuthenticated != true) return false;
+
+        // Pacientes inativos/anonimizados (LGPD): bloqueia acesso clínico para perfis abaixo de Admin/Coordinator
+        if (patientRepository != null && !IsAdminOrCoordinator(user))
+        {
+            var patient = await patientRepository.GetByIdAsync(patientId);
+            if (patient == null || !patient.IsActive)
+                return false;
+        }
+
         if (IsSupervisorOrAdmin(user)) return true;
         if (!user.IsInRole("Student")) return false;
 

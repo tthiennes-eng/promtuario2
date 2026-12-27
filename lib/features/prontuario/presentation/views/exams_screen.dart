@@ -238,8 +238,17 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
         final bytes = response.data;
         if (bytes != null && bytes.isNotEmpty) {
           final tempDir = await getTemporaryDirectory();
+          final Directory targetDir;
+          if (!OfflinePolicy.isOfflineModeEnabled) {
+            targetDir = Directory(p.join(tempDir.path, 'sigodonto_mobile_preview'));
+            if (!await targetDir.exists()) {
+              await targetDir.create(recursive: true);
+            }
+          } else {
+            targetDir = tempDir;
+          }
           final safeName = ExamsScreen.buildTempAttachmentFileName(attachment);
-          final file = File(p.join(tempDir.path, safeName));
+          final file = File(p.join(targetDir.path, safeName));
           await file.writeAsBytes(bytes, flush: true);
           target = file.path;
         }
@@ -630,24 +639,24 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     }
 
     if (result == null || result.files.isEmpty) return;
-    final path = result.files.first.path;
-    if (path == null || path.isEmpty) return;
-
-    final ext = p.extension(path).replaceFirst('.', '').toLowerCase();
-    if (!_allowedDicomExtensions.contains(ext)) {
-      if (mounted) {
-        final msg = ext == 'zip'
-            ? 'Arquivos .zip não são aceitos diretamente. Extraia o ZIP e selecione um arquivo .dcm ou .dicom individual.'
-            : 'Selecione um arquivo DICOM válido (.dcm ou .dicom).';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg), backgroundColor: Colors.orange.shade800),
-        );
-      }
-      return;
-    }
-
-    final file = File(path);
     try {
+      final path = result.files.first.path;
+      if (path == null || path.isEmpty) return;
+
+      final ext = p.extension(path).replaceFirst('.', '').toLowerCase();
+      if (!_allowedDicomExtensions.contains(ext)) {
+        if (mounted) {
+          final msg = ext == 'zip'
+              ? 'Arquivos .zip não são aceitos diretamente. Extraia o ZIP e selecione um arquivo .dcm ou .dicom individual.'
+              : 'Selecione um arquivo DICOM válido (.dcm ou .dicom).';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(msg), backgroundColor: Colors.orange.shade800),
+          );
+        }
+        return;
+      }
+
+      final file = File(path);
       if (!await _validateFileSize(file)) return;
 
       if (mounted) {
@@ -682,11 +691,11 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     }
 
     if (result == null || result.files.isEmpty) return;
-    final path = result.files.first.path;
-    if (path == null || path.isEmpty) return;
-
-    final file = File(path);
     try {
+      final path = result.files.first.path;
+      if (path == null || path.isEmpty) return;
+
+      final file = File(path);
       if (!await _validateFileSize(file)) return;
 
       final defaultType = imagesOnly ? AttachmentType.image : AttachmentType.document;
@@ -1001,28 +1010,30 @@ class _CreateTextAttachmentDialogState extends State<_CreateTextAttachmentDialog
       title: const Text('Novo Arquivo de Texto / Laudo'),
       content: SizedBox(
         width: 560,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: 'Título do Arquivo',
-                hintText: 'Ex.: Laudo Radiográfico - Dente 16',
-                border: OutlineInputBorder(),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _titleController,
+                decoration: const InputDecoration(
+                  labelText: 'Título do Arquivo',
+                  hintText: 'Ex.: Laudo Radiográfico - Dente 16',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _contentController,
-              maxLines: 8,
-              decoration: const InputDecoration(
-                labelText: 'Conteúdo do Texto / Laudo',
-                hintText: 'Digite aqui o laudo ou observações do exame...',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _contentController,
+                maxLines: 8,
+                decoration: const InputDecoration(
+                  labelText: 'Conteúdo do Texto / Laudo',
+                  hintText: 'Digite aqui o laudo ou observações do exame...',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       actions: [

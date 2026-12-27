@@ -240,7 +240,6 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.Property<string>("ClosingTime")
                         .IsRequired()
-                        .ValueGeneratedOnAdd()
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasDefaultValue("18:00")
@@ -256,21 +255,18 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("descricao");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("ativo");
 
                     b.Property<string>("Location")
                         .IsRequired()
-                        .ValueGeneratedOnAdd()
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")
                         .HasDefaultValue("")
                         .HasColumnName("localizacao");
 
                     b.Property<int>("MaxCapacity")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(1)
                         .HasColumnName("capacidade");
@@ -287,20 +283,17 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.Property<string>("OpeningTime")
                         .IsRequired()
-                        .ValueGeneratedOnAdd()
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasDefaultValue("08:00")
                         .HasColumnName("horario_abertura");
 
                     b.Property<int>("SlotDurationMinutes")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(60)
                         .HasColumnName("duracao_slot_minutos");
 
                     b.Property<int>("Specialty")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(8)
                         .HasColumnName("especialidade");
@@ -387,7 +380,6 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.Property<string>("IsSignedByProfessor")
                         .IsRequired()
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("text")
                         .HasDefaultValue("")
                         .HasColumnName("assinatura_professor_digital");
@@ -569,7 +561,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("criado_em");
 
                     b.Property<bool>("IsRead")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("lida");
@@ -689,7 +680,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("sexo");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("ativo");
@@ -701,7 +691,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
                     b.Property<bool>("LgpdConsent")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("consentimento_lgpd");
@@ -717,7 +706,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("codigo_prontuario");
 
                     b.Property<int>("RegistrationOrder")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(0)
                         .HasColumnName("ordem_cadastro");
@@ -855,7 +843,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("id");
 
                     b.Property<decimal>("BaseValue")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("numeric(12,2)")
                         .HasDefaultValue(0m)
                         .HasColumnName("valor_base");
@@ -871,7 +858,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("criado_em");
 
                     b.Property<int>("EstimatedTimeMinutes")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(60)
                         .HasColumnName("tempo_estimado_minutos");
@@ -947,6 +933,9 @@ namespace DentalClinic.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1006,7 +995,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("tentativas_falhas");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("ativo");
@@ -1104,7 +1092,6 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("criado_em");
 
                     b.Property<bool>("IsResolved")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("resolvido");

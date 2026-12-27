@@ -1126,13 +1126,20 @@ class ProntuarioPdfService {
           pw.SizedBox(height: 8),
           if (patient.socialName != null && patient.socialName!.trim().isNotEmpty)
             pw.Text('Nome Social: ${patient.socialName!.trim()}', style: const pw.TextStyle(fontSize: 9)),
-          pw.Text('Código do Prontuário: ${patient.displayProntuarioCode}  |  CPF: ${patient.cpf}  |  Nascimento: ${_dateFmt.format(patient.birthDate)} ($age anos)  |  Sexo: ${patient.gender ?? "N/I"}', style: const pw.TextStyle(fontSize: 9)),
-          if (patient.susNumber != null && patient.susNumber!.isNotEmpty)
-            pw.Text('Cartão SUS: ${patient.susNumber}', style: const pw.TextStyle(fontSize: 9)),
-          if ((patient.phone != null && patient.phone!.isNotEmpty) || (patient.email != null && patient.email!.isNotEmpty))
-            pw.Text('Telefone: ${patient.phone ?? "-"}  |  E-mail: ${patient.email ?? "-"}', style: const pw.TextStyle(fontSize: 9)),
-          if (formattedAddress.isNotEmpty)
-            pw.Text('Endereço: $formattedAddress', style: const pw.TextStyle(fontSize: 9)),
+          if (patient.isPiiRedacted)
+            pw.Text(
+              'Código do Prontuário: ${patient.displayProntuarioCode}  |  Dados pessoais protegidos (LGPD)',
+              style: const pw.TextStyle(fontSize: 9),
+            )
+          else ...[
+            pw.Text('Código do Prontuário: ${patient.displayProntuarioCode}  |  CPF: ${patient.cpf}  |  Nascimento: ${_dateFmt.format(patient.birthDate)} ($age anos)  |  Sexo: ${patient.gender ?? "N/I"}', style: const pw.TextStyle(fontSize: 9)),
+            if (patient.susNumber != null && patient.susNumber!.isNotEmpty)
+              pw.Text('Cartão SUS: ${patient.susNumber}', style: const pw.TextStyle(fontSize: 9)),
+            if ((patient.phone != null && patient.phone!.isNotEmpty) || (patient.email != null && patient.email!.isNotEmpty))
+              pw.Text('Telefone: ${patient.phone ?? "-"}  |  E-mail: ${patient.email ?? "-"}', style: const pw.TextStyle(fontSize: 9)),
+            if (formattedAddress.isNotEmpty)
+              pw.Text('Endereço: $formattedAddress', style: const pw.TextStyle(fontSize: 9)),
+          ],
           pw.SizedBox(height: 12),
 
           pw.Text('0. ANAMNESE', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
@@ -1334,10 +1341,16 @@ class ProntuarioPdfService {
                 pw.Text('DADOS DO PACIENTE', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
                 pw.SizedBox(height: 6),
                 pw.Text('Nome: ${patient.fullName}  |  Prontuário: ${patient.displayProntuarioCode}', style: const pw.TextStyle(fontSize: 10)),
-                pw.Text(
-                  'CPF: ${patient.cpf.isEmpty ? "N/I" : patient.cpf}  |  Idade: $age anos  |  Telefone: ${patient.phone ?? "N/I"}',
-                  style: const pw.TextStyle(fontSize: 9.5),
-                ),
+                if (patient.isPiiRedacted)
+                  pw.Text(
+                    'Dados pessoais protegidos (LGPD)',
+                    style: const pw.TextStyle(fontSize: 9.5),
+                  )
+                else
+                  pw.Text(
+                    'CPF: ${patient.cpf.isEmpty ? "N/I" : patient.cpf}  |  Idade: $age anos  |  Telefone: ${patient.phone ?? "N/I"}',
+                    style: const pw.TextStyle(fontSize: 9.5),
+                  ),
               ],
             ),
           ),

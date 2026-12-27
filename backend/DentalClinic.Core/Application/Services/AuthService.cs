@@ -148,9 +148,6 @@ public class AuthService : IAuthService
         if (user == null || !user.IsActive)
             return Result<TokenDto>.Failure("Usuário inválido.");
 
-        if (user.IsLockedOut)
-            return Result<TokenDto>.Failure("Conta temporariamente bloqueada.");
-
         var revoked = await _sessionRepository.TryRevokeAsync(session.Id);
         if (!revoked)
         {

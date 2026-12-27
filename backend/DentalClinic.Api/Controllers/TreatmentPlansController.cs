@@ -85,7 +85,8 @@ public class TreatmentPlansController : ControllerBase
             patientId,
             _appointmentRepository,
             _prontuarioRepository,
-            _repository);
+            _repository,
+            _patientRepository);
 
     private async Task<string?> ResolveResponsiblePairAsync(Guid patientId, Guid actorUserId)
     {
@@ -613,12 +614,18 @@ public class TreatmentPlansController : ControllerBase
                 return Forbid();
             }
 
-            // Aluno não pode iniciar procedimento em plano ainda em rascunho (aguardando aprovação do professor)
+            // Em plano em rascunho (aguardando aprovação docente), não é permitido iniciar ou concluir procedimentos
             if (plan.Status == TreatmentPlanStatus.Draft &&
-                parsedStatus == TreatmentItemStatus.InProgress &&
-                !IsSupervisor())
+                (parsedStatus == TreatmentItemStatus.InProgress || parsedStatus == TreatmentItemStatus.Completed))
             {
-                return Forbid();
+                if (!IsSupervisor())
+                    return Forbid();
+
+                return Conflict(new
+                {
+                    code = "PLAN_NOT_APPROVED",
+                    message = "Aprove o plano de tratamento antes de iniciar ou concluir procedimentos."
+                });
             }
 
             if (!plan.UpdateItemStatus(itemId, parsedStatus))
@@ -684,9 +691,34 @@ public class TreatmentPlansController : ControllerBase
                 });
             }
 
-            // Após aprovado/em andamento, somente Professor, Coordenador ou Admin podem remover itens
-            if (plan.Status != TreatmentPlanStatus.Draft && !IsSupervisor())
-                return Forbid();
+            var targetItem = plan.Items.FirstOrDefault(i => i.Id == itemId);
+            if (targetItem == null)
+                return NotFound();
+
+            // Nunca permite exclusão física de procedimento já concluído (para nenhum perfil)
+            if (targetItem.Status == TreatmentItemStatus.Completed)
+            {
+                return Conflict(new
+                {
+                    code = "ITEM_COMPLETED",
+                    message = "Não é possível excluir um procedimento já concluído."
+                });
+            }
+
+            if (!IsSupervisor())
+            {
+                // Após aprovado/em andamento, somente Professor, Coordenador ou Admin podem remover itens
+                if (plan.Status != TreatmentPlanStatus.Draft)
+                    return Forbid();
+
+                // Aluno só pode excluir itens ainda pendentes
+                if (targetItem.Status != TreatmentItemStatus.Pending)
+                    return Forbid();
+
+                // Mesmo após RevertToDraft() (aditivo em plano já aprovado), aluno nunca pode excluir itens anteriores à aprovação
+                if (plan.ApprovedAt.HasValue && targetItem.CreatedAt <= plan.ApprovedAt.Value)
+                    return Forbid();
+            }
 
             if (!plan.RemoveItem(itemId)) return NotFound();
 

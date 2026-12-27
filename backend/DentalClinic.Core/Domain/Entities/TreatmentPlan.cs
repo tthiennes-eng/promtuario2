@@ -24,6 +24,7 @@ public sealed class TreatmentPlan : Entity
 
     public TreatmentPlanStatus Status { get; private set; }
     public string? ResponsiblePair { get; private set; }
+    public DateTime? ApprovedAt { get; private set; }
 
     private TreatmentPlan() { }
 
@@ -65,7 +66,25 @@ public sealed class TreatmentPlan : Entity
             return;
         }
 
-        Items.Add(TreatmentItem.Create(Id, procedureId, procedureName, value, toothNumber, observation, itemId));
+        // Planos legados já aprovados antes da coluna ApprovedAt: ancora o carimbo nos itens pré-existentes
+        if (!ApprovedAt.HasValue &&
+            (Status == TreatmentPlanStatus.Approved ||
+             Status == TreatmentPlanStatus.InProgress ||
+             Status == TreatmentPlanStatus.Completed))
+        {
+            ApprovedAt = Items.Count > 0
+                ? Items.Max(i => i.CreatedAt)
+                : (UpdatedAt ?? CreatedAt);
+        }
+
+        var item = TreatmentItem.Create(Id, procedureId, procedureName, value, toothNumber, observation, itemId);
+        // Garante ordenação estrita pós-aprovação mesmo em relógios rápidos/testes unitários
+        if (ApprovedAt.HasValue && item.CreatedAt <= ApprovedAt.Value)
+        {
+            item.CreatedAt = ApprovedAt.Value.AddTicks(1);
+        }
+
+        Items.Add(item);
         if (Status == TreatmentPlanStatus.Completed)
         {
             Status = TreatmentPlanStatus.InProgress;
@@ -77,6 +96,13 @@ public sealed class TreatmentPlan : Entity
     {
         if (Status == TreatmentPlanStatus.Approved || Status == TreatmentPlanStatus.InProgress)
         {
+            // Preserva ApprovedAt (ou ancora se legado) para impedir exclusão de itens já aprovados por alunos após aditivo
+            if (!ApprovedAt.HasValue)
+            {
+                ApprovedAt = Items.Count > 0
+                    ? Items.Max(i => i.CreatedAt)
+                    : (UpdatedAt ?? CreatedAt);
+            }
             Status = TreatmentPlanStatus.Draft;
             UpdatedAt = DateTime.UtcNow;
         }
@@ -148,9 +174,19 @@ public sealed class TreatmentPlan : Entity
         if (Status == TreatmentPlanStatus.Completed || Status == TreatmentPlanStatus.Cancelled)
             throw new InvalidOperationException("Não é possível aprovar um plano já concluído ou cancelado.");
 
+        var approvalTime = DateTime.UtcNow;
+        foreach (var item in Items)
+        {
+            if (item.CreatedAt > approvalTime)
+            {
+                approvalTime = item.CreatedAt;
+            }
+        }
+
         Status = TreatmentPlanStatus.Approved;
+        ApprovedAt = approvalTime;
         RecalculateStatusFromItems();
-        UpdatedAt = DateTime.UtcNow;
+        UpdatedAt = approvalTime;
     }
 
     public void Complete()

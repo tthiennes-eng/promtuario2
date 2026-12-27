@@ -4,7 +4,7 @@ import '../entities/procedure.dart';
 /// Contrato para o Repositório de Clínicas e Procedimentos.
 abstract class IProceduresRepository {
   /// Recupera todas as clínicas da instituição.
-  Future<List<Clinic>> getClinics({bool onlyActive = true});
+  Future<List<Clinic>> getClinics({bool onlyActive = true, bool throwOnRemoteError = false});
 
   /// Salva ou atualiza uma clínica.
   Future<void> saveClinic(Clinic clinic);

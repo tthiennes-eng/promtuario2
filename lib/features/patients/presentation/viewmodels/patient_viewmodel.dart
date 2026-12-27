@@ -55,6 +55,7 @@ class PatientViewModel extends StateNotifier<AsyncValue<List<Patient>>> {
   String _activeQuery = '';
   Map<String, int> _fullRegistrationOrderMap = const {};
 
+  String get activeQuery => _activeQuery;
   Map<String, int> get fullRegistrationOrderMap => _fullRegistrationOrderMap;
 
   /// Assina os eventos do SignalR para atualizar a lista automaticamente

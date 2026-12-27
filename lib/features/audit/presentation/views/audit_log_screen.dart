@@ -6,11 +6,38 @@ import 'package:promt/features/audit/domain/entities/audit_log.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
 /// Tela de Logs de Auditoria e Transparência (LGPD).
-class AuditLogScreen extends ConsumerWidget {
+class AuditLogScreen extends ConsumerStatefulWidget {
   const AuditLogScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AuditLogScreen> createState() => _AuditLogScreenState();
+}
+
+class _AuditLogScreenState extends ConsumerState<AuditLogScreen> {
+  bool _loadingMore = false;
+
+  Future<void> _handleLoadMore(AuditViewModel notifier) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      await notifier.loadMore();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erro ao carregar mais logs: $e'),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final logsAsync = ref.watch(auditViewModelProvider);
     final notifier = ref.read(auditViewModelProvider.notifier);
 
@@ -45,10 +72,18 @@ class AuditLogScreen extends ConsumerWidget {
                               padding: const EdgeInsets.symmetric(vertical: 12),
                               child: Center(
                                 child: OutlinedButton.icon(
-                                  onPressed: () => notifier.loadMore(),
-                                  icon: const Icon(Icons.expand_more),
+                                  onPressed: _loadingMore ? null : () => _handleLoadMore(notifier),
+                                  icon: _loadingMore
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.expand_more),
                                   label: Text(
-                                    'Carregar mais (${logs.length} de $totalCount)',
+                                    _loadingMore
+                                        ? 'Carregando...'
+                                        : 'Carregar mais (${logs.length} de $totalCount)',
                                   ),
                                 ),
                               ),

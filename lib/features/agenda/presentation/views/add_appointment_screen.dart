@@ -165,7 +165,7 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
   @override
   Widget build(BuildContext context) {
     final patientsAsync = ref.watch(patientViewModelProvider);
-    final usersAsync = ref.watch(userManagementViewModelProvider);
+    final usersAsync = ref.watch(activeUsersLookupProvider);
     final clinicsAsync = ref.watch(clinicsViewModelProvider);
     final proceduresAsync = ref.watch(proceduresViewModelProvider);
 
@@ -767,12 +767,14 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                           children: [
                             Icon(Icons.event_busy_rounded, color: danger, size: 20),
                             const SizedBox(width: 8),
-                            Text(
-                              'Conflito de Horário Detectado (${conflicts.length})',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13.5,
-                                color: danger,
+                            Expanded(
+                              child: Text(
+                                'Conflito de Horário Detectado (${conflicts.length})',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                  color: danger,
+                                ),
                               ),
                             ),
                           ],

@@ -617,47 +617,56 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => _openProntuario(item.patientId, item.patientName),
-                    icon: const Icon(Icons.folder_shared_outlined, size: 17),
-                    label: const Text('Prontuário'),
-                  ),
-                  const SizedBox(width: 10),
-                  if (canSign)
-                    FilledButton.icon(
-                      onPressed: isBusy ? null : () => _signEvolution(item),
-                      icon: isBusy
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.draw, size: 17),
-                      label: const Text('Assinar Evolução'),
-                    )
-                  else
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.lock_outline, size: 15, color: cs.onSurfaceVariant),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Vinculada a ${item.professorName}',
-                            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _openProntuario(item.patientId, item.patientName),
+                      icon: const Icon(Icons.folder_shared_outlined, size: 17),
+                      label: const Text('Prontuário'),
                     ),
-                ],
+                    if (canSign)
+                      FilledButton.icon(
+                        onPressed: isBusy ? null : () => _signEvolution(item),
+                        icon: isBusy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.draw, size: 17),
+                        label: const Text('Assinar Evolução'),
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.lock_outline, size: 15, color: cs.onSurfaceVariant),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Vinculada a ${item.professorName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -756,29 +765,33 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
                 ),
               ],
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => _openProntuario(item.patientId, item.patientName),
-                    icon: const Icon(Icons.folder_shared_outlined, size: 17),
-                    label: const Text('Prontuário'),
-                  ),
-                  if (canApprovePlan) ...[
-                    const SizedBox(width: 10),
-                    FilledButton.icon(
-                      onPressed: isBusy ? null : () => _approvePlan(item),
-                      icon: isBusy
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.check_circle_outline, size: 17),
-                      label: const Text('Aprovar Plano'),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _openProntuario(item.patientId, item.patientName),
+                      icon: const Icon(Icons.folder_shared_outlined, size: 17),
+                      label: const Text('Prontuário'),
                     ),
+                    if (canApprovePlan)
+                      FilledButton.icon(
+                        onPressed: isBusy ? null : () => _approvePlan(item),
+                        icon: isBusy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.check_circle_outline, size: 17),
+                        label: const Text('Aprovar Plano'),
+                      ),
                   ],
-                ],
+                ),
               ),
             ],
           ),

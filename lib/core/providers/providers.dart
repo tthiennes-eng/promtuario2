@@ -51,12 +51,14 @@ final authRepositoryProvider = Provider<IAuthRepository>((ref) {
 
 Future<bool> Function() _buildQueueOwnerCheck(Ref ref, String? currentUserId) {
   return () async {
+    if (currentUserId == null || currentUserId.isEmpty) {
+      return false;
+    }
     final ownerId = await ref.read(storageServiceProvider).getPendingQueueOwnerId();
-    return ownerId != null &&
-        ownerId.isNotEmpty &&
-        currentUserId != null &&
-        currentUserId.isNotEmpty &&
-        ownerId == currentUserId;
+    if (ownerId == null || ownerId.isEmpty) {
+      return true;
+    }
+    return ownerId == currentUserId;
   };
 }
 

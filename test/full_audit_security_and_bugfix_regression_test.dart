@@ -184,7 +184,7 @@ class _FakePatientRepo implements IPatientRepository {
   _FakePatientRepo(this.patients);
 
   @override
-  Future<List<Patient>> getPatients({int page = 1, String? query}) async => patients;
+  Future<List<Patient>> getPatients({int page = 1, String? query, bool throwOnRemoteError = false}) async => patients;
 
   @override
   Future<Patient> getPatientById(String id) async =>
@@ -207,7 +207,7 @@ class _FakeProceduresRepo implements IProceduresRepository {
   _FakeProceduresRepo(this.clinics);
 
   @override
-  Future<List<Clinic>> getClinics({bool onlyActive = false}) async => clinics;
+  Future<List<Clinic>> getClinics({bool onlyActive = false, bool throwOnRemoteError = false}) async => clinics;
 
   @override
   Future<List<Procedure>> getProceduresByClinic(String clinicId) async => const [];
@@ -225,6 +225,7 @@ class _FakeAppointmentRepo implements IAppointmentRepository {
     required DateTime start,
     required DateTime end,
     String? clinicId,
+    bool throwOnRemoteError = false,
   }) async =>
       const [];
 

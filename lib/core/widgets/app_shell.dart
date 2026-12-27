@@ -128,7 +128,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         route: '/dashboard/patients',
         section: 'PRINCIPAL',
       ),
-      if (isSupervisor)
+      if (isSupervisor) ...[
         const _NavItem(
           label: 'Assinaturas',
           icon: Icons.draw_outlined,
@@ -136,7 +136,6 @@ class _AppShellState extends ConsumerState<AppShell> {
           route: '/dashboard/pending-approvals',
           section: 'GESTÃO',
         ),
-      if (isAdminOrCoord) ...[
         const _NavItem(
           label: 'Relatórios',
           icon: Icons.bar_chart_outlined,
@@ -144,6 +143,8 @@ class _AppShellState extends ConsumerState<AppShell> {
           route: '/dashboard/reports',
           section: 'GESTÃO',
         ),
+      ],
+      if (isAdminOrCoord) ...[
         const _NavItem(
           label: 'Clínicas',
           icon: Icons.local_hospital_outlined,
@@ -293,8 +294,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     final isDark = theme.brightness == Brightness.dark;
     final sidebarWidth = _collapsed ? 74.0 : 236.0;
 
-    String? lastSection;
-
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
@@ -303,35 +302,107 @@ class _AppShellState extends ConsumerState<AppShell> {
         color: cs.surface,
         border: Border(right: BorderSide(color: cs.outlineVariant, width: 1)),
       ),
-      child: Column(
-        children: [
-          // Cabeçalho da marca alinhado com a altura de 58px do AppBar
-          Container(
-            height: 58,
-            padding: EdgeInsets.symmetric(horizontal: _collapsed ? 12 : 16),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: cs.outlineVariant, width: 1),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: _collapsed
-                  ? MainAxisAlignment.center
-                  : MainAxisAlignment.spaceBetween,
-              children: [
-                if (!_collapsed) ...[
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => context.go('/dashboard'),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 32,
-                            height: 32,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompact = _collapsed || constraints.maxWidth < 160;
+          String? lastSection;
+
+          return Column(
+            children: [
+              // Cabeçalho da marca alinhado com a altura de 58px do AppBar
+              Container(
+                height: 58,
+                padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 16),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: cs.outlineVariant, width: 1),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: isCompact
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.spaceBetween,
+                  children: [
+                    if (!isCompact) ...[
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => context.go('/dashboard'),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: cs.primary,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  'S',
+                                  style: TextStyle(
+                                    color: cs.onPrimary,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'SIGOdonto',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: cs.onSurface,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14.5,
+                                        letterSpacing: -0.2,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Clínica Escola UFMA',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: cs.onSurfaceVariant,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Recolher menu lateral',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.chevron_left_rounded,
+                          size: 20,
+                          color: cs.onSurfaceVariant,
+                        ),
+                        onPressed: () => setState(() => _collapsed = true),
+                      ),
+                    ] else
+                      Tooltip(
+                        message: 'Expandir menu lateral',
+                        child: InkWell(
+                          onTap: () => setState(() => _collapsed = false),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            width: 36,
+                            height: 36,
                             decoration: BoxDecoration(
                               color: cs.primary,
-                              borderRadius: BorderRadius.circular(9),
+                              borderRadius: BorderRadius.circular(10),
                             ),
                             alignment: Alignment.center,
                             child: Text(
@@ -343,319 +414,254 @@ class _AppShellState extends ConsumerState<AppShell> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'SIGOdonto',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: cs.onSurface,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 14.5,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                                Text(
-                                  'Clínica Escola UFMA',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: cs.onSurfaceVariant,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+
+              // Itens de navegação
+              Expanded(
+                child: ListView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isCompact ? 10 : 12,
+                    vertical: 12,
+                  ),
+                  children: () {
+                    final children = <Widget>[];
+                    if (isCompact) {
+                      children.add(
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: IconButton(
+                            tooltip: 'Expandir menu lateral',
+                            icon: Icon(
+                              Icons.chevron_right_rounded,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            onPressed: () => setState(() => _collapsed = false),
+                          ),
+                        ),
+                      );
+                    }
+                    for (final item in items) {
+                      if (!isCompact && item.section != lastSection) {
+                        if (lastSection != null) {
+                          children.add(const SizedBox(height: 12));
+                        }
+                        children.add(
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+                            child: Text(
+                              item.section,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.0,
+                                color: cs.onSurfaceVariant.withValues(alpha: 0.78),
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                      lastSection = item.section;
+                      final active = _isSelected(item.route);
+                      children.add(
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 3),
+                          child: _SidebarTile(
+                            item: item,
+                            active: active,
+                            collapsed: isCompact,
+                            onTap: () => context.go(item.route),
+                          ),
+                        ),
+                      );
+                    }
+                    return children;
+                  }(),
+                ),
+              ),
+
+              // Rodapé da sidebar: alternador de tema + perfil do usuário
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: isCompact ? 10 : 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(color: cs.outlineVariant, width: 1),
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Tooltip(
+                      message: isDark
+                          ? 'Alternar para Modo Claro'
+                          : 'Alternar para Modo Escuro',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => ref
+                            .read(themeViewModelProvider.notifier)
+                            .toggleLightDark(theme.brightness),
+                        child: Container(
+                          height: 38,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isCompact ? 0 : 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: cs.outlineVariant),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: isCompact
+                                ? MainAxisAlignment.center
+                                : MainAxisAlignment.start,
+                            children: [
+                              Icon(
+                                isDark
+                                    ? Icons.light_mode_outlined
+                                    : Icons.dark_mode_outlined,
+                                size: 18,
+                                color: cs.primary,
+                              ),
+                              if (!isCompact) ...[
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    isDark ? 'Modo Claro' : 'Modo Escuro',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onSurface,
+                                    ),
                                   ),
                                 ),
                               ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Recolher menu lateral',
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      Icons.chevron_left_rounded,
-                      size: 20,
-                      color: cs.onSurfaceVariant,
-                    ),
-                    onPressed: () => setState(() => _collapsed = true),
-                  ),
-                ] else
-                  Tooltip(
-                    message: 'Expandir menu lateral',
-                    child: InkWell(
-                      onTap: () => setState(() => _collapsed = false),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: cs.primary,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          'S',
-                          style: TextStyle(
-                            color: cs.onPrimary,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 16,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-
-          // Itens de navegação
-          Expanded(
-            child: ListView(
-              padding: EdgeInsets.symmetric(
-                horizontal: _collapsed ? 10 : 12,
-                vertical: 12,
-              ),
-              children: () {
-                final children = <Widget>[];
-                if (_collapsed) {
-                  children.add(
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: IconButton(
-                        tooltip: 'Expandir menu lateral',
-                        icon: Icon(
-                          Icons.chevron_right_rounded,
-                          color: cs.onSurfaceVariant,
-                        ),
-                        onPressed: () => setState(() => _collapsed = false),
-                      ),
-                    ),
-                  );
-                }
-                for (final item in items) {
-                  if (!_collapsed && item.section != lastSection) {
-                    if (lastSection != null) {
-                      children.add(const SizedBox(height: 12));
-                    }
-                    children.add(
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
-                        child: Text(
-                          item.section,
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.0,
-                            color: cs.onSurfaceVariant.withValues(alpha: 0.78),
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                  lastSection = item.section;
-                  final active = _isSelected(item.route);
-                  children.add(
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: _SidebarTile(
-                        item: item,
-                        active: active,
-                        collapsed: _collapsed,
-                        onTap: () => context.go(item.route),
-                      ),
-                    ),
-                  );
-                }
-                return children;
-              }(),
-            ),
-          ),
-
-          // Rodapé da sidebar: alternador de tema + perfil do usuário
-          Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: _collapsed ? 10 : 12,
-              vertical: 10,
-            ),
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(color: cs.outlineVariant, width: 1),
-              ),
-            ),
-            child: Column(
-              children: [
-                Tooltip(
-                  message: isDark
-                      ? 'Alternar para Modo Claro'
-                      : 'Alternar para Modo Escuro',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => ref
-                        .read(themeViewModelProvider.notifier)
-                        .toggleLightDark(theme.brightness),
-                    child: Container(
-                      height: 38,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: _collapsed ? 0 : 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: cs.outlineVariant),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: _collapsed
-                            ? MainAxisAlignment.center
-                            : MainAxisAlignment.start,
-                        children: [
-                          Icon(
-                            isDark
-                                ? Icons.light_mode_outlined
-                                : Icons.dark_mode_outlined,
-                            size: 18,
-                            color: cs.primary,
-                          ),
-                          if (!_collapsed) ...[
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                isDark ? 'Modo Claro' : 'Modo Escuro',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: cs.onSurface,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                if (_collapsed)
-                  Column(
-                    children: [
-                      Tooltip(
-                        message:
-                            '${user?.name ?? "Usuário"} (${user?.role.displayName ?? "Perfil"})',
-                        child: CircleAvatar(
-                          radius: 17,
-                          backgroundColor: cs.primaryContainer,
-                          child: Text(
-                            (user?.name.trim().isNotEmpty ?? false)
-                                ? user!.name.trim()[0].toUpperCase()
-                                : 'U',
-                            style: TextStyle(
-                              color: cs.onPrimaryContainer,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      IconButton(
-                        tooltip: 'Sair / Trocar usuário',
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          Icons.logout_rounded,
-                          size: 18,
-                          color: cs.error,
-                        ),
-                        onPressed: () =>
-                            ref.read(authViewModelProvider.notifier).logout(),
-                      ),
-                    ],
-                  )
-                else
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainer,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: cs.outlineVariant),
-                    ),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 16,
-                          backgroundColor: cs.primaryContainer,
-                          child: Text(
-                            (user?.name.trim().isNotEmpty ?? false)
-                                ? user!.name.trim()[0].toUpperCase()
-                                : 'U',
-                            style: TextStyle(
-                              color: cs.onPrimaryContainer,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                user?.name ?? 'Usuário',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: cs.onSurface,
-                                ),
-                              ),
-                              Text(
-                                user?.role.displayName ?? 'Perfil',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
                             ],
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Sair / Trocar usuário',
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 30,
-                            minHeight: 30,
-                          ),
-                          icon: Icon(
-                            Icons.logout_rounded,
-                            size: 18,
-                            color: cs.error,
-                          ),
-                          onPressed: () =>
-                              ref.read(authViewModelProvider.notifier).logout(),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-              ],
-            ),
-          ),
-        ],
+                    const SizedBox(height: 10),
+                    if (isCompact)
+                      Column(
+                        children: [
+                          Tooltip(
+                            message:
+                                '${user?.name ?? "Usuário"} (${user?.role.displayName ?? "Perfil"})',
+                            child: CircleAvatar(
+                              radius: 17,
+                              backgroundColor: cs.primaryContainer,
+                              child: Text(
+                                (user?.name.trim().isNotEmpty ?? false)
+                                    ? user!.name.trim()[0].toUpperCase()
+                                    : 'U',
+                                style: TextStyle(
+                                  color: cs.onPrimaryContainer,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          IconButton(
+                            tooltip: 'Sair / Trocar usuário',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.logout_rounded,
+                              size: 18,
+                              color: cs.error,
+                            ),
+                            onPressed: () =>
+                                ref.read(authViewModelProvider.notifier).logout(),
+                          ),
+                        ],
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainer,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: cs.outlineVariant),
+                        ),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 16,
+                              backgroundColor: cs.primaryContainer,
+                              child: Text(
+                                (user?.name.trim().isNotEmpty ?? false)
+                                    ? user!.name.trim()[0].toUpperCase()
+                                    : 'U',
+                                style: TextStyle(
+                                  color: cs.onPrimaryContainer,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    user?.name ?? 'Usuário',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: cs.onSurface,
+                                    ),
+                                  ),
+                                  Text(
+                                    user?.role.displayName ?? 'Perfil',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Sair / Trocar usuário',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 30,
+                                minHeight: 30,
+                              ),
+                              icon: Icon(
+                                Icons.logout_rounded,
+                                size: 18,
+                                color: cs.error,
+                              ),
+                              onPressed: () =>
+                                  ref.read(authViewModelProvider.notifier).logout(),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

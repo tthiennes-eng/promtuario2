@@ -79,7 +79,7 @@ class ProceduresRepository implements IProceduresRepository {
   }
 
   @override
-  Future<List<Clinic>> getClinics({bool onlyActive = true}) async {
+  Future<List<Clinic>> getClinics({bool onlyActive = true, bool throwOnRemoteError = false}) async {
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
     try {
       final response = await _apiClient.instance.get('/clinics');
@@ -169,6 +169,7 @@ class ProceduresRepository implements IProceduresRepository {
       } else {
         lastClinicsError = e.toString();
       }
+      if (throwOnRemoteError) rethrow;
       if (!offlineAllowed) {
         if (OfflinePolicy.isConnectivityError(e)) {
           throw const OfflineDisabledException();

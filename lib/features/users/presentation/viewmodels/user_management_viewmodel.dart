@@ -58,7 +58,13 @@ class UserManagementViewModel extends StateNotifier<AsyncValue<List<User>>> {
 
   Future<void> filterByRole(UserRole? role) async {
     _activeRole = role;
-    await _loadCurrentFilters(showLoading: false);
+    await _loadCurrentFilters(showLoading: true);
+  }
+
+  Future<void> clearFilters() async {
+    _activeRole = null;
+    _activeQuery = null;
+    await _loadCurrentFilters(showLoading: true);
   }
 
   Future<void> createUser(User user, String password) async {
@@ -85,4 +91,17 @@ final userManagementViewModelProvider = StateNotifierProvider<UserManagementView
   ref.watch(authViewModelProvider.select((s) => s.user?.id));
   ref.watch(sessionEpochProvider);
   return UserManagementViewModel(ref);
+});
+
+/// Lista completa e sem filtros de usuários para seletores clínicos (Supervisor/Aluno),
+/// isolada dos filtros da tela de Gestão de Usuários.
+final activeUsersLookupProvider = FutureProvider.autoDispose<List<User>>((ref) async {
+  ref.watch(serverIpProvider);
+  final userId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  ref.watch(sessionEpochProvider);
+  if (userId == null || userId.isEmpty) {
+    return const <User>[];
+  }
+  final repository = ref.watch(userManagementRepositoryProvider);
+  return repository.getUsers();
 });

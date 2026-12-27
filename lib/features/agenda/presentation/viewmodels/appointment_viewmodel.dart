@@ -430,6 +430,16 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     if (!mounted) return;
     final seq = ++_institutionalSeq;
     state = state.copyWith(institutionalAppointments: const AsyncValue.loading());
+    List<Clinic>? loadedClinics;
+    if (state.clinics.isEmpty) {
+      try {
+        final fetched = await ref.read(proceduresRepositoryProvider).getClinics(onlyActive: true);
+        if (!mounted || seq != _institutionalSeq) return;
+        if (fetched.isNotEmpty) {
+          loadedClinics = fetched;
+        }
+      } catch (_) {}
+    }
     final date = state.selectedDate;
     final result = await AsyncValue.guard(() async {
       final repository = ref.read(appointmentRepositoryProvider);
@@ -440,7 +450,12 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
       );
     });
     if (!mounted || seq != _institutionalSeq) return;
-    state = state.copyWith(institutionalAppointments: result);
+    state = state.copyWith(
+      clinics: loadedClinics ?? state.clinics,
+      selectedClinic: state.selectedClinic ??
+          (loadedClinics != null && loadedClinics.isNotEmpty ? loadedClinics.first : null),
+      institutionalAppointments: result,
+    );
   }
 
   Future<void> schedule(Appointment appointment) async {

@@ -59,7 +59,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final stats = notifier.getDayStats();
     final absenceMap = ref.watch(patientAbsenceMapProvider);
     final patientsList = ref.watch(patientViewModelProvider).valueOrNull ?? const <Patient>[];
-    final registrationOrderMap = computePatientRegistrationOrderMap(patientsList);
+    final fullOrderMap = ref.read(patientViewModelProvider.notifier).fullRegistrationOrderMap;
+    final registrationOrderMap = <String, int>{
+      ...computePatientRegistrationOrderMap(patientsList),
+      ...fullOrderMap,
+    };
     final patientById = <String, Patient>{for (final p in patientsList) p.id: p};
 
     final List<Appointment> loadedAppointments = state.appointments.valueOrNull ?? const [];
@@ -82,6 +86,17 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
       appBar: AppBar(
         title: const Text('Agenda por Clínica'),
         actions: [
+          if (canManageAgenda && state.selectedClinic != null)
+            IconButton(
+              icon: const Icon(Icons.hourglass_top_rounded),
+              tooltip: 'Fila de Espera',
+              onPressed: () {
+                final clinic = state.selectedClinic!;
+                context.push(
+                  '/dashboard/agenda/wait-list?clinicId=${Uri.encodeQueryComponent(clinic.id)}&clinicName=${Uri.encodeQueryComponent(clinic.name)}',
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.grid_view),
             tooltip: 'Quadro Geral',
@@ -868,7 +883,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
           ),
           const SizedBox(height: 8),
           SizedBox(
-            height: 46,
+            height: 58 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: waiting.length,
@@ -905,12 +920,16 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                         children: [
                           Text(
                             appt.patientName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: cs.onSurface),
                           ),
                           Text(
                             hasAssignedStudent
                                 ? '$clinicLabel • ${waitMins}min de espera'
                                 : '$clinicLabel • ${waitMins}min • Aguardando aluno',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
                           ),
                         ],
