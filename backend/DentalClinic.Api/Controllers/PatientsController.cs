@@ -424,6 +424,7 @@ public class PatientsController : ControllerBase
 
         var changes = new Dictionary<string, object>();
         Guid updatedPatientId;
+        var deactivated = false;
 
         using (await AppointmentBookingLocks.AcquirePatientLockAsync(id))
         {
@@ -512,6 +513,8 @@ public class PatientsController : ControllerBase
             if (existing.IsActive != patient.IsActive)
                 changes["IsActive"] = new { old = existing.IsActive, @new = patient.IsActive };
 
+            deactivated = existing.IsActive && !patient.IsActive;
+
             // Atualizar campos no registro já rastreado pelo EF Core para evitar conflito de tracking
             existing.FullName = patient.FullName;
             existing.SocialName = patient.SocialName;
@@ -556,44 +559,51 @@ public class PatientsController : ControllerBase
             }
 
             updatedPatientId = existing.Id;
-        }
 
-        // Se houver mudanças, criar log de alteração
-        if (changes.Count > 0)
-        {
-            try
+            // Persiste o log de alteração DENTRO do lock do paciente para impedir corrida com anonimização LGPD (Delete)
+            if (changes.Count > 0)
             {
-                var userIdClaim = HttpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                var userNameClaim = HttpContext.User.FindFirst(ClaimTypes.Name)?.Value
-                    ?? HttpContext.User.Identity?.Name
-                    ?? "Usuário Desconhecido";
-
-                if (!string.IsNullOrEmpty(userIdClaim) && Guid.TryParse(userIdClaim, out var userId))
+                try
                 {
-                    var responsiblePair = DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ExtractFromHeader(Request);
-                    var changeLog = new PatientChangeLog
-                    {
-                        PatientId = updatedPatientId,
-                        UserId = userId,
-                        UserName = userNameClaim,
-                        ResponsiblePair = responsiblePair,
-                        Timestamp = DateTime.UtcNow,
-                        ChangesJson = JsonSerializer.Serialize(changes)
-                    };
+                    var userIdClaim = HttpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                    var userNameClaim = HttpContext.User.FindFirst(ClaimTypes.Name)?.Value
+                        ?? HttpContext.User.Identity?.Name
+                        ?? "Usuário Desconhecido";
 
-                    await _patientChangeLogRepository.CreateAsync(changeLog);
-                    await _patientChangeLogRepository.SaveChangesAsync();
+                    if (!string.IsNullOrEmpty(userIdClaim) && Guid.TryParse(userIdClaim, out var userId))
+                    {
+                        var responsiblePair = DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ExtractFromHeader(Request);
+                        var changeLog = new PatientChangeLog
+                        {
+                            PatientId = updatedPatientId,
+                            UserId = userId,
+                            UserName = userNameClaim,
+                            ResponsiblePair = responsiblePair,
+                            Timestamp = DateTime.UtcNow,
+                            ChangesJson = JsonSerializer.Serialize(changes)
+                        };
+
+                        await _patientChangeLogRepository.CreateAsync(changeLog);
+                        await _patientChangeLogRepository.SaveChangesAsync();
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Falha ao criar log de alteração do paciente {PatientId}", updatedPatientId);
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Falha ao criar log de alteração do paciente {PatientId}", updatedPatientId);
+                }
             }
         }
 
         try
         {
-            await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientUpdated", new { id = updatedPatientId });
+            if (deactivated)
+            {
+                await ClinicHub.RevokePatientGroupAllAsync(_hubContext, updatedPatientId);
+            }
+            if (_hubContext != null)
+            {
+                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientUpdated", new { id = updatedPatientId });
+            }
         }
         catch (Exception hubEx)
         {

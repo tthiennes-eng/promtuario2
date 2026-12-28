@@ -448,6 +448,15 @@ class AttachmentRepository implements IAttachmentRepository {
     }
 
     OfflinePolicy.ensureOfflineAllowed();
+    if (!await _canUseUnsyncedLocal()) {
+      throw const ForeignOfflineQueueException();
+    }
+
+    final resolvedOfflineApiType = (apiType != null && apiType.trim().isNotEmpty)
+        ? _typeToApiLabel(type, apiType: apiType)
+        : (_getCurrentRole?.call()?.isAdministrativeOnly == true
+            ? 'Documento Administrativo'
+            : null);
 
     final attachmentId = const Uuid().v4();
     var stagedPath = file.path;
@@ -472,7 +481,11 @@ class AttachmentRepository implements IAttachmentRepository {
       createdAt: DateTime.now(),
       isSynced: false,
     );
-    await _saveLocal(attachment, responsiblePair: _resolvedPair(patientId));
+    await _saveLocal(
+      attachment,
+      responsiblePair: _resolvedPair(patientId),
+      apiType: resolvedOfflineApiType,
+    );
     return attachment;
   }
 
@@ -482,6 +495,7 @@ class AttachmentRepository implements IAttachmentRepository {
     AttachmentType type,
     String fileName, {
     String? responsiblePair,
+    String? apiType,
   }) async {
     final formData = FormData.fromMap({
       'file': await MultipartFile.fromFile(file.path, filename: fileName),
@@ -491,7 +505,7 @@ class AttachmentRepository implements IAttachmentRepository {
         : _resolvedPair(patientId);
     final response = await _apiClient.instance.post(
       'Anexos/upload/$patientId',
-      queryParameters: {'tipo': _typeToApiLabel(type)},
+      queryParameters: {'tipo': _typeToApiLabel(type, apiType: apiType)},
       data: formData,
       options: effectivePair != null
           ? Options(headers: {'X-Responsible-Pair': Uri.encodeComponent(effectivePair)})
@@ -523,6 +537,7 @@ class AttachmentRepository implements IAttachmentRepository {
     }
 
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final canWriteQueue = offlineAllowed && await _canUseUnsyncedLocal();
     final existing = offlineAllowed
         ? await (_localDb.select(_localDb.attachmentsLocal)
               ..where((t) => t.id.equals(id)))
@@ -530,6 +545,9 @@ class AttachmentRepository implements IAttachmentRepository {
         : null;
 
     if (offlineAllowed && existing != null && !existing.isSynced) {
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       // Nunca foi enviado ao servidor: remove cópia de staging (se houver) e registro local.
       await deleteStagedFileIfOwned(existing.localPath);
       await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
@@ -560,6 +578,9 @@ class AttachmentRepository implements IAttachmentRepository {
                 ? msg.trim()
                 : 'Erro no servidor ao excluir anexo (HTTP ${status ?? "desconhecido"}).',
           );
+        }
+        if (!canWriteQueue) {
+          throw const ForeignOfflineQueueException();
         }
         _logger.warning('Sem conexão/erro temporário ao excluir anexo ($id); enfileirando exclusão: $e');
       }
@@ -647,10 +668,8 @@ class AttachmentRepository implements IAttachmentRepository {
         await (_localDb.delete(_localDb.attachmentsLocal)..where((t) => t.id.equals(id))).go();
         return true;
       }
-      final type = AttachmentType.values.firstWhere(
-        (e) => e.name == row.type,
-        orElse: () => AttachmentType.other,
-      );
+      final type = _decodeStoredType(row.type);
+      final storedApiType = _decodeStoredApiType(row.type);
       final fileName = _buildUploadFileName(file, row.description);
       // Aguarda o paciente ser sincronizado antes de enviar o anexo, evitando deleção por HTTP 404 transitório.
       final unsyncedPatient = await (_localDb.select(_localDb.patientsLocal)
@@ -668,6 +687,7 @@ class AttachmentRepository implements IAttachmentRepository {
           type,
           fileName,
           responsiblePair: row.responsiblePair,
+          apiType: storedApiType,
         );
         if (uploaded != null && uploaded.isSynced) {
           final isStagedCopy = await isInsideStagingDir(localPath);
@@ -714,10 +734,35 @@ class AttachmentRepository implements IAttachmentRepository {
     }
   }
 
+  static String _encodeStoredType(AttachmentType type, String? apiType) {
+    final trimmed = apiType?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) {
+      return '${type.name}|$trimmed';
+    }
+    return type.name;
+  }
+
+  static AttachmentType _decodeStoredType(String raw) {
+    final sep = raw.indexOf('|');
+    final enumName = sep >= 0 ? raw.substring(0, sep) : raw;
+    return AttachmentType.values.firstWhere(
+      (e) => e.name == enumName,
+      orElse: () => AttachmentType.other,
+    );
+  }
+
+  static String? _decodeStoredApiType(String raw) {
+    final sep = raw.indexOf('|');
+    if (sep < 0 || sep + 1 >= raw.length) return null;
+    final label = raw.substring(sep + 1).trim();
+    return label.isEmpty ? null : label;
+  }
+
   Future<void> _saveLocal(
     Attachment attachment, {
     String? responsiblePair,
     bool pendingDeletion = false,
+    String? apiType,
   }) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return;
     try {
@@ -731,7 +776,7 @@ class AttachmentRepository implements IAttachmentRepository {
           id: Value(attachment.id),
           patientId: Value(attachment.patientId),
           localPath: Value(storedPath),
-          type: Value(attachment.type.name),
+          type: Value(_encodeStoredType(attachment.type, apiType)),
           description: Value(attachment.description ?? ''),
           responsiblePair: Value(responsiblePair),
           createdAt: Value(attachment.createdAt),
@@ -756,10 +801,7 @@ class AttachmentRepository implements IAttachmentRepository {
       patientId: row.patientId as String,
       localPath: isRemotePlaceholder ? null : storedPath,
       remoteUrl: resolvedRemote,
-      type: AttachmentType.values.firstWhere(
-        (e) => e.name == row.type,
-        orElse: () => AttachmentType.other,
-      ),
+      type: _decodeStoredType(row.type as String),
       description: row.description as String?,
       createdAt: row.createdAt as DateTime,
       isSynced: row.isSynced as bool,

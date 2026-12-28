@@ -78,10 +78,10 @@ public sealed class TreatmentPlan : Entity
         }
 
         var item = TreatmentItem.Create(Id, procedureId, procedureName, value, toothNumber, observation, itemId);
-        // Garante ordenação estrita pós-aprovação mesmo em relógios rápidos/testes unitários
+        // Garante ordenação estrita pós-aprovação com precisão >= 1 µs (resolução do timestamptz no PostgreSQL)
         if (ApprovedAt.HasValue && item.CreatedAt <= ApprovedAt.Value)
         {
-            item.CreatedAt = ApprovedAt.Value.AddTicks(1);
+            item.CreatedAt = ApprovedAt.Value.AddMicroseconds(1);
         }
 
         Items.Add(item);

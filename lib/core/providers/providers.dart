@@ -132,7 +132,8 @@ final notificationRepositoryProvider = Provider<INotificationRepository>((ref) {
 final auditRepositoryProvider = Provider<IAuditRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  return AuditRepository(apiClient, localDb);
+  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  return AuditRepository(apiClient, localDb, _buildQueueOwnerCheck(ref, currentUserId));
 });
 
 final waitListRepositoryProvider = Provider<IWaitListRepository>((ref) {

@@ -18,6 +18,20 @@ class OfflineDisabledException implements Exception {
   String toString() => message;
 }
 
+/// Exceção lançada no desktop quando existem alterações offline pendentes de outro usuário
+/// neste computador e o usuário atual tenta enfileirar novas gravações offline.
+class ForeignOfflineQueueException implements Exception {
+  final String message;
+
+  const ForeignOfflineQueueException([
+    this.message =
+        'Existem alterações offline pendentes de outro usuário neste computador. Conecte-se ao servidor para salvar diretamente ou aguarde o usuário anterior sincronizar/descartar as pendências.',
+  ]);
+
+  @override
+  String toString() => message;
+}
+
 /// Política central que restringe o modo offline (cache SQLite e fila de sincronização)
 /// apenas aos computadores da clínica (Windows, Linux, macOS).
 ///

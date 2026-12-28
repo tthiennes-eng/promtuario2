@@ -302,37 +302,50 @@ class ProntuarioRepository implements IProntuarioRepository {
       return;
     }
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final canWriteQueue = offlineAllowed && await _canUseUnsyncedLocal();
     final previousLocal = offlineAllowed
         ? await (_localDb.select(_localDb.odontogramLocal)
               ..where((t) => t.patientId.equals(odontogram.patientId)))
             .getSingleOrNull()
         : null;
-    if (offlineAllowed) {
+    final preserveForeignDraft =
+        !canWriteQueue && previousLocal != null && !previousLocal.isSynced;
+    if (canWriteQueue) {
       await _saveLocalOdontogram(odontogram, false);
     }
 
     try {
       await _sendOdontogramToApi(odontogram);
-      await _saveLocalOdontogram(odontogram, true);
+      if (!preserveForeignDraft) {
+        await _saveLocalOdontogram(odontogram, true);
+      }
     } on DioException catch (e) {
       if (_isClientRejection(e)) {
         // Rejeição definitiva 4xx: restaura o estado local anterior para não exibir dado rejeitado como salvo
-        await _restoreLocalOdontogramRow(odontogram.patientId, previousLocal);
+        if (canWriteQueue) {
+          await _restoreLocalOdontogramRow(odontogram.patientId, previousLocal);
+        }
         throw Exception(_extractDioError(e, 'Erro ao salvar odontograma no servidor'));
       }
       if (!_isConnectivityError(e)) {
-        // Erro temporário 5xx: mantém isSynced=false para retentativa e informa a UI
+        // Erro temporário 5xx: mantém isSynced=false apenas se a fila pertence ao usuário atual
         throw Exception(_extractDioError(
           e,
-          offlineAllowed
+          canWriteQueue
               ? 'Erro temporário ao salvar odontograma (mantido na fila local)'
               : 'Erro temporário ao salvar odontograma no servidor',
         ));
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       debugPrint('Odontograma salvo localmente para sincronização posterior: $e');
     } catch (e) {
-      if (!offlineAllowed) rethrow;
+      if (!offlineAllowed || e is ForeignOfflineQueueException) rethrow;
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       debugPrint('Erro ao sincronizar odontograma: $e');
     }
   }
@@ -778,6 +791,14 @@ class ProntuarioRepository implements IProntuarioRepository {
     required bool isSynced,
   }) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return;
+    if (isSynced && !await _canUseUnsyncedLocal()) {
+      final existing = await (_localDb.select(_localDb.odontogramLocal)
+            ..where((t) => t.patientId.equals('tp_${plan.patientId}')))
+          .getSingleOrNull();
+      if (existing != null && !existing.isSynced) {
+        return;
+      }
+    }
     await _localDb.into(_localDb.odontogramLocal).insertOnConflictUpdate(
       drift_db.OdontogramLocalCompanion(
         patientId: Value('tp_${plan.patientId}'),
@@ -893,6 +914,9 @@ class ProntuarioRepository implements IProntuarioRepository {
           e.type == DioExceptionType.sendTimeout;
       if (isConnectivityError) {
         OfflinePolicy.ensureOfflineAllowed();
+        if (!await _canUseUnsyncedLocal()) {
+          throw const ForeignOfflineQueueException();
+        }
         await _saveLocalTreatmentPlan(plan, isSynced: false);
         _logger.warning('Plano de tratamento salvo localmente para sincronização posterior: $e');
         return;
@@ -1214,6 +1238,9 @@ class ProntuarioRepository implements IProntuarioRepository {
     } on DioException catch (e) {
       if (_isConnectivityError(e)) {
         OfflinePolicy.ensureOfflineAllowed();
+        if (!await _canUseUnsyncedLocal()) {
+          throw const ForeignOfflineQueueException();
+        }
         final localId = prescription.id.isNotEmpty ? prescription.id : const Uuid().v4();
         final offlineRx = Prescription(
           id: localId,
@@ -1290,6 +1317,9 @@ class ProntuarioRepository implements IProntuarioRepository {
     } on DioException catch (e) {
       if (_isConnectivityError(e)) {
         OfflinePolicy.ensureOfflineAllowed();
+        if (!await _canUseUnsyncedLocal()) {
+          throw const ForeignOfflineQueueException();
+        }
         final localId = certificate.id.isNotEmpty ? certificate.id : const Uuid().v4();
         final offlineCert = MedicalCertificate(
           id: localId,
@@ -1678,6 +1708,9 @@ class ProntuarioRepository implements IProntuarioRepository {
     } on DioException catch (e) {
       if (e.response != null) rethrow;
       OfflinePolicy.ensureOfflineAllowed();
+      if (!await _canUseUnsyncedLocal()) {
+        throw const ForeignOfflineQueueException();
+      }
       final labels = await _resolveLocalEvolutionLabels(
         professorId: professorId,
         clinicId: clinicId,
@@ -1914,12 +1947,15 @@ class ProntuarioRepository implements IProntuarioRepository {
       return;
     }
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final canWriteQueue = offlineAllowed && await _canUseUnsyncedLocal();
     final previousLocal = offlineAllowed
         ? await (_localDb.select(_localDb.anamneseLocal)
               ..where((t) => t.patientId.equals(id)))
             .getSingleOrNull()
         : null;
-    if (offlineAllowed) {
+    final preserveForeignDraft =
+        !canWriteQueue && previousLocal != null && !previousLocal.isSynced;
+    if (canWriteQueue) {
       await _saveLocalAnamnese(id, r, false);
     }
     try {
@@ -1928,24 +1964,34 @@ class ProntuarioRepository implements IProntuarioRepository {
         data: r,
         options: _pairOptions(id),
       );
-      await _saveLocalAnamnese(id, r, true);
+      if (!preserveForeignDraft) {
+        await _saveLocalAnamnese(id, r, true);
+      }
     } on DioException catch (e) {
       if (_isClientRejection(e)) {
-        await _restoreLocalAnamneseRow(id, previousLocal);
+        if (canWriteQueue) {
+          await _restoreLocalAnamneseRow(id, previousLocal);
+        }
         throw Exception(_extractDioError(e, 'Erro ao salvar anamnese no servidor'));
       }
       if (!_isConnectivityError(e)) {
         throw Exception(_extractDioError(
           e,
-          offlineAllowed
+          canWriteQueue
               ? 'Erro temporário ao salvar anamnese (mantida na fila local)'
               : 'Erro temporário ao salvar anamnese no servidor',
         ));
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       _logger.warning('Anamnese salva localmente para sincronização posterior: $e');
     } catch (e) {
-      if (!offlineAllowed) rethrow;
+      if (!offlineAllowed || e is ForeignOfflineQueueException) rethrow;
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       _logger.warning('Falha de sincronização/leitura no prontuário: $e');
     }
   }
@@ -2065,13 +2111,16 @@ class ProntuarioRepository implements IProntuarioRepository {
       return;
     }
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final canWriteQueue = offlineAllowed && await _canUseUnsyncedLocal();
     final localKey = 'endo_$patientId';
     final previousLocal = offlineAllowed
         ? await (_localDb.select(_localDb.odontogramLocal)
               ..where((t) => t.patientId.equals(localKey)))
             .getSingleOrNull()
         : null;
-    if (offlineAllowed) {
+    final preserveForeignDraft =
+        !canWriteQueue && previousLocal != null && !previousLocal.isSynced;
+    if (canWriteQueue) {
       await _saveLocalEndo(patientId, data, isSynced: false);
     }
     try {
@@ -2080,24 +2129,34 @@ class ProntuarioRepository implements IProntuarioRepository {
         data: data,
         options: _pairOptions(realPatientId),
       );
-      await _saveLocalEndo(patientId, data, isSynced: true);
+      if (!preserveForeignDraft) {
+        await _saveLocalEndo(patientId, data, isSynced: true);
+      }
     } on DioException catch (e) {
       if (_isClientRejection(e)) {
-        await _restoreLocalOdontogramRow(localKey, previousLocal);
+        if (canWriteQueue) {
+          await _restoreLocalOdontogramRow(localKey, previousLocal);
+        }
         throw Exception(_extractDioError(e, 'Erro ao salvar ficha $sheetType no servidor'));
       }
       if (!_isConnectivityError(e)) {
         throw Exception(_extractDioError(
           e,
-          offlineAllowed
+          canWriteQueue
               ? 'Erro temporário ao salvar ficha $sheetType (mantida na fila local)'
               : 'Erro temporário ao salvar ficha $sheetType no servidor',
         ));
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       debugPrint('Ficha $sheetType salva localmente para sincronização posterior: $e');
     } catch (e) {
-      if (!offlineAllowed) rethrow;
+      if (!offlineAllowed || e is ForeignOfflineQueueException) rethrow;
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       debugPrint('Ficha $sheetType salva localmente. Erro ao sincronizar: $e');
     }
   }
@@ -2198,13 +2257,16 @@ class ProntuarioRepository implements IProntuarioRepository {
       return;
     }
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final canWriteQueue = offlineAllowed && await _canUseUnsyncedLocal();
     final localKey = 'peri_$patientId';
     final previousLocal = offlineAllowed
         ? await (_localDb.select(_localDb.odontogramLocal)
               ..where((t) => t.patientId.equals(localKey)))
             .getSingleOrNull()
         : null;
-    if (offlineAllowed) {
+    final preserveForeignDraft =
+        !canWriteQueue && previousLocal != null && !previousLocal.isSynced;
+    if (canWriteQueue) {
       await _saveLocalPeri(patientId, data, isSynced: false);
     }
     try {
@@ -2213,24 +2275,34 @@ class ProntuarioRepository implements IProntuarioRepository {
         data: data,
         options: _pairOptions(patientId),
       );
-      await _saveLocalPeri(patientId, data, isSynced: true);
+      if (!preserveForeignDraft) {
+        await _saveLocalPeri(patientId, data, isSynced: true);
+      }
     } on DioException catch (e) {
       if (_isClientRejection(e)) {
-        await _restoreLocalOdontogramRow(localKey, previousLocal);
+        if (canWriteQueue) {
+          await _restoreLocalOdontogramRow(localKey, previousLocal);
+        }
         throw Exception(_extractDioError(e, 'Erro ao salvar periograma no servidor'));
       }
       if (!_isConnectivityError(e)) {
         throw Exception(_extractDioError(
           e,
-          offlineAllowed
+          canWriteQueue
               ? 'Erro temporário ao salvar periograma (mantido na fila local)'
               : 'Erro temporário ao salvar periograma no servidor',
         ));
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       debugPrint('Periograma salvo localmente para sincronização posterior: $e');
     } catch (e) {
-      if (!offlineAllowed) rethrow;
+      if (!offlineAllowed || e is ForeignOfflineQueueException) rethrow;
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       debugPrint('Periograma salvo localmente. Erro ao sincronizar: $e');
     }
   }

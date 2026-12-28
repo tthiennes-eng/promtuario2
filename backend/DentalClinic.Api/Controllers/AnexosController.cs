@@ -210,7 +210,7 @@ public class AnexosController : ControllerBase
         if (resolvedTipo.Length > 50)
             resolvedTipo = resolvedTipo[..50];
 
-        if (IsAdministrativeOnly(User) &&
+        if (!PatientAccessGuard.IsSupervisorOrAdmin(User) &&
             (!AdministrativeAttachmentTypes.Contains(resolvedTipo) || IsDicomExtension(normalizedExt)))
         {
             return Forbid();

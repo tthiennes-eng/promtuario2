@@ -329,6 +329,9 @@ class ProceduresRepository implements IProceduresRepository {
 
       if (_isNetworkError(e)) {
         OfflinePolicy.ensureOfflineAllowed();
+        if (!await _canReadUnsynced()) {
+          throw const ForeignOfflineQueueException();
+        }
         final localId = trimmedId.isNotEmpty
             ? trimmedId
             : Clinic.deterministicId('${clinic.name}_${DateTime.now().microsecondsSinceEpoch}');

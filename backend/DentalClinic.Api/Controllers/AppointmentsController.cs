@@ -1023,14 +1023,16 @@ public class AppointmentsController : ControllerBase
         Appointment? appointment = null;
         for (var lockAttempt = 0; lockAttempt < 3; lockAttempt++)
         {
+            var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
+            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
             using (await AcquireBookingLockAsync(lockStart, lockEnd))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound();
 
-                if (locked.StartTime != lockStart || locked.EndTime != lockEnd)
+                if (locked.PatientId != lockPatientId || locked.StartTime != lockStart || locked.EndTime != lockEnd)
                 {
                     probe = locked;
                     if (lockAttempt == 2)
@@ -1089,14 +1091,16 @@ public class AppointmentsController : ControllerBase
         Appointment? appointment = null;
         for (var lockAttempt = 0; lockAttempt < 3; lockAttempt++)
         {
+            var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
+            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
             using (await AcquireBookingLockAsync(lockStart, lockEnd))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound();
 
-                if (locked.StartTime != lockStart || locked.EndTime != lockEnd)
+                if (locked.PatientId != lockPatientId || locked.StartTime != lockStart || locked.EndTime != lockEnd)
                 {
                     probe = locked;
                     if (lockAttempt == 2)
@@ -1136,14 +1140,16 @@ public class AppointmentsController : ControllerBase
         Appointment? appointment = null;
         for (var lockAttempt = 0; lockAttempt < 3; lockAttempt++)
         {
+            var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
+            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
             using (await AcquireBookingLockAsync(lockStart, lockEnd))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound();
 
-                if (locked.StartTime != lockStart || locked.EndTime != lockEnd)
+                if (locked.PatientId != lockPatientId || locked.StartTime != lockStart || locked.EndTime != lockEnd)
                 {
                     probe = locked;
                     if (lockAttempt == 2)
@@ -1202,16 +1208,18 @@ public class AppointmentsController : ControllerBase
 
         for (var lockAttempt = 0; lockAttempt < 3; lockAttempt++)
         {
+            var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
 
-            // Trava tanto a janela antiga quanto a nova para evitar corrida com Claim/AssignStudent/Reschedule
+            // Adquire lock do paciente ANTES dos locks de data (antiga e nova janela) para evitar corrida com anonimização LGPD sem deadlock
+            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
             using (await AcquireBookingLockAsync(new[] { (lockStart, lockEnd), (startTime, endTime) }))
             {
                 var appointment = await _appointmentRepository.ReloadByIdAsync(id);
                 if (appointment == null) return NotFound();
 
-                if (appointment.StartTime != lockStart || appointment.EndTime != lockEnd)
+                if (appointment.PatientId != lockPatientId || appointment.StartTime != lockStart || appointment.EndTime != lockEnd)
                 {
                     probe = appointment;
                     if (lockAttempt == 2)
@@ -1226,7 +1234,7 @@ public class AppointmentsController : ControllerBase
                 if (inactiveErr != null) return inactiveErr;
 
                 var clinic = _clinicRepository != null
-                    ? await _clinicRepository.GetByIdAsync(appointment.ClinicId)
+                    ? await _clinicRepository.GetByIdNoTrackingAsync(appointment.ClinicId)
                     : null;
                 var clinicCapacity = Math.Max(1, clinic?.MaxCapacity ?? 1);
 
@@ -1277,7 +1285,7 @@ public class AppointmentsController : ControllerBase
 
     /// <summary>
     /// Permite que um Aluno assuma um agendamento sem aluno atribuído após a recepção registrar a chegada do paciente.
-    /// Usa trava atômica por janela de horário + atualização condicional atômica no banco para impedir sobrescrita concorrente.
+    /// Usa trava atômica por paciente + janela de horário + atualização condicional atômica no banco para impedir sobrescrita concorrente.
     /// </summary>
     [HttpPatch("{id}/claim")]
     [Authorize(Roles = "Student")]
@@ -1318,13 +1326,14 @@ public class AppointmentsController : ControllerBase
             var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
             if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
 
+            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(probe.PatientId))
             using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
 
                 // Se um Reschedule concorrente moveu a data após o probe, re-adquire o lock da nova janela
-                if (locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime)
+                if (locked.PatientId != probe.PatientId || locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime)
                 {
                     if (attempt == 2)
                         return Conflict(new { message = "O agendamento foi reagendado concorrentemente. Tente novamente." });
@@ -1433,12 +1442,13 @@ public class AppointmentsController : ControllerBase
             var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
             if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
 
+            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(probe.PatientId))
             using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
 
-                if (locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime)
+                if (locked.PatientId != probe.PatientId || locked.StartTime != probe.StartTime || locked.EndTime != probe.EndTime)
                 {
                     if (attempt == 2)
                         return Conflict(new { message = "O agendamento foi reagendado concorrentemente. Tente novamente." });

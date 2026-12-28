@@ -451,7 +451,8 @@ class AppointmentRepository implements IAppointmentRepository {
     }
 
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
-    if (offlineAllowed) {
+    final canWriteQueue = offlineAllowed && await _canUseUnsyncedLocal();
+    if (canWriteQueue) {
       await _saveLocal(appointment, false);
     }
     try {
@@ -466,13 +467,22 @@ class AppointmentRepository implements IAppointmentRepository {
       }
       // Somente remove o registro local em rejeição definitiva 4xx; em 5xx ou sem rede mantém isSynced=false para retry.
       if (status != null && status >= 400 && status < 500) {
-        await (_localDb.delete(_localDb.appointmentsLocal)
-              ..where((t) => t.id.equals(appointment.id)))
-            .go();
+        if (canWriteQueue) {
+          await (_localDb.delete(_localDb.appointmentsLocal)
+                ..where((t) => t.id.equals(appointment.id)))
+              .go();
+        }
         throw Exception(_extractDioError(e, 'Erro ao salvar agendamento no servidor'));
+      }
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
       }
       _logger.warning('Sem conexão/erro temporário ao salvar agendamento; mantido localmente: $e');
     } catch (e) {
+      if (!offlineAllowed || e is ForeignOfflineQueueException) rethrow;
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
+      }
       if (!offlineAllowed) rethrow;
       _logger.warning('Erro inesperado ao sincronizar agendamento: $e');
     }
@@ -708,6 +718,9 @@ class AppointmentRepository implements IAppointmentRepository {
         throw Exception(_extractDioError(e, 'Erro ao atualizar status no servidor'));
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!await _canUseUnsyncedLocal()) {
+        throw const ForeignOfflineQueueException();
+      }
       await _updateLocalStatus(id, status, false);
       _logger.warning('Sem conexão ao atualizar status; mantido localmente: $e');
     }
@@ -728,6 +741,9 @@ class AppointmentRepository implements IAppointmentRepository {
         throw Exception(_extractDioError(e, 'Erro ao registrar chegada'));
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!await _canUseUnsyncedLocal()) {
+        throw const ForeignOfflineQueueException();
+      }
       await _updateLocalStatus(id, AppointmentStatus.arrived, false, arrivalTime: now);
       _logger.warning('Sem conexão ao registrar chegada; mantido localmente: $e');
     }
@@ -748,6 +764,9 @@ class AppointmentRepository implements IAppointmentRepository {
         throw Exception(_extractDioError(e, 'Erro ao iniciar atendimento'));
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!await _canUseUnsyncedLocal()) {
+        throw const ForeignOfflineQueueException();
+      }
       await _updateLocalStatus(id, AppointmentStatus.inProgress, false, actualStartTime: now);
       _logger.warning('Sem conexão ao iniciar atendimento; mantido localmente: $e');
     }
@@ -768,6 +787,9 @@ class AppointmentRepository implements IAppointmentRepository {
         throw Exception(_extractDioError(e, 'Erro ao finalizar atendimento'));
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!await _canUseUnsyncedLocal()) {
+        throw const ForeignOfflineQueueException();
+      }
       await _updateLocalStatus(id, AppointmentStatus.completed, false, actualEndTime: now);
       _logger.warning('Sem conexão ao finalizar atendimento; mantido localmente: $e');
     }
@@ -897,13 +919,19 @@ class AppointmentRepository implements IAppointmentRepository {
         },
       );
       if (OfflinePolicy.isOfflineModeEnabled) {
-        await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
-          AppointmentsLocalCompanion(
-            startTime: Value(newStart),
-            endTime: Value(newEnd),
-            isSynced: const Value(true),
-          ),
-        );
+        final canWriteQueue = await _canUseUnsyncedLocal();
+        final existing = await (_localDb.select(_localDb.appointmentsLocal)
+              ..where((t) => t.id.equals(id)))
+            .getSingleOrNull();
+        if (canWriteQueue || existing == null || existing.isSynced) {
+          await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+            AppointmentsLocalCompanion(
+              startTime: Value(newStart),
+              endTime: Value(newEnd),
+              isSynced: const Value(true),
+            ),
+          );
+        }
       }
     } on DioException catch (e) {
       if (e.response != null) {
@@ -917,6 +945,9 @@ class AppointmentRepository implements IAppointmentRepository {
         throw Exception(message ?? 'Erro ao reagendar consulta (HTTP ${e.response?.statusCode})');
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!await _canUseUnsyncedLocal()) {
+        throw const ForeignOfflineQueueException();
+      }
       await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
         AppointmentsLocalCompanion(
           startTime: Value(newStart),
@@ -937,6 +968,14 @@ class AppointmentRepository implements IAppointmentRepository {
     DateTime? actualEndTime,
   }) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return;
+    if (isSynced && !await _canUseUnsyncedLocal()) {
+      final existing = await (_localDb.select(_localDb.appointmentsLocal)
+            ..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing != null && !existing.isSynced) {
+        return;
+      }
+    }
     await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
       AppointmentsLocalCompanion(
         status: Value(status.name),

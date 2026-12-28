@@ -10,8 +10,21 @@ import 'package:promt/features/audit/domain/repositories/i_audit_repository.dart
 class AuditRepository implements IAuditRepository {
   final ApiClient _apiClient;
   final AppDatabase _localDb;
+  final Future<bool> Function()? _canUseUnsyncedLocalFn;
 
-  AuditRepository(this._apiClient, this._localDb);
+  AuditRepository(
+    this._apiClient,
+    this._localDb, [
+    this._canUseUnsyncedLocalFn,
+  ]);
+
+  Future<bool> _canUseUnsyncedLocal() async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return false;
+    if (OfflineDemoSession.isActive) return true;
+    final fn = _canUseUnsyncedLocalFn;
+    if (fn == null) return true;
+    return await fn();
+  }
 
   @override
   Future<void> registerAccess(String resourceId, String action) async {
@@ -40,8 +53,9 @@ class AuditRepository implements IAuditRepository {
     }
 
     if (!OfflinePolicy.isOfflineModeEnabled) return;
+    if (!await _canUseUnsyncedLocal()) return;
 
-    // Somente enfileira localmente se houve falha real de rede/offline (apenas em computadores).
+    // Somente enfileira localmente se houve falha real de rede/offline e a fila pertence ao usuário atual.
     try {
       await _localDb.into(_localDb.auditLocal).insert(
         AuditLocalCompanion(

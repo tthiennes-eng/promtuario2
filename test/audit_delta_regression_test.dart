@@ -6,10 +6,14 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:promt/core/database/local_database.dart';
 import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/security/storage_service.dart';
+import 'package:promt/features/agenda/data/repositories/appointment_repository.dart';
+import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
+import 'package:promt/features/patients/data/repositories/patient_repository.dart';
 import 'package:promt/features/procedures/data/repositories/procedures_repository.dart';
 import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 import 'package:promt/features/prontuario/data/repositories/prontuario_repository.dart';
@@ -338,5 +342,234 @@ void main() {
     final repoOwner = ProceduresRepository(apiClient, db, () async => true);
     final clinicsOwner = await repoOwner.getClinics(onlyActive: false);
     expect(clinicsOwner.map((c) => c.name), contains('Clínica Pendente Outro Usuário'));
+  });
+
+  test('Multi-user desktop offline write isolation blocks foreign enqueue and preserves foreign drafts on online save', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    const userAId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const userBId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const patientId = '55555555-5555-4555-8555-555555555555';
+    await storage.savePendingQueueOwnerId(userAId);
+
+    // Rascunho offline do Usuário A no SQLite
+    await db.into(db.anamneseLocal).insert(
+          AnamneseLocalCompanion.insert(
+            patientId: patientId,
+            responsesJson: jsonEncode({'queixaPrincipal': 'Rascunho do Usuario A'}),
+            lastUpdated: DateTime(2026, 4, 1),
+            isSynced: const Value(false),
+          ),
+        );
+
+    final userB = const User(
+      id: userBId,
+      name: 'Aluno B',
+      email: 'alunob@ufma.br',
+      role: UserRole.aluno,
+    );
+
+    // 1) Offline: Usuário B tentando gravar ficha/agendamento recebe ForeignOfflineQueueException
+    final offlineApi = ApiClient(storage, '127.0.0.1:1');
+    offlineApi.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) => handler.reject(
+          DioException(requestOptions: options, type: DioExceptionType.connectionError),
+        ),
+      ),
+    );
+    final prontOfflineB = ProntuarioRepository(
+      offlineApi,
+      db,
+      userB,
+      null,
+      () => storage.getPendingQueueOwnerId(),
+    );
+    await expectLater(
+      prontOfflineB.saveAnamnese(patientId, {'queixaPrincipal': 'Tentativa B offline'}),
+      throwsA(isA<ForeignOfflineQueueException>()),
+    );
+
+    final apptOfflineB = AppointmentRepository(offlineApi, db, () async => false);
+    final now = DateTime.now().add(const Duration(hours: 2));
+    await expectLater(
+      apptOfflineB.scheduleAppointment(
+        Appointment(
+          id: 'appt-b-1',
+          patientId: patientId,
+          patientName: 'Pac',
+          doctorId: userBId,
+          doctorName: 'Aluno B',
+          startTime: now,
+          endTime: now.add(const Duration(hours: 1)),
+          status: AppointmentStatus.scheduled,
+          clinicId: 'clinic-1',
+        ),
+      ),
+      throwsA(isA<ForeignOfflineQueueException>()),
+    );
+
+    // 2) Online: Usuário B salva no servidor com sucesso, mas o rascunho !isSynced de A permanece intacto no SQLite
+    final onlineApi = ApiClient(storage, '127.0.0.1:1');
+    onlineApi.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) => handler.resolve(
+          Response(requestOptions: options, statusCode: 200, data: {'ok': true}),
+        ),
+      ),
+    );
+    final prontOnlineB = ProntuarioRepository(
+      onlineApi,
+      db,
+      userB,
+      null,
+      () => storage.getPendingQueueOwnerId(),
+    );
+    await prontOnlineB.saveAnamnese(patientId, {'queixaPrincipal': 'Versao B online'});
+
+    final preserved = await (db.select(db.anamneseLocal)
+          ..where((t) => t.patientId.equals(patientId)))
+        .getSingle();
+    expect(preserved.isSynced, isFalse);
+    expect(preserved.responsesJson, contains('Rascunho do Usuario A'));
+  });
+
+  test('PatientRepository._updateLocalCache preserves unsynced clinical children and patient header when remote list omits patient', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    const patientId = '66666666-6666-4666-8666-666666666666';
+
+    await db.into(db.patientsLocal).insert(
+          PatientsLocalCompanion.insert(
+            id: patientId,
+            fullName: 'Paciente com Rascunho',
+            cpf: '52998224725',
+            birthDate: DateTime(1990, 1, 1),
+            createdAt: DateTime(2026, 4, 1),
+            isSynced: const Value(true),
+          ),
+        );
+    await db.into(db.evolutionsLocal).insert(
+          EvolutionsLocalCompanion.insert(
+            id: 'evo-synced',
+            patientId: patientId,
+            description: 'Evolução sincronizada',
+            createdAt: DateTime(2026, 4, 1),
+            isSynced: const Value(true),
+          ),
+        );
+    await db.into(db.evolutionsLocal).insert(
+          EvolutionsLocalCompanion.insert(
+            id: 'evo-unsynced',
+            patientId: patientId,
+            description: 'Evolução offline pendente',
+            createdAt: DateTime(2026, 4, 2),
+            isSynced: const Value(false),
+          ),
+        );
+    await db.into(db.anamneseLocal).insert(
+          AnamneseLocalCompanion.insert(
+            patientId: patientId,
+            responsesJson: jsonEncode({'queixaPrincipal': 'Anamnese pendente'}),
+            lastUpdated: DateTime(2026, 4, 2),
+            isSynced: const Value(false),
+          ),
+        );
+
+    final apiClient = ApiClient(storage, '127.0.0.1:1');
+    apiClient.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) => handler.resolve(
+          Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: {'items': const [], 'total': 0, 'page': 1, 'pageSize': 20},
+          ),
+        ),
+      ),
+    );
+
+    final repo = PatientRepository(apiClient, db, null, () async => true);
+    await repo.getPatients(page: 1);
+
+    final remainingEvos = await db.select(db.evolutionsLocal).get();
+    expect(remainingEvos.map((e) => e.id), equals(['evo-unsynced']));
+
+    final remainingAnam = await db.select(db.anamneseLocal).get();
+    expect(remainingAnam, hasLength(1));
+
+    final remainingPatients = await db.select(db.patientsLocal).get();
+    expect(remainingPatients.map((p) => p.id), equals([patientId]));
+  });
+
+  test('AttachmentRepository preserves explicit TCLE apiType across offline queue and syncPendingAttachment', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    var isOnline = false;
+    final sentTipos = <String?>[];
+    final apiClient = ApiClient(storage, '127.0.0.1:1');
+    apiClient.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (!isOnline) {
+            return handler.reject(
+              DioException(requestOptions: options, type: DioExceptionType.connectionError),
+            );
+          }
+          sentTipos.add(options.queryParameters['tipo']?.toString());
+          return handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 201,
+              data: {
+                'id': '77777777-7777-4777-8777-777777777777',
+                'nome': 'tcle_assinado.pdf',
+                'tipo': options.queryParameters['tipo'],
+                'url': '/uploads/tcle_assinado.pdf',
+              },
+            ),
+          );
+        },
+      ),
+    );
+
+    final tmpDir = await Directory.systemTemp.createTemp('sigodonto_tcle_offline_');
+    addTearDown(() async {
+      if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    });
+    final tmpFile = File('${tmpDir.path}/tcle_assinado.pdf');
+    await tmpFile.writeAsBytes([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34]);
+
+    final repo = AttachmentRepository(
+      apiClient,
+      db,
+      null,
+      () async => true,
+      () => UserRole.recepcionista,
+    );
+
+    final queued = await repo.uploadAttachment(
+      'pat-tcle',
+      tmpFile,
+      AttachmentType.document,
+      description: 'tcle_assinado.pdf',
+      apiType: 'TCLE',
+    );
+    expect(queued.isSynced, isFalse);
+
+    isOnline = true;
+    final synced = await repo.syncPendingAttachment(queued.id);
+    expect(synced, isTrue);
+    expect(sentTipos, equals(['TCLE']));
   });
 }

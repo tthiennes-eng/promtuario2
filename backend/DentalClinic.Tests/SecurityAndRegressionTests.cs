@@ -2431,6 +2431,217 @@ public class SecurityAndRegressionTests
         Assert.False(studentContext.Aborted);
     }
 
+    [Fact]
+    public async Task AnexosController_Upload_BlocksMultiRoleReceptionistStudentOnClinicalAndDicom()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"sigodonto_multirole_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            using var db = TestHelpers.CreateInMemoryDb();
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:LocalPath"] = tempRoot })
+                .Build();
+            var storage = new LocalStorageService(cfg);
+            var patient = NewPatient("Paciente MultiRole", "52998224725");
+            db.Patients.Add(patient);
+            await db.SaveChangesAsync();
+
+            var controller = new AnexosController(
+                storage,
+                new AnexoRepository(db),
+                cfg,
+                NullLogger<AnexosController>.Instance,
+                new AppointmentRepository(db),
+                null,
+                new ProntuarioRepository(db),
+                new TreatmentPlanRepository(db),
+                patientRepository: new PatientRepository(db));
+
+            // Conta com dois papéis combinados: Receptionist + Student (não é supervisor)
+            var multiRoleId = Guid.NewGuid();
+            var claims = new[]
+            {
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, multiRoleId.ToString()),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Receptionist"),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Student"),
+            };
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new System.Security.Claims.ClaimsPrincipal(
+                        new System.Security.Claims.ClaimsIdentity(claims, "TestAuth"))
+                }
+            };
+
+            var dcmBytes = new byte[140];
+            dcmBytes[128] = (byte)'D';
+            dcmBytes[129] = (byte)'I';
+            dcmBytes[130] = (byte)'C';
+            dcmBytes[131] = (byte)'M';
+            await using var dcmStream = new MemoryStream(dcmBytes);
+            var dcmFile = new FormFile(dcmStream, 0, dcmStream.Length, "file", "rx.dcm")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/dicom"
+            };
+            Assert.IsType<ForbidResult>(await controller.Upload(patient.Id, dcmFile, "Radiografia"));
+            Assert.IsType<ForbidResult>(await controller.Upload(patient.Id, dcmFile, "Documento Administrativo"));
+
+            await using var pdfStream = new MemoryStream(new byte[] { 0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34 });
+            var pdfFile = new FormFile(pdfStream, 0, pdfStream.Length, "file", "termo.pdf")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/pdf"
+            };
+            Assert.IsType<ForbidResult>(await controller.Upload(patient.Id, pdfFile, "Radiografia"));
+            pdfStream.Position = 0;
+            Assert.IsType<CreatedAtActionResult>(await controller.Upload(patient.Id, pdfFile, "Documento Administrativo"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TreatmentPlan_AddItem_UsesAtLeastOneMicrosecondAfterApprovedAt()
+    {
+        var plan = TreatmentPlan.Create(Guid.NewGuid(), Guid.NewGuid(), "Plano Precisão");
+        plan.AddItem(Guid.NewGuid(), "Profilaxia", 0m, 11, null);
+        plan.Approve();
+        Assert.NotNull(plan.ApprovedAt);
+
+        // Força ApprovedAt no futuro imediato para disparar o ajuste de monotonicidade em AddItem
+        var futureApproval = DateTime.UtcNow.AddSeconds(5);
+        typeof(TreatmentPlan).GetProperty(nameof(TreatmentPlan.ApprovedAt))!.SetValue(plan, futureApproval);
+
+        plan.AddItem(Guid.NewGuid(), "Restauração", 0m, 16, null);
+        var added = plan.Items[^1];
+        Assert.True((added.CreatedAt - futureApproval) >= TimeSpan.FromMicroseconds(1));
+    }
+
+    [Fact]
+    public async Task ReportsController_RejectsExtremeOutOfRangeDatesWithBadRequest()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var ctrl = new ReportsController(
+            new ReportRepository(db, null, NullLogger<ReportRepository>.Instance),
+            new ClinicRepository(db),
+            NullLogger<ReportsController>.Instance).WithUser("Admin", Guid.NewGuid());
+
+        var minDate = new DateTime(1, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var maxDate = new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+
+        Assert.IsType<BadRequestObjectResult>(await ctrl.GetProductionReport(minDate, null, null, null, null));
+        Assert.IsType<BadRequestObjectResult>(await ctrl.GetClinicMetrics(null, maxDate, null, null, null));
+        Assert.IsType<BadRequestObjectResult>(await ctrl.GetAcademicProduction(minDate, maxDate, null, null, null));
+        Assert.IsType<BadRequestObjectResult>(await ctrl.GetStatisticalStudies(minDate, null, null));
+        Assert.IsType<BadRequestObjectResult>(await ctrl.GetStatisticalStudies(null, maxDate, null));
+    }
+
+    [Fact]
+    public async Task ReportsController_StatisticalStudies_SuppressesEventBlocksUnderKAnonAndComplementDisclosure()
+    {
+        // Parte 1: 1 paciente (< 5) com 6 agendamentos e 6 evoluções -> management/governance/audit suprimidos e totalPatients == 0
+        using (var dbSmall = TestHelpers.CreateInMemoryDb())
+        {
+            var clinic = Clinic.CreateBasic("Clínica Pequena", "", 5, 8, 18);
+            var prof = NewUser("Prof Pequena", "profpeq@ufma.br", UserRole.Professor, "hash");
+            var patient = NewPatient("Paciente Solitário", "52998224725");
+            dbSmall.Clinics.Add(clinic);
+            dbSmall.Users.Add(prof);
+            dbSmall.Patients.Add(patient);
+
+            for (var i = 0; i < 6; i++)
+            {
+                var start = DateTime.UtcNow.AddDays(-i - 1);
+                var appt = Appointment.Create(patient.Id, prof.Id, start, start.AddHours(1), clinic.Id, "Consulta");
+                appt.UpdateStatus(AppointmentStatus.Completed);
+                dbSmall.Appointments.Add(appt);
+                dbSmall.Evolutions.Add(Evolution.Create(patient.Id, prof.Id, prof.Id, clinic.Id, $"Evolução {i}"));
+            }
+            await dbSmall.SaveChangesAsync();
+
+            var studentCtrl = new ReportsController(
+                new ReportRepository(dbSmall, null, NullLogger<ReportRepository>.Instance),
+                new ClinicRepository(dbSmall),
+                NullLogger<ReportsController>.Instance).WithUser("Student", Guid.NewGuid());
+
+            var res = Assert.IsType<OkObjectResult>(await studentCtrl.GetStatisticalStudies(null, null, null));
+            var payload = Assert.IsAssignableFrom<IDictionary<string, object>>(res.Value);
+            Assert.True(payload["kAnonymitySuppressed"] is true);
+
+            var epi = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["epidemiological"]);
+            Assert.Equal(0, Convert.ToInt32(epi["totalPatients"]));
+
+            var mgmt = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["management"]);
+            Assert.True(mgmt["suppressed"] is true);
+            Assert.False(mgmt.ContainsKey("totalAppointments"));
+
+            var quality = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["quality"]);
+            Assert.True(Assert.IsAssignableFrom<IDictionary<string, object>>(quality["governance"])["suppressed"] is true);
+            Assert.True(Assert.IsAssignableFrom<IDictionary<string, object>>(quality["audit"])["suppressed"] is true);
+        }
+
+        // Parte 2: 6 pacientes (>= 5), com 5 Masculino + 1 Feminino, 5 LGPD aderentes + 1 não aderente,
+        // e 6 evoluções (5 assinadas + 1 pendente) -> supressão complementar bloqueia inferência do 1 restante
+        using (var dbComp = TestHelpers.CreateInMemoryDb())
+        {
+            var clinic = Clinic.CreateBasic("Clínica Comp", "", 5, 8, 18);
+            var prof = NewUser("Prof Comp", "profcomp@ufma.br", UserRole.Professor, "hash");
+            dbComp.Clinics.Add(clinic);
+            dbComp.Users.Add(prof);
+
+            var cpfs = new[] { "52998224725", "11144477735", "39053344705", "10020030088", "20030040094", "30040050000" };
+            var patients = new List<Patient>();
+            for (var i = 0; i < cpfs.Length; i++)
+            {
+                var p = NewPatient($"Pac Comp {i}", cpfs[i]);
+                p.Gender = i < 5 ? "Masculino" : "Feminino";
+                p.LgpdConsent = i < 5;
+                patients.Add(p);
+            }
+            dbComp.Patients.AddRange(patients);
+
+            for (var i = 0; i < 6; i++)
+            {
+                var evo = Evolution.Create(patients[i].Id, prof.Id, prof.Id, clinic.Id, $"Evo Comp {i}");
+                if (i < 5) evo.Sign(prof.Id);
+                dbComp.Evolutions.Add(evo);
+            }
+            await dbComp.SaveChangesAsync();
+
+            var studentCtrl = new ReportsController(
+                new ReportRepository(dbComp, null, NullLogger<ReportRepository>.Instance),
+                new ClinicRepository(dbComp),
+                NullLogger<ReportsController>.Instance).WithUser("Student", Guid.NewGuid());
+
+            var res = Assert.IsType<OkObjectResult>(await studentCtrl.GetStatisticalStudies(null, null, null));
+            var payload = Assert.IsAssignableFrom<IDictionary<string, object>>(res.Value);
+
+            var epi = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["epidemiological"]);
+            var genderDist = Assert.IsAssignableFrom<IDictionary<string, int>>(epi["genderDistribution"]);
+            Assert.Empty(genderDist);
+
+            var quality = Assert.IsAssignableFrom<IDictionary<string, object>>(payload["quality"]);
+            var lgpd = Assert.IsAssignableFrom<IDictionary<string, object>>(quality["lgpd"]);
+            Assert.Equal(0, Convert.ToInt32(lgpd["adherentPatients"]));
+            Assert.Equal(0.0, Convert.ToDouble(lgpd["adherenceRate"]));
+
+            var completeness = Assert.IsAssignableFrom<IDictionary<string, object>>(quality["completeness"]);
+            var tcleComp = Assert.IsAssignableFrom<IDictionary<string, object>>(completeness["tcleLgpd"]);
+            Assert.Equal(0, Convert.ToInt32(tcleComp["count"]));
+            Assert.Equal(0.0, Convert.ToDouble(tcleComp["percent"]));
+
+            var governance = Assert.IsAssignableFrom<IDictionary<string, object>>(quality["governance"]);
+            Assert.Equal(0, Convert.ToInt32(governance["signedEvolutions"]));
+            Assert.Equal(0, Convert.ToInt32(governance["pendingSignatures"]));
+            Assert.Equal(0.0, Convert.ToDouble(governance["signedRate"]));
+        }
+    }
+
     private sealed class StubHubCallerContext : Microsoft.AspNetCore.SignalR.HubCallerContext
     {
         private readonly CancellationTokenSource _cts = new();

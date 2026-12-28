@@ -277,6 +277,7 @@ class PatientRepository implements IPatientRepository {
     }
 
     final id = patient.id.isEmpty ? _uuid.v4() : patient.id;
+    final canWriteQueue = offlineAllowed && await _canUseUnsyncedLocal();
     final localOrder = (patient.registrationOrder != null && patient.registrationOrder! > 0)
         ? patient.registrationOrder!
         : (offlineAllowed ? await _nextLocalRegistrationOrder() : null);
@@ -286,7 +287,7 @@ class PatientRepository implements IPatientRepository {
       registrationOrder: localOrder,
     );
 
-    if (offlineAllowed) {
+    if (canWriteQueue) {
       await _saveLocal(patientWithId, false);
     }
 
@@ -301,11 +302,14 @@ class PatientRepository implements IPatientRepository {
         if (!offlineAllowed) {
           throw const OfflineDisabledException();
         }
+        if (!canWriteQueue) {
+          throw const ForeignOfflineQueueException();
+        }
         // No computador (modo offline), mantém o paciente salvo localmente com isSynced=false para sincronizar depois.
         debugPrint('Sem conexão ao criar paciente; mantido na fila offline local: $e');
         return patientWithId.copyWith(isSynced: false);
       }
-      if (offlineAllowed) {
+      if (canWriteQueue) {
         await _deleteLocalPatientData(id);
       }
       final data = e.response?.data;
@@ -333,11 +337,14 @@ class PatientRepository implements IPatientRepository {
   @override
   Future<void> updatePatient(entity.Patient patient) async {
     final offlineAllowed = OfflinePolicy.isOfflineModeEnabled;
+    final canWriteQueue = offlineAllowed && await _canUseUnsyncedLocal();
     final previousLocal = offlineAllowed
         ? await (_localDb.select(_localDb.patientsLocal)
               ..where((t) => t.id.equals(patient.id)))
             .getSingleOrNull()
         : null;
+    final preserveForeignDraft =
+        !canWriteQueue && previousLocal != null && !previousLocal.isSynced;
 
     final effectivePatient = patient.copyWith(
       prontuarioCode: ProntuarioCodeGenerator.isValid(patient.prontuarioCode)
@@ -353,7 +360,7 @@ class PatientRepository implements IPatientRepository {
       return;
     }
 
-    if (offlineAllowed) {
+    if (canWriteQueue) {
       await _saveLocal(effectivePatient, false);
     }
     try {
@@ -362,14 +369,20 @@ class PatientRepository implements IPatientRepository {
         data: _mapEntityToJson(effectivePatient),
         options: _pairOptions(effectivePatient.id),
       );
-      if (offlineAllowed && (response.statusCode == 200 || response.statusCode == 204)) {
-        await (_localDb.update(_localDb.patientsLocal)
-              ..where((t) => t.id.equals(effectivePatient.id)))
-            .write(const drift_db.PatientsLocalCompanion(isSynced: Value(true)));
+      if (offlineAllowed &&
+          !preserveForeignDraft &&
+          (response.statusCode == 200 || response.statusCode == 204)) {
+        if (canWriteQueue) {
+          await (_localDb.update(_localDb.patientsLocal)
+                ..where((t) => t.id.equals(effectivePatient.id)))
+              .write(const drift_db.PatientsLocalCompanion(isSynced: Value(true)));
+        } else {
+          await _saveLocal(effectivePatient, true);
+        }
       }
     } on DioException catch (e) {
       if (e.response != null) {
-        if (offlineAllowed) {
+        if (canWriteQueue) {
           // Reverte cache local para o estado anterior para não manter dados rejeitados nem travar a fila de sync
           if (previousLocal != null) {
             await _localDb.into(_localDb.patientsLocal).insertOnConflictUpdate(previousLocal);
@@ -392,6 +405,9 @@ class PatientRepository implements IPatientRepository {
       }
       if (!offlineAllowed) {
         throw const OfflineDisabledException();
+      }
+      if (!canWriteQueue) {
+        throw const ForeignOfflineQueueException();
       }
       debugPrint('Sem conexão ao atualizar paciente; salvo offline: $e');
     }
@@ -656,7 +672,7 @@ class PatientRepository implements IPatientRepository {
           .get();
       for (final row in existingSynced) {
         if (!remoteIds.contains(row.id)) {
-          await _deleteLocalPatientData(row.id);
+          await _deleteLocalPatientData(row.id, onlySynced: true);
         }
       }
     }
@@ -697,50 +713,114 @@ class PatientRepository implements IPatientRepository {
     }
   }
 
-  Future<void> _deleteLocalPatientData(String patientId) async {
+  Expression<bool> _odontogramPatientKeys(drift_db.$OdontogramLocalTable t, String patientId) =>
+      t.patientId.equals(patientId) |
+      t.patientId.equals('endo_$patientId') |
+      t.patientId.equals('peri_$patientId') |
+      t.patientId.equals('endo_ppr_$patientId') |
+      t.patientId.equals('endo_dtm_$patientId') |
+      t.patientId.equals('endo_odontopediatria_$patientId') |
+      t.patientId.equals('endo_tcle_$patientId') |
+      t.patientId.equals('endo_anamnese_$patientId') |
+      t.patientId.equals('endo_extraoral_$patientId') |
+      t.patientId.equals('endo_intraoral_$patientId') |
+      t.patientId.equals('endo_pressao_arterial_$patientId') |
+      t.patientId.equals('endo_odontograma_dentes_$patientId') |
+      t.patientId.equals('endo_oclusal_$patientId') |
+      t.patientId.equals('endo_encaminhamentos_$patientId') |
+      t.patientId.equals('tp_$patientId') |
+      t.patientId.equals('rx_$patientId') |
+      t.patientId.equals('cert_$patientId');
+
+  Future<void> _deleteLocalPatientData(String patientId, {bool onlySynced = false}) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return;
     await (_localDb.delete(_localDb.appointmentsLocal)
-          ..where((t) => t.patientId.equals(patientId)))
+          ..where((t) => onlySynced
+              ? t.patientId.equals(patientId) & t.isSynced.equals(true)
+              : t.patientId.equals(patientId)))
         .go();
     await (_localDb.delete(_localDb.waitListLocal)
-          ..where((t) => t.patientId.equals(patientId)))
+          ..where((t) => onlySynced
+              ? t.patientId.equals(patientId) & t.isSynced.equals(true)
+              : t.patientId.equals(patientId)))
         .go();
     await (_localDb.delete(_localDb.odontogramLocal)
-          ..where(
-            (t) =>
-                t.patientId.equals(patientId) |
-                t.patientId.equals('endo_$patientId') |
-                t.patientId.equals('peri_$patientId') |
-                t.patientId.equals('endo_ppr_$patientId') |
-                t.patientId.equals('endo_dtm_$patientId') |
-                t.patientId.equals('endo_odontopediatria_$patientId') |
-                t.patientId.equals('endo_tcle_$patientId') |
-                t.patientId.equals('endo_anamnese_$patientId') |
-                t.patientId.equals('endo_extraoral_$patientId') |
-                t.patientId.equals('endo_intraoral_$patientId') |
-                t.patientId.equals('endo_pressao_arterial_$patientId') |
-                t.patientId.equals('endo_odontograma_dentes_$patientId') |
-                t.patientId.equals('endo_oclusal_$patientId') |
-                t.patientId.equals('endo_encaminhamentos_$patientId') |
-                t.patientId.equals('tp_$patientId') |
-                t.patientId.equals('rx_$patientId') |
-                t.patientId.equals('cert_$patientId'),
-          ))
+          ..where((t) => onlySynced
+              ? _odontogramPatientKeys(t, patientId) & t.isSynced.equals(true)
+              : _odontogramPatientKeys(t, patientId)))
         .go();
     await (_localDb.delete(_localDb.treatmentItemsLocal)
-          ..where((t) => t.planId.equals(patientId)))
+          ..where((t) => onlySynced
+              ? t.planId.equals(patientId) & t.isSynced.equals(true)
+              : t.planId.equals(patientId)))
         .go();
     await (_localDb.delete(_localDb.anamneseLocal)
-          ..where((t) => t.patientId.equals(patientId)))
+          ..where((t) => onlySynced
+              ? t.patientId.equals(patientId) & t.isSynced.equals(true)
+              : t.patientId.equals(patientId)))
         .go();
     await (_localDb.delete(_localDb.evolutionsLocal)
-          ..where((t) => t.patientId.equals(patientId)))
+          ..where((t) => onlySynced
+              ? t.patientId.equals(patientId) & t.isSynced.equals(true)
+              : t.patientId.equals(patientId)))
         .go();
     await (_localDb.delete(_localDb.attachmentsLocal)
-          ..where((t) => t.patientId.equals(patientId)))
+          ..where((t) => onlySynced
+              ? t.patientId.equals(patientId) &
+                  t.isSynced.equals(true) &
+                  t.pendingDeletion.equals(false)
+              : t.patientId.equals(patientId)))
         .go();
+
+    if (onlySynced) {
+      // Preserva o cabeçalho local do paciente enquanto existir qualquer filho clínico offline pendente
+      final hasPendingChild =
+          (await (_localDb.select(_localDb.appointmentsLocal)
+                    ..where((t) => t.patientId.equals(patientId) & t.isSynced.equals(false))
+                    ..limit(1))
+                  .get())
+              .isNotEmpty ||
+          (await (_localDb.select(_localDb.waitListLocal)
+                    ..where((t) => t.patientId.equals(patientId) & t.isSynced.equals(false))
+                    ..limit(1))
+                  .get())
+              .isNotEmpty ||
+          (await (_localDb.select(_localDb.odontogramLocal)
+                    ..where((t) => _odontogramPatientKeys(t, patientId) & t.isSynced.equals(false))
+                    ..limit(1))
+                  .get())
+              .isNotEmpty ||
+          (await (_localDb.select(_localDb.treatmentItemsLocal)
+                    ..where((t) => t.planId.equals(patientId) & t.isSynced.equals(false))
+                    ..limit(1))
+                  .get())
+              .isNotEmpty ||
+          (await (_localDb.select(_localDb.anamneseLocal)
+                    ..where((t) => t.patientId.equals(patientId) & t.isSynced.equals(false))
+                    ..limit(1))
+                  .get())
+              .isNotEmpty ||
+          (await (_localDb.select(_localDb.evolutionsLocal)
+                    ..where((t) => t.patientId.equals(patientId) & t.isSynced.equals(false))
+                    ..limit(1))
+                  .get())
+              .isNotEmpty ||
+          (await (_localDb.select(_localDb.attachmentsLocal)
+                    ..where((t) =>
+                        t.patientId.equals(patientId) &
+                        (t.isSynced.equals(false) | t.pendingDeletion.equals(true)))
+                    ..limit(1))
+                  .get())
+              .isNotEmpty;
+      if (hasPendingChild) {
+        return;
+      }
+    }
+
     await (_localDb.delete(_localDb.patientsLocal)
-          ..where((t) => t.id.equals(patientId)))
+          ..where((t) => onlySynced
+              ? t.id.equals(patientId) & t.isSynced.equals(true)
+              : t.id.equals(patientId)))
         .go();
   }
 

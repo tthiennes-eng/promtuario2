@@ -156,10 +156,14 @@ public class TreatmentPlansController : ControllerBase
 
                 if (matchingAppt != null)
                 {
+                    using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(matchingAppt.PatientId))
                     using (await AppointmentsController.AcquireBookingLockAsync(matchingAppt.StartTime, matchingAppt.EndTime))
                     {
+                        var patientStillActive = _patientRepository == null ||
+                            ((await _patientRepository.GetByIdNoTrackingAsync(matchingAppt.PatientId))?.IsActive == true);
                         var locked = await _appointmentRepository.ReloadByIdAsync(matchingAppt.Id);
-                        if (locked != null &&
+                        if (patientStillActive &&
+                            locked != null &&
                             (locked.Status == AppointmentStatus.InProgress || locked.Status == AppointmentStatus.Arrived))
                         {
                             locked.RegisterFinish();

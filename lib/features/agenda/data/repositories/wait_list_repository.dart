@@ -170,6 +170,9 @@ class WaitListRepository implements IWaitListRepository {
         throw Exception(msg ?? 'Erro ao adicionar à lista de espera (HTTP ${e.response?.statusCode}).');
       }
       OfflinePolicy.ensureOfflineAllowed();
+      if (!await _canUseUnsyncedLocal()) {
+        throw const ForeignOfflineQueueException();
+      }
       await _saveLocal(entry, false);
     }
   }
