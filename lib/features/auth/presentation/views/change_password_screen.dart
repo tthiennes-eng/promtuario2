@@ -64,6 +64,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
         context.pop();
       }
     } on DioException catch (e) {
+      if (!mounted) return;
       final serverMsg = e.response?.data is Map
           ? (e.response!.data['message'] ?? e.response!.data['Message'])?.toString()
           : null;
@@ -73,6 +74,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
             : 'Não foi possível alterar a senha. Verifique a senha atual e tente novamente.';
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.toString().replaceFirst('Exception: ', '');
       });

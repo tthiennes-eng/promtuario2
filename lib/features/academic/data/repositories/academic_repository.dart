@@ -73,10 +73,12 @@ class AcademicRepository implements IAcademicRepository {
     bool isActive = false,
   }) async {
     try {
+      final startUtcDate = DateTime.utc(startDate.year, startDate.month, startDate.day);
+      final endUtcDate = DateTime.utc(endDate.year, endDate.month, endDate.day);
       final response = await _apiClient.instance.post('/academic/semesters', data: {
         'name': name.trim(),
-        'startDate': startDate.toUtc().toIso8601String(),
-        'endDate': endDate.toUtc().toIso8601String(),
+        'startDate': startUtcDate.toIso8601String(),
+        'endDate': endUtcDate.toIso8601String(),
         'isActive': isActive,
       });
       return AcademicSemester.fromJson(Map<String, dynamic>.from(response.data as Map));

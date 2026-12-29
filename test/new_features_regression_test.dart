@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/router/app_router.dart';
 import 'package:promt/features/academic/data/repositories/academic_repository.dart';
 import 'package:promt/features/academic/domain/entities/academic_models.dart';
+import 'package:promt/features/academic/presentation/viewmodels/academic_viewmodel.dart';
 import 'package:promt/features/academic/presentation/views/academic_management_screen.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/data/models/user_model.dart';
@@ -561,6 +563,111 @@ void main() {
       );
     });
   });
+
+  group('Second sweep (6-point fixes) regression (Flutter)', () {
+    test('AcademicSemester.fromJson preserves exact civil date without timezone shift', () {
+      final sem = AcademicSemester.fromJson({
+        'id': 'sem-tz',
+        'name': '2026.2',
+        'startDate': '2026-08-01T00:00:00Z',
+        'endDate': '2026-12-15T00:00:00Z',
+        'isActive': true,
+      });
+
+      expect(sem.startDate, DateTime(2026, 8, 1));
+      expect(sem.endDate, DateTime(2026, 12, 15));
+    });
+
+    test('AcademicViewModel.loadAll discards stale out-of-order responses', () async {
+      const coordUser = User(
+        id: 'u-coord',
+        name: 'Coordenador',
+        email: 'coord@ufma.br',
+        role: UserRole.coordenador,
+      );
+      final slowRepo = _OutOfOrderAcademicRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, coordUser)),
+          academicRepositoryProvider.overrideWithValue(slowRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Dispara carga inicial (lenta, sem filtro) e aguarda estacionar em getPairs
+      final notifier = container.read(academicViewModelProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+
+      // Troca filtro para cli-B (segunda requisição) enquanto a primeira ainda está em andamento
+      final selectB = notifier.selectClinic('cli-B');
+      await Future<void>.delayed(Duration.zero);
+
+      // Resolve a segunda requisição (cli-B) antes da primeira (all)
+      slowRepo.completePairsFor('cli-B', [
+        const StudentPair(
+          id: 'pair-b',
+          semesterId: 'sem-1',
+          semesterName: '2026.2',
+          clinicId: 'cli-B',
+          clinicName: 'Endodontia',
+          classGroup: 'Turma B',
+          studentAId: 'u-a',
+          studentAName: 'Ana',
+          displayName: 'Dupla Endodontia',
+        ),
+      ]);
+      await selectB;
+
+      // Agora a requisição obsoleta (inicial / sem filtro) termina atrasada
+      slowRepo.completePairsFor('all', [
+        const StudentPair(
+          id: 'pair-stale',
+          semesterId: 'sem-1',
+          semesterName: '2026.2',
+          clinicId: 'cli-A',
+          clinicName: 'Dentística',
+          classGroup: 'Turma A',
+          studentAId: 'u-a',
+          studentAName: 'Ana',
+          displayName: 'Dupla Obsoleta',
+        ),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      final finalState = container.read(academicViewModelProvider);
+      expect(finalState.selectedClinicId, 'cli-B');
+      expect(finalState.pairs.map((p) => p.displayName), ['Dupla Endodontia']);
+    });
+
+    testWidgets('AcademicManagementScreen filters out inactive clinics in Nova Meta dialog', (tester) async {
+      const coordUser = User(
+        id: 'u-coord',
+        name: 'Prof. Coordenador',
+        email: 'coord@ufma.br',
+        role: UserRole.coordenador,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            academicRepositoryProvider.overrideWithValue(_TestAcademicRepository()),
+            proceduresRepositoryProvider.overrideWithValue(_MixedActiveClinicsProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo()),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, coordUser)),
+          ],
+          child: const MaterialApp(home: AcademicManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Nova Meta'));
+      await tester.pumpAndSettle();
+
+      // A clínica ativa deve aparecer selecionada e a inativa NÃO deve constar no diálogo
+      expect(find.text('Clínica Ativa'), findsWidgets);
+      expect(find.text('Clínica Desativada'), findsNothing);
+    });
+  });
 }
 
 class _NoopPatientViewModel extends PatientViewModel {
@@ -580,5 +687,46 @@ class _NoopEndodontiaViewModel extends EndodontiaViewModel {
   @override
   Future<void> load() async {
     state = const AsyncValue.data(null);
+  }
+}
+
+class _OutOfOrderAcademicRepository extends _TestAcademicRepository {
+  final Map<String, Completer<List<StudentPair>>> _pairCompleters = {};
+
+  void completePairsFor(String key, List<StudentPair> value) {
+    final c = _pairCompleters[key];
+    if (c != null && !c.isCompleted) {
+      c.complete(value);
+    }
+  }
+
+  @override
+  Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId}) {
+    final key = (clinicId == null || clinicId.isEmpty) ? 'all' : clinicId;
+    final completer = _pairCompleters.putIfAbsent(key, () => Completer<List<StudentPair>>());
+    return completer.future;
+  }
+}
+
+class _MixedActiveClinicsProceduresRepo extends _TestProceduresRepo {
+  @override
+  Future<List<Clinic>> getClinics({bool onlyActive = true, bool throwOnRemoteError = false}) async {
+    final all = [
+      const Clinic(
+        id: 'cli-inactive',
+        name: 'Clínica Desativada',
+        description: 'Antiga',
+        capacity: 2,
+        isActive: false,
+      ),
+      const Clinic(
+        id: 'cli-active',
+        name: 'Clínica Ativa',
+        description: 'Em operação',
+        capacity: 4,
+        isActive: true,
+      ),
+    ];
+    return onlyActive ? all.where((c) => c.isActive).toList() : all;
   }
 }

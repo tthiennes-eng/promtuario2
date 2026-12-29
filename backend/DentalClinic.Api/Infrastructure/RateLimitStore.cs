@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -201,6 +202,27 @@ public sealed class RedisRateLimitStore : IRateLimitStore
             : new[] { "AUTH", config.Password };
     }
 
+    internal static async Task<Stream> OpenStreamAsync(TcpClient client, RedisEndpointConfig config, CancellationToken ct)
+    {
+        Stream stream = client.GetStream();
+        if (!config.UseTls)
+            return stream;
+
+        var sslStream = new SslStream(stream, leaveInnerStreamOpen: false);
+        try
+        {
+            await sslStream.AuthenticateAsClientAsync(
+                new SslClientAuthenticationOptions { TargetHost = config.Host },
+                ct);
+            return sslStream;
+        }
+        catch
+        {
+            await sslStream.DisposeAsync();
+            throw;
+        }
+    }
+
     private async Task<long> ExecuteIncrWithTtlAsync(string redisKey, long windowMs, CancellationToken cancellationToken)
     {
         using var client = new TcpClient();
@@ -208,7 +230,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
         await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
 
-        await using var stream = client.GetStream();
+        await using var stream = await OpenStreamAsync(client, _config, timeoutCts.Token);
         var authCmd = BuildAuthCommand(_config);
         if (authCmd != null)
         {
@@ -234,7 +256,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
         await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
 
-        await using var stream = client.GetStream();
+        await using var stream = await OpenStreamAsync(client, _config, timeoutCts.Token);
         var authCmd = BuildAuthCommand(_config);
         if (authCmd != null)
         {
@@ -311,13 +333,14 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     }
 }
 
-public sealed record RedisEndpointConfig(string Host, int Port, string? Password, string? Username = null)
+public sealed record RedisEndpointConfig(string Host, int Port, string? Password, string? Username = null, bool UseTls = false)
 {
     public static RedisEndpointConfig Parse(string connectionString)
     {
         var trimmed = connectionString.Trim();
-        if (trimmed.StartsWith("redis://", StringComparison.OrdinalIgnoreCase) &&
-            Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        var isRedisUri = trimmed.StartsWith("redis://", StringComparison.OrdinalIgnoreCase);
+        var isRedissUri = trimmed.StartsWith("rediss://", StringComparison.OrdinalIgnoreCase);
+        if ((isRedisUri || isRedissUri) && Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
         {
             string? user = null;
             string? pass = null;
@@ -336,13 +359,17 @@ public sealed record RedisEndpointConfig(string Host, int Port, string? Password
                     pass = Uri.UnescapeDataString(uri.UserInfo);
                 }
             }
-            return new RedisEndpointConfig(uri.Host, uri.Port > 0 ? uri.Port : 6379, pass, user);
+            var useTls = isRedissUri ||
+                uri.Query.Contains("ssl=true", StringComparison.OrdinalIgnoreCase) ||
+                uri.Query.Contains("tls=true", StringComparison.OrdinalIgnoreCase);
+            return new RedisEndpointConfig(uri.Host, uri.Port > 0 ? uri.Port : 6379, pass, user, useTls);
         }
 
         var parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var hostPort = parts[0];
         string? username = null;
         string? password = null;
+        var tlsFlag = false;
         for (var i = 1; i < parts.Length; i++)
         {
             if (parts[i].StartsWith("password=", StringComparison.OrdinalIgnoreCase))
@@ -351,14 +378,18 @@ public sealed record RedisEndpointConfig(string Host, int Port, string? Password
                 username = parts[i]["user=".Length..];
             else if (parts[i].StartsWith("username=", StringComparison.OrdinalIgnoreCase))
                 username = parts[i]["username=".Length..];
+            else if (parts[i].StartsWith("ssl=", StringComparison.OrdinalIgnoreCase))
+                tlsFlag = string.Equals(parts[i]["ssl=".Length..], "true", StringComparison.OrdinalIgnoreCase);
+            else if (parts[i].StartsWith("tls=", StringComparison.OrdinalIgnoreCase))
+                tlsFlag = string.Equals(parts[i]["tls=".Length..], "true", StringComparison.OrdinalIgnoreCase);
         }
 
         var colonIdx = hostPort.LastIndexOf(':');
         if (colonIdx > 0 && int.TryParse(hostPort[(colonIdx + 1)..], out var parsedPort))
         {
-            return new RedisEndpointConfig(hostPort[..colonIdx], parsedPort, password, username);
+            return new RedisEndpointConfig(hostPort[..colonIdx], parsedPort, password, username, tlsFlag);
         }
-        return new RedisEndpointConfig(hostPort, 6379, password, username);
+        return new RedisEndpointConfig(hostPort, 6379, password, username, tlsFlag);
     }
 }
 
@@ -404,7 +435,7 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
             await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
-            await using var stream = client.GetStream();
+            await using var stream = await RedisRateLimitStore.OpenStreamAsync(client, _config, timeoutCts.Token);
             var authCmd = RedisRateLimitStore.BuildAuthCommand(_config);
             if (authCmd != null)
             {
@@ -428,7 +459,7 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
             {
                 using var client = new TcpClient();
                 await client.ConnectAsync(_config.Host, _config.Port, stoppingToken);
-                await using var stream = client.GetStream();
+                await using var stream = await RedisRateLimitStore.OpenStreamAsync(client, _config, stoppingToken);
                 var authCmd = RedisRateLimitStore.BuildAuthCommand(_config);
                 if (authCmd != null)
                 {

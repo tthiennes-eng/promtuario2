@@ -502,7 +502,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     color: s.isActive ? Colors.green : null,
                   ),
                   title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text('${_dateFormat.format(s.startDate.toLocal())} até ${_dateFormat.format(s.endDate.toLocal())}'),
+                  subtitle: Text('${_dateFormat.format(s.startDate)} até ${_dateFormat.format(s.endDate)}'),
                   trailing: s.isActive
                       ? const Chip(
                           label: Text('Ativo'),
@@ -525,9 +525,11 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
 
   Future<void> _showCreateSemesterDialog(BuildContext context, AcademicViewModel notifier) async {
     final nameCtrl = TextEditingController();
-    DateTime start = DateTime.now();
-    DateTime end = DateTime.now().add(const Duration(days: 150));
+    final now = DateTime.now();
+    DateTime start = DateTime(now.year, now.month, now.day);
+    DateTime end = start.add(const Duration(days: 150));
     bool setActive = true;
+    String? validationError;
 
     await showDialog<void>(
       context: context,
@@ -553,7 +555,12 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                           firstDate: DateTime(2020),
                           lastDate: DateTime(2040),
                         );
-                        if (picked != null) setDialogState(() => start = picked);
+                        if (picked != null) {
+                          setDialogState(() {
+                            start = DateTime(picked.year, picked.month, picked.day);
+                            validationError = null;
+                          });
+                        }
                       },
                       child: Text('Início: ${_dateFormat.format(start)}'),
                     ),
@@ -568,13 +575,26 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                           firstDate: DateTime(2020),
                           lastDate: DateTime(2040),
                         );
-                        if (picked != null) setDialogState(() => end = picked);
+                        if (picked != null) {
+                          setDialogState(() {
+                            end = DateTime(picked.year, picked.month, picked.day);
+                            validationError = null;
+                          });
+                        }
                       },
                       child: Text('Fim: ${_dateFormat.format(end)}'),
                     ),
                   ),
                 ],
               ),
+              if (validationError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    validationError!,
+                    style: TextStyle(color: Theme.of(ctx).colorScheme.error, fontSize: 12),
+                  ),
+                ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Definir como semestre ativo'),
@@ -588,7 +608,14 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             FilledButton(
               onPressed: () async {
                 final name = nameCtrl.text.trim();
-                if (name.isEmpty) return;
+                if (name.isEmpty) {
+                  setDialogState(() => validationError = 'Informe o nome do semestre.');
+                  return;
+                }
+                if (!end.isAfter(start)) {
+                  setDialogState(() => validationError = 'A data de término deve ser posterior à data de início.');
+                  return;
+                }
                 Navigator.pop(ctx);
                 await _runMutation(
                   () => notifier.createSemester(
@@ -616,7 +643,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     List<User> students,
     AcademicViewModel notifier,
   ) async {
-    String? clinicId = clinics.isNotEmpty ? clinics.first.id : null;
+    final activeClinics = clinics.where((c) => c.isActive).toList();
+    String? clinicId = activeClinics.isNotEmpty ? activeClinics.first.id : null;
     String? studentAId = students.isNotEmpty ? students.first.id : null;
     String? studentBId;
     final classCtrl = TextEditingController(text: 'Turma A');
@@ -634,7 +662,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                   value: clinicId,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
-                  items: clinics
+                  items: activeClinics
                       .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
                       .toList(),
                   onChanged: (v) => setDialogState(() => clinicId = v),
@@ -707,7 +735,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     List<Clinic> clinics,
     AcademicViewModel notifier,
   ) async {
-    String? clinicId = clinics.isNotEmpty ? clinics.first.id : null;
+    final activeClinics = clinics.where((c) => c.isActive).toList();
+    String? clinicId = activeClinics.isNotEmpty ? activeClinics.first.id : null;
     final procCtrl = TextEditingController();
     final reqCtrl = TextEditingController(text: '3');
     final descCtrl = TextEditingController();
@@ -725,7 +754,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                   value: clinicId,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
-                  items: clinics
+                  items: activeClinics
                       .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
                       .toList(),
                   onChanged: (v) => setDialogState(() => clinicId = v),

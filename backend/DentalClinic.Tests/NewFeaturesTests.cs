@@ -1224,4 +1224,177 @@ public class NewFeaturesTests
         Assert.Equal(1, unifiedRow.SignedEvolutions);
         Assert.Equal(0, unifiedRow.PendingEvolutions);
     }
+
+    // ==================== 10. REGRESSÃO DA NOVA VARREDURA (6 PONTOS) ====================
+
+    [Fact]
+    public async Task AcademicController_GetGoalsProgress_IncludesLastDayWhenEndDateIsBrazilMidnightUtc()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinic = Clinic.CreateBasic("Dentística", "Restauradora", 6, 8, 18);
+        var student = User.Create("Lucas Dias", "lucas.brt@ufma.br", "", null, null, null, UserRole.Student);
+        var prof = User.Create("Prof. Beatriz", "beatriz.brt@ufma.br", "", null, null, null, UserRole.Professor);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Último Dia BRT",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1993, 6, 10, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(student, prof);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        // EndDate gravado como meia-noite BRT em UTC (03:00:00Z)
+        var startBrtMidnightUtc = new DateTime(2026, 2, 1, 3, 0, 0, DateTimeKind.Utc);
+        var endBrtMidnightUtc = new DateTime(2026, 6, 30, 3, 0, 0, DateTimeKind.Utc);
+        var semester = AcademicSemester.Create("2026.1-BRT", startBrtMidnightUtc, endBrtMidnightUtc, isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+
+        var pair = StudentPair.Create(semester.Id, clinic.Id, "Turma A", student.Id, null, "Lucas Dias");
+        await academicRepo.AddPairAsync(pair);
+        await academicRepo.AddGoalAsync(AcademicGoal.Create(semester.Id, clinic.Id, "Restauração", 1));
+
+        // Procedimento realizado às 16:00 BRT do último dia do semestre (19:00Z de 30/06)
+        var lastDayAfternoonUtc = new DateTime(2026, 6, 30, 19, 0, 0, DateTimeKind.Utc);
+        var plan = TreatmentPlan.Create(patient.Id, student.Id, "Plano BRT", pair.DisplayName);
+        var item = TreatmentItem.Create(plan.Id, Guid.NewGuid(), "Restauração Classe I", 0m, 26, null);
+        item.UpdateStatus(TreatmentItemStatus.Completed);
+        item.UpdatedAt = lastDayAfternoonUtc;
+        plan.Items.Add(item);
+        db.TreatmentPlans.Add(plan);
+
+        var evo = Evolution.Create(patient.Id, student.Id, prof.Id, clinic.Id, $"Concluído [item:{item.Id}]", pair.DisplayName);
+        evo.CreatedAt = lastDayAfternoonUtc;
+        evo.Sign(prof.Id);
+        db.Evolutions.Add(evo);
+        await db.SaveChangesAsync();
+
+        var ctrl = new AcademicController(
+            academicRepo,
+            new ClinicRepository(db),
+            new UserRepository(db),
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db),
+            new InMemoryAppointmentRepo(),
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.GetGoalsProgress(semester.Id, clinic.Id));
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
+        var row = doc.RootElement.GetProperty("pairProgress")[0];
+        Assert.Equal(1, row.GetProperty("validatedProceduresTotal").GetInt32());
+        Assert.True(row.GetProperty("items")[0].GetProperty("isMet").GetBoolean());
+    }
+
+    [Fact]
+    public async Task AcademicController_UpdateSemester_SupportsDeactivation()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var semester = AcademicSemester.Create("2026.2", new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+
+        var ctrl = new AcademicController(
+            academicRepo,
+            new ClinicRepository(db),
+            new UserRepository(db),
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db),
+            new InMemoryAppointmentRepo(),
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.UpdateSemester(
+            semester.Id,
+            new SaveSemesterRequest("2026.2 Encerrado", semester.StartDate, semester.EndDate, IsActive: false)));
+
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
+        Assert.False(doc.RootElement.GetProperty("isActive").GetBoolean());
+        var persisted = await academicRepo.GetSemesterByIdAsync(semester.Id);
+        Assert.NotNull(persisted);
+        Assert.False(persisted!.IsActive);
+    }
+
+    [Fact]
+    public async Task AppointmentsController_DetectsTimeConflictForActiveStudentPairPartner()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinic = Clinic.CreateBasic("Clínica I", "Geral", 6, 8, 18);
+        var prof = User.Create("Prof. Marcos", "marcos.conf@ufma.br", "", null, null, null, UserRole.Professor);
+        var studentA = User.Create("Aluno A", "conf.a@ufma.br", "", null, null, null, UserRole.Student);
+        var studentB = User.Create("Aluno B", "conf.b@ufma.br", "", null, null, null, UserRole.Student);
+        var patient1 = new Patient { Id = Guid.NewGuid(), FullName = "Paciente 1", CPF = "52998224725", BirthDate = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc), IsActive = true };
+        var patient2 = new Patient { Id = Guid.NewGuid(), FullName = "Paciente 2", CPF = "11144477735", BirthDate = new DateTime(1992, 2, 2, 0, 0, 0, DateTimeKind.Utc), IsActive = true };
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, studentA, studentB);
+        db.Patients.AddRange(patient1, patient2);
+        await db.SaveChangesAsync();
+
+        var sem = AcademicSemester.Create("2026.2", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(90), isActive: true);
+        await academicRepo.AddSemesterAsync(sem);
+        await academicRepo.AddPairAsync(StudentPair.Create(sem.Id, clinic.Id, "Turma A", studentA.Id, studentB.Id, "Aluno A / Aluno B"));
+
+        var start = DateTime.UtcNow.Date.AddDays(1).AddHours(13);
+        var end = start.AddHours(1);
+        var existingAppt = Appointment.Create(patient1.Id, prof.Id, start, end, clinic.Id, "Restauração", null, studentA.Id, studentA.Name);
+        var unassignedAppt = Appointment.Create(patient2.Id, prof.Id, start, end, clinic.Id, "Profilaxia", null, null, null);
+        db.Appointments.AddRange(existingAppt, unassignedAppt);
+        await db.SaveChangesAsync();
+
+        var ctrl = new AppointmentsController(
+            new AppointmentRepository(db),
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            null!,
+            academicRepository: academicRepo).WithUser("Receptionist");
+
+        // 1) Criar novo agendamento no mesmo horário para o parceiro studentB -> Conflict
+        var createRes = await ctrl.Create(new CreateAppointmentRequest(
+            PatientId: patient2.Id,
+            DoctorId: prof.Id,
+            ClinicId: clinic.Id,
+            StartTime: start,
+            EndTime: end,
+            ProcedureName: "Avaliação",
+            Notes: null,
+            StudentId: studentB.Id,
+            StudentName: studentB.Name,
+            ProfessorId: prof.Id,
+            ProfessorName: prof.Name,
+            ClinicName: clinic.Name));
+        Assert.IsType<ConflictObjectResult>(createRes);
+
+        // 2) Atribuir studentB via AssignStudent a um agendamento paralelo no mesmo horário -> Conflict
+        var assignRes = await ctrl.AssignStudent(unassignedAppt.Id, new AssignStudentRequest(studentB.Id, studentB.Name));
+        Assert.IsType<ConflictObjectResult>(assignRes);
+    }
+
+    [Fact]
+    public void RedisEndpointConfig_ParsesRedissAndSslFlags()
+    {
+        var rediss = RedisEndpointConfig.Parse("rediss://default:tok%21en@cloud.upstash.io:6379");
+        Assert.Equal("cloud.upstash.io", rediss.Host);
+        Assert.Equal(6379, rediss.Port);
+        Assert.Equal("default", rediss.Username);
+        Assert.Equal("tok!en", rediss.Password);
+        Assert.True(rediss.UseTls);
+
+        var queryTls = RedisEndpointConfig.Parse("redis://:pass@redis.internal:6380?tls=true");
+        Assert.True(queryTls.UseTls);
+        Assert.Equal(6380, queryTls.Port);
+
+        var kvSsl = RedisEndpointConfig.Parse("cache.azure.net:6380,password=abc,ssl=true");
+        Assert.Equal("cache.azure.net", kvSsl.Host);
+        Assert.Equal(6380, kvSsl.Port);
+        Assert.Equal("abc", kvSsl.Password);
+        Assert.True(kvSsl.UseTls);
+
+        var plain = RedisEndpointConfig.Parse("redis://localhost:6379");
+        Assert.False(plain.UseTls);
+    }
 }

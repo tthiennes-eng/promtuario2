@@ -61,6 +61,7 @@ class AcademicState {
 
 class AcademicViewModel extends StateNotifier<AcademicState> {
   final Ref ref;
+  int _loadSeq = 0;
 
   AcademicViewModel(this.ref) : super(const AcademicState(isLoading: true)) {
     loadAll();
@@ -68,6 +69,7 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
 
   Future<void> loadAll() async {
     if (!mounted) return;
+    final seq = ++_loadSeq;
     if (ref.read(authViewModelProvider).user == null) {
       state = const AcademicState();
       return;
@@ -76,7 +78,7 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
     try {
       final repo = ref.read(academicRepositoryProvider);
       final semesters = await repo.getSemesters();
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
 
       String? semId = state.selectedSemesterId;
       if (semId == null || !semesters.any((s) => s.id == semId)) {
@@ -88,10 +90,11 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
       final pairs = semId != null
           ? await repo.getPairs(semesterId: semId, clinicId: clinicId)
           : const <StudentPair>[];
+      if (!mounted || seq != _loadSeq) return;
       final progress = semId != null
           ? await repo.getGoalsProgress(semesterId: semId, clinicId: clinicId)
           : const AcademicProgressSummary(semester: null, goals: [], pairProgress: []);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
 
       state = state.copyWith(
         semesters: semesters,
@@ -103,7 +106,7 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
         clearError: true,
       );
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       state = state.copyWith(isLoading: false, error: e.toString());
     }
   }

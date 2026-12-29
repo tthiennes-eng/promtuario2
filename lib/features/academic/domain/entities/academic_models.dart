@@ -1,4 +1,5 @@
 // Entidades de domínio da Gestão Acadêmica (Semestres Letivos, Duplas/Turmas e Metas de Produção).
+import 'package:promt/core/utils/date_utils.dart';
 
 class AcademicSemester {
   final String id;
@@ -19,8 +20,8 @@ class AcademicSemester {
     return AcademicSemester(
       id: (json['id'] ?? json['Id'] ?? '').toString(),
       name: (json['name'] ?? json['Name'] ?? '').toString(),
-      startDate: DateTime.tryParse((json['startDate'] ?? json['StartDate'] ?? '').toString()) ?? DateTime.now(),
-      endDate: DateTime.tryParse((json['endDate'] ?? json['EndDate'] ?? '').toString()) ?? DateTime.now(),
+      startDate: SafeDateParser.parseDateOnly(json['startDate'] ?? json['StartDate']),
+      endDate: SafeDateParser.parseDateOnly(json['endDate'] ?? json['EndDate']),
       isActive: (json['isActive'] ?? json['IsActive']) == true,
     );
   }

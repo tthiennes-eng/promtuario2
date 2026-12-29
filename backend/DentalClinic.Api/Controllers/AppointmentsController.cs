@@ -141,6 +141,23 @@ public class AppointmentsController : ControllerBase
         return Guid.TryParse(raw, out var id) && id != Guid.Empty ? id : null;
     }
 
+    private async Task<HashSet<Guid>> ResolveStudentConflictIdsAsync(Guid? studentId)
+    {
+        var ids = new HashSet<Guid>();
+        if (!studentId.HasValue || studentId.Value == Guid.Empty) return ids;
+        ids.Add(studentId.Value);
+        if (_academicRepository != null)
+        {
+            var partners = await _academicRepository.GetActivePartnerStudentIdsAsync(studentId.Value);
+            foreach (var partnerId in partners)
+            {
+                if (partnerId != Guid.Empty)
+                    ids.Add(partnerId);
+            }
+        }
+        return ids;
+    }
+
     private async Task<string?> CheckSchedulingConflictAsync(
         Guid clinicId,
         int clinicCapacity,
@@ -168,11 +185,11 @@ public class AppointmentsController : ControllerBase
         if (overlappingAll.Any(a => a.PatientId == patientId))
             return "Este paciente já possui outro agendamento neste mesmo horário.";
 
-        var hasStudentId = studentId.HasValue && studentId.Value != Guid.Empty;
+        var studentConflictIds = await ResolveStudentConflictIdsAsync(studentId);
         var normStudent = NormalizeName(studentName);
-        if ((hasStudentId || !string.IsNullOrEmpty(normStudent)) &&
+        if ((studentConflictIds.Count > 0 || !string.IsNullOrEmpty(normStudent)) &&
             overlappingAll.Any(a =>
-                (hasStudentId && a.StudentId == studentId) ||
+                (studentConflictIds.Count > 0 && a.StudentId.HasValue && studentConflictIds.Contains(a.StudentId.Value)) ||
                 (!string.IsNullOrEmpty(normStudent) && !string.IsNullOrEmpty(a.StudentName) && NormalizeName(a.StudentName) == normStudent)))
         {
             var label = string.IsNullOrWhiteSpace(studentName) ? "selecionada" : $"\"{studentName}\"";
@@ -1325,13 +1342,14 @@ public class AppointmentsController : ControllerBase
         Guid studentId,
         string? studentName)
     {
+        var studentConflictIds = await ResolveStudentConflictIdsAsync(studentId);
         var normStudent = NormalizeName(studentName);
         var overlapping = (await _appointmentRepository.GetByRangeAsync(startTime, endTime, null))
             .Where(a => a.Id != excludeAppointmentId
                         && IsBlockingStatus(a.Status)
                         && a.StartTime < endTime
                         && a.EndTime > startTime
-                        && ((a.StudentId.HasValue && a.StudentId.Value == studentId)
+                        && ((studentConflictIds.Count > 0 && a.StudentId.HasValue && studentConflictIds.Contains(a.StudentId.Value))
                             || (!string.IsNullOrEmpty(normStudent)
                                 && !string.IsNullOrEmpty(a.StudentName)
                                 && NormalizeName(a.StudentName) == normStudent)))

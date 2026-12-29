@@ -88,10 +88,15 @@ public class AcademicController : ControllerBase
         try
         {
             semester.Update(request.Name, request.StartDate, request.EndDate);
+            if (!request.IsActive && semester.IsActive)
+            {
+                semester.Deactivate();
+            }
             await _academicRepository.UpdateSemesterAsync(semester);
             if (request.IsActive && !semester.IsActive)
             {
                 await _academicRepository.SetActiveSemesterAsync(semester.Id);
+                semester = await _academicRepository.GetSemesterByIdAsync(semester.Id) ?? semester;
             }
             return Ok(MapSemester(semester));
         }
@@ -426,10 +431,13 @@ public class AcademicController : ControllerBase
             });
         }
 
-        // Usa fim do dia em horário oficial de Brasília quando EndDate representa data sem horário (00:00)
-        var semesterEndInclusive = semester.EndDate.TimeOfDay == TimeSpan.Zero
-            ? BrazilTimeHelper.BrazilDateToUtcEndInclusive(semester.EndDate)
-            : semester.EndDate;
+        // Usa fim do dia em horário oficial de Brasília quando EndDate representa data civil
+        // (tanto em meia-noite BRT 03:00Z quanto em meia-noite UTC 00:00Z)
+        var semesterEndInclusive = BrazilTimeHelper.IsBrazilMidnight(semester.EndDate)
+            ? BrazilTimeHelper.BrazilDateToUtcEndInclusive(BrazilTimeHelper.ToBrazilTime(semester.EndDate).Date)
+            : semester.EndDate.TimeOfDay == TimeSpan.Zero
+                ? BrazilTimeHelper.BrazilDateToUtcEndInclusive(semester.EndDate.Date)
+                : semester.EndDate;
         var allPlans = (await _treatmentPlanRepository.GetAllPlansAsync()).ToList();
 
         // Coleta apenas pacientes que efetivamente possuem itens concluídos dentro do período do semestre
