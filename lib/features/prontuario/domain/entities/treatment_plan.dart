@@ -21,6 +21,7 @@ class TreatmentPlan {
   final List<TreatmentItem> items;
   final TreatmentPlanStatus status;
   final DateTime createdAt;
+  final String? responsiblePair;
 
   const TreatmentPlan({
     required this.id,
@@ -29,6 +30,7 @@ class TreatmentPlan {
     required this.items,
     required this.status,
     required this.createdAt,
+    this.responsiblePair,
   });
 
   static DateTime _safeParse(dynamic v) {
@@ -67,6 +69,7 @@ class TreatmentPlan {
   }
 
   factory TreatmentPlan.fromJson(Map<String, dynamic> json) {
+    final rawPair = (json['responsiblePair'] ?? json['ResponsiblePair'])?.toString();
     return TreatmentPlan(
       id: (json['id'] ?? json['Id'])?.toString() ?? '',
       patientId: (json['patientId'] ?? json['PatientId'])?.toString() ?? '',
@@ -76,6 +79,7 @@ class TreatmentPlan {
           .toList(),
       status: _parsePlanStatus(json['status'] ?? json['Status']),
       createdAt: _safeParse(json['createdAt'] ?? json['CreatedAt']),
+      responsiblePair: (rawPair != null && rawPair.trim().isNotEmpty) ? rawPair.trim() : null,
     );
   }
 
@@ -86,6 +90,7 @@ class TreatmentPlan {
         'items': items.map((e) => e.toJson()).toList(),
         'status': status.name,
         'createdAt': createdAt.toIso8601String(),
+        if (responsiblePair != null) 'responsiblePair': responsiblePair,
       };
 
   TreatmentPlan copyWith({
@@ -95,6 +100,7 @@ class TreatmentPlan {
     List<TreatmentItem>? items,
     TreatmentPlanStatus? status,
     DateTime? createdAt,
+    String? responsiblePair,
   }) {
     return TreatmentPlan(
       id: id ?? this.id,
@@ -103,6 +109,7 @@ class TreatmentPlan {
       items: items ?? this.items,
       status: status ?? this.status,
       createdAt: createdAt ?? this.createdAt,
+      responsiblePair: responsiblePair ?? this.responsiblePair,
     );
   }
 }

@@ -30,6 +30,7 @@ class Evolution {
   final DateTime createdAt;
   final String? clinicId;
   final String? clinicName;
+  final String? responsiblePair;
 
   String? get linkedTreatmentItemId => extractItemId(description);
   String get displayDescription => stripItemTag(description);
@@ -47,6 +48,7 @@ class Evolution {
     required this.createdAt,
     this.clinicId,
     this.clinicName,
+    this.responsiblePair,
   });
 
   Evolution copyWith({
@@ -62,6 +64,7 @@ class Evolution {
     DateTime? createdAt,
     String? clinicId,
     String? clinicName,
+    String? responsiblePair,
   }) {
     return Evolution(
       id: id ?? this.id,
@@ -76,6 +79,7 @@ class Evolution {
       createdAt: createdAt ?? this.createdAt,
       clinicId: clinicId ?? this.clinicId,
       clinicName: clinicName ?? this.clinicName,
+      responsiblePair: responsiblePair ?? this.responsiblePair,
     );
   }
 
@@ -88,6 +92,7 @@ class Evolution {
       return '';
     }
 
+    final rawPair = (json['responsiblePair'] ?? json['ResponsiblePair'])?.toString();
     return Evolution(
       id: (json['id'] ?? json['Id'] ?? '').toString(),
       patientId: getString(['patientId', 'PatientId']),
@@ -101,6 +106,7 @@ class Evolution {
       createdAt: SafeDateParser.parse(json['createdAt'] ?? json['CreatedAt']),
       clinicId: (json['clinicId'] ?? json['ClinicId'])?.toString(),
       clinicName: (json['clinicName'] ?? json['ClinicName']) as String?,
+      responsiblePair: (rawPair != null && rawPair.trim().isNotEmpty) ? rawPair.trim() : null,
     );
   }
 
@@ -117,5 +123,6 @@ class Evolution {
         'createdAt': createdAt.toIso8601String(),
         'clinicId': clinicId,
         'clinicName': clinicName,
+        if (responsiblePair != null) 'responsiblePair': responsiblePair,
       };
 }

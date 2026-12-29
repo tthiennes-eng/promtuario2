@@ -131,6 +131,36 @@ class _TestAcademicRepository implements IAcademicRepository {
           ],
         ),
       ],
+      studentProgress: const [
+        StudentGoalProgress(
+          studentId: 'stu-1',
+          studentName: 'Ana Silva',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          classGroup: 'Turma A',
+          pairDisplayName: 'Ana Silva / Bruno Costa',
+          partnerName: 'Bruno Costa',
+          overallPercent: 50.0,
+          goalsMet: 0,
+          totalGoals: 0,
+          validatedProceduresTotal: 2,
+          items: [],
+        ),
+        StudentGoalProgress(
+          studentId: 'stu-2',
+          studentName: 'Bruno Costa',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          classGroup: 'Turma A',
+          pairDisplayName: 'Ana Silva / Bruno Costa',
+          partnerName: 'Ana Silva',
+          overallPercent: 50.0,
+          goalsMet: 0,
+          totalGoals: 0,
+          validatedProceduresTotal: 2,
+          items: [],
+        ),
+      ],
     );
   }
 
@@ -244,7 +274,7 @@ void main() {
   });
 
   group('AcademicManagementScreen & AcademicModels', () {
-    testWidgets('renders goals progress, pairs and semesters tabs cleanly', (tester) async {
+    testWidgets('renders linked students production, pairs and semesters tabs without goals or percentages', (tester) async {
       const coordUser = User(
         id: 'u-coord',
         name: 'Prof. Coordenador',
@@ -266,13 +296,18 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Gestão Acadêmica'), findsOneWidget);
-      expect(find.text('Ana Silva / Bruno Costa'), findsOneWidget);
-      expect(find.text('2 / 4'), findsOneWidget);
-      expect(find.text('50% (0/1)'), findsOneWidget);
+      expect(find.text('Ana Silva'), findsOneWidget);
+      expect(find.text('Bruno Costa'), findsOneWidget);
+      expect(find.text('Dupla: Ana Silva / Bruno Costa'), findsNWidgets(2));
+      expect(find.text('Nova Meta'), findsNothing);
+      expect(find.text('+ Meta'), findsNothing);
+      expect(find.textContaining('%'), findsNothing);
 
       await tester.tap(find.text('Duplas & Turmas'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Aluno A: Ana Silva'), findsOneWidget);
+      expect(find.text('Duplas Formadas (1)'), findsOneWidget);
+      expect(find.text('Ver produção: Ana Silva'), findsOneWidget);
+      expect(find.text('Ver produção: Bruno Costa'), findsOneWidget);
 
       await tester.tap(find.text('Semestres'));
       await tester.pumpAndSettle();
@@ -640,7 +675,7 @@ void main() {
       expect(finalState.pairs.map((p) => p.displayName), ['Dupla Endodontia']);
     });
 
-    testWidgets('AcademicManagementScreen filters out inactive clinics in Nova Meta dialog', (tester) async {
+    testWidgets('AcademicManagementScreen filters out inactive clinics in Nova Dupla dialog', (tester) async {
       const coordUser = User(
         id: 'u-coord',
         name: 'Prof. Coordenador',
@@ -661,7 +696,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Nova Meta'));
+      await tester.tap(find.text('Duplas & Turmas'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Nova Dupla'));
       await tester.pumpAndSettle();
 
       // A clínica ativa deve aparecer selecionada e a inativa NÃO deve constar no diálogo
@@ -787,7 +824,7 @@ void main() {
       expect(proc.signedByProfessorName, 'Prof. Carlos');
     });
 
-    testWidgets('AcademicManagementScreen supports enrolling clinic students, creating per-student goals, and deleting a semester', (tester) async {
+    testWidgets('AcademicManagementScreen supports enrolling students, joining two students into a pair, splitting a pair, and deleting a semester', (tester) async {
       const coordUser = User(
         id: 'u-coord',
         name: 'Prof. Coordenador',
@@ -821,23 +858,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1) Progresso individual por aluno com ação rápida "+ Meta" pré-selecionando o aluno
+      // 1) Aba Alunos & Produção: mostra apenas nomes vinculados às clínicas, sem metas nem porcentagens
       expect(find.text('Ana Silva'), findsOneWidget);
-      await tester.tap(find.text('+ Meta').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Nova Meta de Produção Mínima'), findsOneWidget);
-      await tester.tap(find.byWidgetPredicate(
-        (w) => w is DropdownButtonFormField<String> && w.decoration.labelText == 'Procedimento do Plano de Tratamento',
-      ));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Tratamento Endodôntico (Canal)').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Salvar Meta'));
-      await tester.pumpAndSettle();
-      expect(repo.lastCreatedGoalStudentId, 'stu-1');
-      expect(repo.lastCreatedGoalProcedure, 'Tratamento Endodôntico (Canal)');
+      expect(find.text('Nova Meta'), findsNothing);
+      expect(find.text('+ Meta'), findsNothing);
+      expect(find.textContaining('%'), findsNothing);
 
-      // 2) Aba Duplas & Turmas: botão "Vincular Alunos" seleciona aluno não vinculado
+      // 2) Aba Duplas & Turmas: "Vincular Alunos" seleciona aluno não vinculado
       await tester.tap(find.text('Duplas & Turmas'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Vincular Alunos'));
@@ -849,7 +876,42 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.lastEnrolledStudentIds, ['stu-2']);
 
-      // 3) Aba Semestres: excluir semestre com confirmação
+      // 3) Juntar dois alunos em uma dupla a partir do aluno individual
+      await tester.scrollUntilVisible(
+        find.byTooltip('Juntar em dupla'),
+        150,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Juntar em dupla'));
+      await tester.pumpAndSettle();
+      expect(find.text('Formar Dupla de Alunos'), findsOneWidget);
+      await tester.tap(find.byWidgetPredicate(
+        (w) => w is DropdownButtonFormField<String?> && w.decoration.labelText == 'Aluno B (obrigatório para dupla)',
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Carlos Pereira').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cadastrar Dupla'));
+      await tester.pumpAndSettle();
+      expect(repo.lastCreatedPairStudentAId, 'stu-1');
+      expect(repo.lastCreatedPairStudentBId, 'stu-2');
+
+      // 4) Separar dupla existente
+      await tester.scrollUntilVisible(
+        find.byTooltip('Separar dupla'),
+        -150,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Separar dupla'));
+      await tester.pumpAndSettle();
+      expect(find.text('Separar Dupla'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Separar'));
+      await tester.pumpAndSettle();
+      expect(repo.splitPairIds, ['pair-dupla']);
+
+      // 5) Aba Semestres: excluir semestre com confirmação
       await tester.tap(find.text('Semestres'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Remover semestre'));
@@ -860,7 +922,7 @@ void main() {
       expect(repo.deletedSemesterIds, ['sem-1']);
     });
 
-    testWidgets('AcademicManagementScreen opens student procedures popup with descriptions on tap', (tester) async {
+    testWidgets('AcademicManagementScreen opens student production popup with procedure, observation, and shared pair badge', (tester) async {
       const profUser = User(
         id: 'u-prof',
         name: 'Prof. Carlos',
@@ -885,16 +947,20 @@ void main() {
       await tester.tap(find.text('Ana Silva'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Procedimentos Realizados (1)'), findsOneWidget);
+      expect(find.text('Produção Clínica — Procedimentos Realizados (1)'), findsOneWidget);
       expect(find.text('Restauração de Resina'), findsOneWidget);
       expect(find.text('Dente 16'), findsOneWidget);
+      expect(find.text('Observação do procedimento'), findsOneWidget);
       expect(find.text('Restauração classe I em resina composta'), findsOneWidget);
+      expect(find.text('Em dupla: Ana Silva / Bruno Costa'), findsOneWidget);
       expect(find.textContaining('Paciente: Paciente Demo'), findsOneWidget);
       expect(find.textContaining('Assinado por: Prof. Carlos'), findsOneWidget);
+      expect(find.text('Resumo das Metas'), findsNothing);
+      expect(find.textContaining('%'), findsNothing);
 
       await tester.tap(find.text('Fechar'));
       await tester.pumpAndSettle();
-      expect(find.text('Procedimentos Realizados (1)'), findsNothing);
+      expect(find.text('Produção Clínica — Procedimentos Realizados (1)'), findsNothing);
     });
 
     testWidgets('AcademicManagementScreen grants write controls to Professor and read-only view to Student', (tester) async {
@@ -912,7 +978,7 @@ void main() {
       );
       final repo = _RecordingAcademicRepository();
 
-      // 1) Professor pode gerenciar metas, vínculos e semestres
+      // 1) Professor pode gerenciar vínculos/duplas e semestres (sem metas)
       await tester.pumpWidget(
         ProviderScope(
           key: const ValueKey('prof-academic-scope'),
@@ -927,13 +993,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Nova Meta'), findsOneWidget);
-      expect(find.text('+ Meta'), findsOneWidget);
+      expect(find.text('Nova Meta'), findsNothing);
+      expect(find.text('+ Meta'), findsNothing);
 
       await tester.tap(find.text('Duplas & Turmas'));
       await tester.pumpAndSettle();
       expect(find.text('Vincular Alunos'), findsOneWidget);
       expect(find.text('Nova Dupla'), findsOneWidget);
+      expect(find.byTooltip('Separar dupla'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byTooltip('Juntar em dupla'),
+        150,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+      );
+      expect(find.byTooltip('Juntar em dupla'), findsOneWidget);
 
       await tester.tap(find.text('Semestres'));
       await tester.pumpAndSettle();
@@ -955,13 +1028,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Nova Meta'), findsNothing);
-      expect(find.text('+ Meta'), findsNothing);
-
       await tester.tap(find.text('Duplas & Turmas'));
       await tester.pumpAndSettle();
       expect(find.text('Vincular Alunos'), findsNothing);
       expect(find.text('Nova Dupla'), findsNothing);
+      expect(find.byTooltip('Juntar em dupla'), findsNothing);
+      expect(find.byTooltip('Separar dupla'), findsNothing);
 
       await tester.tap(find.text('Semestres'));
       await tester.pumpAndSettle();
@@ -1099,13 +1171,29 @@ class _InMemoryStorageService extends StorageService {
 
 class _RecordingAcademicRepository extends _TestAcademicRepository {
   final List<String> deletedSemesterIds = [];
+  final List<String> splitPairIds = [];
   List<String>? lastEnrolledStudentIds;
+  String? lastCreatedPairStudentAId;
+  String? lastCreatedPairStudentBId;
   String? lastCreatedGoalStudentId;
   String? lastCreatedGoalProcedure;
   int progressCalls = 0;
 
   @override
   Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId}) async => const [
+        StudentPair(
+          id: 'pair-dupla',
+          semesterId: 'sem-1',
+          semesterName: '2026.2',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          classGroup: 'Turma A',
+          studentAId: 'stu-3',
+          studentAName: 'Beatriz Alves',
+          studentBId: 'stu-4',
+          studentBName: 'Diego Rocha',
+          displayName: 'Beatriz Alves / Diego Rocha',
+        ),
         StudentPair(
           id: 'pair-ana',
           semesterId: 'sem-1',
@@ -1124,19 +1212,7 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
     progressCalls++;
     return AcademicProgressSummary(
       semester: semester,
-      goals: const [
-        AcademicGoal(
-          id: 'goal-ana',
-          semesterId: 'sem-1',
-          semesterName: '2026.2',
-          clinicId: 'cli-1',
-          clinicName: 'Dentística',
-          studentId: 'stu-1',
-          studentName: 'Ana Silva',
-          procedureName: 'Restauração',
-          requiredCount: 4,
-        ),
-      ],
+      goals: const [],
       pairProgress: const [],
       studentProgress: [
         StudentGoalProgress(
@@ -1145,30 +1221,26 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
           clinicId: 'cli-1',
           clinicName: 'Dentística',
           classGroup: 'Turma A',
-          overallPercent: 50.0,
+          pairDisplayName: 'Ana Silva / Bruno Costa',
+          partnerName: 'Bruno Costa',
+          overallPercent: 0.0,
           goalsMet: 0,
-          totalGoals: 1,
-          validatedProceduresTotal: 2,
-          items: const [
-            AcademicGoalItemProgress(
-              goalId: 'goal-ana',
-              procedureName: 'Restauração',
-              studentId: 'stu-1',
-              isIndividual: true,
-              requiredCount: 4,
-              completedCount: 2,
-              percent: 50.0,
-              isMet: false,
-            ),
-          ],
+          totalGoals: 0,
+          validatedProceduresTotal: 1,
+          items: const [],
           completedProcedures: [
             StudentCompletedProcedure(
               itemId: 'item-rest-1',
               procedureName: 'Restauração de Resina',
               toothNumber: 16,
+              observation: 'Restauração classe I em resina composta',
               description: 'Restauração classe I em resina composta',
               patientName: 'Paciente Demo',
               signedByProfessorName: 'Prof. Carlos',
+              performedByStudentId: 'stu-1',
+              performedByStudentName: 'Ana Silva',
+              responsiblePair: 'Ana Silva / Bruno Costa',
+              isSharedFromPair: true,
               signedAt: DateTime(2026, 9, 10, 14, 30),
               performedAt: DateTime(2026, 9, 10, 14, 0),
             ),
@@ -1181,6 +1253,37 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
   @override
   Future<void> deleteSemester(String id) async {
     deletedSemesterIds.add(id);
+  }
+
+  @override
+  Future<StudentPair> createPair({
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required String studentAId,
+    String? studentBId,
+    String? displayName,
+  }) async {
+    lastCreatedPairStudentAId = studentAId;
+    lastCreatedPairStudentBId = studentBId;
+    return StudentPair(
+      id: 'pair-created',
+      semesterId: semesterId,
+      semesterName: '2026.2',
+      clinicId: clinicId,
+      clinicName: 'Dentística',
+      classGroup: classGroup,
+      studentAId: studentAId,
+      studentAName: 'Ana Silva',
+      studentBId: studentBId,
+      studentBName: 'Carlos Pereira',
+      displayName: displayName ?? 'Ana Silva / Carlos Pereira',
+    );
+  }
+
+  @override
+  Future<void> splitPair(String id) async {
+    splitPairIds.add(id);
   }
 
   @override

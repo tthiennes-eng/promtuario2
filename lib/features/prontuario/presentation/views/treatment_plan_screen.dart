@@ -931,27 +931,46 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                 ),
             ],
           ),
-          if (evolution != null) ...[
+          if (evolution != null || (plan.responsiblePair != null && plan.responsiblePair!.isNotEmpty)) ...[
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 14,
-              runSpacing: 4,
-              children: [
-                Text(
-                  '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt.toLocal())} • ${evolution.clinicName ?? "Clínica"}',
-                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                ),
-                if (evolution.studentName != null && evolution.studentName!.isNotEmpty)
-                  Text(
-                    'Aluno: ${evolution.studentName}',
-                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                  ),
-                if (evolution.professorName != null && evolution.professorName!.isNotEmpty)
-                  Text(
-                    'Prof: ${evolution.professorName}',
-                    style: TextStyle(fontSize: 11.5, color: cs.primary, fontWeight: FontWeight.w600),
-                  ),
-              ],
+            Builder(
+              builder: (_) {
+                final rawPair = (evolution?.responsiblePair?.trim().isNotEmpty ?? false)
+                    ? evolution!.responsiblePair!.trim()
+                    : (plan.responsiblePair?.trim().isNotEmpty ?? false)
+                        ? plan.responsiblePair!.trim()
+                        : null;
+                final studentLabel = (evolution?.studentName?.trim().isNotEmpty ?? false)
+                    ? evolution!.studentName!.trim()
+                    : null;
+                final effectiveActor = rawPair ?? studentLabel;
+                final isPairLabel = effectiveActor != null && effectiveActor.contains('/');
+                return Wrap(
+                  spacing: 14,
+                  runSpacing: 4,
+                  children: [
+                    if (evolution != null)
+                      Text(
+                        '${DateFormat('dd/MM/yyyy HH:mm').format(evolution.createdAt.toLocal())} • ${evolution.clinicName ?? "Clínica"}',
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                      ),
+                    if (effectiveActor != null && effectiveActor.isNotEmpty)
+                      Text(
+                        isPairLabel ? 'Dupla: $effectiveActor' : 'Aluno: $effectiveActor',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isPairLabel ? cs.secondary : cs.onSurfaceVariant,
+                          fontWeight: isPairLabel ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                    if (evolution?.professorName != null && evolution!.professorName!.isNotEmpty)
+                      Text(
+                        'Prof: ${evolution.professorName}',
+                        style: TextStyle(fontSize: 11.5, color: cs.primary, fontWeight: FontWeight.w600),
+                      ),
+                  ],
+                );
+              },
             ),
             if (isSigned && evolution.signedAt != null) ...[
               const SizedBox(height: 6),
@@ -1353,25 +1372,94 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
               ],
               if (isSupervisor && studentUsers.isNotEmpty) ...[
                 const SizedBox(height: 14),
-                DropdownButtonFormField<String?>(
-                  key: ValueKey('tp_student_${safeStudentId ?? ''}'),
-                  initialValue: safeStudentId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Aluno Responsável (Meta Acadêmica - Opcional)',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('Automático (pelo agendamento / usuário atual)'),
-                    ),
-                    ...studentUsers.map((s) => DropdownMenuItem<String?>(
-                          value: s.id,
-                          child: Text(s.name, overflow: TextOverflow.ellipsis),
-                        )),
-                  ],
-                  onChanged: _isSaving ? null : (v) => setState(() => _selectedStudentId = v),
+                Builder(
+                  builder: (_) {
+                    final activePairs = ref
+                        .watch(academicViewModelProvider)
+                        .pairs
+                        .where((p) => p.isActive && p.isFormalPair)
+                        .toList();
+                    String studentDisplayLabel(User s) {
+                      final clinicPair = activePairs
+                          .where((p) =>
+                              (safeClinicId == null || p.clinicId == safeClinicId) &&
+                              (p.studentAId == s.id || p.studentBId == s.id))
+                          .firstOrNull;
+                      if (clinicPair != null && clinicPair.displayName.isNotEmpty) {
+                        return '${s.name} (Dupla: ${clinicPair.displayName})';
+                      }
+                      return s.name;
+                    }
+
+                    return DropdownButtonFormField<String?>(
+                      key: ValueKey('tp_student_${safeStudentId ?? ''}'),
+                      initialValue: safeStudentId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Aluno / Dupla Responsável (Produção Acadêmica)',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Automático (pelo agendamento / usuário atual)'),
+                        ),
+                        ...studentUsers.map((s) => DropdownMenuItem<String?>(
+                              value: s.id,
+                              child: Text(studentDisplayLabel(s), overflow: TextOverflow.ellipsis),
+                            )),
+                      ],
+                      onChanged: _isSaving ? null : (v) => setState(() => _selectedStudentId = v),
+                    );
+                  },
+                ),
+              ] else if (currentUser != null && currentUser.role == UserRole.aluno) ...[
+                Builder(
+                  builder: (ctx) {
+                    final activePairs = ref
+                        .watch(academicViewModelProvider)
+                        .pairs
+                        .where((p) => p.isActive && p.isFormalPair)
+                        .toList();
+                    final myPair = activePairs
+                            .where((p) =>
+                                (safeClinicId == null || p.clinicId == safeClinicId) &&
+                                (p.studentAId == currentUser.id || p.studentBId == currentUser.id))
+                            .firstOrNull ??
+                        activePairs
+                            .where((p) => p.studentAId == currentUser.id || p.studentBId == currentUser.id)
+                            .firstOrNull;
+                    if (myPair == null || myPair.displayName.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    final cs = Theme.of(ctx).colorScheme;
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: cs.secondaryContainer.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.groups_outlined, size: 18, color: cs.onSecondaryContainer),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Dupla: ${myPair.displayName} (produção compartilhada)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: cs.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
               if (supervisors.isNotEmpty) ...[

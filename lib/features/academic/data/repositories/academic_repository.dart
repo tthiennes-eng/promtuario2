@@ -30,6 +30,17 @@ abstract class IAcademicRepository {
     required String classGroup,
     required List<String> studentIds,
   });
+  Future<StudentPair> updatePair({
+    required String id,
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required String studentAId,
+    String? studentBId,
+    String? displayName,
+    bool isActive = true,
+  });
+  Future<void> splitPair(String id);
   Future<void> deletePair(String id);
 
   Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId, String? studentId});
@@ -187,6 +198,42 @@ class AcademicRepository implements IAcademicRepository {
       final enrolled = (map['enrolledCount'] as num?)?.toInt() ?? 0;
       final skipped = (map['skippedCount'] as num?)?.toInt() ?? 0;
       return (enrolledCount: enrolled, skippedCount: skipped);
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<StudentPair> updatePair({
+    required String id,
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required String studentAId,
+    String? studentBId,
+    String? displayName,
+    bool isActive = true,
+  }) async {
+    try {
+      final response = await _apiClient.instance.put('/academic/pairs/$id', data: {
+        'semesterId': semesterId,
+        'clinicId': clinicId,
+        'classGroup': classGroup.trim(),
+        'studentAId': studentAId,
+        if (studentBId != null && studentBId.isNotEmpty) 'studentBId': studentBId,
+        if (displayName != null && displayName.trim().isNotEmpty) 'displayName': displayName.trim(),
+        'isActive': isActive,
+      });
+      return StudentPair.fromJson(Map<String, dynamic>.from(response.data as Map));
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<void> splitPair(String id) async {
+    try {
+      await _apiClient.instance.post('/academic/pairs/$id/split');
     } catch (e) {
       _rethrowWithOfflineCheck(e);
     }

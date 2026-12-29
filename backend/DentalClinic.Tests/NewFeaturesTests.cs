@@ -1979,4 +1979,120 @@ public class NewFeaturesTests
             Assert.NotEqual(JsonValueKind.Null, proc.GetProperty("signedAt").ValueKind);
         }
     }
+
+    [Fact]
+    public async Task AcademicController_PairsMergeIndividuals_SplitPreservesBoth_AndSharedProductionIncludesObservationAcrossAnyPatient()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var userRepo = new UserRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        var clinic = Clinic.CreateBasic("Dentística", "Restauradora", 6, 8, 18);
+        var prof = User.Create("Prof. Beatriz", "beatriz.pair@ufma.br", "", null, null, null, UserRole.Professor);
+        var ana = User.Create("Ana Silva", "ana.shared@ufma.br", "", null, null, null, UserRole.Student);
+        var bruno = User.Create("Bruno Lima", "bruno.shared@ufma.br", "", null, null, null, UserRole.Student);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Qualquer",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1988, 4, 10, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, ana, bruno);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var semester = AcademicSemester.Create("2028.1", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(120), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+
+        var academicCtrl = new AcademicController(
+            academicRepo, clinicRepo, userRepo, planRepo, prontuarioRepo, apptRepo,
+            NullLogger<AcademicController>.Instance).WithUser("Professor", prof.Id, prof.Name);
+
+        // 1) Recruta Ana e Bruno individualmente primeiro (2 vínculos individuais)
+        Assert.IsType<ObjectResult>(await academicCtrl.EnrollClinicStudents(
+            new EnrollClinicStudentsRequest(semester.Id, clinic.Id, "Turma A", new List<Guid> { ana.Id, bruno.Id })));
+        var beforePairs = (await academicRepo.GetPairsAsync(semester.Id, clinic.Id)).ToList();
+        Assert.Equal(2, beforePairs.Count);
+
+        // 2) Junta Ana + Bruno em uma dupla -> os 2 vínculos individuais anteriores são mesclados automaticamente (fica apenas 1 dupla)
+        var pairRes = Assert.IsType<ObjectResult>(await academicCtrl.CreatePair(
+            new SaveStudentPairRequest(semester.Id, clinic.Id, "Turma A", ana.Id, bruno.Id)));
+        Assert.Equal(201, pairRes.StatusCode);
+        using var pairDoc = JsonDocument.Parse(JsonSerializer.Serialize(pairRes.Value));
+        var pairId = pairDoc.RootElement.GetProperty("id").GetGuid();
+
+        var afterMergePairs = (await academicRepo.GetPairsAsync(semester.Id, clinic.Id)).ToList();
+        var mergedPair = Assert.Single(afterMergePairs);
+        Assert.Equal(ana.Id, mergedPair.StudentAId);
+        Assert.Equal(bruno.Id, mergedPair.StudentBId);
+        Assert.Equal("Ana Silva / Bruno Lima", mergedPair.DisplayName);
+
+        // 3) Ana registra procedimento com observação no plano de tratamento de QUALQUER paciente
+        const string expectedObs = "Restauração classe II em resina composta A2 com polimento final";
+        var plan = TreatmentPlan.Create(patient.Id, ana.Id, "Plano Clínico", mergedPair.DisplayName);
+        var item = TreatmentItem.Create(plan.Id, Guid.NewGuid(), "Restauração de Resina", 0m, 16, expectedObs);
+        plan.Items.Add(item);
+        db.TreatmentPlans.Add(plan);
+        await db.SaveChangesAsync();
+
+        var evoCtrl = new EvolutionsController(
+            prontuarioRepo,
+            NullLogger<EvolutionsController>.Instance,
+            null!,
+            appointmentRepository: apptRepo,
+            userRepository: userRepo,
+            treatmentPlanRepository: planRepo,
+            patientRepository: new PatientRepository(db),
+            academicRepository: academicRepo).WithUser("Professor", prof.Id, prof.Name);
+
+        var createEvoRes = Assert.IsType<OkObjectResult>(await evoCtrl.Create(new CreateEvolutionRequest(
+            PatientId: patient.Id,
+            Description: $"Restauração de Resina • Dente 16 — {expectedObs} [item:{item.Id}]",
+            ProfessorId: prof.Id,
+            ClinicId: clinic.Id,
+            StudentId: ana.Id)));
+        using var evoDoc = JsonDocument.Parse(JsonSerializer.Serialize(createEvoRes.Value));
+        var evoId = evoDoc.RootElement.GetProperty("id").GetGuid();
+        Assert.IsType<OkObjectResult>(await evoCtrl.Sign(evoId));
+
+        // 4) Produção compartilhada: TANTO Ana QUANTO Bruno recebem o procedimento com observação limpa
+        var progOk = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semester.Id, clinic.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(progOk.Value)))
+        {
+            var students = doc.RootElement.GetProperty("studentProgress").EnumerateArray().ToList();
+            Assert.Equal(2, students.Count);
+
+            foreach (var studentName in new[] { "Ana Silva", "Bruno Lima" })
+            {
+                var row = Assert.Single(students, s => s.GetProperty("studentName").GetString() == studentName);
+                Assert.Equal("Ana Silva / Bruno Lima", row.GetProperty("pairDisplayName").GetString());
+                var procs = row.GetProperty("completedProcedures");
+                Assert.Equal(1, procs.GetArrayLength());
+                var proc = procs[0];
+                Assert.Equal("Restauração de Resina", proc.GetProperty("procedureName").GetString());
+                Assert.Equal(16, proc.GetProperty("toothNumber").GetInt32());
+                Assert.Equal(expectedObs, proc.GetProperty("observation").GetString());
+                Assert.Equal("Paciente Qualquer", proc.GetProperty("patientName").GetString());
+                Assert.Equal("Prof. Beatriz", proc.GetProperty("signedByProfessorName").GetString());
+                Assert.Equal("Ana Silva", proc.GetProperty("performedByStudentName").GetString());
+                Assert.Equal("Ana Silva / Bruno Lima", proc.GetProperty("responsiblePair").GetString());
+                Assert.True(proc.GetProperty("isSharedFromPair").GetBoolean());
+            }
+        }
+
+        // 5) Separar dupla preserva ambos os alunos como vínculos individuais na clínica
+        Assert.IsType<OkObjectResult>(await academicCtrl.SplitPair(pairId));
+        var afterSplitPairs = (await academicRepo.GetPairsAsync(semester.Id, clinic.Id)).ToList();
+        Assert.Equal(2, afterSplitPairs.Count);
+        Assert.All(afterSplitPairs, p => Assert.Null(p.StudentBId));
+        Assert.Contains(afterSplitPairs, p => p.StudentAId == ana.Id);
+        Assert.Contains(afterSplitPairs, p => p.StudentAId == bruno.Id);
+    }
 }

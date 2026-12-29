@@ -191,6 +191,34 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
     return result;
   }
 
+  Future<void> updatePair({
+    required String id,
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required String studentAId,
+    String? studentBId,
+    String? displayName,
+    bool isActive = true,
+  }) async {
+    await ref.read(academicRepositoryProvider).updatePair(
+          id: id,
+          semesterId: semesterId,
+          clinicId: clinicId,
+          classGroup: classGroup,
+          studentAId: studentAId,
+          studentBId: studentBId,
+          displayName: displayName,
+          isActive: isActive,
+        );
+    await loadAll();
+  }
+
+  Future<void> splitPair(String id) async {
+    await ref.read(academicRepositoryProvider).splitPair(id);
+    await loadAll();
+  }
+
   Future<void> deletePair(String id) async {
     await ref.read(academicRepositoryProvider).deletePair(id);
     await loadAll();

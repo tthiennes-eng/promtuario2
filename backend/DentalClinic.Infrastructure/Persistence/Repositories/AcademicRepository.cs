@@ -184,7 +184,14 @@ public class AcademicRepository : IAcademicRepository
 
     public async Task DeletePairAsync(StudentPair pair)
     {
-        _context.StudentPairs.Remove(pair);
+        var entity = pair;
+        if (_context.Entry(pair).State == EntityState.Detached)
+        {
+            var tracked = await _context.StudentPairs.FindAsync(pair.Id);
+            if (tracked == null) return;
+            entity = tracked;
+        }
+        _context.StudentPairs.Remove(entity);
         await _context.SaveChangesAsync();
     }
 

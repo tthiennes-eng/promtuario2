@@ -4,18 +4,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
-import 'package:promt/features/procedures/domain/constants/default_procedures.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
-import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
-import 'package:promt/features/procedures/presentation/viewmodels/procedures_viewmodel.dart';
 import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 import '../../domain/entities/academic_models.dart';
 import '../viewmodels/academic_viewmodel.dart';
 
+enum _StudentBondFilter { all, paired, individual }
+
 /// Painel de Gestão Acadêmica:
-/// - Metas & Progresso (procedimentos assinados/concluídos vinculados ao plano de tratamento)
-/// - Duplas & Turmas (Aluno A + Aluno B ou matrícula individual por disciplina/clínica e semestre)
+/// - Alunos & Produção (alunos vinculados às clínicas; clique para ver produção compartilhada do plano de tratamento)
+/// - Duplas & Turmas (recrutamento de alunos individuais e formação/edição/separação de duplas)
 /// - Semestres Letivos
 class AcademicManagementScreen extends ConsumerStatefulWidget {
   const AcademicManagementScreen({super.key});
@@ -29,6 +28,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
   late final TabController _tabController;
   final _dateFormat = DateFormat('dd/MM/yyyy');
   bool _isRefreshing = false;
+  _StudentBondFilter _bondFilter = _StudentBondFilter.all;
 
   @override
   void initState() {
@@ -55,7 +55,6 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
       await Future.wait<void>([
         ref.read(academicViewModelProvider.notifier).loadAll(),
         ref.read(clinicsViewModelProvider.notifier).refresh(),
-        ref.read(proceduresViewModelProvider.notifier).refresh(),
       ]);
       if (!mounted) return;
       if (showFeedback) {
@@ -116,7 +115,13 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     }
   }
 
-  Future<bool> _confirmDelete(BuildContext context, {required String title, required String message}) async {
+  Future<bool> _confirmAction(
+    BuildContext context, {
+    required String title,
+    required String message,
+    String confirmLabel = 'Remover',
+    Color? confirmColor = Colors.red,
+  }) async {
     final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -125,9 +130,9 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            style: confirmColor != null ? FilledButton.styleFrom(backgroundColor: confirmColor) : null,
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remover'),
+            child: Text(confirmLabel),
           ),
         ],
       ),
@@ -141,10 +146,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     final notifier = ref.read(academicViewModelProvider.notifier);
     final user = ref.watch(authViewModelProvider).user;
     final role = user?.role;
-    final isAdminOrCoord = role == UserRole.admin || role == UserRole.coordenador;
-    final isSupervisor = isAdminOrCoord || role == UserRole.professor;
+    final isSupervisor = role == UserRole.admin || role == UserRole.coordenador || role == UserRole.professor;
     final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
-    final catalogProcedures = ref.watch(proceduresViewModelProvider).valueOrNull ?? const <Procedure>[];
     final usersLookup = isSupervisor
         ? (ref.watch(activeUsersLookupProvider).valueOrNull ?? const <User>[])
         : const <User>[];
@@ -170,7 +173,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
         bottom: TabBar(
           controller: _tabController,
           tabs: const [
-            Tab(icon: Icon(Icons.track_changes_rounded), text: 'Metas & Progresso'),
+            Tab(icon: Icon(Icons.school_rounded), text: 'Alunos & Produção'),
             Tab(icon: Icon(Icons.groups_rounded), text: 'Duplas & Turmas'),
             Tab(icon: Icon(Icons.calendar_month_rounded), text: 'Semestres'),
           ],
@@ -199,15 +202,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     children: [
                       RefreshIndicator(
                         onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
-                        child: _buildGoalsProgressTab(
-                          context,
-                          state,
-                          notifier,
-                          clinics,
-                          catalogProcedures,
-                          students,
-                          isSupervisor,
-                        ),
+                        child: _buildStudentsProductionTab(context, state),
                       ),
                       RefreshIndicator(
                         onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
@@ -301,325 +296,177 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     );
   }
 
-  Widget _buildGoalsProgressTab(
-    BuildContext context,
-    AcademicState state,
-    AcademicViewModel notifier,
-    List<Clinic> clinics,
-    List<Procedure> catalogProcedures,
-    List<User> students,
-    bool isSupervisor,
-  ) {
-    final summary = state.progress;
-    final goals = summary?.goals ?? const <AcademicGoal>[];
-    final studentRows = summary?.studentProgress ?? const <StudentGoalProgress>[];
-    final pairRows = summary?.pairProgress ?? const <StudentPairProgress>[];
+  Widget _buildStudentsProductionTab(BuildContext context, AcademicState state) {
+    final allRows = state.progress?.studentProgress ?? const <StudentGoalProgress>[];
+    final filteredRows = allRows.where((row) {
+      return switch (_bondFilter) {
+        _StudentBondFilter.all => true,
+        _StudentBondFilter.paired => row.isInPair,
+        _StudentBondFilter.individual => !row.isInPair,
+      };
+    }).toList();
     final cs = Theme.of(context).colorScheme;
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Text(
-                'Produção Mínima Validada por Aluno (contabilizada após assinatura do professor no plano de tratamento)',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
-            ),
-            if (isSupervisor && state.selectedSemester != null)
-              FilledButton.icon(
-                onPressed: () => _showCreateGoalDialog(
-                  context,
-                  state,
-                  clinics,
-                  catalogProcedures,
-                  students,
-                  notifier,
-                  initialClinicId: state.selectedClinicId,
-                ),
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Nova Meta'),
-              ),
-          ],
+        Text(
+          'Alunos vinculados às clínicas — clique em um aluno para ver sua produção do plano de tratamento.',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
         ),
         const SizedBox(height: 12),
-        if (goals.isNotEmpty) ...[
+        if (allRows.isNotEmpty) ...[
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: goals.map((g) {
-              final hasStudent = g.studentName != null && g.studentName!.isNotEmpty;
-              final procLabel = g.procedureName.trim() == '*' ? 'Qualquer procedimento' : g.procedureName;
-              final labelText = hasStudent
-                  ? '${g.clinicName} • ${g.studentName}: $procLabel (mín. ${g.requiredCount})'
-                  : '${g.clinicName}: $procLabel (mín. ${g.requiredCount})';
-              return Chip(
-                avatar: Icon(hasStudent ? Icons.person_outline : Icons.flag_outlined, size: 16),
-                label: Text(labelText),
-                onDeleted: isSupervisor
-                    ? () async {
-                        final targetDesc = hasStudent ? 'do aluno ${g.studentName} na clínica ${g.clinicName}' : 'da clínica ${g.clinicName}';
-                        final confirmed = await _confirmDelete(
-                          context,
-                          title: 'Remover Meta',
-                          message: 'Deseja remover a meta "$procLabel" $targetDesc?',
-                        );
-                        if (!confirmed || !mounted) return;
-                        await _runMutation(
-                          () => notifier.deleteGoal(g.id),
-                          successMessage: 'Meta removida com sucesso.',
-                        );
-                      }
-                    : null,
-              );
-            }).toList(),
+            children: [
+              ChoiceChip(
+                label: Text('Todos (${allRows.length})'),
+                selected: _bondFilter == _StudentBondFilter.all,
+                onSelected: (_) => setState(() => _bondFilter = _StudentBondFilter.all),
+              ),
+              ChoiceChip(
+                label: Text('Em Dupla (${allRows.where((r) => r.isInPair).length})'),
+                selected: _bondFilter == _StudentBondFilter.paired,
+                onSelected: (_) => setState(() => _bondFilter = _StudentBondFilter.paired),
+              ),
+              ChoiceChip(
+                label: Text('Individual (${allRows.where((r) => !r.isInPair).length})'),
+                selected: _bondFilter == _StudentBondFilter.individual,
+                onSelected: (_) => setState(() => _bondFilter = _StudentBondFilter.individual),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-        ] else
-          const Card(
+          const SizedBox(height: 14),
+        ],
+        if (filteredRows.isEmpty)
+          Card(
             child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Nenhuma meta mínima cadastrada para este semestre/clínica. '
-                'Professores, coordenadores e administradores podem cadastrar metas clicando em "Nova Meta".',
+              padding: const EdgeInsets.all(20),
+              child: Center(
+                child: Text(
+                  allRows.isEmpty
+                      ? 'Nenhum aluno vinculado a este semestre/clínica. Use a aba "Duplas & Turmas" para vincular alunos ou formar duplas.'
+                      : 'Nenhum aluno encontrado para o filtro selecionado.',
+                ),
               ),
             ),
-          ),
-        const SizedBox(height: 8),
-        if (studentRows.isNotEmpty)
-          ...studentRows.map((row) {
-            final pctColor = row.overallPercent >= 100
-                ? Colors.green
-                : row.overallPercent >= 50
-                    ? Colors.amber.shade700
-                    : cs.primary;
-            final pairSuffix = (row.pairDisplayName != null && row.pairDisplayName!.isNotEmpty)
-                ? ' • Dupla: ${row.pairDisplayName}'
-                : '';
+          )
+        else
+          ...filteredRows.map((row) {
+            final procCount = row.completedProcedures.isNotEmpty
+                ? row.completedProcedures.length
+                : row.validatedProceduresTotal;
             return Card(
-              margin: const EdgeInsets.only(bottom: 12),
+              margin: const EdgeInsets.only(bottom: 10),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: () => _showStudentProceduresPopup(context, row),
+                onTap: () => _showStudentProductionPopup(context, row),
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                      CircleAvatar(
+                        backgroundColor: row.isInPair
+                            ? cs.secondaryContainer
+                            : cs.primaryContainer,
+                        child: Icon(
+                          row.isInPair ? Icons.groups_outlined : Icons.person_outline,
+                          color: row.isInPair
+                              ? cs.onSecondaryContainer
+                              : cs.onPrimaryContainer,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              row.studentName,
+                              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${row.clinicName} • ${row.classGroup}',
+                              style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
                               children: [
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        row.studentName,
-                                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                                      ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: row.isInPair
+                                        ? cs.secondaryContainer.withValues(alpha: 0.65)
+                                        : cs.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    row.isInPair
+                                        ? 'Dupla: ${row.pairDisplayName}'
+                                        : 'Individual',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: row.isInPair
+                                          ? cs.onSecondaryContainer
+                                          : cs.onSurfaceVariant,
                                     ),
-                                    const SizedBox(width: 6),
-                                    Icon(Icons.open_in_new_rounded, size: 15, color: cs.primary),
-                                  ],
+                                  ),
                                 ),
-                                Text(
-                                  '${row.clinicName} • ${row.classGroup}$pairSuffix • ${row.validatedProceduresTotal} procedimento(s) validado(s)',
-                                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: procCount > 0
+                                        ? Colors.green.withValues(alpha: 0.14)
+                                        : cs.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    '$procCount procedimento(s)',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: procCount > 0 ? Colors.green.shade800 : cs.onSurfaceVariant,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
-                          ),
-                          if (isSupervisor && state.selectedSemester != null)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: OutlinedButton.icon(
-                                onPressed: () => _showCreateGoalDialog(
-                                  context,
-                                  state,
-                                  clinics,
-                                  catalogProcedures,
-                                  students,
-                                  notifier,
-                                  initialClinicId: row.clinicId,
-                                  initialStudentId: row.studentId,
-                                ),
-                                icon: const Icon(Icons.add_task_rounded, size: 16),
-                                label: const Text('+ Meta'),
-                              ),
-                            ),
-                          Chip(
-                            backgroundColor: pctColor.withValues(alpha: 0.14),
-                            label: Text(
-                              '${row.overallPercent.toStringAsFixed(0)}% (${row.goalsMet}/${row.totalGoals})',
-                              style: TextStyle(color: pctColor, fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      LinearProgressIndicator(
-                        value: (row.overallPercent / 100.0).clamp(0.0, 1.0),
-                        minHeight: 8,
-                        borderRadius: BorderRadius.circular(6),
-                        color: pctColor,
-                      ),
-                      if (row.items.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        ...row.items.map((item) => Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    item.isMet ? Icons.check_circle : Icons.radio_button_unchecked,
-                                    size: 18,
-                                    color: item.isMet ? Colors.green : cs.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      item.isIndividual
-                                          ? '${item.procedureName == '*' ? 'Qualquer procedimento' : item.procedureName} (Meta individual)'
-                                          : (item.procedureName == '*' ? 'Qualquer procedimento' : item.procedureName),
-                                    ),
-                                  ),
-                                  Text(
-                                    '${item.completedCount} / ${item.requiredCount} (${item.percent.toStringAsFixed(0)}%)',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: item.isMet ? Colors.green : cs.onSurface,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )),
-                      ] else
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Text(
-                            'Nenhuma meta atribuída a este aluno nesta clínica.',
-                            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                          ),
+                          ],
                         ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Clique no aluno para ver os procedimentos realizados e suas descrições',
-                        style: TextStyle(fontSize: 11.5, color: cs.primary),
                       ),
+                      Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
                     ],
                   ),
                 ),
               ),
             );
-          })
-        else if (pairRows.isNotEmpty)
-          ...pairRows.map((row) {
-            final pctColor = row.overallPercent >= 100
-                ? Colors.green
-                : row.overallPercent >= 50
-                    ? Colors.amber.shade700
-                    : cs.primary;
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                row.displayName,
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                              ),
-                              Text(
-                                '${row.clinicName} • ${row.classGroup} • ${row.validatedProceduresTotal} procedimento(s) validado(s)',
-                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Chip(
-                          backgroundColor: pctColor.withValues(alpha: 0.14),
-                          label: Text(
-                            '${row.overallPercent.toStringAsFixed(0)}% (${row.goalsMet}/${row.totalGoals})',
-                            style: TextStyle(color: pctColor, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    LinearProgressIndicator(
-                      value: (row.overallPercent / 100.0).clamp(0.0, 1.0),
-                      minHeight: 8,
-                      borderRadius: BorderRadius.circular(6),
-                      color: pctColor,
-                    ),
-                    if (row.items.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      ...row.items.map((item) => Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  item.isMet ? Icons.check_circle : Icons.radio_button_unchecked,
-                                  size: 18,
-                                  color: item.isMet ? Colors.green : cs.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(child: Text(item.procedureName)),
-                                Text(
-                                  '${item.completedCount} / ${item.requiredCount}',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: item.isMet ? Colors.green : cs.onSurface,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )),
-                    ],
-                  ],
-                ),
-              ),
-            );
-          })
-        else
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Center(
-                child: Text('Nenhum aluno ou dupla vinculado a este semestre/clínica para exibir progresso.'),
-              ),
-            ),
-          ),
+          }),
       ],
     );
   }
 
-  Future<void> _showStudentProceduresPopup(BuildContext context, StudentGoalProgress row) async {
+  Future<void> _showStudentProductionPopup(BuildContext context, StudentGoalProgress row) async {
     final cs = Theme.of(context).colorScheme;
     final dateTimeFormat = DateFormat('dd/MM/yyyy HH:mm');
-    final pctColor = row.overallPercent >= 100
-        ? Colors.green
-        : row.overallPercent >= 50
-            ? Colors.amber.shade700
-            : cs.primary;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Row(
           children: [
-            const CircleAvatar(child: Icon(Icons.person_outline)),
+            CircleAvatar(
+              backgroundColor: row.isInPair ? cs.secondaryContainer : cs.primaryContainer,
+              child: Icon(
+                row.isInPair ? Icons.groups_outlined : Icons.person_outline,
+                color: row.isInPair ? cs.onSecondaryContainer : cs.onPrimaryContainer,
+              ),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -631,68 +478,38 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     '${row.clinicName} • ${row.classGroup}',
                     style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                   ),
+                  if (row.isInPair)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Dupla: ${row.pairDisplayName} (produção compartilhada)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: cs.secondary,
+                        ),
+                      ),
+                    ),
                 ],
-              ),
-            ),
-            Chip(
-              backgroundColor: pctColor.withValues(alpha: 0.14),
-              label: Text(
-                '${row.overallPercent.toStringAsFixed(0)}%',
-                style: TextStyle(color: pctColor, fontWeight: FontWeight.bold),
               ),
             ),
           ],
         ),
         content: SizedBox(
-          width: 520,
+          width: 540,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (row.items.isNotEmpty) ...[
-                  Text(
-                    'Resumo das Metas',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cs.primary),
-                  ),
-                  const SizedBox(height: 6),
-                  ...row.items.map((item) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: Row(
-                          children: [
-                            Icon(
-                              item.isMet ? Icons.check_circle : Icons.radio_button_unchecked,
-                              size: 16,
-                              color: item.isMet ? Colors.green : cs.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                item.procedureName == '*' ? 'Qualquer procedimento' : item.procedureName,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            Text(
-                              '${item.completedCount}/${item.requiredCount} (${item.percent.toStringAsFixed(0)}%)',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.bold,
-                                color: item.isMet ? Colors.green : cs.onSurface,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )),
-                  const Divider(height: 22),
-                ],
                 Text(
-                  'Procedimentos Realizados (${row.completedProcedures.length})',
+                  'Produção Clínica — Procedimentos Realizados (${row.completedProcedures.length})',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: cs.primary),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 if (row.completedProcedures.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    padding: const EdgeInsets.symmetric(vertical: 18),
                     child: Text(
                       'Nenhum procedimento assinado pelo professor registrado neste semestre para este aluno.',
                       style: TextStyle(color: cs.onSurfaceVariant),
@@ -701,14 +518,19 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 else
                   ...row.completedProcedures.map((proc) {
                     final date = proc.signedAt ?? proc.performedAt;
+                    final obsText = proc.effectiveObservation;
                     final metaParts = <String>[
                       if (proc.patientName != null && proc.patientName!.isNotEmpty) 'Paciente: ${proc.patientName}',
                       if (proc.signedByProfessorName != null && proc.signedByProfessorName!.isNotEmpty)
                         'Assinado por: ${proc.signedByProfessorName}',
                       if (date != null) dateTimeFormat.format(date),
                     ];
+                    final isByPartner = proc.performedByStudentId != null &&
+                        proc.performedByStudentId!.isNotEmpty &&
+                        proc.performedByStudentId != row.studentId;
+
                     return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
+                      margin: const EdgeInsets.only(bottom: 10),
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
@@ -726,7 +548,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                                 Expanded(
                                   child: Text(
                                     proc.procedureName,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
                                   ),
                                 ),
                                 if (proc.toothNumber != null)
@@ -747,13 +569,68 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                                   ),
                               ],
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              proc.description.trim().isNotEmpty
-                                  ? proc.description.trim()
-                                  : 'Sem descrição clínica adicional.',
-                              style: TextStyle(fontSize: 13, color: cs.onSurface),
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(9),
+                              decoration: BoxDecoration(
+                                color: cs.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Observação do procedimento',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    obsText.isNotEmpty
+                                        ? obsText
+                                        : 'Sem observação clínica adicional.',
+                                    style: TextStyle(fontSize: 13, color: cs.onSurface, height: 1.35),
+                                  ),
+                                ],
+                              ),
                             ),
+                            if (proc.isSharedFromPair) ...[
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: cs.secondaryContainer.withValues(alpha: 0.65),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      proc.responsiblePair != null && proc.responsiblePair!.isNotEmpty
+                                          ? 'Em dupla: ${proc.responsiblePair}'
+                                          : 'Produção compartilhada da dupla',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: cs.onSecondaryContainer,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isByPartner &&
+                                      proc.performedByStudentName != null &&
+                                      proc.performedByStudentName!.isNotEmpty)
+                                    Text(
+                                      'Registrado por: ${proc.performedByStudentName}',
+                                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                                    ),
+                                ],
+                              ),
+                            ],
                             if (metaParts.isNotEmpty) ...[
                               const SizedBox(height: 6),
                               Text(
@@ -788,7 +665,17 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     List<User> students,
     bool isSupervisor,
   ) {
+    final cs = Theme.of(context).colorScheme;
     final studentProgressList = state.progress?.studentProgress ?? const <StudentGoalProgress>[];
+    final formalPairs = state.pairs.where((p) => p.isFormalPair).toList();
+    final individualEnrollments = state.pairs.where((p) => !p.isFormalPair).toList();
+
+    StudentGoalProgress? findStudentProgress(String clinicId, String studentId) {
+      return studentProgressList
+          .where((s) => s.clinicId == clinicId && s.studentId == studentId)
+          .firstOrNull;
+    }
+
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
@@ -802,7 +689,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             const SizedBox(
               width: 420,
               child: Text(
-                'Recrute os alunos de cada clínica/disciplina individualmente ou em duplas formais para acompanhar metas e acesso clínico.',
+                'Vincule alunos às clínicas individualmente ou forme duplas (2 alunos) com produção compartilhada.',
                 style: TextStyle(fontSize: 13),
               ),
             ),
@@ -823,13 +710,14 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     label: const Text('Vincular Alunos'),
                   ),
                   FilledButton.icon(
-                    onPressed: () => _showCreatePairDialog(
+                    onPressed: () => _showSavePairDialog(
                       context,
-                      state.selectedSemester!.id,
-                      clinics,
-                      students,
-                      notifier,
+                      state: state,
+                      clinics: clinics,
+                      students: students,
+                      notifier: notifier,
                       initialClinicId: state.selectedClinicId,
+                      requireSecondStudent: true,
                     ),
                     icon: const Icon(Icons.group_add_rounded, size: 18),
                     label: const Text('Nova Dupla'),
@@ -838,7 +726,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
               ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
         if (state.pairs.isEmpty)
           const Card(
             child: Padding(
@@ -846,52 +734,183 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
               child: Center(child: Text('Nenhum aluno ou dupla cadastrado para o filtro atual.')),
             ),
           )
-        else
-          ...state.pairs.map((p) {
-            final matchingProgress = studentProgressList
-                .where((s) => s.clinicId == p.clinicId && s.studentId == p.studentAId)
-                .firstOrNull;
-            return Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              child: ListTile(
-                onTap: matchingProgress != null
-                    ? () => _showStudentProceduresPopup(context, matchingProgress)
-                    : null,
-                leading: CircleAvatar(
-                  child: Icon(
-                    (p.studentBName != null && p.studentBName!.isNotEmpty)
-                        ? Icons.groups_outlined
-                        : Icons.person_outline,
+        else ...[
+          if (formalPairs.isNotEmpty) ...[
+            Text(
+              'Duplas Formadas (${formalPairs.length})',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: cs.primary),
+            ),
+            const SizedBox(height: 8),
+            ...formalPairs.map((p) {
+              final progA = findStudentProgress(p.clinicId, p.studentAId);
+              final progB = p.studentBId != null ? findStudentProgress(p.clinicId, p.studentBId!) : null;
+              return Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            backgroundColor: cs.secondaryContainer,
+                            child: Icon(Icons.groups_outlined, color: cs.onSecondaryContainer),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(p.displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                                Text(
+                                  '${p.clinicName} • ${p.classGroup} • Produção compartilhada',
+                                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (isSupervisor) ...[
+                            IconButton(
+                              icon: const Icon(Icons.edit_outlined),
+                              tooltip: 'Editar dupla',
+                              onPressed: () => _showSavePairDialog(
+                                context,
+                                state: state,
+                                clinics: clinics,
+                                students: students,
+                                notifier: notifier,
+                                editingPair: p,
+                                requireSecondStudent: false,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.link_off_rounded, color: Colors.orange),
+                              tooltip: 'Separar dupla',
+                              onPressed: () async {
+                                final confirmed = await _confirmAction(
+                                  context,
+                                  title: 'Separar Dupla',
+                                  message:
+                                      'Deseja separar "${p.displayName}" em dois vínculos individuais na clínica ${p.clinicName}?',
+                                  confirmLabel: 'Separar',
+                                  confirmColor: Colors.orange.shade800,
+                                );
+                                if (!confirmed || !mounted) return;
+                                await _runMutation(
+                                  () => notifier.splitPair(p.id),
+                                  successMessage: 'Dupla separada em vínculos individuais.',
+                                );
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, color: Colors.red),
+                              tooltip: 'Remover dupla',
+                              onPressed: () async {
+                                final confirmed = await _confirmAction(
+                                  context,
+                                  title: 'Remover Dupla',
+                                  message: 'Deseja remover a dupla "${p.displayName}" (${p.clinicName})?',
+                                );
+                                if (!confirmed || !mounted) return;
+                                await _runMutation(
+                                  () => notifier.deletePair(p.id),
+                                  successMessage: 'Dupla removida com sucesso.',
+                                );
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          ActionChip(
+                            avatar: const Icon(Icons.person_outline, size: 16),
+                            label: Text('Ver produção: ${p.studentAName}'),
+                            onPressed: progA != null ? () => _showStudentProductionPopup(context, progA) : null,
+                          ),
+                          if (p.studentBName != null && p.studentBName!.isNotEmpty)
+                            ActionChip(
+                              avatar: const Icon(Icons.person_outline, size: 16),
+                              label: Text('Ver produção: ${p.studentBName}'),
+                              onPressed: progB != null ? () => _showStudentProductionPopup(context, progB) : null,
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                title: Text(p.displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text(
-                  '${p.clinicName} • ${p.classGroup}\n'
-                  'Aluno A: ${p.studentAName}'
-                  '${p.studentBName != null && p.studentBName!.isNotEmpty ? ' • Aluno B: ${p.studentBName}' : ' (Individual)'}',
+              );
+            }),
+            const SizedBox(height: 12),
+          ],
+          if (individualEnrollments.isNotEmpty) ...[
+            Text(
+              'Alunos Individuais (${individualEnrollments.length})',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: cs.primary),
+            ),
+            const SizedBox(height: 8),
+            ...individualEnrollments.map((p) {
+              final matchingProgress = findStudentProgress(p.clinicId, p.studentAId);
+              return Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                child: ListTile(
+                  onTap: matchingProgress != null
+                      ? () => _showStudentProductionPopup(context, matchingProgress)
+                      : null,
+                  leading: CircleAvatar(
+                    backgroundColor: cs.primaryContainer,
+                    child: Icon(Icons.person_outline, color: cs.onPrimaryContainer),
+                  ),
+                  title: Text(p.studentAName.isNotEmpty ? p.studentAName : p.displayName,
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text('${p.clinicName} • ${p.classGroup} • Individual'),
+                  trailing: isSupervisor
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: Icon(Icons.group_add_outlined, color: cs.primary),
+                              tooltip: 'Juntar em dupla',
+                              onPressed: () => _showSavePairDialog(
+                                context,
+                                state: state,
+                                clinics: clinics,
+                                students: students,
+                                notifier: notifier,
+                                initialClinicId: p.clinicId,
+                                initialClassGroup: p.classGroup,
+                                initialStudentAId: p.studentAId,
+                                requireSecondStudent: true,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, color: Colors.red),
+                              tooltip: 'Remover aluno da clínica',
+                              onPressed: () async {
+                                final confirmed = await _confirmAction(
+                                  context,
+                                  title: 'Remover Vínculo',
+                                  message: 'Deseja remover "${p.displayName}" da clínica ${p.clinicName}?',
+                                );
+                                if (!confirmed || !mounted) return;
+                                await _runMutation(
+                                  () => notifier.deletePair(p.id),
+                                  successMessage: 'Vínculo acadêmico removido com sucesso.',
+                                );
+                              },
+                            ),
+                          ],
+                        )
+                      : null,
                 ),
-                isThreeLine: true,
-                trailing: isSupervisor
-                    ? IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.red),
-                        tooltip: 'Remover dupla',
-                        onPressed: () async {
-                          final confirmed = await _confirmDelete(
-                            context,
-                            title: 'Remover Dupla',
-                            message: 'Deseja remover o vínculo "${p.displayName}" (${p.clinicName})?',
-                          );
-                          if (!confirmed || !mounted) return;
-                          await _runMutation(
-                            () => notifier.deletePair(p.id),
-                            successMessage: 'Vínculo acadêmico removido com sucesso.',
-                          );
-                        },
-                      )
-                    : null,
-              ),
-            );
-          }),
+              );
+            }),
+          ],
+        ],
       ],
     );
   }
@@ -900,13 +919,13 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     BuildContext context,
     AcademicState state,
     AcademicViewModel notifier,
-    bool isAdminOrCoord,
+    bool isSupervisor,
   ) {
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [
-        if (isAdminOrCoord)
+        if (isSupervisor)
           Align(
             alignment: Alignment.centerRight,
             child: FilledButton.icon(
@@ -941,7 +960,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                           label: Text('Ativo'),
                           backgroundColor: Color(0x2222C55E),
                         )
-                      else if (isAdminOrCoord)
+                      else if (isSupervisor)
                         OutlinedButton(
                           onPressed: () => _runMutation(
                             () => notifier.activateSemester(s.id),
@@ -949,17 +968,18 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                           ),
                           child: const Text('Ativar'),
                         ),
-                      if (isAdminOrCoord) ...[
+                      if (isSupervisor) ...[
                         const SizedBox(width: 4),
                         IconButton(
                           icon: const Icon(Icons.delete_outline, color: Colors.red),
                           tooltip: 'Remover semestre',
                           onPressed: () async {
-                            final confirmed = await _confirmDelete(
+                            final confirmed = await _confirmAction(
                               context,
                               title: 'Remover Semestre Letivo',
                               message:
-                                  'Deseja remover o semestre "${s.name}"? A exclusão só será permitida se não houver duplas/alunos ou metas vinculadas.',
+                                  'Deseja excluir o semestre "${s.name}"?\n\n'
+                                  'Observação: a exclusão é bloqueada automaticamente caso existam alunos/duplas vinculados a este semestre.',
                             );
                             if (!confirmed || !mounted) return;
                             await _runMutation(
@@ -978,10 +998,9 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
   }
 
   Future<void> _showCreateSemesterDialog(BuildContext context, AcademicViewModel notifier) async {
-    final nameCtrl = TextEditingController();
-    final now = DateTime.now();
-    DateTime start = DateTime(now.year, now.month, now.day);
-    DateTime end = start.add(const Duration(days: 150));
+    final nameCtrl = TextEditingController(text: '${DateTime.now().year}.${DateTime.now().month <= 6 ? 1 : 2}');
+    DateTime start = DateTime(DateTime.now().year, DateTime.now().month <= 6 ? 2 : 8, 1);
+    DateTime end = DateTime(DateTime.now().year, DateTime.now().month <= 6 ? 7 : 12, 20);
     bool setActive = true;
     String? validationError;
 
@@ -992,72 +1011,71 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
         child: StatefulBuilder(
           builder: (ctx, setDialogState) => AlertDialog(
             title: const Text('Novo Semestre Letivo'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Nome (ex.: 2026.2)'),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () async {
-                          final picked = await showDatePicker(
-                            context: ctx,
-                            initialDate: start,
-                            firstDate: DateTime(2020),
-                            lastDate: DateTime(2040),
-                          );
-                          if (picked != null) {
-                            setDialogState(() {
-                              start = DateTime(picked.year, picked.month, picked.day);
-                              validationError = null;
-                            });
-                          }
-                        },
-                        child: Text('Início: ${_dateFormat.format(start)}'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () async {
-                          final picked = await showDatePicker(
-                            context: ctx,
-                            initialDate: end,
-                            firstDate: DateTime(2020),
-                            lastDate: DateTime(2040),
-                          );
-                          if (picked != null) {
-                            setDialogState(() {
-                              end = DateTime(picked.year, picked.month, picked.day);
-                              validationError = null;
-                            });
-                          }
-                        },
-                        child: Text('Fim: ${_dateFormat.format(end)}'),
-                      ),
-                    ),
-                  ],
-                ),
-                if (validationError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      validationError!,
-                      style: TextStyle(color: Theme.of(ctx).colorScheme.error, fontSize: 12),
-                    ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Nome (ex.: 2026.2)'),
                   ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Definir como semestre ativo'),
-                  value: setActive,
-                  onChanged: (v) => setDialogState(() => setActive = v ?? true),
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Data de Início'),
+                    subtitle: Text(_dateFormat.format(start)),
+                    trailing: const Icon(Icons.calendar_today),
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: start,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2035),
+                      );
+                      if (picked != null) {
+                        setDialogState(() {
+                          start = picked;
+                          validationError = null;
+                        });
+                      }
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Data de Término'),
+                    subtitle: Text(_dateFormat.format(end)),
+                    trailing: const Icon(Icons.calendar_today),
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: end,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2035),
+                      );
+                      if (picked != null) {
+                        setDialogState(() {
+                          end = picked;
+                          validationError = null;
+                        });
+                      }
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Definir como semestre ativo'),
+                    value: setActive,
+                    onChanged: (v) => setDialogState(() => setActive = v),
+                  ),
+                  if (validationError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        validationError!,
+                        style: const TextStyle(color: Colors.red, fontSize: 12),
+                      ),
+                    ),
+                ],
+              ),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
@@ -1092,99 +1110,188 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     );
   }
 
-  Future<void> _showCreatePairDialog(
-    BuildContext context,
-    String semesterId,
-    List<Clinic> clinics,
-    List<User> students,
-    AcademicViewModel notifier, {
+  Future<void> _showSavePairDialog(
+    BuildContext context, {
+    required AcademicState state,
+    required List<Clinic> clinics,
+    required List<User> students,
+    required AcademicViewModel notifier,
+    StudentPair? editingPair,
     String? initialClinicId,
+    String? initialClassGroup,
+    String? initialStudentAId,
+    bool requireSecondStudent = true,
   }) async {
+    final semesterId = editingPair?.semesterId ?? state.selectedSemester?.id;
+    if (semesterId == null) return;
+
     final activeClinics = clinics.where((c) => c.isActive).toList();
-    String? clinicId = (initialClinicId != null && activeClinics.any((c) => c.id == initialClinicId))
-        ? initialClinicId
-        : (activeClinics.isNotEmpty ? activeClinics.first.id : null);
-    String? studentAId = students.isNotEmpty ? students.first.id : null;
-    String? studentBId;
-    final classCtrl = TextEditingController(text: 'Turma A');
+    String? clinicId = editingPair?.clinicId ??
+        ((initialClinicId != null && activeClinics.any((c) => c.id == initialClinicId))
+            ? initialClinicId
+            : (activeClinics.isNotEmpty ? activeClinics.first.id : null));
+
+    // Combina lista de alunos ativos com alunos já presentes em pairs (para não perder opções ao editar)
+    final studentMap = <String, String>{
+      for (final u in students) u.id: u.name,
+    };
+    for (final p in state.pairs) {
+      if (p.studentAId.isNotEmpty && p.studentAName.isNotEmpty) {
+        studentMap.putIfAbsent(p.studentAId, () => p.studentAName);
+      }
+      if (p.studentBId != null && p.studentBId!.isNotEmpty && p.studentBName != null && p.studentBName!.isNotEmpty) {
+        studentMap.putIfAbsent(p.studentBId!, () => p.studentBName!);
+      }
+    }
+
+    final sortedStudents = studentMap.entries.toList()
+      ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+
+    String? studentAId = editingPair?.studentAId ??
+        (initialStudentAId != null && studentMap.containsKey(initialStudentAId)
+            ? initialStudentAId
+            : (sortedStudents.isNotEmpty ? sortedStudents.first.key : null));
+    String? studentBId = editingPair?.studentBId;
+    if (studentBId == studentAId) studentBId = null;
+
+    final classCtrl = TextEditingController(
+      text: editingPair?.classGroup ?? initialClassGroup ?? 'Turma A',
+    );
+    final isEditing = editingPair != null;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => _DialogControllerOwner(
         disposables: [classCtrl],
         child: StatefulBuilder(
-          builder: (ctx, setDialogState) => AlertDialog(
-            title: const Text('Nova Dupla / Turma'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: clinicId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
-                    items: activeClinics
-                        .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                        .toList(),
-                    onChanged: (v) => setDialogState(() => clinicId = v),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: classCtrl,
-                    decoration: const InputDecoration(labelText: 'Turma (ex.: Turma A - Manhã)'),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    value: studentAId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Aluno A (obrigatório)'),
-                    items: students
-                        .map((u) => DropdownMenuItem(value: u.id, child: Text(u.name)))
-                        .toList(),
-                    onChanged: (v) => setDialogState(() {
-                      studentAId = v;
-                      if (studentBId == v) studentBId = null;
-                    }),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String?>(
-                    value: studentBId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Aluno B (opcional)'),
-                    items: [
-                      const DropdownMenuItem<String?>(value: null, child: Text('Atendimento Individual')),
-                      ...students
-                          .where((u) => u.id != studentAId)
-                          .map((u) => DropdownMenuItem<String?>(value: u.id, child: Text(u.name))),
-                    ],
-                    onChanged: (v) => setDialogState(() => studentBId = v),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-              FilledButton(
-                onPressed: (clinicId != null && studentAId != null)
-                    ? () async {
-                        final group = classCtrl.text.trim().isEmpty ? 'Turma Única' : classCtrl.text.trim();
-                        Navigator.pop(ctx);
-                        await _runMutation(
-                          () => notifier.createPair(
-                            semesterId: semesterId,
-                            clinicId: clinicId!,
-                            classGroup: group,
-                            studentAId: studentAId!,
-                            studentBId: studentBId,
+          builder: (ctx, setDialogState) {
+            final individualIdsInClinic = state.pairs
+                .where((p) => p.clinicId == clinicId && !p.isFormalPair)
+                .map((p) => p.studentAId)
+                .toSet();
+
+            final studentBOptions = sortedStudents.where((e) => e.key != studentAId).toList()
+              ..sort((a, b) {
+                final aFree = individualIdsInClinic.contains(a.key);
+                final bFree = individualIdsInClinic.contains(b.key);
+                if (aFree != bFree) return aFree ? -1 : 1;
+                return a.value.toLowerCase().compareTo(b.value.toLowerCase());
+              });
+
+            final canSubmit = clinicId != null &&
+                studentAId != null &&
+                (!requireSecondStudent || (studentBId != null && studentBId!.isNotEmpty));
+
+            return AlertDialog(
+              title: Text(isEditing ? 'Editar Dupla / Turma' : 'Formar Dupla de Alunos'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      value: clinicId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
+                      items: activeClinics
+                          .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                          .toList(),
+                      onChanged: isEditing ? null : (v) => setDialogState(() => clinicId = v),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: classCtrl,
+                      decoration: const InputDecoration(labelText: 'Turma (ex.: Turma A - Manhã)'),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      value: studentAId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Aluno A (obrigatório)'),
+                      items: sortedStudents
+                          .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                          .toList(),
+                      onChanged: (v) => setDialogState(() {
+                        studentAId = v;
+                        if (studentBId == v) studentBId = null;
+                      }),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String?>(
+                      value: studentBId,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: requireSecondStudent
+                            ? 'Aluno B (obrigatório para dupla)'
+                            : 'Aluno B (opcional)',
+                      ),
+                      items: [
+                        if (!requireSecondStudent)
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Atendimento Individual'),
                           ),
-                          successMessage: 'Dupla acadêmica cadastrada com sucesso.',
-                        );
-                      }
-                    : null,
-                child: const Text('Cadastrar Dupla'),
+                        ...studentBOptions.map((e) => DropdownMenuItem<String?>(
+                              value: e.key,
+                              child: Text(
+                                individualIdsInClinic.contains(e.key)
+                                    ? '${e.value} (individual na clínica)'
+                                    : e.value,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            )),
+                      ],
+                      onChanged: (v) => setDialogState(() => studentBId = v),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Se algum dos alunos já estiver vinculado individualmente nesta clínica, o sistema unirá automaticamente os dois na mesma dupla com produção compartilhada.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+                FilledButton(
+                  onPressed: canSubmit
+                      ? () async {
+                          final group = classCtrl.text.trim().isEmpty ? 'Turma Única' : classCtrl.text.trim();
+                          Navigator.pop(ctx);
+                          if (isEditing) {
+                            await _runMutation(
+                              () => notifier.updatePair(
+                                id: editingPair.id,
+                                semesterId: semesterId,
+                                clinicId: clinicId!,
+                                classGroup: group,
+                                studentAId: studentAId!,
+                                studentBId: studentBId,
+                              ),
+                              successMessage: 'Dupla atualizada com sucesso.',
+                            );
+                          } else {
+                            await _runMutation(
+                              () => notifier.createPair(
+                                semesterId: semesterId,
+                                clinicId: clinicId!,
+                                classGroup: group,
+                                studentAId: studentAId!,
+                                studentBId: studentBId,
+                              ),
+                              successMessage: 'Dupla cadastrada com produção compartilhada!',
+                            );
+                          }
+                        }
+                      : null,
+                  child: Text(isEditing ? 'Salvar Alterações' : 'Cadastrar Dupla'),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -1359,252 +1466,10 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
       ),
     );
   }
-
-  Future<void> _showCreateGoalDialog(
-    BuildContext context,
-    AcademicState state,
-    List<Clinic> clinics,
-    List<Procedure> catalogProcedures,
-    List<User> students,
-    AcademicViewModel notifier, {
-    String? initialClinicId,
-    String? initialStudentId,
-  }) async {
-    final semesterId = state.selectedSemester?.id;
-    if (semesterId == null) return;
-
-    final activeClinics = clinics.where((c) => c.isActive).toList();
-    String? clinicId = (initialClinicId != null && activeClinics.any((c) => c.id == initialClinicId))
-        ? initialClinicId
-        : (activeClinics.isNotEmpty ? activeClinics.first.id : null);
-
-    // Monta mapa de alunos disponíveis combinando activeUsersLookupProvider e alunos já presentes em pairs/progress
-    final studentMap = <String, String>{
-      for (final u in students) u.id: u.name,
-    };
-    for (final p in state.pairs) {
-      if (p.studentAId.isNotEmpty && p.studentAName.isNotEmpty) {
-        studentMap.putIfAbsent(p.studentAId, () => p.studentAName);
-      }
-      if (p.studentBId != null && p.studentBId!.isNotEmpty && p.studentBName != null && p.studentBName!.isNotEmpty) {
-        studentMap.putIfAbsent(p.studentBId!, () => p.studentBName!);
-      }
-    }
-    for (final s in state.progress?.studentProgress ?? const <StudentGoalProgress>[]) {
-      if (s.studentId.isNotEmpty && s.studentName.isNotEmpty) {
-        studentMap.putIfAbsent(s.studentId, () => s.studentName);
-      }
-    }
-
-    String? selectedStudentId =
-        (initialStudentId != null && studentMap.containsKey(initialStudentId)) ? initialStudentId : null;
-
-    const customProcedureKey = '__custom_procedure__';
-    List<String> buildProcedureOptions(String? cId) {
-      final seenLower = <String>{};
-      final options = <String>[];
-      void addOption(String raw) {
-        final trimmed = raw.trim();
-        if (trimmed.isEmpty) return;
-        if (seenLower.add(trimmed.toLowerCase())) {
-          options.add(trimmed);
-        }
-      }
-
-      // 1) Procedimentos do catálogo cuja categoria corresponde à clínica selecionada
-      if (cId != null && cId.isNotEmpty) {
-        final clinicNameLower = activeClinics
-            .where((c) => c.id == cId)
-            .map((c) => c.name.trim().toLowerCase())
-            .firstOrNull;
-        if (clinicNameLower != null && clinicNameLower.isNotEmpty) {
-          for (final p in catalogProcedures) {
-            final catLower = p.category.trim().toLowerCase();
-            if (catLower.isNotEmpty &&
-                (catLower.contains(clinicNameLower) || clinicNameLower.contains(catLower))) {
-              addOption(p.name);
-            }
-          }
-        }
-      }
-      // 2) Demais procedimentos do catálogo
-      for (final p in catalogProcedures) {
-        addOption(p.name);
-      }
-      // 3) Lista padrão compartilhada com o Plano de Tratamento
-      for (final name in kDefaultClinicalProcedures) {
-        addOption(name);
-      }
-      return options;
-    }
-
-    final initialOptions = buildProcedureOptions(clinicId);
-    String selectedProcedureOption = initialOptions.isNotEmpty ? initialOptions.first : '*';
-    final customProcCtrl = TextEditingController();
-    final reqCtrl = TextEditingController(text: '3');
-    final descCtrl = TextEditingController();
-
-    Set<String> enrolledInClinic(String? cId) {
-      if (cId == null) return const {};
-      final ids = <String>{};
-      for (final p in state.pairs) {
-        if (p.clinicId == cId && p.isActive) {
-          ids.add(p.studentAId);
-          if (p.studentBId != null && p.studentBId!.isNotEmpty) {
-            ids.add(p.studentBId!);
-          }
-        }
-      }
-      return ids;
-    }
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => _DialogControllerOwner(
-        disposables: [customProcCtrl, reqCtrl, descCtrl],
-        child: StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final enrolledIds = enrolledInClinic(clinicId);
-            final orderedStudents = studentMap.entries.toList()
-              ..sort((a, b) {
-                final aEnrolled = enrolledIds.contains(a.key);
-                final bEnrolled = enrolledIds.contains(b.key);
-                if (aEnrolled != bEnrolled) return aEnrolled ? -1 : 1;
-                return a.value.toLowerCase().compareTo(b.value.toLowerCase());
-              });
-            final procedureOptions = buildProcedureOptions(clinicId);
-            final validDropdownValue = (selectedProcedureOption == '*' ||
-                    selectedProcedureOption == customProcedureKey ||
-                    procedureOptions.contains(selectedProcedureOption))
-                ? selectedProcedureOption
-                : (procedureOptions.isNotEmpty ? procedureOptions.first : '*');
-
-            return AlertDialog(
-              title: const Text('Nova Meta de Produção Mínima'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DropdownButtonFormField<String>(
-                      value: clinicId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
-                      items: activeClinics
-                          .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                          .toList(),
-                      onChanged: (v) => setDialogState(() => clinicId = v),
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String?>(
-                      value: selectedStudentId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Aluno (individual ou meta geral)'),
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('Todos os alunos da clínica (Meta geral)'),
-                        ),
-                        ...orderedStudents.map((e) => DropdownMenuItem<String?>(
-                              value: e.key,
-                              child: Text(
-                                enrolledIds.contains(e.key) ? '${e.value} (vinculado)' : e.value,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            )),
-                      ],
-                      onChanged: (v) => setDialogState(() => selectedStudentId = v),
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
-                      value: validDropdownValue,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Procedimento do Plano de Tratamento',
-                      ),
-                      items: [
-                        const DropdownMenuItem<String>(
-                          value: '*',
-                          child: Text('Qualquer procedimento (*)'),
-                        ),
-                        ...procedureOptions.map((name) => DropdownMenuItem<String>(
-                              value: name,
-                              child: Text(name, overflow: TextOverflow.ellipsis),
-                            )),
-                        const DropdownMenuItem<String>(
-                          value: customProcedureKey,
-                          child: Text('Outro procedimento (digitar nome)...'),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) {
-                          setDialogState(() => selectedProcedureOption = v);
-                        }
-                      },
-                    ),
-                    if (validDropdownValue == customProcedureKey) ...[
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: customProcCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Nome do procedimento',
-                          hintText: 'Ex.: Restauração de Resina, Endodontia',
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: reqCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Quantidade mínima no semestre'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: descCtrl,
-                      decoration: const InputDecoration(labelText: 'Observação (opcional)'),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-                FilledButton(
-                  onPressed: (clinicId != null)
-                      ? () async {
-                          final proc = validDropdownValue == customProcedureKey
-                              ? customProcCtrl.text.trim()
-                              : validDropdownValue.trim();
-                          final req = int.tryParse(reqCtrl.text.trim()) ?? 0;
-                          if (proc.isEmpty || req <= 0) return;
-                          final desc = descCtrl.text.trim();
-                          Navigator.pop(ctx);
-                          await _runMutation(
-                            () => notifier.createGoal(
-                              semesterId: semesterId,
-                              clinicId: clinicId!,
-                              procedureName: proc,
-                              requiredCount: req,
-                              description: desc.isEmpty ? null : desc,
-                              studentId: selectedStudentId,
-                            ),
-                            successMessage: selectedStudentId != null
-                                ? 'Meta individual cadastrada com sucesso.'
-                                : 'Meta cadastrada com sucesso.',
-                          );
-                        }
-                      : null,
-                  child: const Text('Salvar Meta'),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
 }
 
-/// Garante que TextEditingControllers criados para um diálogo sejam descartados
-/// somente após o término da animação de fechamento da rota (evitando "used after disposed").
+/// Garante que TextEditingControllers de diálogos só sejam descartados no
+/// dispose() do próprio diálogo (após a animação de fechamento da rota).
 class _DialogControllerOwner extends StatefulWidget {
   final List<ChangeNotifier> disposables;
   final Widget child;
