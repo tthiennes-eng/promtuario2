@@ -252,7 +252,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           children: [
             Expanded(
               child: Text(
-                'Produção Mínima Validada por Aluno (itens concluídos com evolução assinada pelo professor)',
+                'Produção Mínima Validada por Aluno (planos e procedimentos assinados/aprovados pelo professor)',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),

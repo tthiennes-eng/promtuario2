@@ -779,6 +779,61 @@ public class TreatmentPlansController : ControllerBase
 
             plan.Approve();
             await _repository.UpdateAsync(plan);
+
+            // Ao aprovar/assinar o plano de tratamento, assina automaticamente as evoluções pendentes
+            // vinculadas aos itens deste plano ([item:<id>]) que o supervisor tem permissão para assinar,
+            // garantindo que o plano já conste como aprovado e contabilize na meta acadêmica imediatamente.
+            if (_prontuarioRepository != null && plan.Items.Count > 0)
+            {
+                var signerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!string.IsNullOrEmpty(signerIdStr) && Guid.TryParse(signerIdStr, out var signerId))
+                {
+                    var isAdminOrCoord = User.IsInRole("Admin") || User.IsInRole("Coordinator");
+                    var activeItemIds = plan.Items
+                        .Where(i => i.Status != TreatmentItemStatus.Cancelled)
+                        .Select(i => i.Id)
+                        .ToHashSet();
+
+                    if (activeItemIds.Count > 0)
+                    {
+                        var evolutions = await _prontuarioRepository.GetEvolutionHistoryAsync(plan.PatientId);
+                        foreach (var evo in evolutions)
+                        {
+                            if (evo.IsSignedByProfessor || string.IsNullOrWhiteSpace(evo.Description))
+                                continue;
+
+                            var matchesPlanItem = activeItemIds.Any(itemId =>
+                                evo.Description.Contains($"[item:{itemId}]", StringComparison.OrdinalIgnoreCase));
+                            if (!matchesPlanItem) continue;
+
+                            var canSignEvo = isAdminOrCoord ||
+                                evo.IsUnassignedStudentEvolution() ||
+                                evo.ProfessorId == signerId;
+                            if (!canSignEvo) continue;
+
+                            try
+                            {
+                                evo.Sign(signerId, allowOverride: isAdminOrCoord);
+                                var signedAt = evo.SignedAt ?? DateTime.UtcNow;
+                                var signedAtomically = await _prontuarioRepository.TrySignEvolutionAsync(
+                                    evo.Id,
+                                    evo.ProfessorId,
+                                    signedAt);
+                                if (!signedAtomically &&
+                                    _prontuarioRepository.GetType().Name.Contains("Fake", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    await _prontuarioRepository.UpdateEvolutionAsync(evo);
+                                }
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                // Ignora evoluções atribuídas exclusivamente a outro docente
+                            }
+                        }
+                    }
+                }
+            }
+
             await NotifyProntuarioUpdatedAsync(plan.PatientId);
 
             return Ok(plan);

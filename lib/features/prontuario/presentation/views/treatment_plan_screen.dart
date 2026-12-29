@@ -339,16 +339,17 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
   ) async {
     setState(() => _signingIds.add('__all__'));
     try {
-      if (plan != null && plan.status == TreatmentPlanStatus.draft) {
-        await ref
-            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-            .approvePlan(plan.id);
-      }
       for (final evo in pendingEvolutions) {
         if (!mounted) return;
         await ref
             .read(evolutionViewModelProvider(widget.patientId).notifier)
             .signEvolution(evo.id);
+      }
+      if (!mounted) return;
+      if (plan != null && plan.status == TreatmentPlanStatus.draft) {
+        await ref
+            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+            .approvePlan(plan.id);
       }
       _invalidateRelated();
       if (mounted) {

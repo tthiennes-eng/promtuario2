@@ -562,6 +562,8 @@ public class AcademicController : ControllerBase
         List<TreatmentPlan> allPlans,
         Dictionary<Guid, List<Evolution>> signedEvolutionsByPatient,
         Dictionary<Guid, Dictionary<Guid, HashSet<Guid>>> taggedClinicsByPatientItem,
+        Dictionary<Guid, HashSet<Guid>> appointmentClinicsByPatient,
+        bool isSingleClinicEnrollment,
         DateTime semesterStart,
         DateTime semesterEndInclusive)
     {
@@ -570,17 +572,33 @@ public class AcademicController : ControllerBase
 
         foreach (var plan in allPlans)
         {
-            if (!signedEvolutionsByPatient.TryGetValue(plan.PatientId, out var patientSignedEvos))
-                continue;
+            var isPlanApproved = plan.Status == TreatmentPlanStatus.Approved
+                || plan.Status == TreatmentPlanStatus.InProgress
+                || plan.Status == TreatmentPlanStatus.Completed;
+            var planApprovedInWindow = isPlanApproved
+                && ((plan.ApprovedAt.HasValue && plan.ApprovedAt.Value >= semesterStart && plan.ApprovedAt.Value <= semesterEndInclusive)
+                    || (!plan.ApprovedAt.HasValue && (plan.UpdatedAt ?? plan.CreatedAt) >= semesterStart && (plan.UpdatedAt ?? plan.CreatedAt) <= semesterEndInclusive));
 
-            var matchedClinicSignedEvos = patientSignedEvos
-                .Where(e => e.ClinicId == clinicId &&
-                            (directStudentIds.Contains(e.StudentId) ||
-                             (!string.IsNullOrWhiteSpace(e.ResponsiblePair) &&
-                              pairDisplayNames.Contains(e.ResponsiblePair.Trim()))))
-                .ToList();
+            var isPlanOwned = directStudentIds.Contains(plan.CreatedByUserId) ||
+                (!string.IsNullOrWhiteSpace(plan.ResponsiblePair) &&
+                 pairDisplayNames.Contains(plan.ResponsiblePair.Trim()));
 
-            if (matchedClinicSignedEvos.Count == 0)
+            signedEvolutionsByPatient.TryGetValue(plan.PatientId, out var patientSignedEvos);
+            var matchedClinicSignedEvos = patientSignedEvos == null
+                ? new List<Evolution>()
+                : patientSignedEvos
+                    .Where(e => e.ClinicId == clinicId &&
+                                (directStudentIds.Contains(e.StudentId) ||
+                                 (!string.IsNullOrWhiteSpace(e.ResponsiblePair) &&
+                                  pairDisplayNames.Contains(e.ResponsiblePair.Trim()))))
+                    .ToList();
+
+            var canUseApprovedPlanWithoutEvo = planApprovedInWindow && isPlanOwned &&
+                (isSingleClinicEnrollment ||
+                 (appointmentClinicsByPatient.TryGetValue(plan.PatientId, out var apptClinics) &&
+                  apptClinics.Contains(clinicId)));
+
+            if (matchedClinicSignedEvos.Count == 0 && !canUseApprovedPlanWithoutEvo)
                 continue;
 
             var taggedItemIds = new HashSet<Guid>();
@@ -609,30 +627,37 @@ public class AcademicController : ControllerBase
             }
 
             taggedClinicsByPatientItem.TryGetValue(plan.PatientId, out var patientTaggedMap);
-            var isPlanOwned = directStudentIds.Contains(plan.CreatedByUserId) ||
-                (!string.IsNullOrWhiteSpace(plan.ResponsiblePair) &&
-                 pairDisplayNames.Contains(plan.ResponsiblePair.Trim()));
 
             foreach (var item in plan.Items)
             {
-                if (item.Status != TreatmentItemStatus.Completed) continue;
+                if (item.Status == TreatmentItemStatus.Cancelled) continue;
                 var itemTimestamp = item.UpdatedAt ?? item.CreatedAt;
-                if (itemTimestamp < semesterStart || itemTimestamp > semesterEndInclusive) continue;
+                var inSemesterWindow = (itemTimestamp >= semesterStart && itemTimestamp <= semesterEndInclusive)
+                    || planApprovedInWindow;
+                if (!inSemesterWindow) continue;
 
-                // 1) Correspondência explícita por [item:<id>] em evolução assinada nesta clínica
+                // 1) Correspondência explícita por [item:<id>] em evolução assinada por professor nesta clínica:
+                // assim que o professor assina o procedimento/plano de tratamento, já conta como aprovado na meta.
                 var isDirectlyTagged = taggedItemIds.Contains(item.Id);
 
-                // 2) Fallback para evoluções manuais sem tag [item:<id>]: apenas quando o plano pertence ao aluno/dupla
-                // e o item NÃO foi explicitamente tagueado em outra clínica
+                // Evita vazamento entre clínicas se o item foi explicitamente vinculado a outra clínica
                 var taggedOnlyInOtherClinic = !isDirectlyTagged &&
                     patientTaggedMap != null &&
                     patientTaggedMap.TryGetValue(item.Id, out var clinicsForItem) &&
                     clinicsForItem.Count > 0 &&
                     !clinicsForItem.Contains(clinicId);
 
-                var isFallbackValidated = !taggedOnlyInOtherClinic && isPlanOwned && hasUntaggedEvoInClinic;
+                // 2) Fallback para evoluções manuais sem tag [item:<id>]: quando o plano pertence ao aluno/dupla
+                // e o item foi concluído ou o plano foi aprovado pelo professor.
+                var isFallbackValidated = !taggedOnlyInOtherClinic &&
+                    isPlanOwned &&
+                    hasUntaggedEvoInClinic &&
+                    (item.Status == TreatmentItemStatus.Completed || isPlanApproved);
 
-                if ((isDirectlyTagged || isFallbackValidated) && seenItemIds.Add(item.Id))
+                // 3) Plano de tratamento assinado/aprovado diretamente pelo professor sem evolução vinculada
+                var isApprovedPlanValidated = !taggedOnlyInOtherClinic && canUseApprovedPlanWithoutEvo;
+
+                if ((isDirectlyTagged || isFallbackValidated || isApprovedPlanValidated) && seenItemIds.Add(item.Id))
                 {
                     validatedCompletedItems.Add(item);
                 }
@@ -887,17 +912,67 @@ public class AcademicController : ControllerBase
                 : semester.EndDate;
         var allPlans = (await _treatmentPlanRepository.GetAllPlansAsync()).ToList();
 
-        // Coleta apenas pacientes que efetivamente possuem itens concluídos dentro do período do semestre
+        // Coleta pacientes com itens não cancelados dentro do período do semestre (ou planos aprovados no semestre)
         var relevantPatientIds = allPlans
-            .Where(pl => pl.Items.Any(i =>
+            .Where(pl =>
             {
-                if (i.Status != TreatmentItemStatus.Completed) return false;
-                var ts = i.UpdatedAt ?? i.CreatedAt;
-                return ts >= semester.StartDate && ts <= semesterEndInclusive;
-            }))
+                var planApprovedInWindow = (pl.Status == TreatmentPlanStatus.Approved
+                    || pl.Status == TreatmentPlanStatus.InProgress
+                    || pl.Status == TreatmentPlanStatus.Completed)
+                    && ((pl.ApprovedAt.HasValue && pl.ApprovedAt.Value >= semester.StartDate && pl.ApprovedAt.Value <= semesterEndInclusive)
+                        || (!pl.ApprovedAt.HasValue && (pl.UpdatedAt ?? pl.CreatedAt) >= semester.StartDate && (pl.UpdatedAt ?? pl.CreatedAt) <= semesterEndInclusive));
+
+                return pl.Items.Any(i =>
+                {
+                    if (i.Status == TreatmentItemStatus.Cancelled) return false;
+                    var ts = i.UpdatedAt ?? i.CreatedAt;
+                    return planApprovedInWindow || (ts >= semester.StartDate && ts <= semesterEndInclusive);
+                });
+            })
             .Select(pl => pl.PatientId)
             .Distinct()
             .ToList();
+
+        // Mapeia clínicas onde o paciente teve agendamentos no semestre (para atribuir planos aprovados sem evolução)
+        var appointmentClinicsByPatient = new Dictionary<Guid, HashSet<Guid>>();
+        if (relevantPatientIds.Count > 0)
+        {
+            var relevantSet = relevantPatientIds.ToHashSet();
+            var semesterAppointments = await _appointmentRepository.GetByRangeAsync(semester.StartDate, semesterEndInclusive, clinicId);
+            foreach (var appt in semesterAppointments)
+            {
+                if (!relevantSet.Contains(appt.PatientId) || appt.Status == AppointmentStatus.Cancelled)
+                    continue;
+                if (!appointmentClinicsByPatient.TryGetValue(appt.PatientId, out var clinicsSet))
+                {
+                    clinicsSet = new HashSet<Guid>();
+                    appointmentClinicsByPatient[appt.PatientId] = clinicsSet;
+                }
+                clinicsSet.Add(appt.ClinicId);
+            }
+        }
+
+        // Conta em quantas clínicas distintas cada aluno está matriculado no semestre (sem filtro de clínica)
+        var allSemesterPairs = clinicId.HasValue
+            ? (await _academicRepository.GetPairsAsync(semester.Id, null, includeInactive: false)).ToList()
+            : pairs;
+        var clinicsByStudent = new Dictionary<Guid, HashSet<Guid>>();
+        void TrackStudentClinic(Guid sId, Guid cId)
+        {
+            if (sId == Guid.Empty) return;
+            if (!clinicsByStudent.TryGetValue(sId, out var set))
+            {
+                set = new HashSet<Guid>();
+                clinicsByStudent[sId] = set;
+            }
+            set.Add(cId);
+        }
+        foreach (var p in allSemesterPairs)
+        {
+            TrackStudentClinic(p.StudentAId, p.ClinicId);
+            if (p.StudentBId.HasValue && p.StudentBId.Value != Guid.Empty)
+                TrackStudentClinic(p.StudentBId.Value, p.ClinicId);
+        }
 
         // Carrega evoluções assinadas por professor no período do semestre para os pacientes relevantes
         // (mantendo todas as clínicas do paciente para detectar tags [item:<id>] pertencentes a outra clínica)
@@ -945,6 +1020,16 @@ public class AcademicController : ControllerBase
             if (!string.IsNullOrWhiteSpace(pair.DisplayName))
                 pairNames.Add(pair.DisplayName.Trim());
 
+            var pairClinics = new HashSet<Guid>();
+            foreach (var mid in memberIds)
+            {
+                if (clinicsByStudent.TryGetValue(mid, out var sClinics))
+                {
+                    foreach (var cid in sClinics) pairClinics.Add(cid);
+                }
+            }
+            var isSingleClinicPair = pairClinics.Count <= 1;
+
             var clinicGoals = goals
                 .Where(g => g.ClinicId == pair.ClinicId &&
                             (!g.StudentId.HasValue || memberIds.Contains(g.StudentId.Value)))
@@ -957,6 +1042,8 @@ public class AcademicController : ControllerBase
                 allPlans,
                 signedEvolutionsByPatient,
                 taggedClinicsByPatientItem,
+                appointmentClinicsByPatient,
+                isSingleClinicPair,
                 semester.StartDate,
                 semesterEndInclusive);
 
@@ -986,6 +1073,7 @@ public class AcademicController : ControllerBase
         {
             var applicableGoals = ResolveGoalsForStudent(goals, studentEntry.ClinicId, studentEntry.StudentId);
             var directIds = new HashSet<Guid> { studentEntry.StudentId };
+            var isSingleClinicStudent = !clinicsByStudent.TryGetValue(studentEntry.StudentId, out var sClinics) || sClinics.Count <= 1;
 
             var validatedCompletedItems = CollectValidatedCompletedItems(
                 studentEntry.ClinicId,
@@ -994,6 +1082,8 @@ public class AcademicController : ControllerBase
                 allPlans,
                 signedEvolutionsByPatient,
                 taggedClinicsByPatientItem,
+                appointmentClinicsByPatient,
+                isSingleClinicStudent,
                 semester.StartDate,
                 semesterEndInclusive);
 

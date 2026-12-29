@@ -1728,4 +1728,116 @@ public class NewFeaturesTests
         // Integridade referencial: usuário com meta individual continua protegido contra exclusão física
         Assert.True(await userRepo.HasClinicalOrAcademicReferencesAsync(alice.Id));
     }
+
+    [Fact]
+    public async Task AcademicController_SigningOrApprovingTreatmentPlan_ImmediatelyMarksApprovedAndCountsGoal()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var userRepo = new UserRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        var clinic = Clinic.CreateBasic("Dentística", "Restauradora", 6, 8, 18);
+        var prof = User.Create("Prof. Marcos", "marcos.sign@ufma.br", "", null, null, null, UserRole.Professor);
+        var student = User.Create("Julia Mendes", "julia.sign@ufma.br", "", null, null, null, UserRole.Student);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Assinatura Plano",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1992, 5, 12, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, student);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var semester = AcademicSemester.Create("2027.1", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(120), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+        await academicRepo.AddPairAsync(StudentPair.Create(semester.Id, clinic.Id, "Turma A", student.Id, null, student.Name));
+        await academicRepo.AddGoalAsync(AcademicGoal.Create(semester.Id, clinic.Id, "Restauração", 3, null, student.Id));
+
+        // Plano 1 (Draft, item Pending) + evolução pendente [item:<id>] -> professor chama Approve(plan1)
+        var plan1 = TreatmentPlan.Create(patient.Id, student.Id, "Plano 1");
+        var item1 = TreatmentItem.Create(plan1.Id, Guid.NewGuid(), "Restauração Classe I", 0m, 16, null);
+        plan1.Items.Add(item1);
+        db.TreatmentPlans.Add(plan1);
+        var evo1 = Evolution.Create(patient.Id, student.Id, prof.Id, clinic.Id, $"Restauração [item:{item1.Id}]");
+        db.Evolutions.Add(evo1);
+        await db.SaveChangesAsync();
+
+        var academicCtrl = new AcademicController(
+            academicRepo, clinicRepo, userRepo, planRepo, prontuarioRepo, apptRepo,
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        // Antes de assinar/aprovar: contador deve estar em 0
+        var beforeOk = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semester.Id, clinic.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(beforeOk.Value)))
+        {
+            var stu = doc.RootElement.GetProperty("studentProgress")[0];
+            Assert.Equal(0, stu.GetProperty("items")[0].GetProperty("completedCount").GetInt32());
+        }
+
+        // 1) Professor aprova o Plano 1 -> já fica Approved, assina evo1 e incrementa a meta (mesmo com item Pending)
+        var plansCtrl = new TreatmentPlansController(
+            planRepo,
+            NullLogger<TreatmentPlansController>.Instance,
+            null!,
+            prontuarioRepository: prontuarioRepo).WithUser("Professor", prof.Id, prof.Name);
+
+        Assert.IsType<OkObjectResult>(await plansCtrl.Approve(plan1.Id));
+        var reloadedPlan1 = await planRepo.GetByIdAsync(plan1.Id);
+        var reloadedEvo1 = await prontuarioRepo.GetEvolutionByIdAsync(evo1.Id);
+        Assert.Equal(TreatmentPlanStatus.Approved, reloadedPlan1!.Status);
+        Assert.True(reloadedEvo1!.IsSignedByProfessor);
+
+        var afterPlan1Ok = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semester.Id, clinic.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(afterPlan1Ok.Value)))
+        {
+            var stu = doc.RootElement.GetProperty("studentProgress")[0];
+            Assert.Equal(1, stu.GetProperty("items")[0].GetProperty("completedCount").GetInt32());
+        }
+
+        // 2) Plano 2 (Draft, item Pending) + evolução pendente -> professor assina a evolução direto em EvolutionsController.Sign
+        var plan2 = TreatmentPlan.Create(patient.Id, student.Id, "Plano 2");
+        var item2 = TreatmentItem.Create(plan2.Id, Guid.NewGuid(), "Restauração Classe II", 0m, 26, null);
+        plan2.Items.Add(item2);
+        db.TreatmentPlans.Add(plan2);
+        var evo2 = Evolution.Create(patient.Id, student.Id, prof.Id, clinic.Id, $"Restauração [item:{item2.Id}]");
+        db.Evolutions.Add(evo2);
+        await db.SaveChangesAsync();
+
+        var evoCtrl = new EvolutionsController(
+            prontuarioRepo,
+            NullLogger<EvolutionsController>.Instance,
+            null!,
+            treatmentPlanRepository: planRepo).WithUser("Professor", prof.Id, prof.Name);
+
+        Assert.IsType<OkObjectResult>(await evoCtrl.Sign(evo2.Id));
+        var reloadedPlan2 = await planRepo.GetByIdAsync(plan2.Id);
+        Assert.Equal(TreatmentPlanStatus.Approved, reloadedPlan2!.Status);
+
+        // 3) Plano 3 (Draft, item Pending) SEM nenhuma evolução -> professor apenas aprova o plano
+        var plan3 = TreatmentPlan.Create(patient.Id, student.Id, "Plano 3 Sem Evolução");
+        var item3 = TreatmentItem.Create(plan3.Id, Guid.NewGuid(), "Restauração Classe V", 0m, 36, null);
+        plan3.Items.Add(item3);
+        db.TreatmentPlans.Add(plan3);
+        await db.SaveChangesAsync();
+
+        Assert.IsType<OkObjectResult>(await plansCtrl.Approve(plan3.Id));
+
+        // Todos os 3 procedimentos aprovados/assinados devem somar 3 / 3 (100%, isMet = true)
+        var finalOk = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semester.Id, clinic.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(finalOk.Value)))
+        {
+            var stu = doc.RootElement.GetProperty("studentProgress")[0];
+            Assert.Equal(3, stu.GetProperty("items")[0].GetProperty("completedCount").GetInt32());
+            Assert.Equal(100.0, stu.GetProperty("overallPercent").GetDouble());
+            Assert.True(stu.GetProperty("items")[0].GetProperty("isMet").GetBoolean());
+        }
+    }
 }

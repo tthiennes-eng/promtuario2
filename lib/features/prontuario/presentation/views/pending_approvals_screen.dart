@@ -355,6 +355,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
       ref.invalidate(clinicalTimelineProvider(item.patientId));
       ref.invalidate(evolutionViewModelProvider(item.patientId));
+      ref.invalidate(treatmentPlanViewModelProvider(item.patientId));
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Evolução de ${item.patientName} assinada com sucesso!'),
@@ -379,8 +380,10 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       if (!mounted) return;
       ref.invalidate(pendingApprovalsProvider);
       ref.invalidate(dashboardSummaryProvider);
+      ref.invalidate(academicViewModelProvider);
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
       ref.invalidate(clinicalTimelineProvider(item.patientId));
+      ref.invalidate(evolutionViewModelProvider(item.patientId));
       ref.invalidate(treatmentPlanViewModelProvider(item.patientId));
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
