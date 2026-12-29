@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
@@ -1159,6 +1160,21 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
     super.dispose();
   }
 
+  String _formatSaveError(Object e) {
+    if (e is DioException) {
+      final data = e.response?.data;
+      if (data is Map) {
+        final msg = (data['message'] ?? data['Message'] ?? data['title'] ?? data['error'])?.toString().trim();
+        if (msg != null && msg.isNotEmpty) return msg;
+      } else if (data is String && data.trim().isNotEmpty) {
+        return data.trim();
+      }
+      final status = e.response?.statusCode;
+      if (status != null) return 'Falha na comunicação com o servidor (HTTP $status).';
+    }
+    return e.toString().replaceFirst('Exception: ', '');
+  }
+
   Future<void> _submit() async {
     if (_isSaving) return;
     if (_selectedProcedure == null) {
@@ -1168,15 +1184,37 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
 
     final toothText = _toothController.text.trim();
     int? parsedTooth;
+    List<int> multipleTeeth = const [];
     if (toothText.isNotEmpty) {
-      parsedTooth = int.tryParse(toothText);
-      if (parsedTooth == null || parsedTooth < 1 || parsedTooth > 99) {
-        setState(() => _errorMessage = 'Número do dente inválido (informe entre 1 e 99).');
-        return;
+      final rawTokens = toothText
+          .split(RegExp(r'[,;\s/]+'))
+          .where((t) => t.isNotEmpty)
+          .toList();
+      final parsedList = <int>[];
+      for (final token in rawTokens) {
+        final value = int.tryParse(token);
+        if (value == null || value < 1 || value > 99) {
+          setState(() => _errorMessage =
+              'Número do dente inválido: "$token" (informe entre 1 e 99, ex.: 16 ou 11, 22, 23).');
+          return;
+        }
+        if (!parsedList.contains(value)) {
+          parsedList.add(value);
+        }
+      }
+      if (parsedList.length == 1) {
+        parsedTooth = parsedList.first;
+      } else if (parsedList.length > 1) {
+        multipleTeeth = parsedList;
       }
     }
 
-    final obsText = _obsController.text.trim();
+    final rawObsText = _obsController.text.trim();
+    final obsText = multipleTeeth.isNotEmpty
+        ? (rawObsText.isNotEmpty
+            ? 'Dentes: ${multipleTeeth.join(', ')} — $rawObsText'
+            : 'Dentes: ${multipleTeeth.join(', ')}')
+        : rawObsText;
     if (obsText.length > 1000) {
       setState(() => _errorMessage = 'Observações devem ter no máximo 1000 caracteres.');
       return;
@@ -1217,7 +1255,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
       if (mounted) {
         setState(() {
           _isSaving = false;
-          _errorMessage = 'Erro ao salvar: $e';
+          _errorMessage = 'Erro ao salvar: ${_formatSaveError(e)}';
         });
       }
     }
@@ -1296,59 +1334,68 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
       title: const Text('Novo Procedimento / Evolução'),
       content: SizedBox(
         width: 500,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              DropdownButtonFormField<String>(
-                key: ValueKey('tp_proc_${safeProcedure ?? ''}'),
-                initialValue: safeProcedure,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Procedimento',
-                  border: OutlineInputBorder(),
-                ),
-                items: widget.options
-                    .map((name) => DropdownMenuItem(value: name, child: Text(name)))
-                    .toList(),
-                onChanged: _isSaving
-                    ? null
-                    : (v) => setState(() {
-                          _selectedProcedure = v;
-                          _errorMessage = null;
-                          if (!_clinicManuallySelected && v != null) {
-                            final lower = v.trim().toLowerCase();
-                            for (final p in widget.catalogProcedures) {
-                              if (p.name.trim().toLowerCase() == lower) {
-                                final catLower = p.category.trim().toLowerCase();
-                                if (catLower.isNotEmpty) {
-                                  final matchedClinic = clinics.where((c) {
-                                    final cn = c.name.trim().toLowerCase();
-                                    return cn.isNotEmpty &&
-                                        (cn.contains(catLower) || catLower.contains(cn));
-                                  }).firstOrNull;
-                                  if (matchedClinic != null) {
-                                    _selectedClinicId = matchedClinic.id;
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(top: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('tp_proc_${safeProcedure ?? ''}'),
+                      initialValue: safeProcedure,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Procedimento',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: widget.options
+                          .map((name) => DropdownMenuItem(value: name, child: Text(name)))
+                          .toList(),
+                      onChanged: _isSaving
+                          ? null
+                          : (v) => setState(() {
+                                _selectedProcedure = v;
+                                _errorMessage = null;
+                                if (!_clinicManuallySelected && v != null) {
+                                  final lower = v.trim().toLowerCase();
+                                  for (final p in widget.catalogProcedures) {
+                                    if (p.name.trim().toLowerCase() == lower) {
+                                      final catLower = p.category.trim().toLowerCase();
+                                      if (catLower.isNotEmpty) {
+                                        final matchedClinic = clinics.where((c) {
+                                          final cn = c.name.trim().toLowerCase();
+                                          return cn.isNotEmpty &&
+                                              (cn.contains(catLower) || catLower.contains(cn));
+                                        }).firstOrNull;
+                                        if (matchedClinic != null) {
+                                          _selectedClinicId = matchedClinic.id;
+                                        }
+                                      }
+                                      break;
+                                    }
                                   }
                                 }
-                                break;
-                              }
-                            }
-                          }
-                        }),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _toothController,
-                enabled: !_isSaving,
-                decoration: const InputDecoration(
-                  labelText: 'Dente (Elemento - Opcional)',
-                  hintText: 'Ex.: 16',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.number,
-              ),
+                              }),
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _toothController,
+                      enabled: !_isSaving,
+                      decoration: const InputDecoration(
+                        labelText: 'Dente (Elemento - Opcional)',
+                        hintText: 'Ex.: 16 ou 11, 22, 23',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.text,
+                      onChanged: (_) {
+                        if (_errorMessage != null) setState(() => _errorMessage = null);
+                      },
+                    ),
               if (clinics.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
@@ -1498,15 +1545,39 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _errorMessage!,
-                  style: TextStyle(color: Colors.red.shade700, fontSize: 12.5),
+                  ],
                 ),
-              ],
+              ),
+            ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.error.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Theme.of(context).colorScheme.error),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.error_outline, size: 16, color: Theme.of(context).colorScheme.error),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _errorMessage!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
-          ),
+          ],
         ),
       ),
       actions: [

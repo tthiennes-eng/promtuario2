@@ -214,4 +214,66 @@ void main() {
     expect(fakeRepo.plans.first.items.first.status, TreatmentItemStatus.completed);
     expect(find.text('Assinado pelo Professor'), findsOneWidget);
   });
+
+  testWidgets('TreatmentPlanScreen accepts multiple comma-separated teeth (11,22,23) and shows visible error on invalid tooth', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final fakeRepo = _FakeProntuarioRepo();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          prontuarioRepositoryProvider.overrideWithValue(fakeRepo),
+          proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepo()),
+          authViewModelProvider.overrideWith((ref) => _FakeAuthNotifier(ref)),
+        ],
+        child: const MaterialApp(
+          home: TreatmentPlanScreen(
+            patientId: 'pat-tp-multi',
+            patientName: 'Paciente Múltiplos Dentes',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Adicionar Primeiro Procedimento'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Profilaxia (Limpeza)').last);
+    await tester.pumpAndSettle();
+
+    // Entrada inválida exibe mensagem visível sem precisar rolar
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Dente (Elemento - Opcional)'),
+      '11,abc',
+    );
+    await tester.tap(find.text('Adicionar ao Plano'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Número do dente inválido: "abc"'), findsOneWidget);
+    expect(fakeRepo.plans, isEmpty);
+
+    // Múltiplos dentes separados por vírgula (11,22,23) salvam normalmente
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Dente (Elemento - Opcional)'),
+      '11,22,23',
+    );
+    await tester.tap(find.text('Adicionar ao Plano'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.plans.length, 1);
+    expect(fakeRepo.plans.first.items.length, 1);
+    expect(fakeRepo.plans.first.items.first.procedureName, 'Profilaxia (Limpeza)');
+    expect(fakeRepo.plans.first.items.first.toothNumber, isNull);
+    expect(fakeRepo.plans.first.items.first.observation, 'Dentes: 11, 22, 23');
+    expect(find.text('Profilaxia (Limpeza)'), findsOneWidget);
+    expect(find.text('Dentes: 11, 22, 23'), findsOneWidget);
+  });
 }
