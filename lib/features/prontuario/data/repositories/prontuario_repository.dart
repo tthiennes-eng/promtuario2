@@ -1065,7 +1065,15 @@ class ProntuarioRepository implements IProntuarioRepository {
     if (OfflineDemoSession.isActive) {
       final local = await _findLocalTreatmentPlanById(planId);
       if (local == null) return null;
-      final updated = local.copyWith(status: TreatmentPlanStatus.approved);
+      final completedItems = local.items
+          .map((it) => it.status == TreatmentItemStatus.canceled
+              ? it
+              : it.copyWith(status: TreatmentItemStatus.completed))
+          .toList();
+      final updated = local.copyWith(
+        status: TreatmentPlanStatus.completed,
+        items: completedItems,
+      );
       await _saveLocalTreatmentPlan(updated, isSynced: true);
       return updated;
     }

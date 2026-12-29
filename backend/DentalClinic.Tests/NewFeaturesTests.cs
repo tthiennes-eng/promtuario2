@@ -1792,7 +1792,8 @@ public class NewFeaturesTests
         Assert.IsType<OkObjectResult>(await plansCtrl.Approve(plan1.Id));
         var reloadedPlan1 = await planRepo.GetByIdAsync(plan1.Id);
         var reloadedEvo1 = await prontuarioRepo.GetEvolutionByIdAsync(evo1.Id);
-        Assert.Equal(TreatmentPlanStatus.Approved, reloadedPlan1!.Status);
+        Assert.Equal(TreatmentPlanStatus.Completed, reloadedPlan1!.Status);
+        Assert.Equal(TreatmentItemStatus.Completed, reloadedPlan1.Items[0].Status);
         Assert.True(reloadedEvo1!.IsSignedByProfessor);
 
         var afterPlan1Ok = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semester.Id, clinic.Id));
@@ -1819,7 +1820,8 @@ public class NewFeaturesTests
 
         Assert.IsType<OkObjectResult>(await evoCtrl.Sign(evo2.Id));
         var reloadedPlan2 = await planRepo.GetByIdAsync(plan2.Id);
-        Assert.Equal(TreatmentPlanStatus.Approved, reloadedPlan2!.Status);
+        Assert.Equal(TreatmentPlanStatus.Completed, reloadedPlan2!.Status);
+        Assert.Equal(TreatmentItemStatus.Completed, reloadedPlan2.Items[0].Status);
 
         // 3) Plano 3 (Draft, item Pending) SEM nenhuma evolução -> professor apenas aprova o plano
         var plan3 = TreatmentPlan.Create(patient.Id, student.Id, "Plano 3 Sem Evolução");
@@ -1829,8 +1831,11 @@ public class NewFeaturesTests
         await db.SaveChangesAsync();
 
         Assert.IsType<OkObjectResult>(await plansCtrl.Approve(plan3.Id));
+        var reloadedPlan3 = await planRepo.GetByIdAsync(plan3.Id);
+        Assert.Equal(TreatmentPlanStatus.Completed, reloadedPlan3!.Status);
+        Assert.Equal(TreatmentItemStatus.Completed, reloadedPlan3.Items[0].Status);
 
-        // Todos os 3 procedimentos aprovados/assinados devem somar 3 / 3 (100%, isMet = true)
+        // Todos os 3 procedimentos assinados/concluídos devem somar 3 / 3 (100%, isMet = true)
         var finalOk = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semester.Id, clinic.Id));
         using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(finalOk.Value)))
         {

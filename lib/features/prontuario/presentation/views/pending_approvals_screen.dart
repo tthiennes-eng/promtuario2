@@ -387,7 +387,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       ref.invalidate(treatmentPlanViewModelProvider(item.patientId));
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Plano de tratamento de ${item.patientName} aprovado!'),
+          content: Text('Plano de tratamento de ${item.patientName} assinado e concluído!'),
           backgroundColor: Colors.green,
         ),
       );

@@ -75,7 +75,16 @@ class _FakeProntuarioRepo implements IProntuarioRepository {
   Future<TreatmentPlan?> approveTreatmentPlan(String planId) async {
     final idx = plans.indexWhere((p) => p.id == planId);
     if (idx != -1) {
-      plans[idx] = plans[idx].copyWith(status: TreatmentPlanStatus.approved);
+      final completedItems = plans[idx]
+          .items
+          .map((it) => it.status == TreatmentItemStatus.canceled
+              ? it
+              : it.copyWith(status: TreatmentItemStatus.completed))
+          .toList();
+      plans[idx] = plans[idx].copyWith(
+        status: TreatmentPlanStatus.completed,
+        items: completedItems,
+      );
       return plans[idx];
     }
     return null;
@@ -200,7 +209,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fakeRepo.evolutions.first.isSignedByProfessor, isTrue);
-    expect(fakeRepo.plans.first.status, TreatmentPlanStatus.approved);
+    expect(fakeRepo.plans.first.status, TreatmentPlanStatus.completed);
+    expect(fakeRepo.plans.first.items.first.status, TreatmentItemStatus.completed);
     expect(find.text('Assinado pelo Professor'), findsOneWidget);
   });
 }

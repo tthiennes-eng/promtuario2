@@ -774,15 +774,29 @@ public class TreatmentPlansController : ControllerBase
             var patientError = await ValidatePatientWritableAsync(plan.PatientId);
             if (patientError != null) return patientError;
 
-            if (plan.Status == TreatmentPlanStatus.Completed || plan.Status == TreatmentPlanStatus.Cancelled)
-                return BadRequest(new { message = "Não é possível aprovar um plano já concluído ou cancelado." });
+            if (plan.Status == TreatmentPlanStatus.Cancelled)
+                return BadRequest(new { message = "Não é possível aprovar um plano cancelado." });
 
-            plan.Approve();
-            await _repository.UpdateAsync(plan);
+            if (plan.Status != TreatmentPlanStatus.Completed)
+            {
+                plan.Approve();
+                foreach (var item in plan.Items)
+                {
+                    if (item.Status != TreatmentItemStatus.Cancelled && item.Status != TreatmentItemStatus.Completed)
+                    {
+                        plan.UpdateItemStatus(item.Id, TreatmentItemStatus.Completed);
+                    }
+                }
+                if (plan.Status == TreatmentPlanStatus.Approved)
+                {
+                    plan.Complete();
+                }
+                await _repository.UpdateAsync(plan);
+            }
 
             // Ao aprovar/assinar o plano de tratamento, assina automaticamente as evoluções pendentes
             // vinculadas aos itens deste plano ([item:<id>]) que o supervisor tem permissão para assinar,
-            // garantindo que o plano já conste como aprovado e contabilize na meta acadêmica imediatamente.
+            // garantindo que o plano já conste como concluído e contabilize na meta acadêmica imediatamente.
             if (_prontuarioRepository != null && plan.Items.Count > 0)
             {
                 var signerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;

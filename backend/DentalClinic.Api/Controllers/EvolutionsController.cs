@@ -285,8 +285,9 @@ public class EvolutionsController : ControllerBase
                     }
                 }
 
-                // Se a evolução assinada está vinculada a um item de plano em rascunho ([item:<id>])
-                // e não restam outros itens pendentes de assinatura naquele plano, aprova o plano automaticamente.
+                // Se a evolução assinada está vinculada a item(ns) de plano de tratamento ([item:<id>]),
+                // marca o(s) item(ns) como concluído(s) e, quando não restarem outros itens pendentes de assinatura
+                // em um plano em rascunho, aprova e conclui o plano automaticamente.
                 if (_treatmentPlanRepository != null && !string.IsNullOrWhiteSpace(evolution.Description))
                 {
                     var itemTagMatches = System.Text.RegularExpressions.Regex.Matches(
@@ -304,31 +305,70 @@ public class EvolutionsController : ControllerBase
                     if (taggedIds.Count > 0)
                     {
                         var plans = await _treatmentPlanRepository.GetAllByPatientIdAsync(evolution.PatientId);
-                        var draftPlans = plans
-                            .Where(p => p.Status == DentalClinic.Core.Domain.Entities.TreatmentPlanStatus.Draft &&
+                        var matchingPlans = plans
+                            .Where(p => p.Status != DentalClinic.Core.Domain.Entities.TreatmentPlanStatus.Cancelled &&
                                         p.Items.Any(i => taggedIds.Contains(i.Id)))
                             .ToList();
 
-                        if (draftPlans.Count > 0)
+                        if (matchingPlans.Count > 0)
                         {
                             var patientEvos = (await _prontuarioRepository.GetEvolutionHistoryAsync(evolution.PatientId)).ToList();
-                            foreach (var draftPlan in draftPlans)
+                            foreach (var plan in matchingPlans)
                             {
-                                var planItemIds = draftPlan.Items
-                                    .Where(i => i.Status != DentalClinic.Core.Domain.Entities.TreatmentItemStatus.Cancelled)
-                                    .Select(i => i.Id)
-                                    .ToHashSet();
+                                var planModified = false;
 
-                                var hasOtherUnsignedLinkedEvo = patientEvos.Any(e =>
-                                    e.Id != evolution.Id &&
-                                    !e.IsSignedByProfessor &&
-                                    !string.IsNullOrWhiteSpace(e.Description) &&
-                                    planItemIds.Any(pid => e.Description.Contains($"[item:{pid}]", StringComparison.OrdinalIgnoreCase)));
-
-                                if (!hasOtherUnsignedLinkedEvo)
+                                foreach (var item in plan.Items)
                                 {
-                                    draftPlan.Approve();
-                                    await _treatmentPlanRepository.UpdateAsync(draftPlan);
+                                    if (taggedIds.Contains(item.Id) &&
+                                        item.Status != DentalClinic.Core.Domain.Entities.TreatmentItemStatus.Cancelled &&
+                                        item.Status != DentalClinic.Core.Domain.Entities.TreatmentItemStatus.Completed)
+                                    {
+                                        plan.UpdateItemStatus(item.Id, DentalClinic.Core.Domain.Entities.TreatmentItemStatus.Completed);
+                                        planModified = true;
+                                    }
+                                }
+
+                                if (plan.Status == DentalClinic.Core.Domain.Entities.TreatmentPlanStatus.Draft)
+                                {
+                                    var planItemIds = plan.Items
+                                        .Where(i => i.Status != DentalClinic.Core.Domain.Entities.TreatmentItemStatus.Cancelled)
+                                        .Select(i => i.Id)
+                                        .ToHashSet();
+
+                                    var unsignedLinkedItemIds = new HashSet<Guid>();
+                                    foreach (var e in patientEvos)
+                                    {
+                                        if (e.Id == evolution.Id || e.IsSignedByProfessor || string.IsNullOrWhiteSpace(e.Description))
+                                            continue;
+                                        foreach (var pid in planItemIds)
+                                        {
+                                            if (e.Description.Contains($"[item:{pid}]", StringComparison.OrdinalIgnoreCase))
+                                                unsignedLinkedItemIds.Add(pid);
+                                        }
+                                    }
+
+                                    if (unsignedLinkedItemIds.Count == 0)
+                                    {
+                                        plan.Approve();
+                                        foreach (var item in plan.Items)
+                                        {
+                                            if (item.Status != DentalClinic.Core.Domain.Entities.TreatmentItemStatus.Cancelled &&
+                                                item.Status != DentalClinic.Core.Domain.Entities.TreatmentItemStatus.Completed)
+                                            {
+                                                plan.UpdateItemStatus(item.Id, DentalClinic.Core.Domain.Entities.TreatmentItemStatus.Completed);
+                                            }
+                                        }
+                                        if (plan.Status == DentalClinic.Core.Domain.Entities.TreatmentPlanStatus.Approved)
+                                        {
+                                            plan.Complete();
+                                        }
+                                        planModified = true;
+                                    }
+                                }
+
+                                if (planModified)
+                                {
+                                    await _treatmentPlanRepository.UpdateAsync(plan);
                                 }
                             }
                         }

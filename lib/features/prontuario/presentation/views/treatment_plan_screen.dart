@@ -311,13 +311,21 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           await ref
               .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
               .approvePlan(plan.id);
+        } else {
+          await ref
+              .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+              .refresh();
         }
+      } else {
+        await ref
+            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+            .refresh();
       }
       _invalidateRelated();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Assinatura do professor registrada com sucesso!'),
+            content: Text('Assinatura do professor registrada e procedimento concluído!'),
             backgroundColor: Colors.green,
           ),
         );
@@ -350,12 +358,16 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
         await ref
             .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
             .approvePlan(plan.id);
+      } else {
+        await ref
+            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
+            .refresh();
       }
       _invalidateRelated();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Plano e procedimentos assinados pelo professor!'),
+            content: Text('Plano de tratamento assinado e concluído com sucesso!'),
             backgroundColor: Colors.green,
           ),
         );
