@@ -195,11 +195,10 @@ class AuthViewModel extends StateNotifier<AuthState> {
       // Define o usuário no estado IMEDIATAMENTE para liberar a tela
       state = state.copyWith(user: user, isLoading: false, clearError: true);
 
-      // Dispara inicializações em segundo plano somente quando o usuário já tem senha definitiva
+      // Dispara inicializações em segundo plano somente quando o usuário já tem senha definitiva,
+      // de forma isolada para nunca contaminar um login já concluído com erro falso na UI.
       if (!user.mustChangePassword) {
-        ref.read(realtimeServiceProvider).init();
-        ref.read(notificationHandlerProvider).init();
-        ref.read(auditRepositoryProvider).registerAccess(user.id, 'ACCESS');
+        _startPostAuthBackgroundServices(user.id);
       }
     } on DioException catch (e) {
       String message = 'Falha na autenticação. Verifique suas credenciais.';
@@ -235,6 +234,18 @@ class AuthViewModel extends StateNotifier<AuthState> {
         errorMessage: 'Ocorreu um erro inesperado. Tente novamente mais tarde.',
       );
     }
+  }
+
+  void _startPostAuthBackgroundServices(String userId) {
+    try {
+      unawaited(ref.read(realtimeServiceProvider).init().catchError((_) {}));
+    } catch (_) {}
+    try {
+      ref.read(notificationHandlerProvider).init();
+    } catch (_) {}
+    try {
+      unawaited(ref.read(auditRepositoryProvider).registerAccess(userId, 'ACCESS').catchError((_) {}));
+    } catch (_) {}
   }
 
   /// Realiza o logout, limpa o cache PHI sincronizado/e-mails locais e encerra serviços de fundo.
@@ -349,14 +360,20 @@ class AuthViewModel extends StateNotifier<AuthState> {
     );
     state = state.copyWith(user: updatedUser, clearError: true);
     if (!updatedUser.mustChangePassword) {
-      ref.read(notificationHandlerProvider).init();
-      ref.read(auditRepositoryProvider).registerAccess(updatedUser.id, 'ACCESS');
+      try {
+        ref.read(notificationHandlerProvider).init();
+      } catch (_) {}
+      try {
+        unawaited(ref.read(auditRepositoryProvider).registerAccess(updatedUser.id, 'ACCESS').catchError((_) {}));
+      } catch (_) {}
       // Reconecta SignalR com o novo token de sessão após revogação das conexões anteriores
-      unawaited(ref.read(realtimeServiceProvider).stop().then((_) {
-        if (state.user != null && !state.user!.mustChangePassword) {
-          ref.read(realtimeServiceProvider).init();
-        }
-      }).catchError((_) {}));
+      try {
+        unawaited(ref.read(realtimeServiceProvider).stop().then((_) {
+          if (mounted && state.user != null && !state.user!.mustChangePassword) {
+            ref.read(realtimeServiceProvider).init();
+          }
+        }).catchError((_) {}));
+      } catch (_) {}
     }
   }
 

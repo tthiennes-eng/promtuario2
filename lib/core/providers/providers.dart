@@ -133,8 +133,20 @@ final notificationRepositoryProvider = Provider<INotificationRepository>((ref) {
 final auditRepositoryProvider = Provider<IAuditRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
   final localDb = ref.watch(databaseProvider);
-  final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
-  return AuditRepository(apiClient, localDb, _buildQueueOwnerCheck(ref, currentUserId));
+  // Evita dependência circular (CircularDependencyError) com authViewModelProvider,
+  // que invoca auditRepositoryProvider em login(), logout() e changePassword().
+  return AuditRepository(apiClient, localDb, () async {
+    final storage = ref.read(storageServiceProvider);
+    final lastUserId = await storage.getLastUserId();
+    if (lastUserId == null || lastUserId.isEmpty) {
+      return false;
+    }
+    final ownerId = await storage.getPendingQueueOwnerId();
+    if (ownerId == null || ownerId.isEmpty) {
+      return true;
+    }
+    return ownerId == lastUserId;
+  });
 });
 
 final waitListRepositoryProvider = Provider<IWaitListRepository>((ref) {

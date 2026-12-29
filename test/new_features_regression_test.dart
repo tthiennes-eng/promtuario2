@@ -21,6 +21,7 @@ import 'package:intl/intl.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/views/add_appointment_screen.dart';
 import 'package:promt/core/security/offline_policy.dart';
+import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/features/agenda/data/repositories/wait_list_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
@@ -667,6 +668,48 @@ void main() {
       expect(find.text('Clínica Ativa'), findsWidgets);
       expect(find.text('Clínica Desativada'), findsNothing);
     });
+
+    test('AuthViewModel.login and changePassword do not fail with CircularDependencyError on real auditRepositoryProvider', () async {
+      OfflinePolicy.debugOverrideOfflineEnabled = false;
+      addTearDown(() => OfflinePolicy.debugOverrideOfflineEnabled = null);
+
+      const adminUser = User(
+        id: 'u-admin-login',
+        name: 'Administrador Inicial',
+        email: 'admin@ufma.br',
+        role: UserRole.admin,
+      );
+      final authRepo = _TestAuthRepository(adminUser);
+      final storage = _InMemoryStorageService();
+      final container = ProviderContainer(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(authRepo),
+          storageServiceProvider.overrideWithValue(storage),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Usa auditRepositoryProvider REAL (sem override) para garantir ausência de ciclo com authViewModelProvider
+      await container.read(authViewModelProvider.notifier).login(
+            'admin@ufma.br',
+            'SenhaForte123!',
+            rememberMe: false,
+          );
+
+      final afterLogin = container.read(authViewModelProvider);
+      expect(afterLogin.user?.id, adminUser.id);
+      expect(afterLogin.errorMessage, isNull);
+      expect(afterLogin.isLoading, isFalse);
+
+      await container.read(authViewModelProvider.notifier).changePassword(
+            currentPassword: 'SenhaForte123!',
+            newPassword: 'NovaSenhaForte123!',
+          );
+      expect(container.read(authViewModelProvider).errorMessage, isNull);
+
+      await container.read(authViewModelProvider.notifier).logout();
+      expect(container.read(authViewModelProvider).user, isNull);
+    });
   });
 }
 
@@ -729,4 +772,37 @@ class _MixedActiveClinicsProceduresRepo extends _TestProceduresRepo {
     ];
     return onlyActive ? all.where((c) => c.isActive).toList() : all;
   }
+}
+
+class _InMemoryStorageService extends StorageService {
+  String? _ownerId;
+  String? _lastUserId;
+  String? _serverIp;
+
+  @override
+  Future<String?> getPendingQueueOwnerId() async => _ownerId;
+
+  @override
+  Future<void> savePendingQueueOwnerId(String? userId) async => _ownerId = userId;
+
+  @override
+  Future<String?> getLastUserId() async => _lastUserId;
+
+  @override
+  Future<void> saveLastUserId(String? userId) async => _lastUserId = userId;
+
+  @override
+  Future<String?> getServerIp() async => _serverIp;
+
+  @override
+  Future<void> saveServerIp(String ip) async => _serverIp = ip;
+
+  @override
+  Future<String?> getAccessToken() async => null;
+
+  @override
+  Future<String?> getRefreshToken() async => null;
+
+  @override
+  Future<void> clearSession() async {}
 }
