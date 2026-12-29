@@ -264,3 +264,26 @@ final academicViewModelProvider = StateNotifierProvider<AcademicViewModel, Acade
   ref.watch(sessionEpochProvider);
   return AcademicViewModel(ref);
 });
+
+/// Carrega todos os vínculos ativos (alunos individuais e duplas) do semestre ativo
+/// em TODAS as clínicas — independente do filtro de clínica selecionado na aba Gestão Acadêmica.
+final activeSemesterPairsProvider = FutureProvider.autoDispose<List<StudentPair>>((ref) async {
+  ref.watch(serverIpProvider);
+  ref.watch(sessionEpochProvider);
+  final userId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
+  if (userId == null) return const [];
+
+  // Reage automaticamente a alterações feitas na Gestão Acadêmica
+  ref.watch(academicViewModelProvider.select((s) => s.pairs));
+
+  try {
+    final repo = ref.read(academicRepositoryProvider);
+    final semesters = await repo.getSemesters();
+    if (semesters.isEmpty) return const [];
+    final active = semesters.where((s) => s.isActive).firstOrNull ?? semesters.first;
+    final pairs = await repo.getPairs(semesterId: active.id);
+    return pairs.where((p) => p.isActive).toList();
+  } catch (_) {
+    return ref.read(academicViewModelProvider).pairs.where((p) => p.isActive).toList();
+  }
+});

@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
 import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/theme/app_theme.dart';
+import 'package:promt/features/academic/domain/entities/academic_models.dart';
 import 'package:promt/features/academic/presentation/viewmodels/academic_viewmodel.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
@@ -1175,7 +1176,11 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
     return e.toString().replaceFirst('Exception: ', '');
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({
+    required String? effectiveProfessorId,
+    required String? effectiveClinicId,
+    required String? effectiveStudentId,
+  }) async {
     if (_isSaving) return;
     if (_selectedProcedure == null) {
       setState(() => _errorMessage = 'Selecione um procedimento.');
@@ -1247,7 +1252,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
         observation: obsText,
         status: TreatmentItemStatus.pending,
       );
-      await widget.onSave(newItem, _selectedProfessorId, _selectedClinicId, _selectedStudentId);
+      await widget.onSave(newItem, effectiveProfessorId, effectiveClinicId, effectiveStudentId);
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -1259,6 +1264,52 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
         });
       }
     }
+  }
+
+  List<({String id, String name})> _resolveClinicLinkedStudents({
+    required String? clinicId,
+    required List<Clinic> clinics,
+    required List<StudentPair> activePairs,
+    required List<User> allUsers,
+    required List<User> activeStudentUsers,
+  }) {
+    if (clinics.isEmpty) {
+      return activeStudentUsers.map((u) => (id: u.id, name: u.name)).toList();
+    }
+    if (clinicId == null || clinicId.isEmpty) {
+      return const [];
+    }
+
+    final activeUserById = <String, User>{
+      for (final u in allUsers)
+        if (u.isActive) u.id: u,
+    };
+    final inactiveUserIds = <String>{
+      for (final u in allUsers)
+        if (!u.isActive) u.id,
+    };
+
+    final byId = <String, String>{};
+    void addLinked(String? rawId, String? fallbackName) {
+      final id = rawId?.trim() ?? '';
+      if (id.isEmpty || inactiveUserIds.contains(id)) return;
+      final activeUser = activeUserById[id];
+      final resolvedName = (activeUser?.name.trim().isNotEmpty == true)
+          ? activeUser!.name.trim()
+          : (fallbackName?.trim() ?? '');
+      if (resolvedName.isEmpty) return;
+      byId.putIfAbsent(id, () => resolvedName);
+    }
+
+    for (final pair in activePairs) {
+      if (!pair.isActive || pair.clinicId != clinicId) continue;
+      addLinked(pair.studentAId, pair.studentAName);
+      addLinked(pair.studentBId, pair.studentBName);
+    }
+
+    final result = byId.entries.map((e) => (id: e.key, name: e.value)).toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return result;
   }
 
   @override
@@ -1284,6 +1335,13 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
         .toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
+    final semesterPairsAsync = ref.watch(activeSemesterPairsProvider);
+    final fallbackPairs = ref.watch(academicViewModelProvider.select((s) => s.pairs));
+    final allActivePairs = (semesterPairsAsync.valueOrNull ?? fallbackPairs)
+        .where((p) => p.isActive)
+        .toList();
+    final isPairsLoading = semesterPairsAsync.isLoading && allActivePairs.isEmpty;
+
     if (!_defaultsApplied) {
       final appts = ref.watch(allAppointmentsProvider).valueOrNull;
       if (appts != null) {
@@ -1302,8 +1360,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
           if (isSupervisor &&
               _selectedStudentId == null &&
               latest.studentId != null &&
-              latest.studentId!.isNotEmpty &&
-              studentUsers.any((u) => u.id == latest.studentId)) {
+              latest.studentId!.isNotEmpty) {
             _selectedStudentId = latest.studentId;
           }
         }
@@ -1325,10 +1382,40 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
         (_selectedProfessorId != null && supervisors.any((p) => p.id == _selectedProfessorId))
             ? _selectedProfessorId
             : null;
+
+    final eligibleStudents = _resolveClinicLinkedStudents(
+      clinicId: safeClinicId,
+      clinics: clinics,
+      activePairs: allActivePairs,
+      allUsers: users,
+      activeStudentUsers: studentUsers,
+    );
     final safeStudentId =
-        (_selectedStudentId != null && studentUsers.any((u) => u.id == _selectedStudentId))
+        (_selectedStudentId != null && eligibleStudents.any((u) => u.id == _selectedStudentId))
             ? _selectedStudentId
             : null;
+    final formalPairsForClinic = allActivePairs
+        .where((p) => p.isFormalPair && (safeClinicId == null || p.clinicId == safeClinicId))
+        .toList();
+
+    String studentDisplayLabel(({String id, String name}) s) {
+      final clinicPair = formalPairsForClinic
+          .where((p) => p.studentAId == s.id || p.studentBId == s.id)
+          .firstOrNull;
+      if (clinicPair != null && clinicPair.displayName.isNotEmpty) {
+        return '${s.name} (Dupla: ${clinicPair.displayName})';
+      }
+      return s.name;
+    }
+
+    String? studentHelperText;
+    if (clinics.isNotEmpty && safeClinicId == null) {
+      studentHelperText = 'Selecione a clínica do atendimento para listar os alunos vinculados.';
+    } else if (isPairsLoading) {
+      studentHelperText = 'Carregando alunos vinculados à clínica...';
+    } else if (clinics.isNotEmpty && safeClinicId != null && eligibleStudents.isEmpty) {
+      studentHelperText = 'Nenhum aluno vinculado a esta clínica na Gestão Acadêmica.';
+    }
 
     return AlertDialog(
       title: const Text('Novo Procedimento / Evolução'),
@@ -1372,8 +1459,10 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
                                           return cn.isNotEmpty &&
                                               (cn.contains(catLower) || catLower.contains(cn));
                                         }).firstOrNull;
-                                        if (matchedClinic != null) {
+                                        if (matchedClinic != null &&
+                                            matchedClinic.id != _selectedClinicId) {
                                           _selectedClinicId = matchedClinic.id;
+                                          _selectedStudentId = null;
                                         }
                                       }
                                       break;
@@ -1396,155 +1485,137 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
                         if (_errorMessage != null) setState(() => _errorMessage = null);
                       },
                     ),
-              if (clinics.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                DropdownButtonFormField<String>(
-                  key: ValueKey('tp_clinic_${safeClinicId ?? ''}'),
-                  initialValue: safeClinicId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Clínica do Atendimento',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: clinics
-                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                      .toList(),
-                  onChanged: _isSaving
-                      ? null
-                      : (v) => setState(() {
-                            _selectedClinicId = v;
-                            _clinicManuallySelected = true;
-                          }),
-                ),
-              ],
-              if (isSupervisor && studentUsers.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Builder(
-                  builder: (_) {
-                    final activePairs = ref
-                        .watch(academicViewModelProvider)
-                        .pairs
-                        .where((p) => p.isActive && p.isFormalPair)
-                        .toList();
-                    String studentDisplayLabel(User s) {
-                      final clinicPair = activePairs
-                          .where((p) =>
-                              (safeClinicId == null || p.clinicId == safeClinicId) &&
-                              (p.studentAId == s.id || p.studentBId == s.id))
-                          .firstOrNull;
-                      if (clinicPair != null && clinicPair.displayName.isNotEmpty) {
-                        return '${s.name} (Dupla: ${clinicPair.displayName})';
-                      }
-                      return s.name;
-                    }
-
-                    return DropdownButtonFormField<String?>(
-                      key: ValueKey('tp_student_${safeStudentId ?? ''}'),
-                      initialValue: safeStudentId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Aluno / Dupla Responsável (Produção Acadêmica)',
-                        border: OutlineInputBorder(),
+                    if (clinics.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('tp_clinic_${safeClinicId ?? ''}'),
+                        initialValue: safeClinicId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Clínica do Atendimento',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: clinics
+                            .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                            .toList(),
+                        onChanged: _isSaving
+                            ? null
+                            : (v) => setState(() {
+                                  if (v != _selectedClinicId) {
+                                    _selectedStudentId = null;
+                                  }
+                                  _selectedClinicId = v;
+                                  _clinicManuallySelected = true;
+                                }),
                       ),
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('Automático (pelo agendamento / usuário atual)'),
+                    ],
+                    if (isSupervisor && (clinics.isNotEmpty || eligibleStudents.isNotEmpty)) ...[
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String?>(
+                        key: ValueKey('tp_student_${safeClinicId ?? ''}_${safeStudentId ?? ''}'),
+                        initialValue: safeStudentId,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: 'Aluno / Dupla Responsável (Produção Acadêmica)',
+                          helperText: studentHelperText,
+                          helperMaxLines: 2,
+                          border: const OutlineInputBorder(),
                         ),
-                        ...studentUsers.map((s) => DropdownMenuItem<String?>(
-                              value: s.id,
-                              child: Text(studentDisplayLabel(s), overflow: TextOverflow.ellipsis),
-                            )),
-                      ],
-                      onChanged: _isSaving ? null : (v) => setState(() => _selectedStudentId = v),
-                    );
-                  },
-                ),
-              ] else if (currentUser != null && currentUser.role == UserRole.aluno) ...[
-                Builder(
-                  builder: (ctx) {
-                    final activePairs = ref
-                        .watch(academicViewModelProvider)
-                        .pairs
-                        .where((p) => p.isActive && p.isFormalPair)
-                        .toList();
-                    final myPair = activePairs
-                            .where((p) =>
-                                (safeClinicId == null || p.clinicId == safeClinicId) &&
-                                (p.studentAId == currentUser.id || p.studentBId == currentUser.id))
-                            .firstOrNull ??
-                        activePairs
-                            .where((p) => p.studentAId == currentUser.id || p.studentBId == currentUser.id)
-                            .firstOrNull;
-                    if (myPair == null || myPair.displayName.isEmpty) {
-                      return const SizedBox.shrink();
-                    }
-                    final cs = Theme.of(ctx).colorScheme;
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: cs.secondaryContainer.withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.groups_outlined, size: 18, color: cs.onSecondaryContainer),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Dupla: ${myPair.displayName} (produção compartilhada)',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: cs.onSecondaryContainer,
-                                ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Automático (pelo agendamento / usuário atual)'),
+                          ),
+                          ...eligibleStudents.map((s) => DropdownMenuItem<String?>(
+                                value: s.id,
+                                child: Text(studentDisplayLabel(s), overflow: TextOverflow.ellipsis),
+                              )),
+                        ],
+                        onChanged: _isSaving ? null : (v) => setState(() => _selectedStudentId = v),
+                      ),
+                    ] else if (currentUser != null && currentUser.role == UserRole.aluno) ...[
+                      Builder(
+                        builder: (ctx) {
+                          final myPair = formalPairsForClinic
+                                  .where((p) =>
+                                      p.studentAId == currentUser.id ||
+                                      p.studentBId == currentUser.id)
+                                  .firstOrNull ??
+                              allActivePairs
+                                  .where((p) =>
+                                      p.isFormalPair &&
+                                      (p.studentAId == currentUser.id ||
+                                          p.studentBId == currentUser.id))
+                                  .firstOrNull;
+                          if (myPair == null || myPair.displayName.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          final cs = Theme.of(ctx).colorScheme;
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: cs.secondaryContainer.withValues(alpha: 0.45),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.groups_outlined, size: 18, color: cs.onSecondaryContainer),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Dupla: ${myPair.displayName} (produção compartilhada)',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: cs.onSecondaryContainer,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
-              ],
-              if (supervisors.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                DropdownButtonFormField<String>(
-                  key: ValueKey('tp_prof_${safeProfessorId ?? ''}'),
-                  initialValue: safeProfessorId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Professor Supervisor para Assinatura (Opcional)',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: supervisors
-                      .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
-                      .toList(),
-                  onChanged: _isSaving ? null : (v) => setState(() => _selectedProfessorId = v),
-                ),
-              ],
-              const SizedBox(height: 14),
-              TextField(
-                controller: _obsController,
-                enabled: !_isSaving,
-                maxLines: 3,
-                maxLength: 1000,
-                decoration: const InputDecoration(
-                  labelText: 'Observações Técnicas',
-                  hintText: 'Descreva a indicação clínica ou evolução do procedimento...',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Ao salvar, o procedimento já ficará pendente para assinatura do professor.',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
+                    ],
+                    if (supervisors.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('tp_prof_${safeProfessorId ?? ''}'),
+                        initialValue: safeProfessorId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Professor Supervisor para Assinatura (Opcional)',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: supervisors
+                            .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
+                            .toList(),
+                        onChanged: _isSaving ? null : (v) => setState(() => _selectedProfessorId = v),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _obsController,
+                      enabled: !_isSaving,
+                      maxLines: 3,
+                      maxLength: 1000,
+                      decoration: const InputDecoration(
+                        labelText: 'Observações Técnicas',
+                        hintText: 'Descreva a indicação clínica ou evolução do procedimento...',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Ao salvar, o procedimento já ficará pendente para assinatura do professor.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1586,7 +1657,13 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
           child: const Text('Cancelar'),
         ),
         FilledButton(
-          onPressed: _isSaving ? null : _submit,
+          onPressed: _isSaving
+              ? null
+              : () => _submit(
+                    effectiveProfessorId: safeProfessorId,
+                    effectiveClinicId: safeClinicId,
+                    effectiveStudentId: safeStudentId,
+                  ),
           child: _isSaving
               ? const SizedBox(
                   height: 20,
