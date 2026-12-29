@@ -122,30 +122,42 @@ public class WaitListController : ControllerBase
         var lockKey = HashCode.Combine(request.PatientId, clinic.Id);
         var waitListLock = WaitListLocks[(int)((uint)lockKey % (uint)WaitListLocks.Length)];
         WaitListEntry entry;
-        await waitListLock.WaitAsync();
-        try
+        using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(request.PatientId))
         {
-            var existingEntries = await _repository.GetActiveByClinicAsync(clinic.Id);
-            if (existingEntries.Any(e => e.PatientId == request.PatientId && !e.IsResolved))
-                return Conflict(new { message = "O paciente já está aguardando na fila de espera desta clínica." });
+            await waitListLock.WaitAsync();
+            try
+            {
+                var freshPatient = await _patientRepository.GetByIdNoTrackingAsync(request.PatientId);
+                if (freshPatient == null || !freshPatient.IsActive)
+                    return BadRequest(new { message = "O paciente informado não existe ou está inativo." });
+                patient = freshPatient;
 
-            var priority = string.IsNullOrWhiteSpace(request.Priority) ? "Normal" : request.Priority.Trim();
-            if (priority.Length > 50)
-                priority = priority[..50];
+                var freshClinic = await _clinicRepository.GetByIdNoTrackingAsync(clinic.Id);
+                if (freshClinic == null || !freshClinic.IsActive)
+                    return BadRequest(new { message = "A clínica informada não existe ou está inativa." });
 
-            var specialty = ParseSpecialty(request.Specialty);
-            entry = WaitListEntry.Create(
-                request.PatientId,
-                clinic.Id,
-                specialty,
-                priority,
-                request.Observation);
+                var existingEntries = await _repository.GetActiveByClinicAsync(clinic.Id);
+                if (existingEntries.Any(e => e.PatientId == request.PatientId && !e.IsResolved))
+                    return Conflict(new { message = "O paciente já está aguardando na fila de espera desta clínica." });
 
-            await _repository.AddAsync(entry);
-        }
-        finally
-        {
-            waitListLock.Release();
+                var priority = string.IsNullOrWhiteSpace(request.Priority) ? "Normal" : request.Priority.Trim();
+                if (priority.Length > 50)
+                    priority = priority[..50];
+
+                var specialty = ParseSpecialty(request.Specialty);
+                entry = WaitListEntry.Create(
+                    request.PatientId,
+                    clinic.Id,
+                    specialty,
+                    priority,
+                    request.Observation);
+
+                await _repository.AddAsync(entry);
+            }
+            finally
+            {
+                waitListLock.Release();
+            }
         }
 
         if (_hubContext != null)

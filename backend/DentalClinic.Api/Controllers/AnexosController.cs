@@ -290,8 +290,8 @@ public class AnexosController : ControllerBase
     [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> GetByPaciente(Guid pacienteId)
     {
-        var isAdminOnly = IsAdministrativeOnly(User);
-        if (isAdminOnly)
+        var filterAdminOnly = IsAdministrativeOnly(User);
+        if (filterAdminOnly)
         {
             if (!await IsPatientActiveForNonAdminAsync(pacienteId))
                 return Forbid();
@@ -301,11 +301,20 @@ public class AnexosController : ControllerBase
             var canAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
                 User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository);
             if (!canAccess)
-                return Forbid();
+            {
+                if (PatientAccessGuard.IsAdministrativeRole(User) && await IsPatientActiveForNonAdminAsync(pacienteId))
+                {
+                    filterAdminOnly = true;
+                }
+                else
+                {
+                    return Forbid();
+                }
+            }
         }
 
         var anexos = await _anexoRepository.GetByPacienteIdAsync(pacienteId);
-        if (isAdminOnly)
+        if (filterAdminOnly)
         {
             anexos = anexos
                 .Where(a => IsAllowedForAdministrativeRole(a.Tipo, a.Nome, a.Url))
@@ -337,7 +346,14 @@ public class AnexosController : ControllerBase
             var canAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
                 User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository);
             if (!canAccess)
-                return Forbid();
+            {
+                if (!PatientAccessGuard.IsAdministrativeRole(User) ||
+                    !await IsPatientActiveForNonAdminAsync(anexo.PacienteId) ||
+                    !IsAllowedForAdministrativeRole(anexo.Tipo, anexo.Nome, anexo.Url))
+                {
+                    return Forbid();
+                }
+            }
         }
 
         var safeFileName = Path.GetFileName(anexo.Url);

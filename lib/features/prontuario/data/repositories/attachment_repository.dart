@@ -758,6 +758,25 @@ class AttachmentRepository implements IAttachmentRepository {
     return label.isEmpty ? null : label;
   }
 
+  /// Decodifica o tipo persistido em `attachmentsLocal.type` (ex.: `'document|TCLE'` ou `'xRay'`)
+  /// em rótulo legível consistente para a timeline offline e os estudos estatísticos.
+  static String displayTypeLabel(String raw) {
+    final apiLabel = _decodeStoredApiType(raw);
+    if (apiLabel != null && apiLabel.isNotEmpty) {
+      return apiLabel;
+    }
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'Outro';
+    return switch (trimmed) {
+      'xRay' => 'Radiografia',
+      'image' => 'Foto',
+      'document' => 'Documento',
+      'video' => 'Vídeo',
+      'other' => 'Outro',
+      _ => trimmed,
+    };
+  }
+
   Future<void> _saveLocal(
     Attachment attachment, {
     String? responsiblePair,

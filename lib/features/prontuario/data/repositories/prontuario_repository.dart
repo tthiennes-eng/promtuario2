@@ -12,6 +12,7 @@ import 'package:promt/features/prontuario/domain/entities/prescription.dart';
 import 'package:promt/features/prontuario/domain/entities/anamnese.dart';
 import 'package:promt/features/prontuario/domain/entities/treatment_plan.dart';
 import 'package:promt/features/prontuario/domain/entities/evolution.dart';
+import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 import 'package:promt/features/prontuario/domain/repositories/i_prontuario_repository.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:uuid/uuid.dart';
@@ -2765,13 +2766,14 @@ class ProntuarioRepository implements IProntuarioRepository {
             .get())
         .where((a) => a.isSynced || canUseUnsynced);
     for (final a in attachments) {
+      final typeLabel = AttachmentRepository.displayTypeLabel(a.type);
       events.add({
         'id': a.id,
         'category': 'exam',
-        'title': 'Exame / Anexo (${a.type})',
+        'title': 'Exame / Anexo ($typeLabel)',
         'description': a.description ?? 'Arquivo anexado',
         'date': a.createdAt.toIso8601String(),
-        'badge': a.type,
+        'badge': typeLabel,
         'responsiblePair': resolveOfflinePair(a.responsiblePair, a.createdAt),
       });
     }

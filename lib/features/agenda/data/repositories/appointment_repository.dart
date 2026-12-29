@@ -826,20 +826,26 @@ class AppointmentRepository implements IAppointmentRepository {
         },
       );
       if (OfflinePolicy.isOfflineModeEnabled) {
-        if (response.data is Map) {
-          final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
-          await _saveLocal(updated, true);
-        } else {
-          final now = DateTime.now();
-          await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
-            AppointmentsLocalCompanion(
-              studentId: studentId != null && studentId.isNotEmpty ? Value(studentId) : const Value.absent(),
-              studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
-              status: startImmediately ? const Value('inProgress') : const Value.absent(),
-              actualStartTime: startImmediately ? Value(now) : const Value.absent(),
-              isSynced: const Value(true),
-            ),
-          );
+        final canWriteQueue = await _canUseUnsyncedLocal();
+        final existing = await (_localDb.select(_localDb.appointmentsLocal)
+              ..where((t) => t.id.equals(id)))
+            .getSingleOrNull();
+        if (canWriteQueue || existing == null || existing.isSynced) {
+          if (response.data is Map) {
+            final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
+            await _saveLocal(updated, true);
+          } else {
+            final now = DateTime.now();
+            await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+              AppointmentsLocalCompanion(
+                studentId: studentId != null && studentId.isNotEmpty ? Value(studentId) : const Value.absent(),
+                studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
+                status: startImmediately ? const Value('inProgress') : const Value.absent(),
+                actualStartTime: startImmediately ? Value(now) : const Value.absent(),
+                isSynced: const Value(true),
+              ),
+            );
+          }
         }
       }
     } on DioException catch (e) {
@@ -877,17 +883,23 @@ class AppointmentRepository implements IAppointmentRepository {
         },
       );
       if (OfflinePolicy.isOfflineModeEnabled) {
-        if (response.data is Map) {
-          final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
-          await _saveLocal(updated, true);
-        } else {
-          await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
-            AppointmentsLocalCompanion(
-              studentId: Value(studentId),
-              studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
-              isSynced: const Value(true),
-            ),
-          );
+        final canWriteQueue = await _canUseUnsyncedLocal();
+        final existing = await (_localDb.select(_localDb.appointmentsLocal)
+              ..where((t) => t.id.equals(id)))
+            .getSingleOrNull();
+        if (canWriteQueue || existing == null || existing.isSynced) {
+          if (response.data is Map) {
+            final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
+            await _saveLocal(updated, true);
+          } else {
+            await (_localDb.update(_localDb.appointmentsLocal)..where((t) => t.id.equals(id))).write(
+              AppointmentsLocalCompanion(
+                studentId: Value(studentId),
+                studentName: trimmedName.isNotEmpty ? Value(trimmedName) : const Value.absent(),
+                isSynced: const Value(true),
+              ),
+            );
+          }
         }
       }
     } on DioException catch (e) {

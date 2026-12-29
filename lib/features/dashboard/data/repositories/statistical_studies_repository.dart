@@ -7,6 +7,7 @@ import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/dashboard/domain/services/statistical_engine.dart';
+import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 
 class StatisticalStudiesRepository {
   final ApiClient _apiClient;
@@ -156,7 +157,7 @@ class StatisticalStudiesRepository {
     final attachments = (isDemo
             ? allAttachments.where((a) => OfflineDemoSession.isDemoId(a.patientId))
             : allAttachments.where((a) => !OfflineDemoSession.isDemoId(a.patientId)))
-        .where((a) => a.isSynced || canUseUnsynced)
+        .where((a) => !a.pendingDeletion && (a.isSynced || canUseUnsynced))
         .toList();
     // Modo Demo nunca lê logs reais de auditoria do dispositivo (HIGH-24).
     final allAuditLogs = isDemo
@@ -294,7 +295,7 @@ class StatisticalStudiesRepository {
     final attachmentsByType = <String, int>{};
     for (final a in scopedAttachments) {
       attachmentsCountByPatient[a.patientId] = (attachmentsCountByPatient[a.patientId] ?? 0) + 1;
-      final t = a.type.trim().isEmpty ? 'Outro' : a.type.trim();
+      final t = AttachmentRepository.displayTypeLabel(a.type);
       attachmentsByType[t] = (attachmentsByType[t] ?? 0) + 1;
     }
 

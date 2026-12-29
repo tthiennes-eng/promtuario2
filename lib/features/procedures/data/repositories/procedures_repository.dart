@@ -287,13 +287,19 @@ class ProceduresRepository implements IProceduresRepository {
         Clinic.isDeterministicDefaultId(trimmedId) && existingLocal == null;
     final shouldCreate = trimmedId.isEmpty || isSyntheticFallback;
 
+    final canWriteQueue = offlineAllowed ? await _canReadUnsynced() : false;
+    final hasForeignPendingLocal =
+        offlineAllowed && !canWriteQueue && existingLocal != null && _isPendingRow(existingLocal);
+
     try {
       if (!shouldCreate) {
         await _apiClient.instance.put(
           '/clinics/$trimmedId',
           data: _sanitizedClinicPayload(clinic, includeId: true),
         );
-        await _upsertLocalClinic(clinic, id: trimmedId);
+        if (!hasForeignPendingLocal) {
+          await _upsertLocalClinic(clinic, id: trimmedId);
+        }
       } else {
         final response = await _apiClient.instance.post(
           '/clinics',
@@ -303,7 +309,16 @@ class ProceduresRepository implements IProceduresRepository {
             ? ((response.data as Map)['id'] ?? (response.data as Map)['Id'])?.toString().trim()
             : null;
         if (serverId != null && serverId.isNotEmpty) {
-          await _upsertLocalClinic(clinic, id: serverId);
+          final existingServerRow = offlineAllowed
+              ? await (_localDb.select(_localDb.clinicsLocal)
+                    ..where((t) => t.id.equals(serverId)))
+                  .getSingleOrNull()
+              : null;
+          final serverHasForeignPending =
+              !canWriteQueue && existingServerRow != null && _isPendingRow(existingServerRow);
+          if (!serverHasForeignPending) {
+            await _upsertLocalClinic(clinic, id: serverId);
+          }
         }
       }
     } on DioException catch (e) {
@@ -319,10 +334,19 @@ class ProceduresRepository implements IProceduresRepository {
             ? ((response.data as Map)['id'] ?? (response.data as Map)['Id'])?.toString().trim()
             : null;
         if (offlineAllowed && serverId != null && serverId.isNotEmpty) {
-          await (_localDb.delete(_localDb.clinicsLocal)
-                ..where((t) => t.id.equals(trimmedId)))
-              .go();
-          await _upsertLocalClinic(clinic, id: serverId);
+          if (!hasForeignPendingLocal) {
+            await (_localDb.delete(_localDb.clinicsLocal)
+                  ..where((t) => t.id.equals(trimmedId)))
+                .go();
+          }
+          final existingServerRow = await (_localDb.select(_localDb.clinicsLocal)
+                ..where((t) => t.id.equals(serverId)))
+              .getSingleOrNull();
+          final serverHasForeignPending =
+              !canWriteQueue && existingServerRow != null && _isPendingRow(existingServerRow);
+          if (!serverHasForeignPending) {
+            await _upsertLocalClinic(clinic, id: serverId);
+          }
         }
         return;
       }

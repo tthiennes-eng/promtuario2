@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -732,6 +733,29 @@ class PatientRepository implements IPatientRepository {
       t.patientId.equals('rx_$patientId') |
       t.patientId.equals('cert_$patientId');
 
+  Future<List<String>> _findPendingDocumentKeysForPatient(
+    String patientId, {
+    bool onlyUnsynced = false,
+  }) async {
+    final rows = await (_localDb.select(_localDb.odontogramLocal)
+          ..where((t) {
+            final isPendingDoc =
+                t.patientId.like('rx_pending_%') | t.patientId.like('cert_pending_%');
+            return onlyUnsynced ? (isPendingDoc & t.isSynced.equals(false)) : isPendingDoc;
+          }))
+        .get();
+    final matchedKeys = <String>[];
+    for (final row in rows) {
+      try {
+        final decoded = jsonDecode(row.dataJson);
+        if (decoded is Map && decoded['patientId']?.toString().trim() == patientId) {
+          matchedKeys.add(row.patientId);
+        }
+      } catch (_) {}
+    }
+    return matchedKeys;
+  }
+
   Future<void> _deleteLocalPatientData(String patientId, {bool onlySynced = false}) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return;
     await (_localDb.delete(_localDb.appointmentsLocal)
@@ -749,6 +773,12 @@ class PatientRepository implements IPatientRepository {
               ? _odontogramPatientKeys(t, patientId) & t.isSynced.equals(true)
               : _odontogramPatientKeys(t, patientId)))
         .go();
+    if (!onlySynced) {
+      final pendingDocKeys = await _findPendingDocumentKeysForPatient(patientId);
+      for (final key in pendingDocKeys) {
+        await (_localDb.delete(_localDb.odontogramLocal)..where((t) => t.patientId.equals(key))).go();
+      }
+    }
     await (_localDb.delete(_localDb.treatmentItemsLocal)
           ..where((t) => onlySynced
               ? t.planId.equals(patientId) & t.isSynced.equals(true)
@@ -790,6 +820,7 @@ class PatientRepository implements IPatientRepository {
                     ..limit(1))
                   .get())
               .isNotEmpty ||
+          (await _findPendingDocumentKeysForPatient(patientId, onlyUnsynced: true)).isNotEmpty ||
           (await (_localDb.select(_localDb.treatmentItemsLocal)
                     ..where((t) => t.planId.equals(patientId) & t.isSynced.equals(false))
                     ..limit(1))

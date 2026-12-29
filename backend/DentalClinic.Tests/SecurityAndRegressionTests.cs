@@ -2642,6 +2642,129 @@ public class SecurityAndRegressionTests
         }
     }
 
+    [Fact]
+    public async Task WaitListController_Create_SerializesWithPatientLockAndRejectsAnonymizedPatient()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Espera", "", 5, 8, 18);
+        var patient = NewPatient("Paciente Espera", "52998224725");
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var waitRepo = new WaitListRepository(db);
+        var patientRepo = new PatientRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var ctrl = new WaitListController(
+            waitRepo, patientRepo, clinicRepo, NullLogger<WaitListController>.Instance)
+            .WithUser("Receptionist");
+
+        // Simula anonimização LGPD concorrente segurando o lock do paciente antes do WaitListController.Create
+        var locksType = typeof(WaitListController).Assembly.GetType("DentalClinic.Api.Infrastructure.AppointmentBookingLocks")!;
+        var acquireMethod = locksType.GetMethod("AcquirePatientLockAsync", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)!;
+        Task<IActionResult> createTask;
+        using (await (Task<IDisposable>)acquireMethod.Invoke(null, new object[] { patient.Id })!)
+        {
+            createTask = ctrl.Create(new CreateWaitListRequest(
+                patient.Id, clinic.Id, "Endodontics", "Alta", "Teste corrida"));
+
+            // Enquanto o lock está retido pela anonimização, Create não conclui a inserção
+            await Task.Delay(50);
+            Assert.False(createTask.IsCompleted);
+
+            await patientRepo.AnonymizeAsync(patient.Id);
+        }
+
+        var result = await createTask;
+        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Empty(await waitRepo.GetActiveByClinicAsync(clinic.Id));
+    }
+
+    [Fact]
+    public async Task AnexosController_MultiRoleReceptionistStudent_AllowsAdministrativeReadWithoutClinicalLinkAndBlocksClinical()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"sigodonto_multirole_read_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            using var db = TestHelpers.CreateInMemoryDb();
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:LocalPath"] = tempRoot })
+                .Build();
+            var storage = new LocalStorageService(cfg);
+            var patient = NewPatient("Paciente MultiRole Leitura", "52998224725");
+            db.Patients.Add(patient);
+            await db.SaveChangesAsync();
+
+            var anexoRepo = new AnexoRepository(db);
+            var patientRepo = new PatientRepository(db);
+            var apptRepo = new AppointmentRepository(db);
+            var prontRepo = new ProntuarioRepository(db);
+            var planRepo = new TreatmentPlanRepository(db);
+
+            // Cria um anexo clínico (Radiografia) diretamente como professor
+            var profCtrl = new AnexosController(
+                storage, anexoRepo, cfg, NullLogger<AnexosController>.Instance,
+                apptRepo, null, prontRepo, planRepo, patientRepository: patientRepo)
+                .WithUser("Professor", Guid.NewGuid());
+            await using var rxStream = new MemoryStream(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 });
+            var rxFile = new FormFile(rxStream, 0, rxStream.Length, "file", "rx.jpg")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "image/jpeg"
+            };
+            var rxCreated = Assert.IsType<CreatedAtActionResult>(await profCtrl.Upload(patient.Id, rxFile, "Radiografia"));
+            var rxAnexo = Assert.IsType<Anexo>(rxCreated.Value);
+
+            // Usuário com perfis combinados Receptionist + Student sem vínculo clínico com o paciente
+            var multiCtrl = new AnexosController(
+                storage, anexoRepo, cfg, NullLogger<AnexosController>.Instance,
+                apptRepo, null, prontRepo, planRepo, patientRepository: patientRepo);
+            var claims = new[]
+            {
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Receptionist"),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Student"),
+            };
+            multiCtrl.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new System.Security.Claims.ClaimsPrincipal(
+                        new System.Security.Claims.ClaimsIdentity(claims, "TestAuth"))
+                }
+            };
+
+            // Envia TCLE administrativo (201) e consegue listá-lo e baixá-lo sem vazar a Radiografia
+            await using var tcleStream = new MemoryStream(new byte[] { 0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34 });
+            var tcleFile = new FormFile(tcleStream, 0, tcleStream.Length, "file", "tcle.pdf")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/pdf"
+            };
+            var tcleCreated = Assert.IsType<CreatedAtActionResult>(await multiCtrl.Upload(patient.Id, tcleFile, "TCLE"));
+            var tcleAnexo = Assert.IsType<Anexo>(tcleCreated.Value);
+
+            var listRes = Assert.IsType<OkObjectResult>(await multiCtrl.GetByPaciente(patient.Id));
+            var list = Assert.IsAssignableFrom<IEnumerable<Anexo>>(listRes.Value).ToList();
+            Assert.Single(list);
+            Assert.Equal(tcleAnexo.Id, list[0].Id);
+
+            Assert.IsType<PhysicalFileResult>(await multiCtrl.GetFile(tcleAnexo.Id));
+            Assert.IsType<ForbidResult>(await multiCtrl.GetFile(rxAnexo.Id));
+
+            // Após inativação do paciente, o fallback administrativo também é bloqueado
+            patient.IsActive = false;
+            await db.SaveChangesAsync();
+            Assert.IsType<ForbidResult>(await multiCtrl.GetByPaciente(patient.Id));
+            Assert.IsType<ForbidResult>(await multiCtrl.GetFile(tcleAnexo.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private sealed class StubHubCallerContext : Microsoft.AspNetCore.SignalR.HubCallerContext
     {
         private readonly CancellationTokenSource _cts = new();

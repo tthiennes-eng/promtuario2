@@ -15,6 +15,7 @@ import 'package:promt/features/dashboard/data/repositories/dashboard_repository.
 import 'package:promt/features/dashboard/data/repositories/statistical_studies_repository.dart';
 import 'package:promt/features/patients/data/repositories/patient_repository.dart';
 import 'package:promt/features/procedures/data/repositories/procedures_repository.dart';
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/prontuario/data/repositories/attachment_repository.dart';
 import 'package:promt/features/prontuario/data/repositories/prontuario_repository.dart';
 import 'package:promt/features/prontuario/domain/entities/attachment.dart';
@@ -571,5 +572,261 @@ void main() {
     final synced = await repo.syncPendingAttachment(queued.id);
     expect(synced, isTrue);
     expect(sentTipos, equals(['TCLE']));
+  });
+
+  test('PatientRepository preserves patient with pending rx_pending_/cert_pending_ on page refresh and cleans them on deletePatient', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    const patientId = '88888888-8888-4888-8888-888888888888';
+    await db.into(db.patientsLocal).insert(
+      PatientsLocalCompanion.insert(
+        id: patientId,
+        fullName: 'Paciente Com Receita Offline',
+        cpf: '52998224725',
+        birthDate: DateTime(1992, 5, 10),
+        createdAt: DateTime.now(),
+        isSynced: const Value(true),
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'rx_pending_local-rx-99',
+        dataJson: jsonEncode({'patientId': patientId, 'items': []}),
+        lastUpdated: DateTime.now(),
+        isSynced: const Value(false),
+      ),
+    );
+    await db.into(db.odontogramLocal).insert(
+      OdontogramLocalCompanion.insert(
+        patientId: 'cert_pending_local-cert-99',
+        dataJson: jsonEncode({'patientId': patientId, 'daysOfRest': 2}),
+        lastUpdated: DateTime.now(),
+        isSynced: const Value(false),
+      ),
+    );
+
+    final apiClient = ApiClient(storage, '127.0.0.1:1');
+    apiClient.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.method == 'DELETE') {
+            return handler.resolve(Response(requestOptions: options, statusCode: 204));
+          }
+          return handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: <dynamic>[],
+            ),
+          );
+        },
+      ),
+    );
+
+    final repo = PatientRepository(apiClient, db, null, () async => true);
+    await repo.getPatients(page: 1);
+
+    // Refresh paginado não deve apagar paciente que possui rx_pending_/cert_pending_ pendente
+    expect((await db.select(db.patientsLocal).get()).map((p) => p.id), equals([patientId]));
+    expect(await db.select(db.odontogramLocal).get(), hasLength(2));
+
+    // Exclusão definitiva deve limpar também os rx_pending_/cert_pending_ do paciente sem deixar órfãos
+    await repo.deletePatient(patientId);
+    expect(await db.select(db.patientsLocal).get(), isEmpty);
+    expect(await db.select(db.odontogramLocal).get(), isEmpty);
+  });
+
+  test('claimAppointment, assignStudent, and saveClinic online do not overwrite foreign pending offline rows', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    const apptId = '99999999-9999-4999-8999-999999999991';
+    const clinicId = '99999999-9999-4999-8999-999999999992';
+    final now = DateTime.now();
+
+    // Usuário A deixou um agendamento e uma clínica com edição offline pendente
+    await db.into(db.appointmentsLocal).insert(
+      AppointmentsLocalCompanion.insert(
+        id: apptId,
+        patientId: const Value('pat-1'),
+        patientName: 'Paciente Fila A',
+        doctorId: const Value('doc-1'),
+        clinicId: const Value(clinicId),
+        studentId: const Value('stu-a'),
+        studentName: const Value('Aluno A Offline'),
+        startTime: now,
+        endTime: now.add(const Duration(hours: 1)),
+        status: 'scheduled',
+        isSynced: const Value(false),
+      ),
+    );
+    await db.into(db.clinicsLocal).insert(
+      ClinicsLocalCompanion.insert(
+        id: clinicId,
+        name: 'Clínica Editada Offline por A',
+        description: const Value('Rascunho A'),
+        capacity: const Value(4),
+        isActive: const Value(true),
+        startHour: const Value(8),
+        endHour: const Value(18),
+        slotDurationMinutes: const Value(60),
+        metadataJson: Value(jsonEncode({'_pendingSync': true})),
+      ),
+    );
+
+    final apiClient = ApiClient(storage, '127.0.0.1:1');
+    apiClient.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path.contains('/claim') || options.path.contains('/assign-student')) {
+            return handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'id': apptId,
+                  'patientId': 'pat-1',
+                  'patientName': 'Paciente Fila A',
+                  'doctorId': 'doc-1',
+                  'clinicId': clinicId,
+                  'studentId': 'stu-b',
+                  'studentName': 'Aluno B Online',
+                  'startTime': now.toUtc().toIso8601String(),
+                  'endTime': now.add(const Duration(hours: 1)).toUtc().toIso8601String(),
+                  'status': 'inProgress',
+                },
+              ),
+            );
+          }
+          return handler.resolve(Response(requestOptions: options, statusCode: 204));
+        },
+      ),
+    );
+
+    // Usuário B opera online (canUseUnsynced == false por existir fila pendente de A)
+    final apptRepo = AppointmentRepository(apiClient, db, () async => false);
+    await apptRepo.claimAppointment(apptId, studentId: 'stu-b', studentName: 'Aluno B Online', startImmediately: true);
+    await apptRepo.assignStudent(apptId, studentId: 'stu-b', studentName: 'Aluno B Online');
+
+    final localAppt = await (db.select(db.appointmentsLocal)..where((t) => t.id.equals(apptId))).getSingle();
+    expect(localAppt.isSynced, isFalse);
+    expect(localAppt.studentName, equals('Aluno A Offline'));
+
+    final procRepo = ProceduresRepository(apiClient, db, () async => false);
+    await procRepo.saveClinic(
+      Clinic(
+        id: clinicId,
+        name: 'Clínica Salva Online por B',
+        description: 'Online B',
+        location: 'Sala 1',
+        capacity: 6,
+        isActive: true,
+        startHour: 8,
+        endHour: 18,
+        slotDurationMinutes: 60,
+      ),
+    );
+
+    final localClinic = await (db.select(db.clinicsLocal)..where((t) => t.id.equals(clinicId))).getSingle();
+    expect(localClinic.name, equals('Clínica Editada Offline por A'));
+    expect((jsonDecode(localClinic.metadataJson!) as Map)['_pendingSync'], isTrue);
+  });
+
+  test('Offline timeline and StatisticalStudiesRepository decode stored attachment types and exclude pendingDeletion', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async => db.close());
+
+    final storage = _MemStorage();
+    final now = DateTime.now();
+    const patientId = 'aaaaaaaa-1111-4111-8111-111111111111';
+
+    await db.into(db.patientsLocal).insert(
+      PatientsLocalCompanion.insert(
+        id: patientId,
+        fullName: 'Paciente Anexos Offline',
+        cpf: '52998224725',
+        birthDate: DateTime(1990, 1, 1),
+        createdAt: now,
+        isSynced: const Value(true),
+      ),
+    );
+    await db.into(db.attachmentsLocal).insert(
+      AttachmentsLocalCompanion.insert(
+        id: 'att-tcle',
+        patientId: patientId,
+        type: 'document|TCLE',
+        description: const Value('tcle.pdf'),
+        createdAt: now,
+        isSynced: const Value(false),
+        pendingDeletion: const Value(false),
+      ),
+    );
+    await db.into(db.attachmentsLocal).insert(
+      AttachmentsLocalCompanion.insert(
+        id: 'att-xray',
+        patientId: patientId,
+        type: 'xRay',
+        description: const Value('panoramica.jpg'),
+        createdAt: now,
+        isSynced: const Value(true),
+        pendingDeletion: const Value(false),
+      ),
+    );
+    await db.into(db.attachmentsLocal).insert(
+      AttachmentsLocalCompanion.insert(
+        id: 'att-deleted',
+        patientId: patientId,
+        type: 'document|Encaminhamento',
+        description: const Value('encaminhamento.pdf'),
+        createdAt: now,
+        isSynced: const Value(false),
+        pendingDeletion: const Value(true),
+      ),
+    );
+
+    final offlineApi = ApiClient(storage, '127.0.0.1:1');
+    offlineApi.instance.interceptors.insert(
+      0,
+      InterceptorsWrapper(
+        onRequest: (options, handler) => handler.reject(
+          DioException(requestOptions: options, type: DioExceptionType.connectionError),
+        ),
+      ),
+    );
+
+    final prontRepo = ProntuarioRepository(offlineApi, db);
+    final timeline = await prontRepo.getClinicalTimeline(patientId);
+    final examEvents = timeline.where((e) => e['category'] == 'exam').toList();
+    expect(examEvents, hasLength(2));
+    expect(
+      examEvents.map((e) => e['badge']).toSet(),
+      equals({'TCLE', 'Radiografia'}),
+    );
+    expect(
+      examEvents.any((e) => e['title'].toString().contains('document|TCLE')),
+      isFalse,
+    );
+
+    final statsRepo = StatisticalStudiesRepository(
+      offlineApi,
+      db,
+      getCurrentRole: () => UserRole.professor,
+      canUseUnsyncedLocal: () async => true,
+    );
+    final stats = await statsRepo.getStatisticalStudies();
+    final quality = stats['quality'] as Map<String, dynamic>;
+    final attStats = quality['attachments'] as Map<String, dynamic>;
+    final byType = attStats['byType'] as Map<String, dynamic>;
+
+    expect(attStats['totalFiles'], equals(2));
+    expect(byType['TCLE'], equals(1));
+    expect(byType['Radiografia'], equals(1));
+    expect(byType.containsKey('document|TCLE'), isFalse);
+    expect(byType.containsKey('Encaminhamento'), isFalse);
   });
 }
