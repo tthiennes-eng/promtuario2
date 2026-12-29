@@ -710,6 +710,134 @@ void main() {
       await container.read(authViewModelProvider.notifier).logout();
       expect(container.read(authViewModelProvider).user, isNull);
     });
+
+    test('AcademicProgressSummary parses studentProgress and AcademicGoal studentId/studentName', () {
+      final summary = AcademicProgressSummary.fromJson({
+        'semester': {
+          'id': 'sem-1',
+          'name': '2027.1',
+          'startDate': '2027-02-01T00:00:00Z',
+          'endDate': '2027-07-01T00:00:00Z',
+          'isActive': true,
+        },
+        'goals': [
+          {
+            'id': 'g-1',
+            'semesterId': 'sem-1',
+            'semesterName': '2027.1',
+            'clinicId': 'cli-1',
+            'clinicName': 'Dentística',
+            'studentId': 'stu-1',
+            'studentName': 'Alice Souza',
+            'procedureName': 'Restauração',
+            'requiredCount': 3,
+          },
+        ],
+        'pairProgress': const [],
+        'studentProgress': [
+          {
+            'studentId': 'stu-1',
+            'studentName': 'Alice Souza',
+            'clinicId': 'cli-1',
+            'clinicName': 'Dentística',
+            'classGroup': 'Turma A',
+            'overallPercent': 66.7,
+            'goalsMet': 0,
+            'totalGoals': 1,
+            'validatedProceduresTotal': 2,
+            'items': [
+              {
+                'goalId': 'g-1',
+                'procedureName': 'Restauração',
+                'studentId': 'stu-1',
+                'isIndividual': true,
+                'requiredCount': 3,
+                'completedCount': 2,
+                'percent': 66.7,
+                'isMet': false,
+              },
+            ],
+          },
+        ],
+      });
+
+      expect(summary.goals.single.studentId, 'stu-1');
+      expect(summary.goals.single.studentName, 'Alice Souza');
+      expect(summary.studentProgress.single.studentName, 'Alice Souza');
+      expect(summary.studentProgress.single.items.single.isIndividual, isTrue);
+      expect(summary.studentProgress.single.items.single.completedCount, 2);
+    });
+
+    testWidgets('AcademicManagementScreen supports enrolling clinic students, creating per-student goals, and deleting a semester', (tester) async {
+      const coordUser = User(
+        id: 'u-coord',
+        name: 'Prof. Coordenador',
+        email: 'coord@ufma.br',
+        role: UserRole.coordenador,
+      );
+      const stu1 = User(
+        id: 'stu-1',
+        name: 'Ana Silva',
+        email: 'ana@ufma.br',
+        role: UserRole.aluno,
+      );
+      const stu2 = User(
+        id: 'stu-2',
+        name: 'Carlos Pereira',
+        email: 'carlos@ufma.br',
+        role: UserRole.aluno,
+      );
+      final repo = _RecordingAcademicRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            academicRepositoryProvider.overrideWithValue(repo),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo([coordUser, stu1, stu2])),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, coordUser)),
+          ],
+          child: const MaterialApp(home: AcademicManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1) Progresso individual por aluno com ação rápida "+ Meta" pré-selecionando o aluno
+      expect(find.text('Ana Silva'), findsOneWidget);
+      await tester.tap(find.text('+ Meta').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Nova Meta de Produção Mínima'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Procedimento (ou * para qualquer procedimento)'),
+        'Endodontia',
+      );
+      await tester.tap(find.text('Salvar Meta'));
+      await tester.pumpAndSettle();
+      expect(repo.lastCreatedGoalStudentId, 'stu-1');
+      expect(repo.lastCreatedGoalProcedure, 'Endodontia');
+
+      // 2) Aba Duplas & Turmas: botão "Vincular Alunos" seleciona aluno não vinculado
+      await tester.tap(find.text('Duplas & Turmas'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Vincular Alunos'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vincular Alunos à Clínica'), findsOneWidget);
+      await tester.tap(find.text('Carlos Pereira'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Vincular (1)'));
+      await tester.pumpAndSettle();
+      expect(repo.lastEnrolledStudentIds, ['stu-2']);
+
+      // 3) Aba Semestres: excluir semestre com confirmação
+      await tester.tap(find.text('Semestres'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remover semestre'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remover Semestre Letivo'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Remover'));
+      await tester.pumpAndSettle();
+      expect(repo.deletedSemesterIds, ['sem-1']);
+    });
   });
 }
 
@@ -805,4 +933,113 @@ class _InMemoryStorageService extends StorageService {
 
   @override
   Future<void> clearSession() async {}
+}
+
+class _RecordingAcademicRepository extends _TestAcademicRepository {
+  final List<String> deletedSemesterIds = [];
+  List<String>? lastEnrolledStudentIds;
+  String? lastCreatedGoalStudentId;
+  String? lastCreatedGoalProcedure;
+
+  @override
+  Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId}) async => const [
+        StudentPair(
+          id: 'pair-ana',
+          semesterId: 'sem-1',
+          semesterName: '2026.2',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          classGroup: 'Turma A',
+          studentAId: 'stu-1',
+          studentAName: 'Ana Silva',
+          displayName: 'Ana Silva',
+        ),
+      ];
+
+  @override
+  Future<AcademicProgressSummary> getGoalsProgress({String? semesterId, String? clinicId}) async {
+    return AcademicProgressSummary(
+      semester: semester,
+      goals: const [
+        AcademicGoal(
+          id: 'goal-ana',
+          semesterId: 'sem-1',
+          semesterName: '2026.2',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          studentId: 'stu-1',
+          studentName: 'Ana Silva',
+          procedureName: 'Restauração',
+          requiredCount: 4,
+        ),
+      ],
+      pairProgress: const [],
+      studentProgress: const [
+        StudentGoalProgress(
+          studentId: 'stu-1',
+          studentName: 'Ana Silva',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          classGroup: 'Turma A',
+          overallPercent: 50.0,
+          goalsMet: 0,
+          totalGoals: 1,
+          validatedProceduresTotal: 2,
+          items: [
+            AcademicGoalItemProgress(
+              goalId: 'goal-ana',
+              procedureName: 'Restauração',
+              studentId: 'stu-1',
+              isIndividual: true,
+              requiredCount: 4,
+              completedCount: 2,
+              percent: 50.0,
+              isMet: false,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<void> deleteSemester(String id) async {
+    deletedSemesterIds.add(id);
+  }
+
+  @override
+  Future<({int enrolledCount, int skippedCount})> enrollClinicStudents({
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required List<String> studentIds,
+  }) async {
+    lastEnrolledStudentIds = List<String>.from(studentIds);
+    return (enrolledCount: studentIds.length, skippedCount: 0);
+  }
+
+  @override
+  Future<AcademicGoal> createGoal({
+    required String semesterId,
+    required String clinicId,
+    required String procedureName,
+    required int requiredCount,
+    String? description,
+    String? studentId,
+  }) async {
+    lastCreatedGoalStudentId = studentId;
+    lastCreatedGoalProcedure = procedureName;
+    return AcademicGoal(
+      id: 'goal-new',
+      semesterId: semesterId,
+      semesterName: '2026.2',
+      clinicId: clinicId,
+      clinicName: 'Dentística',
+      studentId: studentId,
+      studentName: studentId == 'stu-1' ? 'Ana Silva' : null,
+      procedureName: procedureName,
+      requiredCount: requiredCount,
+      description: description,
+    );
+  }
 }

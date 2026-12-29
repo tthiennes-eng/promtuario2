@@ -58,6 +58,10 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("semestre_id");
 
+                    b.Property<Guid?>("StudentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("aluno_id");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("atualizado_em");
@@ -66,7 +70,9 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasIndex("ClinicId");
 
-                    b.HasIndex("SemesterId", "ClinicId", "ProcedureName")
+                    b.HasIndex("StudentId");
+
+                    b.HasIndex("SemesterId", "ClinicId", "ProcedureName", "StudentId")
                         .IsUnique();
 
                     b.ToTable("metas_academicas", (string)null);
@@ -1300,9 +1306,16 @@ namespace DentalClinic.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("DentalClinic.Core.Domain.Entities.User", "Student")
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Clinic");
 
                     b.Navigation("Semester");
+
+                    b.Navigation("Student");
                 });
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Anamnese", b =>

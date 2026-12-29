@@ -500,12 +500,19 @@ public static class DatabaseBootstrap
                     id uuid PRIMARY KEY,
                     semestre_id uuid NOT NULL REFERENCES public.semestres_letivos(id) ON DELETE RESTRICT,
                     clinica_id uuid NOT NULL REFERENCES public.clinicas(id) ON DELETE RESTRICT,
+                    aluno_id uuid NULL REFERENCES public.usuarios(id) ON DELETE RESTRICT,
                     procedimento character varying(200) NOT NULL,
                     quantidade_minima integer NOT NULL DEFAULT 1,
                     descricao character varying(500) NULL,
                     criado_em timestamp with time zone NOT NULL DEFAULT now(),
                     atualizado_em timestamp with time zone NULL
-                );" + EnsureIndexSql("metas_academicas", "ix_metas_semestre_clinica_proc", "IX_metas_academicas_semestre_id_clinica_id_procedimento", "CREATE UNIQUE INDEX ix_metas_semestre_clinica_proc ON public.metas_academicas (semestre_id, clinica_id, procedimento);")),
+                );
+                ALTER TABLE IF EXISTS public.metas_academicas
+                    ADD COLUMN IF NOT EXISTS aluno_id uuid NULL REFERENCES public.usuarios(id) ON DELETE RESTRICT;
+                DROP INDEX IF EXISTS public.ix_metas_semestre_clinica_proc;
+                DROP INDEX IF EXISTS public.""IX_metas_academicas_semestre_id_clinica_id_procedimento"";"
+                + EnsureIndexSql("metas_academicas", "ix_metas_semestre_clinica_proc_aluno", "IX_metas_academicas_semestre_id_clinica_id_procedimento_aluno_~", "CREATE UNIQUE INDEX ix_metas_semestre_clinica_proc_aluno ON public.metas_academicas (semestre_id, clinica_id, procedimento, aluno_id);")
+                + EnsureIndexSql("metas_academicas", "ix_metas_aluno_id", "IX_metas_academicas_aluno_id", "CREATE INDEX ix_metas_aluno_id ON public.metas_academicas (aluno_id);")),
             ("idx_user_sessions_token", EnsureIndexSql("UserSessions", "ix_user_sessions_token", "IX_UserSessions_Token", @"CREATE UNIQUE INDEX ix_user_sessions_token ON public.""UserSessions"" (""Token"");")),
             ("idx_user_sessions_user_id", EnsureIndexSql("UserSessions", "ix_user_sessions_user_id", "IX_UserSessions_UserId", @"CREATE INDEX ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");")),
             ("idx_logs_auditoria_data_hora", EnsureIndexSql("logs_auditoria", "ix_logs_auditoria_data_hora", "IX_logs_auditoria_data_hora", "CREATE INDEX ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);")),

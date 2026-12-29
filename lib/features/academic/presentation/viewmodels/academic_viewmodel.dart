@@ -148,6 +148,14 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
     await loadAll();
   }
 
+  Future<void> deleteSemester(String id) async {
+    await ref.read(academicRepositoryProvider).deleteSemester(id);
+    if (state.selectedSemesterId == id) {
+      state = state.copyWith(clearSelectedSemester: true);
+    }
+    await loadAll();
+  }
+
   Future<void> createPair({
     required String semesterId,
     required String clinicId,
@@ -167,6 +175,22 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
     await loadAll();
   }
 
+  Future<({int enrolledCount, int skippedCount})> enrollClinicStudents({
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required List<String> studentIds,
+  }) async {
+    final result = await ref.read(academicRepositoryProvider).enrollClinicStudents(
+          semesterId: semesterId,
+          clinicId: clinicId,
+          classGroup: classGroup,
+          studentIds: studentIds,
+        );
+    await loadAll();
+    return result;
+  }
+
   Future<void> deletePair(String id) async {
     await ref.read(academicRepositoryProvider).deletePair(id);
     await loadAll();
@@ -178,6 +202,7 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
     required String procedureName,
     required int requiredCount,
     String? description,
+    String? studentId,
   }) async {
     await ref.read(academicRepositoryProvider).createGoal(
           semesterId: semesterId,
@@ -185,6 +210,7 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
           procedureName: procedureName,
           requiredCount: requiredCount,
           description: description,
+          studentId: studentId,
         );
     await loadAll();
   }

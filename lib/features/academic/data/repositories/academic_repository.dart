@@ -13,6 +13,7 @@ abstract class IAcademicRepository {
     bool isActive = false,
   });
   Future<void> activateSemester(String id);
+  Future<void> deleteSemester(String id);
 
   Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId});
   Future<StudentPair> createPair({
@@ -23,15 +24,22 @@ abstract class IAcademicRepository {
     String? studentBId,
     String? displayName,
   });
+  Future<({int enrolledCount, int skippedCount})> enrollClinicStudents({
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required List<String> studentIds,
+  });
   Future<void> deletePair(String id);
 
-  Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId});
+  Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId, String? studentId});
   Future<AcademicGoal> createGoal({
     required String semesterId,
     required String clinicId,
     required String procedureName,
     required int requiredCount,
     String? description,
+    String? studentId,
   });
   Future<void> deleteGoal(String id);
 
@@ -97,6 +105,15 @@ class AcademicRepository implements IAcademicRepository {
   }
 
   @override
+  Future<void> deleteSemester(String id) async {
+    try {
+      await _apiClient.instance.delete('/academic/semesters/$id');
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
   Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId}) async {
     if (OfflineDemoSession.isActive) return const [];
     try {
@@ -139,6 +156,29 @@ class AcademicRepository implements IAcademicRepository {
   }
 
   @override
+  Future<({int enrolledCount, int skippedCount})> enrollClinicStudents({
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required List<String> studentIds,
+  }) async {
+    try {
+      final response = await _apiClient.instance.post('/academic/pairs/enroll-students', data: {
+        'semesterId': semesterId,
+        'clinicId': clinicId,
+        'classGroup': classGroup.trim(),
+        'studentIds': studentIds,
+      });
+      final map = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
+      final enrolled = (map['enrolledCount'] as num?)?.toInt() ?? 0;
+      final skipped = (map['skippedCount'] as num?)?.toInt() ?? 0;
+      return (enrolledCount: enrolled, skippedCount: skipped);
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
   Future<void> deletePair(String id) async {
     try {
       await _apiClient.instance.delete('/academic/pairs/$id');
@@ -148,12 +188,13 @@ class AcademicRepository implements IAcademicRepository {
   }
 
   @override
-  Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId}) async {
+  Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId, String? studentId}) async {
     if (OfflineDemoSession.isActive) return const [];
     try {
       final response = await _apiClient.instance.get('/academic/goals', queryParameters: {
         if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
         if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+        if (studentId != null && studentId.isNotEmpty) 'studentId': studentId,
       });
       final list = response.data is List ? response.data as List : const [];
       return list
@@ -172,6 +213,7 @@ class AcademicRepository implements IAcademicRepository {
     required String procedureName,
     required int requiredCount,
     String? description,
+    String? studentId,
   }) async {
     try {
       final response = await _apiClient.instance.post('/academic/goals', data: {
@@ -180,6 +222,7 @@ class AcademicRepository implements IAcademicRepository {
         'procedureName': procedureName.trim(),
         'requiredCount': requiredCount,
         if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
+        if (studentId != null && studentId.isNotEmpty) 'studentId': studentId,
       });
       return AcademicGoal.fromJson(Map<String, dynamic>.from(response.data as Map));
     } catch (e) {
@@ -199,7 +242,7 @@ class AcademicRepository implements IAcademicRepository {
   @override
   Future<AcademicProgressSummary> getGoalsProgress({String? semesterId, String? clinicId}) async {
     if (OfflineDemoSession.isActive) {
-      return const AcademicProgressSummary(semester: null, goals: [], pairProgress: []);
+      return const AcademicProgressSummary(semester: null, goals: [], pairProgress: [], studentProgress: []);
     }
     try {
       final response = await _apiClient.instance.get('/academic/goals/progress', queryParameters: {

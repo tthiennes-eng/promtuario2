@@ -80,6 +80,8 @@ class AcademicGoal {
   final String semesterName;
   final String clinicId;
   final String clinicName;
+  final String? studentId;
+  final String? studentName;
   final String procedureName;
   final int requiredCount;
   final String? description;
@@ -90,6 +92,8 @@ class AcademicGoal {
     required this.semesterName,
     required this.clinicId,
     required this.clinicName,
+    this.studentId,
+    this.studentName,
     required this.procedureName,
     required this.requiredCount,
     this.description,
@@ -97,12 +101,16 @@ class AcademicGoal {
 
   factory AcademicGoal.fromJson(Map<String, dynamic> json) {
     final rawReq = json['requiredCount'] ?? json['RequiredCount'] ?? 1;
+    final rawStudentId = (json['studentId'] ?? json['StudentId'])?.toString();
+    final rawStudentName = (json['studentName'] ?? json['StudentName'])?.toString();
     return AcademicGoal(
       id: (json['id'] ?? json['Id'] ?? '').toString(),
       semesterId: (json['semesterId'] ?? json['SemesterId'] ?? '').toString(),
       semesterName: (json['semesterName'] ?? json['SemesterName'] ?? '').toString(),
       clinicId: (json['clinicId'] ?? json['ClinicId'] ?? '').toString(),
       clinicName: (json['clinicName'] ?? json['ClinicName'] ?? '').toString(),
+      studentId: (rawStudentId != null && rawStudentId.isNotEmpty) ? rawStudentId : null,
+      studentName: (rawStudentName != null && rawStudentName.isNotEmpty) ? rawStudentName : null,
       procedureName: (json['procedureName'] ?? json['ProcedureName'] ?? '').toString(),
       requiredCount: rawReq is int ? rawReq : int.tryParse(rawReq.toString()) ?? 1,
       description: (json['description'] ?? json['Description'])?.toString(),
@@ -114,6 +122,8 @@ class AcademicGoalItemProgress {
   final String goalId;
   final String procedureName;
   final String? description;
+  final String? studentId;
+  final bool isIndividual;
   final int requiredCount;
   final int completedCount;
   final double percent;
@@ -123,6 +133,8 @@ class AcademicGoalItemProgress {
     required this.goalId,
     required this.procedureName,
     this.description,
+    this.studentId,
+    this.isIndividual = false,
     required this.requiredCount,
     required this.completedCount,
     required this.percent,
@@ -133,10 +145,13 @@ class AcademicGoalItemProgress {
     final rawReq = json['requiredCount'] ?? 1;
     final rawComp = json['completedCount'] ?? 0;
     final rawPct = json['percent'] ?? 0;
+    final rawStudentId = (json['studentId'] ?? json['StudentId'])?.toString();
     return AcademicGoalItemProgress(
       goalId: (json['goalId'] ?? '').toString(),
       procedureName: (json['procedureName'] ?? '').toString(),
       description: json['description']?.toString(),
+      studentId: (rawStudentId != null && rawStudentId.isNotEmpty) ? rawStudentId : null,
+      isIndividual: json['isIndividual'] == true || (rawStudentId != null && rawStudentId.isNotEmpty),
       requiredCount: rawReq is int ? rawReq : int.tryParse(rawReq.toString()) ?? 1,
       completedCount: rawComp is int ? rawComp : int.tryParse(rawComp.toString()) ?? 0,
       percent: rawPct is num ? rawPct.toDouble() : double.tryParse(rawPct.toString()) ?? 0.0,
@@ -191,21 +206,74 @@ class StudentPairProgress {
   }
 }
 
+class StudentGoalProgress {
+  final String studentId;
+  final String studentName;
+  final String clinicId;
+  final String clinicName;
+  final String classGroup;
+  final String? pairDisplayName;
+  final double overallPercent;
+  final int goalsMet;
+  final int totalGoals;
+  final int validatedProceduresTotal;
+  final List<AcademicGoalItemProgress> items;
+
+  const StudentGoalProgress({
+    required this.studentId,
+    required this.studentName,
+    required this.clinicId,
+    required this.clinicName,
+    required this.classGroup,
+    this.pairDisplayName,
+    required this.overallPercent,
+    required this.goalsMet,
+    required this.totalGoals,
+    required this.validatedProceduresTotal,
+    required this.items,
+  });
+
+  factory StudentGoalProgress.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] is List ? json['items'] as List : const [];
+    final rawPct = json['overallPercent'] ?? 0;
+    final rawPair = (json['pairDisplayName'] ?? json['PairDisplayName'])?.toString();
+    return StudentGoalProgress(
+      studentId: (json['studentId'] ?? '').toString(),
+      studentName: (json['studentName'] ?? '').toString(),
+      clinicId: (json['clinicId'] ?? '').toString(),
+      clinicName: (json['clinicName'] ?? '').toString(),
+      classGroup: (json['classGroup'] ?? '').toString(),
+      pairDisplayName: (rawPair != null && rawPair.isNotEmpty) ? rawPair : null,
+      overallPercent: rawPct is num ? rawPct.toDouble() : double.tryParse(rawPct.toString()) ?? 0.0,
+      goalsMet: (json['goalsMet'] as num?)?.toInt() ?? 0,
+      totalGoals: (json['totalGoals'] as num?)?.toInt() ?? 0,
+      validatedProceduresTotal: (json['validatedProceduresTotal'] as num?)?.toInt() ?? 0,
+      items: rawItems
+          .whereType<Map>()
+          .map((m) => AcademicGoalItemProgress.fromJson(Map<String, dynamic>.from(m)))
+          .toList(),
+    );
+  }
+}
+
 class AcademicProgressSummary {
   final AcademicSemester? semester;
   final List<AcademicGoal> goals;
   final List<StudentPairProgress> pairProgress;
+  final List<StudentGoalProgress> studentProgress;
 
   const AcademicProgressSummary({
     required this.semester,
     required this.goals,
     required this.pairProgress,
+    this.studentProgress = const [],
   });
 
   factory AcademicProgressSummary.fromJson(Map<String, dynamic> json) {
     final rawSem = json['semester'];
     final rawGoals = json['goals'] is List ? json['goals'] as List : const [];
     final rawRows = json['pairProgress'] is List ? json['pairProgress'] as List : const [];
+    final rawStudentRows = json['studentProgress'] is List ? json['studentProgress'] as List : const [];
     return AcademicProgressSummary(
       semester: rawSem is Map
           ? AcademicSemester.fromJson(Map<String, dynamic>.from(rawSem))
@@ -217,6 +285,10 @@ class AcademicProgressSummary {
       pairProgress: rawRows
           .whereType<Map>()
           .map((m) => StudentPairProgress.fromJson(Map<String, dynamic>.from(m)))
+          .toList(),
+      studentProgress: rawStudentRows
+          .whereType<Map>()
+          .map((m) => StudentGoalProgress.fromJson(Map<String, dynamic>.from(m)))
           .toList(),
     );
   }

@@ -134,6 +134,7 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.SemesterId).HasColumnName("semestre_id");
             entity.Property(e => e.ClinicId).HasColumnName("clinica_id");
+            entity.Property(e => e.StudentId).HasColumnName("aluno_id");
             entity.Property(e => e.ProcedureName).HasColumnName("procedimento").HasMaxLength(200).IsRequired();
             entity.Property(e => e.RequiredCount).HasColumnName("quantidade_minima");
             entity.Property(e => e.Description).HasColumnName("descricao").HasMaxLength(500);
@@ -148,8 +149,13 @@ public class ApplicationDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.ClinicId)
                 .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Student)
+                .WithMany()
+                .HasForeignKey(e => e.StudentId)
+                .OnDelete(DeleteBehavior.Restrict);
 
-            entity.HasIndex(e => new { e.SemesterId, e.ClinicId, e.ProcedureName }).IsUnique();
+            entity.HasIndex(e => new { e.SemesterId, e.ClinicId, e.ProcedureName, e.StudentId }).IsUnique();
+            entity.HasIndex(e => e.StudentId);
         });
 
         base.OnModelCreating(modelBuilder);

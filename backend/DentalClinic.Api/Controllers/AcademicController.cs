@@ -125,6 +125,42 @@ public class AcademicController : ControllerBase
         }
     }
 
+    [HttpDelete("semesters/{id}")]
+    [Authorize(Roles = "Admin,Coordinator")]
+    public async Task<IActionResult> DeleteSemester(Guid id)
+    {
+        var semester = await _academicRepository.GetSemesterByIdAsync(id);
+        if (semester == null)
+            return NotFound(new { message = "Semestre letivo não encontrado." });
+
+        var (pairsCount, goalsCount) = await _academicRepository.CountSemesterDependenciesAsync(id);
+        if (pairsCount > 0 || goalsCount > 0)
+        {
+            var details = new List<string>();
+            if (pairsCount > 0) details.Add($"{pairsCount} dupla(s)/aluno(s)");
+            if (goalsCount > 0) details.Add($"{goalsCount} meta(s)");
+            return Conflict(new
+            {
+                message = $"Não é possível excluir o semestre letivo porque existem vínculos associados ({string.Join(" e ", details)}). Remova as duplas/alunos e metas vinculadas antes de excluir o semestre.",
+                pairsCount,
+                goalsCount
+            });
+        }
+
+        try
+        {
+            await _academicRepository.DeleteSemesterAsync(semester);
+            return NoContent();
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new
+            {
+                message = "Não é possível excluir o semestre letivo porque existem duplas ou metas vinculadas."
+            });
+        }
+    }
+
     // ==================== DUPLAS & TURMAS ====================
 
     [HttpGet("pairs")]
@@ -234,6 +270,83 @@ public class AcademicController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Vincula em lote múltiplos usuários alunos a uma clínica/disciplina no semestre selecionado.
+    /// Alunos já vinculados (individualmente ou em dupla) nessa clínica/semestre são ignorados sem erro.
+    /// </summary>
+    [HttpPost("pairs/enroll-students")]
+    [Authorize(Roles = "Admin,Coordinator,Professor")]
+    public async Task<IActionResult> EnrollClinicStudents([FromBody] EnrollClinicStudentsRequest request)
+    {
+        var semester = await _academicRepository.GetSemesterByIdAsync(request.SemesterId);
+        if (semester == null)
+            return BadRequest(new { message = "Semestre letivo informado não existe." });
+
+        var clinic = await _clinicRepository.GetByIdAsync(request.ClinicId);
+        if (clinic == null || !clinic.IsActive)
+            return BadRequest(new { message = "Clínica/disciplina informada não existe ou está inativa." });
+
+        var uniqueStudentIds = request.StudentIds?
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList() ?? new List<Guid>();
+
+        if (uniqueStudentIds.Count == 0)
+            return BadRequest(new { message = "Selecione ao menos um aluno para vincular à clínica." });
+
+        var validatedStudents = new List<User>(uniqueStudentIds.Count);
+        foreach (var studentId in uniqueStudentIds)
+        {
+            var student = await _userRepository.GetByIdAsync(studentId);
+            if (student == null || !student.IsActive)
+                return BadRequest(new { message = "Um ou mais alunos selecionados não foram encontrados ou estão inativos." });
+            if (!IsStudentUser(student))
+                return BadRequest(new { message = $"O usuário '{student.Name}' deve possuir perfil de Aluno." });
+            validatedStudents.Add(student);
+        }
+
+        var existingPairs = await _academicRepository.GetPairsAsync(request.SemesterId, request.ClinicId, includeInactive: false);
+        var alreadyEnrolledIds = new HashSet<Guid>();
+        foreach (var p in existingPairs)
+        {
+            alreadyEnrolledIds.Add(p.StudentAId);
+            if (p.StudentBId.HasValue && p.StudentBId.Value != Guid.Empty)
+                alreadyEnrolledIds.Add(p.StudentBId.Value);
+        }
+
+        var classGroup = string.IsNullOrWhiteSpace(request.ClassGroup) ? "Turma Única" : request.ClassGroup.Trim();
+        var createdPairs = new List<StudentPair>();
+        var skippedCount = 0;
+
+        foreach (var student in validatedStudents)
+        {
+            if (alreadyEnrolledIds.Contains(student.Id))
+            {
+                skippedCount++;
+                continue;
+            }
+
+            var pair = StudentPair.Create(
+                request.SemesterId,
+                request.ClinicId,
+                classGroup,
+                student.Id,
+                null,
+                student.Name.Trim());
+            await _academicRepository.AddPairAsync(pair);
+            alreadyEnrolledIds.Add(student.Id);
+            var hydrated = await _academicRepository.GetPairByIdAsync(pair.Id) ?? pair;
+            createdPairs.Add(hydrated);
+        }
+
+        return StatusCode(201, new
+        {
+            enrolledCount = createdPairs.Count,
+            skippedCount,
+            pairs = createdPairs.Select(MapPair)
+        });
+    }
+
     [HttpPut("pairs/{id}")]
     [Authorize(Roles = "Admin,Coordinator,Professor")]
     public async Task<IActionResult> UpdatePair(Guid id, [FromBody] SaveStudentPairRequest request)
@@ -301,9 +414,17 @@ public class AcademicController : ControllerBase
 
     [HttpGet("goals")]
     [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
-    public async Task<IActionResult> GetGoals([FromQuery] Guid? semesterId = null, [FromQuery] Guid? clinicId = null)
+    public async Task<IActionResult> GetGoals(
+        [FromQuery] Guid? semesterId = null,
+        [FromQuery] Guid? clinicId = null,
+        [FromQuery] Guid? studentId = null)
     {
-        var goals = await _academicRepository.GetGoalsAsync(semesterId, clinicId);
+        var goals = (await _academicRepository.GetGoalsAsync(semesterId, clinicId, studentId)).ToList();
+        if (!PatientAccessGuard.IsSupervisorOrAdmin(User))
+        {
+            var currentUserId = PatientAccessGuard.GetUserId(User);
+            goals = goals.Where(g => !g.StudentId.HasValue || g.StudentId.Value == currentUserId).ToList();
+        }
         return Ok(goals.Select(MapGoal));
     }
 
@@ -318,6 +439,30 @@ public class AcademicController : ControllerBase
         if (clinic == null || !clinic.IsActive)
             return BadRequest(new { message = "Clínica/disciplina informada não existe ou está inativa." });
 
+        Guid? targetStudentId = request.StudentId.HasValue && request.StudentId.Value != Guid.Empty
+            ? request.StudentId.Value
+            : null;
+        if (targetStudentId.HasValue)
+        {
+            var student = await _userRepository.GetByIdAsync(targetStudentId.Value);
+            if (student == null || !student.IsActive)
+                return BadRequest(new { message = "Aluno selecionado não encontrado ou inativo." });
+            if (!IsStudentUser(student))
+                return BadRequest(new { message = "A meta individual deve ser vinculada a um usuário com perfil de Aluno." });
+        }
+
+        var normalizedProc = NormalizeProcedureText(request.ProcedureName);
+        var existingGoals = await _academicRepository.GetGoalsAsync(request.SemesterId, request.ClinicId);
+        if (existingGoals.Any(g => g.StudentId == targetStudentId && NormalizeProcedureText(g.ProcedureName) == normalizedProc))
+        {
+            return Conflict(new
+            {
+                message = targetStudentId.HasValue
+                    ? "Já existe uma meta cadastrada para este aluno e procedimento nesta clínica e semestre."
+                    : "Já existe uma meta geral cadastrada para este procedimento nesta clínica e semestre."
+            });
+        }
+
         try
         {
             var goal = AcademicGoal.Create(
@@ -325,7 +470,8 @@ public class AcademicController : ControllerBase
                 request.ClinicId,
                 request.ProcedureName,
                 request.RequiredCount,
-                request.Description);
+                request.Description,
+                targetStudentId);
             await _academicRepository.AddGoalAsync(goal);
             var hydrated = await _academicRepository.GetGoalByIdAsync(goal.Id) ?? goal;
             return StatusCode(201, MapGoal(hydrated));
@@ -347,11 +493,36 @@ public class AcademicController : ControllerBase
         var goal = await _academicRepository.GetGoalByIdAsync(id);
         if (goal == null) return NotFound(new { message = "Meta acadêmica não encontrada." });
 
+        Guid? targetStudentId = request.StudentId.HasValue && request.StudentId.Value != Guid.Empty
+            ? request.StudentId.Value
+            : null;
+        if (targetStudentId.HasValue)
+        {
+            var student = await _userRepository.GetByIdAsync(targetStudentId.Value);
+            if (student == null || !student.IsActive)
+                return BadRequest(new { message = "Aluno selecionado não encontrado ou inativo." });
+            if (!IsStudentUser(student))
+                return BadRequest(new { message = "A meta individual deve ser vinculada a um usuário com perfil de Aluno." });
+        }
+
+        var normalizedProc = NormalizeProcedureText(request.ProcedureName);
+        var existingGoals = await _academicRepository.GetGoalsAsync(goal.SemesterId, goal.ClinicId);
+        if (existingGoals.Any(g => g.Id != goal.Id && g.StudentId == targetStudentId && NormalizeProcedureText(g.ProcedureName) == normalizedProc))
+        {
+            return Conflict(new
+            {
+                message = targetStudentId.HasValue
+                    ? "Já existe outra meta cadastrada para este aluno e procedimento nesta clínica e semestre."
+                    : "Já existe outra meta geral cadastrada para este procedimento nesta clínica e semestre."
+            });
+        }
+
         try
         {
-            goal.Update(request.ProcedureName, request.RequiredCount, request.Description);
+            goal.Update(request.ProcedureName, request.RequiredCount, request.Description, targetStudentId);
             await _academicRepository.UpdateGoalAsync(goal);
-            return Ok(MapGoal(goal));
+            var hydrated = await _academicRepository.GetGoalByIdAsync(goal.Id) ?? goal;
+            return Ok(MapGoal(hydrated));
         }
         catch (InvalidOperationException ex)
         {
@@ -373,10 +544,180 @@ public class AcademicController : ControllerBase
         return NoContent();
     }
 
+    private sealed class StudentProgressKey
+    {
+        public Guid StudentId { get; init; }
+        public string StudentName { get; set; } = string.Empty;
+        public Guid ClinicId { get; init; }
+        public string ClinicName { get; set; } = string.Empty;
+        public string ClassGroup { get; set; } = "Turma Única";
+        public string? PairDisplayName { get; set; }
+        public HashSet<string> PairDisplayNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static List<TreatmentItem> CollectValidatedCompletedItems(
+        Guid clinicId,
+        HashSet<Guid> directStudentIds,
+        HashSet<string> pairDisplayNames,
+        List<TreatmentPlan> allPlans,
+        Dictionary<Guid, List<Evolution>> signedEvolutionsByPatient,
+        Dictionary<Guid, Dictionary<Guid, HashSet<Guid>>> taggedClinicsByPatientItem,
+        DateTime semesterStart,
+        DateTime semesterEndInclusive)
+    {
+        var validatedCompletedItems = new List<TreatmentItem>();
+        var seenItemIds = new HashSet<Guid>();
+
+        foreach (var plan in allPlans)
+        {
+            if (!signedEvolutionsByPatient.TryGetValue(plan.PatientId, out var patientSignedEvos))
+                continue;
+
+            var matchedClinicSignedEvos = patientSignedEvos
+                .Where(e => e.ClinicId == clinicId &&
+                            (directStudentIds.Contains(e.StudentId) ||
+                             (!string.IsNullOrWhiteSpace(e.ResponsiblePair) &&
+                              pairDisplayNames.Contains(e.ResponsiblePair.Trim()))))
+                .ToList();
+
+            if (matchedClinicSignedEvos.Count == 0)
+                continue;
+
+            var taggedItemIds = new HashSet<Guid>();
+            var hasUntaggedEvoInClinic = false;
+            foreach (var evo in matchedClinicSignedEvos)
+            {
+                if (string.IsNullOrWhiteSpace(evo.Description))
+                {
+                    hasUntaggedEvoInClinic = true;
+                    continue;
+                }
+                var matches = ItemTagRegex.Matches(evo.Description);
+                var matchedAnyValidGuid = false;
+                foreach (Match m in matches)
+                {
+                    if (Guid.TryParse(m.Groups[1].Value, out var taggedId))
+                    {
+                        taggedItemIds.Add(taggedId);
+                        matchedAnyValidGuid = true;
+                    }
+                }
+                if (!matchedAnyValidGuid)
+                {
+                    hasUntaggedEvoInClinic = true;
+                }
+            }
+
+            taggedClinicsByPatientItem.TryGetValue(plan.PatientId, out var patientTaggedMap);
+            var isPlanOwned = directStudentIds.Contains(plan.CreatedByUserId) ||
+                (!string.IsNullOrWhiteSpace(plan.ResponsiblePair) &&
+                 pairDisplayNames.Contains(plan.ResponsiblePair.Trim()));
+
+            foreach (var item in plan.Items)
+            {
+                if (item.Status != TreatmentItemStatus.Completed) continue;
+                var itemTimestamp = item.UpdatedAt ?? item.CreatedAt;
+                if (itemTimestamp < semesterStart || itemTimestamp > semesterEndInclusive) continue;
+
+                // 1) Correspondência explícita por [item:<id>] em evolução assinada nesta clínica
+                var isDirectlyTagged = taggedItemIds.Contains(item.Id);
+
+                // 2) Fallback para evoluções manuais sem tag [item:<id>]: apenas quando o plano pertence ao aluno/dupla
+                // e o item NÃO foi explicitamente tagueado em outra clínica
+                var taggedOnlyInOtherClinic = !isDirectlyTagged &&
+                    patientTaggedMap != null &&
+                    patientTaggedMap.TryGetValue(item.Id, out var clinicsForItem) &&
+                    clinicsForItem.Count > 0 &&
+                    !clinicsForItem.Contains(clinicId);
+
+                var isFallbackValidated = !taggedOnlyInOtherClinic && isPlanOwned && hasUntaggedEvoInClinic;
+
+                if ((isDirectlyTagged || isFallbackValidated) && seenItemIds.Add(item.Id))
+                {
+                    validatedCompletedItems.Add(item);
+                }
+            }
+        }
+
+        return validatedCompletedItems;
+    }
+
+    private static (List<object> Items, int GoalsMet, double OverallPercent) EvaluateGoalsProgress(
+        List<AcademicGoal> applicableGoals,
+        List<TreatmentItem> validatedCompletedItems)
+    {
+        var normalizedCompletedNames = validatedCompletedItems
+            .Select(i => NormalizeProcedureText(i.ProcedureName))
+            .ToList();
+
+        var goalItems = new List<object>();
+        var goalsMet = 0;
+        double percentSum = 0;
+
+        foreach (var goal in applicableGoals)
+        {
+            var normalizedGoalProc = NormalizeProcedureText(goal.ProcedureName);
+            var completedCount = goal.ProcedureName == "*"
+                ? validatedCompletedItems.Count
+                : normalizedCompletedNames.Count(procNorm =>
+                    !string.IsNullOrEmpty(procNorm) &&
+                    !string.IsNullOrEmpty(normalizedGoalProc) &&
+                    (procNorm.Contains(normalizedGoalProc, StringComparison.Ordinal) ||
+                     normalizedGoalProc.Contains(procNorm, StringComparison.Ordinal)));
+
+            var pct = goal.RequiredCount > 0
+                ? Math.Min(100.0, Math.Round(completedCount * 100.0 / goal.RequiredCount, 1))
+                : 100.0;
+            var met = completedCount >= goal.RequiredCount;
+            if (met) goalsMet++;
+            percentSum += pct;
+
+            goalItems.Add(new
+            {
+                goalId = goal.Id,
+                procedureName = goal.ProcedureName,
+                description = goal.Description,
+                studentId = goal.StudentId,
+                isIndividual = goal.StudentId.HasValue,
+                requiredCount = goal.RequiredCount,
+                completedCount,
+                percent = pct,
+                isMet = met
+            });
+        }
+
+        var overallPercent = applicableGoals.Count > 0
+            ? Math.Round(percentSum / applicableGoals.Count, 1)
+            : 0.0;
+
+        return (goalItems, goalsMet, overallPercent);
+    }
+
+    private static List<AcademicGoal> ResolveGoalsForStudent(List<AcademicGoal> goals, Guid clinicId, Guid studentId)
+    {
+        var studentGoals = goals
+            .Where(g => g.ClinicId == clinicId && g.StudentId == studentId)
+            .ToList();
+        var overriddenProcedures = studentGoals
+            .Select(g => NormalizeProcedureText(g.ProcedureName))
+            .ToHashSet();
+        var clinicWideGoals = goals
+            .Where(g => g.ClinicId == clinicId &&
+                        !g.StudentId.HasValue &&
+                        !overriddenProcedures.Contains(NormalizeProcedureText(g.ProcedureName)))
+            .ToList();
+
+        return studentGoals
+            .Concat(clinicWideGoals)
+            .OrderBy(g => g.ProcedureName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     /// <summary>
     /// Painel de progresso das metas mínimas por semestre/disciplina:
     /// contabiliza EXCLUSIVAMENTE itens de plano de tratamento com Status == Completed
     /// vinculados a evoluções assinadas por professor (IsSignedByProfessor == true).
+    /// Retorna tanto progresso consolidado por dupla (pairProgress) quanto individual por aluno (studentProgress).
     /// </summary>
     [HttpGet("goals/progress")]
     [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
@@ -396,7 +737,8 @@ public class AcademicController : ControllerBase
             {
                 semester = (object?)null,
                 goals = Array.Empty<object>(),
-                pairProgress = Array.Empty<object>()
+                pairProgress = Array.Empty<object>(),
+                studentProgress = Array.Empty<object>()
             });
         }
 
@@ -408,24 +750,129 @@ public class AcademicController : ControllerBase
         if (!isSupervisor)
         {
             pairs = pairs.Where(p => p.ContainsStudent(currentUserId)).ToList();
+            goals = goals.Where(g => !g.StudentId.HasValue || g.StudentId.Value == currentUserId).ToList();
         }
 
-        if (pairs.Count == 0 || goals.Count == 0)
+        // Consolida a lista única de alunos vinculados (por clínica) a partir das duplas/matrículas e das metas individuais
+        var studentEntriesMap = new Dictionary<(Guid ClinicId, Guid StudentId), StudentProgressKey>();
+        void RegisterStudent(Guid cId, string cName, Guid sId, string sName, string classGroup, string? pairDisplayName)
+        {
+            if (sId == Guid.Empty) return;
+            if (!isSupervisor && sId != currentUserId) return;
+
+            var key = (cId, sId);
+            if (!studentEntriesMap.TryGetValue(key, out var entry))
+            {
+                entry = new StudentProgressKey
+                {
+                    StudentId = sId,
+                    StudentName = string.IsNullOrWhiteSpace(sName) ? "Aluno" : sName.Trim(),
+                    ClinicId = cId,
+                    ClinicName = cName,
+                    ClassGroup = string.IsNullOrWhiteSpace(classGroup) ? "Turma Única" : classGroup.Trim(),
+                    PairDisplayName = pairDisplayName
+                };
+                studentEntriesMap[key] = entry;
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(entry.StudentName) && !string.IsNullOrWhiteSpace(sName))
+                    entry.StudentName = sName.Trim();
+                if (string.IsNullOrWhiteSpace(entry.ClinicName) && !string.IsNullOrWhiteSpace(cName))
+                    entry.ClinicName = cName;
+                if (string.IsNullOrWhiteSpace(entry.PairDisplayName) && !string.IsNullOrWhiteSpace(pairDisplayName))
+                    entry.PairDisplayName = pairDisplayName;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pairDisplayName))
+            {
+                entry.PairDisplayNames.Add(pairDisplayName.Trim());
+            }
+        }
+
+        foreach (var pair in pairs)
+        {
+            var clinicName = pair.Clinic?.Name ?? string.Empty;
+            var isFormalPair = pair.StudentBId.HasValue && pair.StudentBId.Value != Guid.Empty;
+            var pairLabel = isFormalPair ? pair.DisplayName : null;
+
+            RegisterStudent(
+                pair.ClinicId,
+                clinicName,
+                pair.StudentAId,
+                pair.StudentA?.Name ?? pair.DisplayName,
+                pair.ClassGroup,
+                pairLabel);
+
+            if (isFormalPair)
+            {
+                RegisterStudent(
+                    pair.ClinicId,
+                    clinicName,
+                    pair.StudentBId!.Value,
+                    pair.StudentB?.Name ?? pair.DisplayName,
+                    pair.ClassGroup,
+                    pairLabel);
+            }
+        }
+
+        foreach (var goal in goals.Where(g => g.StudentId.HasValue))
+        {
+            RegisterStudent(
+                goal.ClinicId,
+                goal.Clinic?.Name ?? string.Empty,
+                goal.StudentId!.Value,
+                goal.Student?.Name ?? "Aluno",
+                "Individual",
+                null);
+        }
+
+        var studentEntries = studentEntriesMap.Values
+            .OrderBy(e => e.ClinicName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => e.StudentName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if ((pairs.Count == 0 && studentEntries.Count == 0) || goals.Count == 0)
         {
             return Ok(new
             {
                 semester = MapSemester(semester),
                 goals = goals.Select(MapGoal),
-                pairProgress = pairs.Select(p => new
+                pairProgress = pairs.Select(p =>
                 {
-                    pairId = p.Id,
-                    displayName = p.DisplayName,
-                    classGroup = p.ClassGroup,
-                    clinicId = p.ClinicId,
-                    clinicName = p.Clinic?.Name ?? string.Empty,
+                    var memberIds = new HashSet<Guid> { p.StudentAId };
+                    if (p.StudentBId.HasValue && p.StudentBId.Value != Guid.Empty)
+                        memberIds.Add(p.StudentBId.Value);
+                    return new
+                    {
+                        pairId = p.Id,
+                        displayName = p.DisplayName,
+                        classGroup = p.ClassGroup,
+                        clinicId = p.ClinicId,
+                        clinicName = p.Clinic?.Name ?? string.Empty,
+                        studentAId = p.StudentAId,
+                        studentAName = p.StudentA?.Name ?? string.Empty,
+                        studentBId = p.StudentBId,
+                        studentBName = p.StudentB?.Name,
+                        overallPercent = 0.0,
+                        goalsMet = 0,
+                        totalGoals = goals.Count(g => g.ClinicId == p.ClinicId && (!g.StudentId.HasValue || memberIds.Contains(g.StudentId.Value))),
+                        validatedProceduresTotal = 0,
+                        items = Array.Empty<object>()
+                    };
+                }),
+                studentProgress = studentEntries.Select(s => new
+                {
+                    studentId = s.StudentId,
+                    studentName = s.StudentName,
+                    clinicId = s.ClinicId,
+                    clinicName = s.ClinicName,
+                    classGroup = s.ClassGroup,
+                    pairDisplayName = s.PairDisplayName,
                     overallPercent = 0.0,
                     goalsMet = 0,
-                    totalGoals = goals.Count(g => g.ClinicId == p.ClinicId),
+                    totalGoals = ResolveGoalsForStudent(goals, s.ClinicId, s.StudentId).Count,
+                    validatedProceduresTotal = 0,
                     items = Array.Empty<object>()
                 })
             });
@@ -494,125 +941,26 @@ public class AcademicController : ControllerBase
             if (pair.StudentBId.HasValue && pair.StudentBId.Value != Guid.Empty)
                 memberIds.Add(pair.StudentBId.Value);
 
-            var clinicGoals = goals.Where(g => g.ClinicId == pair.ClinicId).ToList();
+            var pairNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(pair.DisplayName))
+                pairNames.Add(pair.DisplayName.Trim());
 
-            // Coleta os TreatmentItems concluídos desta dupla que possuem evolução assinada por professor nesta clínica/semestre
-            var validatedCompletedItems = new List<TreatmentItem>();
-            var seenItemIds = new HashSet<Guid>();
-
-            foreach (var plan in allPlans)
-            {
-                if (!signedEvolutionsByPatient.TryGetValue(plan.PatientId, out var patientSignedEvos))
-                    continue;
-
-                // Evoluções assinadas da clínica da dupla atribuídas a algum membro da dupla (ou cujo ResponsiblePair corresponde à dupla)
-                var pairClinicSignedEvos = patientSignedEvos
-                    .Where(e => e.ClinicId == pair.ClinicId &&
-                                (memberIds.Contains(e.StudentId) ||
-                                 (!string.IsNullOrWhiteSpace(e.ResponsiblePair) &&
-                                  string.Equals(e.ResponsiblePair.Trim(), pair.DisplayName.Trim(), StringComparison.OrdinalIgnoreCase))))
-                    .ToList();
-
-                if (pairClinicSignedEvos.Count == 0)
-                    continue;
-
-                var taggedItemIds = new HashSet<Guid>();
-                var hasUntaggedEvoInPairClinic = false;
-                foreach (var evo in pairClinicSignedEvos)
-                {
-                    if (string.IsNullOrWhiteSpace(evo.Description))
-                    {
-                        hasUntaggedEvoInPairClinic = true;
-                        continue;
-                    }
-                    var matches = ItemTagRegex.Matches(evo.Description);
-                    var matchedAnyValidGuid = false;
-                    foreach (Match m in matches)
-                    {
-                        if (Guid.TryParse(m.Groups[1].Value, out var taggedId))
-                        {
-                            taggedItemIds.Add(taggedId);
-                            matchedAnyValidGuid = true;
-                        }
-                    }
-                    if (!matchedAnyValidGuid)
-                    {
-                        hasUntaggedEvoInPairClinic = true;
-                    }
-                }
-
-                taggedClinicsByPatientItem.TryGetValue(plan.PatientId, out var patientTaggedMap);
-                var isPlanOwnedByPair = memberIds.Contains(plan.CreatedByUserId) ||
-                    (!string.IsNullOrWhiteSpace(plan.ResponsiblePair) &&
-                     string.Equals(plan.ResponsiblePair.Trim(), pair.DisplayName.Trim(), StringComparison.OrdinalIgnoreCase));
-
-                foreach (var item in plan.Items)
-                {
-                    if (item.Status != TreatmentItemStatus.Completed) continue;
-                    var itemTimestamp = item.UpdatedAt ?? item.CreatedAt;
-                    if (itemTimestamp < semester.StartDate || itemTimestamp > semesterEndInclusive) continue;
-
-                    // 1) Correspondência explícita por [item:<id>] em evolução assinada da dupla nesta clínica
-                    var isDirectlyTagged = taggedItemIds.Contains(item.Id);
-
-                    // 2) Fallback para evoluções manuais sem tag [item:<id>]: apenas quando o plano pertence à dupla
-                    // e o item NÃO foi explicitamente tagueado em outra clínica
-                    var taggedOnlyInOtherClinic = !isDirectlyTagged &&
-                        patientTaggedMap != null &&
-                        patientTaggedMap.TryGetValue(item.Id, out var clinicsForItem) &&
-                        clinicsForItem.Count > 0 &&
-                        !clinicsForItem.Contains(pair.ClinicId);
-
-                    var isFallbackValidated = !taggedOnlyInOtherClinic && isPlanOwnedByPair && hasUntaggedEvoInPairClinic;
-
-                    if ((isDirectlyTagged || isFallbackValidated) && seenItemIds.Add(item.Id))
-                    {
-                        validatedCompletedItems.Add(item);
-                    }
-                }
-            }
-
-            var normalizedCompletedNames = validatedCompletedItems
-                .Select(i => NormalizeProcedureText(i.ProcedureName))
+            var clinicGoals = goals
+                .Where(g => g.ClinicId == pair.ClinicId &&
+                            (!g.StudentId.HasValue || memberIds.Contains(g.StudentId.Value)))
                 .ToList();
 
-            var goalItems = new List<object>();
-            var goalsMet = 0;
-            double percentSum = 0;
+            var validatedCompletedItems = CollectValidatedCompletedItems(
+                pair.ClinicId,
+                memberIds,
+                pairNames,
+                allPlans,
+                signedEvolutionsByPatient,
+                taggedClinicsByPatientItem,
+                semester.StartDate,
+                semesterEndInclusive);
 
-            foreach (var goal in clinicGoals)
-            {
-                var normalizedGoalProc = NormalizeProcedureText(goal.ProcedureName);
-                var completedCount = goal.ProcedureName == "*"
-                    ? validatedCompletedItems.Count
-                    : normalizedCompletedNames.Count(procNorm =>
-                        !string.IsNullOrEmpty(procNorm) &&
-                        !string.IsNullOrEmpty(normalizedGoalProc) &&
-                        (procNorm.Contains(normalizedGoalProc, StringComparison.Ordinal) ||
-                         normalizedGoalProc.Contains(procNorm, StringComparison.Ordinal)));
-
-                var pct = goal.RequiredCount > 0
-                    ? Math.Min(100.0, Math.Round(completedCount * 100.0 / goal.RequiredCount, 1))
-                    : 100.0;
-                var met = completedCount >= goal.RequiredCount;
-                if (met) goalsMet++;
-                percentSum += pct;
-
-                goalItems.Add(new
-                {
-                    goalId = goal.Id,
-                    procedureName = goal.ProcedureName,
-                    description = goal.Description,
-                    requiredCount = goal.RequiredCount,
-                    completedCount,
-                    percent = pct,
-                    isMet = met
-                });
-            }
-
-            var overallPercent = clinicGoals.Count > 0
-                ? Math.Round(percentSum / clinicGoals.Count, 1)
-                : 0.0;
+            var (goalItems, goalsMet, overallPercent) = EvaluateGoalsProgress(clinicGoals, validatedCompletedItems);
 
             progressRows.Add(new
             {
@@ -633,11 +981,46 @@ public class AcademicController : ControllerBase
             });
         }
 
+        var studentProgressRows = new List<object>();
+        foreach (var studentEntry in studentEntries)
+        {
+            var applicableGoals = ResolveGoalsForStudent(goals, studentEntry.ClinicId, studentEntry.StudentId);
+            var directIds = new HashSet<Guid> { studentEntry.StudentId };
+
+            var validatedCompletedItems = CollectValidatedCompletedItems(
+                studentEntry.ClinicId,
+                directIds,
+                studentEntry.PairDisplayNames,
+                allPlans,
+                signedEvolutionsByPatient,
+                taggedClinicsByPatientItem,
+                semester.StartDate,
+                semesterEndInclusive);
+
+            var (goalItems, goalsMet, overallPercent) = EvaluateGoalsProgress(applicableGoals, validatedCompletedItems);
+
+            studentProgressRows.Add(new
+            {
+                studentId = studentEntry.StudentId,
+                studentName = studentEntry.StudentName,
+                clinicId = studentEntry.ClinicId,
+                clinicName = studentEntry.ClinicName,
+                classGroup = studentEntry.ClassGroup,
+                pairDisplayName = studentEntry.PairDisplayName,
+                overallPercent,
+                goalsMet,
+                totalGoals = applicableGoals.Count,
+                validatedProceduresTotal = validatedCompletedItems.Count,
+                items = goalItems
+            });
+        }
+
         return Ok(new
         {
             semester = MapSemester(semester),
             goals = goals.Select(MapGoal),
-            pairProgress = progressRows
+            pairProgress = progressRows,
+            studentProgress = studentProgressRows
         });
     }
 
@@ -673,6 +1056,8 @@ public class AcademicController : ControllerBase
         semesterName = g.Semester?.Name ?? string.Empty,
         clinicId = g.ClinicId,
         clinicName = g.Clinic?.Name ?? string.Empty,
+        studentId = g.StudentId,
+        studentName = g.Student?.Name,
         procedureName = g.ProcedureName,
         requiredCount = g.RequiredCount,
         description = g.Description
@@ -688,9 +1073,15 @@ public record SaveStudentPairRequest(
     Guid? StudentBId = null,
     string? DisplayName = null,
     bool IsActive = true);
+public record EnrollClinicStudentsRequest(
+    Guid SemesterId,
+    Guid ClinicId,
+    string? ClassGroup,
+    List<Guid> StudentIds);
 public record SaveAcademicGoalRequest(
     Guid SemesterId,
     Guid ClinicId,
     string ProcedureName,
     int RequiredCount,
-    string? Description = null);
+    string? Description = null,
+    Guid? StudentId = null);

@@ -182,6 +182,12 @@ public sealed class AcademicGoal : Entity
     public Clinic? Clinic { get; private set; }
 
     /// <summary>
+    /// Aluno específico dono desta meta (opcional; quando nulo representa meta geral da clínica).
+    /// </summary>
+    public Guid? StudentId { get; private set; }
+    public User? Student { get; private set; }
+
+    /// <summary>
     /// Nome do procedimento alvo (ou "*" para meta geral de qualquer procedimento concluído e assinado).
     /// </summary>
     public string ProcedureName { get; private set; } = string.Empty;
@@ -195,12 +201,17 @@ public sealed class AcademicGoal : Entity
         Guid clinicId,
         string procedureName,
         int requiredCount,
-        string? description = null)
+        string? description = null,
+        Guid? studentId = null)
     {
         if (semesterId == Guid.Empty)
             throw new InvalidOperationException("Semestre letivo inválido.");
         if (clinicId == Guid.Empty)
             throw new InvalidOperationException("Clínica/disciplina inválida.");
+
+        var normalizedStudentId = studentId.HasValue && studentId.Value != Guid.Empty
+            ? studentId
+            : null;
 
         var normalizedProc = string.IsNullOrWhiteSpace(procedureName) ? "*" : procedureName.Trim();
         if (normalizedProc.Length > 200) normalizedProc = normalizedProc[..200];
@@ -215,13 +226,14 @@ public sealed class AcademicGoal : Entity
         {
             SemesterId = semesterId,
             ClinicId = clinicId,
+            StudentId = normalizedStudentId,
             ProcedureName = normalizedProc,
             RequiredCount = requiredCount,
             Description = cleanDesc
         };
     }
 
-    public void Update(string procedureName, int requiredCount, string? description = null)
+    public void Update(string procedureName, int requiredCount, string? description = null, Guid? studentId = null)
     {
         var normalizedProc = string.IsNullOrWhiteSpace(procedureName) ? "*" : procedureName.Trim();
         if (normalizedProc.Length > 200) normalizedProc = normalizedProc[..200];
@@ -232,6 +244,7 @@ public sealed class AcademicGoal : Entity
         var cleanDesc = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         if (cleanDesc != null && cleanDesc.Length > 500) cleanDesc = cleanDesc[..500];
 
+        StudentId = studentId.HasValue && studentId.Value != Guid.Empty ? studentId : null;
         ProcedureName = normalizedProc;
         RequiredCount = requiredCount;
         Description = cleanDesc;

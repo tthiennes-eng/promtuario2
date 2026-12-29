@@ -129,6 +129,9 @@ public class UserRepository : IUserRepository
                 p.StudentAId == userId || p.StudentBId == userId))
             return true;
 
+        if (await _context.AcademicGoals.AsNoTracking().AnyAsync(g => g.StudentId == userId))
+            return true;
+
         if (await _context.PatientChangeLogs.AsNoTracking().AnyAsync(l => l.UserId == userId))
             return true;
 

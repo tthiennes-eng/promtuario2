@@ -72,6 +72,24 @@ public class AcademicRepository : IAcademicRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task<(int PairsCount, int GoalsCount)> CountSemesterDependenciesAsync(Guid semesterId)
+    {
+        if (semesterId == Guid.Empty) return (0, 0);
+        var pairsCount = await _context.StudentPairs
+            .AsNoTracking()
+            .CountAsync(p => p.SemesterId == semesterId);
+        var goalsCount = await _context.AcademicGoals
+            .AsNoTracking()
+            .CountAsync(g => g.SemesterId == semesterId);
+        return (pairsCount, goalsCount);
+    }
+
+    public async Task DeleteSemesterAsync(AcademicSemester semester)
+    {
+        _context.AcademicSemesters.Remove(semester);
+        await _context.SaveChangesAsync();
+    }
+
     public async Task<IEnumerable<StudentPair>> GetPairsAsync(Guid? semesterId = null, Guid? clinicId = null, bool includeInactive = false)
     {
         var query = _context.StudentPairs
@@ -170,21 +188,25 @@ public class AcademicRepository : IAcademicRepository
         await _context.SaveChangesAsync();
     }
 
-    public async Task<IEnumerable<AcademicGoal>> GetGoalsAsync(Guid? semesterId = null, Guid? clinicId = null)
+    public async Task<IEnumerable<AcademicGoal>> GetGoalsAsync(Guid? semesterId = null, Guid? clinicId = null, Guid? studentId = null)
     {
         var query = _context.AcademicGoals
             .AsNoTracking()
             .Include(g => g.Semester)
             .Include(g => g.Clinic)
+            .Include(g => g.Student)
             .AsQueryable();
 
         if (semesterId.HasValue && semesterId.Value != Guid.Empty)
             query = query.Where(g => g.SemesterId == semesterId.Value);
         if (clinicId.HasValue && clinicId.Value != Guid.Empty)
             query = query.Where(g => g.ClinicId == clinicId.Value);
+        if (studentId.HasValue && studentId.Value != Guid.Empty)
+            query = query.Where(g => g.StudentId == studentId.Value);
 
         return await query
-            .OrderBy(g => g.ProcedureName)
+            .OrderBy(g => g.Student != null ? g.Student.Name : string.Empty)
+            .ThenBy(g => g.ProcedureName)
             .ToListAsync();
     }
 
@@ -193,6 +215,7 @@ public class AcademicRepository : IAcademicRepository
         return await _context.AcademicGoals
             .Include(g => g.Semester)
             .Include(g => g.Clinic)
+            .Include(g => g.Student)
             .FirstOrDefaultAsync(g => g.Id == id);
     }
 

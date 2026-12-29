@@ -1551,4 +1551,181 @@ public class NewFeaturesTests
             () => hub.JoinPatientGroup(patient.Id.ToString()));
         Assert.True(ctx.Aborted);
     }
+
+    [Fact]
+    public async Task AcademicController_DeleteSemester_BlocksWhenPairsOrGoalsExist_AndSucceedsWhenEmpty()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinic = Clinic.CreateBasic("Dentística", "Restauradora", 6, 8, 18);
+        var student = User.Create("Aluno Vínculo", "vinc@ufma.br", "", null, null, null, UserRole.Student);
+        db.Clinics.Add(clinic);
+        db.Users.Add(student);
+        await db.SaveChangesAsync();
+
+        var semester = AcademicSemester.Create("2027.1", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(120), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+
+        var pair = StudentPair.Create(semester.Id, clinic.Id, "Turma A", student.Id, null, student.Name);
+        await academicRepo.AddPairAsync(pair);
+
+        var goal = AcademicGoal.Create(semester.Id, clinic.Id, "Restauração", 3, null, student.Id);
+        await academicRepo.AddGoalAsync(goal);
+
+        var ctrl = new AcademicController(
+            academicRepo,
+            new ClinicRepository(db),
+            new UserRepository(db),
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db),
+            new AppointmentRepository(db),
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        // 1) Bloqueia quando há dupla/aluno E meta vinculados
+        var blockedBoth = Assert.IsType<ConflictObjectResult>(await ctrl.DeleteSemester(semester.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(blockedBoth.Value)))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("pairsCount").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("goalsCount").GetInt32());
+        }
+
+        // 2) Remove a dupla, mas ainda há meta vinculada -> continua bloqueado (409)
+        await academicRepo.DeletePairAsync(pair);
+        var blockedGoal = Assert.IsType<ConflictObjectResult>(await ctrl.DeleteSemester(semester.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(blockedGoal.Value)))
+        {
+            Assert.Equal(0, doc.RootElement.GetProperty("pairsCount").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("goalsCount").GetInt32());
+        }
+
+        // 3) Remove a meta -> exclusão do semestre é permitida (204)
+        await academicRepo.DeleteGoalAsync(goal);
+        Assert.IsType<NoContentResult>(await ctrl.DeleteSemester(semester.Id));
+        Assert.Null(await academicRepo.GetSemesterByIdAsync(semester.Id));
+    }
+
+    [Fact]
+    public async Task AcademicController_EnrollClinicStudents_AndIndividualStudentGoals_TrackPerStudentProgress()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var userRepo = new UserRepository(db);
+        var clinic = Clinic.CreateBasic("Clínica Integrada", "Geral", 6, 8, 18);
+        var prof = User.Create("Prof. Carlos", "carlos.ind@ufma.br", "", null, null, null, UserRole.Professor);
+        var alice = User.Create("Alice Souza", "alice.ind@ufma.br", "", null, null, null, UserRole.Student);
+        var bruno = User.Create("Bruno Lima", "bruno.ind@ufma.br", "", null, null, null, UserRole.Student);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Meta Individual",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1991, 4, 20, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, alice, bruno);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var semester = AcademicSemester.Create("2027.2", DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(100), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+
+        var ctrl = new AcademicController(
+            academicRepo,
+            new ClinicRepository(db),
+            userRepo,
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db),
+            new AppointmentRepository(db),
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        // Rejeita usuário não-aluno
+        var nonStudentRes = await ctrl.EnrollClinicStudents(
+            new EnrollClinicStudentsRequest(semester.Id, clinic.Id, "Turma A", new List<Guid> { prof.Id }));
+        Assert.IsType<BadRequestObjectResult>(nonStudentRes);
+
+        // Vincula Alice e Bruno em lote
+        var enroll1 = Assert.IsType<ObjectResult>(await ctrl.EnrollClinicStudents(
+            new EnrollClinicStudentsRequest(semester.Id, clinic.Id, "Turma A", new List<Guid> { alice.Id, bruno.Id })));
+        Assert.Equal(201, enroll1.StatusCode);
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(enroll1.Value)))
+        {
+            Assert.Equal(2, doc.RootElement.GetProperty("enrolledCount").GetInt32());
+            Assert.Equal(0, doc.RootElement.GetProperty("skippedCount").GetInt32());
+        }
+
+        // Reenvio idempotente ignora já vinculados
+        var enroll2 = Assert.IsType<ObjectResult>(await ctrl.EnrollClinicStudents(
+            new EnrollClinicStudentsRequest(semester.Id, clinic.Id, "Turma A", new List<Guid> { alice.Id, bruno.Id })));
+        Assert.Equal(201, enroll2.StatusCode);
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(enroll2.Value)))
+        {
+            Assert.Equal(0, doc.RootElement.GetProperty("enrolledCount").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("skippedCount").GetInt32());
+        }
+
+        // Metas individuais distintas por aluno
+        var goalAliceRes = Assert.IsType<ObjectResult>(await ctrl.CreateGoal(
+            new SaveAcademicGoalRequest(semester.Id, clinic.Id, "Restauração", 2, "Meta Alice", alice.Id)));
+        Assert.Equal(201, goalAliceRes.StatusCode);
+
+        var goalBrunoRes = Assert.IsType<ObjectResult>(await ctrl.CreateGoal(
+            new SaveAcademicGoalRequest(semester.Id, clinic.Id, "Endodontia", 3, "Meta Bruno", bruno.Id)));
+        Assert.Equal(201, goalBrunoRes.StatusCode);
+
+        // Duplicidade de meta para o mesmo aluno e procedimento retorna 409
+        Assert.IsType<ConflictObjectResult>(await ctrl.CreateGoal(
+            new SaveAcademicGoalRequest(semester.Id, clinic.Id, "restauracao", 5, null, alice.Id)));
+
+        // Plano com 1 Restauração concluída por Alice e 1 Endodontia concluída por Bruno (ambas com evolução assinada)
+        var plan = TreatmentPlan.Create(patient.Id, alice.Id, "Plano Individual");
+        var itemAlice = TreatmentItem.Create(plan.Id, Guid.NewGuid(), "Restauração Resina", 0m, 16, "O");
+        itemAlice.UpdateStatus(TreatmentItemStatus.Completed);
+        var itemBruno = TreatmentItem.Create(plan.Id, Guid.NewGuid(), "Endodontia Molar", 0m, 36, null);
+        itemBruno.UpdateStatus(TreatmentItemStatus.Completed);
+        plan.Items.Add(itemAlice);
+        plan.Items.Add(itemBruno);
+        db.TreatmentPlans.Add(plan);
+
+        var evoAlice = Evolution.Create(patient.Id, alice.Id, prof.Id, clinic.Id, $"Restauração finalizada [item:{itemAlice.Id}]");
+        evoAlice.Sign(prof.Id);
+        var evoBruno = Evolution.Create(patient.Id, bruno.Id, prof.Id, clinic.Id, $"Endodontia finalizada [item:{itemBruno.Id}]");
+        evoBruno.Sign(prof.Id);
+        db.Evolutions.AddRange(evoAlice, evoBruno);
+        await db.SaveChangesAsync();
+
+        // Coordenador enxerga o progresso individual de ambos os alunos
+        var progOk = Assert.IsType<OkObjectResult>(await ctrl.GetGoalsProgress(semester.Id, clinic.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(progOk.Value)))
+        {
+            var studentRows = doc.RootElement.GetProperty("studentProgress");
+            Assert.Equal(2, studentRows.GetArrayLength());
+
+            var aliceRow = studentRows.EnumerateArray().Single(r => r.GetProperty("studentName").GetString() == "Alice Souza");
+            Assert.Equal(1, aliceRow.GetProperty("totalGoals").GetInt32());
+            Assert.Equal(50.0, aliceRow.GetProperty("overallPercent").GetDouble());
+            Assert.Equal("Restauração", aliceRow.GetProperty("items")[0].GetProperty("procedureName").GetString());
+            Assert.Equal(1, aliceRow.GetProperty("items")[0].GetProperty("completedCount").GetInt32());
+            Assert.True(aliceRow.GetProperty("items")[0].GetProperty("isIndividual").GetBoolean());
+
+            var brunoRow = studentRows.EnumerateArray().Single(r => r.GetProperty("studentName").GetString() == "Bruno Lima");
+            Assert.Equal(1, brunoRow.GetProperty("totalGoals").GetInt32());
+            Assert.Equal("Endodontia", brunoRow.GetProperty("items")[0].GetProperty("procedureName").GetString());
+            Assert.Equal(1, brunoRow.GetProperty("items")[0].GetProperty("completedCount").GetInt32());
+            Assert.Equal(3, brunoRow.GetProperty("items")[0].GetProperty("requiredCount").GetInt32());
+        }
+
+        // Aluno autenticado (Alice) vê apenas a si própria e suas próprias metas
+        ctrl.WithUser("Student", alice.Id, alice.Name);
+        var aliceOnlyOk = Assert.IsType<OkObjectResult>(await ctrl.GetGoalsProgress(semester.Id, clinic.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(aliceOnlyOk.Value)))
+        {
+            var studentRows = doc.RootElement.GetProperty("studentProgress");
+            Assert.Equal(1, studentRows.GetArrayLength());
+            Assert.Equal("Alice Souza", studentRows[0].GetProperty("studentName").GetString());
+        }
+
+        // Integridade referencial: usuário com meta individual continua protegido contra exclusão física
+        Assert.True(await userRepo.HasClinicalOrAcademicReferencesAsync(alice.Id));
+    }
 }

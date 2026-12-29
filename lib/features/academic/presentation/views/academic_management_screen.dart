@@ -143,7 +143,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 : TabBarView(
                     controller: _tabController,
                     children: [
-                      _buildGoalsProgressTab(context, state, notifier, clinics, isSupervisor),
+                      _buildGoalsProgressTab(context, state, notifier, clinics, students, isSupervisor),
                       _buildPairsTab(context, state, notifier, clinics, students, isSupervisor),
                       _buildSemestersTab(context, state, notifier, isAdminOrCoord),
                     ],
@@ -235,11 +235,13 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     AcademicState state,
     AcademicViewModel notifier,
     List<Clinic> clinics,
+    List<User> students,
     bool isSupervisor,
   ) {
     final summary = state.progress;
     final goals = summary?.goals ?? const <AcademicGoal>[];
-    final rows = summary?.pairProgress ?? const <StudentPairProgress>[];
+    final studentRows = summary?.studentProgress ?? const <StudentGoalProgress>[];
+    final pairRows = summary?.pairProgress ?? const <StudentPairProgress>[];
     final cs = Theme.of(context).colorScheme;
 
     return ListView(
@@ -250,13 +252,20 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           children: [
             Expanded(
               child: Text(
-                'Produção Mínima Validada (itens concluídos com evolução assinada pelo professor)',
+                'Produção Mínima Validada por Aluno (itens concluídos com evolução assinada pelo professor)',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
             if (isSupervisor && state.selectedSemester != null)
               FilledButton.icon(
-                onPressed: () => _showCreateGoalDialog(context, state.selectedSemester!.id, clinics, notifier),
+                onPressed: () => _showCreateGoalDialog(
+                  context,
+                  state,
+                  clinics,
+                  students,
+                  notifier,
+                  initialClinicId: state.selectedClinicId,
+                ),
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Nova Meta'),
               ),
@@ -268,15 +277,20 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             spacing: 8,
             runSpacing: 8,
             children: goals.map((g) {
+              final hasStudent = g.studentName != null && g.studentName!.isNotEmpty;
+              final labelText = hasStudent
+                  ? '${g.clinicName} • ${g.studentName}: ${g.procedureName} (mín. ${g.requiredCount})'
+                  : '${g.clinicName}: ${g.procedureName} (mín. ${g.requiredCount})';
               return Chip(
-                avatar: const Icon(Icons.flag_outlined, size: 16),
-                label: Text('${g.clinicName}: ${g.procedureName} (mín. ${g.requiredCount})'),
+                avatar: Icon(hasStudent ? Icons.person_outline : Icons.flag_outlined, size: 16),
+                label: Text(labelText),
                 onDeleted: isSupervisor
                     ? () async {
+                        final targetDesc = hasStudent ? 'do aluno ${g.studentName} na clínica ${g.clinicName}' : 'da clínica ${g.clinicName}';
                         final confirmed = await _confirmDelete(
                           context,
                           title: 'Remover Meta',
-                          message: 'Deseja remover a meta "${g.procedureName}" da clínica ${g.clinicName}?',
+                          message: 'Deseja remover a meta "${g.procedureName}" $targetDesc?',
                         );
                         if (!confirmed || !mounted) return;
                         await _runMutation(
@@ -295,22 +309,120 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
               padding: EdgeInsets.all(16),
               child: Text(
                 'Nenhuma meta mínima cadastrada para este semestre/clínica. '
-                'Coordenadores e professores podem cadastrar metas clicando em "Nova Meta".',
+                'Coordenadores e professores podem cadastrar metas individuais por aluno ou gerais clicando em "Nova Meta".',
               ),
             ),
           ),
         const SizedBox(height: 8),
-        if (rows.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Center(
-                child: Text('Nenhuma dupla vinculada a este semestre/clínica para exibir progresso.'),
+        if (studentRows.isNotEmpty)
+          ...studentRows.map((row) {
+            final pctColor = row.overallPercent >= 100
+                ? Colors.green
+                : row.overallPercent >= 50
+                    ? Colors.amber.shade700
+                    : cs.primary;
+            final pairSuffix = (row.pairDisplayName != null && row.pairDisplayName!.isNotEmpty)
+                ? ' • Dupla: ${row.pairDisplayName}'
+                : '';
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                row.studentName,
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                              ),
+                              Text(
+                                '${row.clinicName} • ${row.classGroup}$pairSuffix • ${row.validatedProceduresTotal} procedimento(s) validado(s)',
+                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (isSupervisor && state.selectedSemester != null)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: OutlinedButton.icon(
+                              onPressed: () => _showCreateGoalDialog(
+                                context,
+                                state,
+                                clinics,
+                                students,
+                                notifier,
+                                initialClinicId: row.clinicId,
+                                initialStudentId: row.studentId,
+                              ),
+                              icon: const Icon(Icons.add_task_rounded, size: 16),
+                              label: const Text('+ Meta'),
+                            ),
+                          ),
+                        Chip(
+                          backgroundColor: pctColor.withValues(alpha: 0.14),
+                          label: Text(
+                            '${row.overallPercent.toStringAsFixed(0)}% (${row.goalsMet}/${row.totalGoals})',
+                            style: TextStyle(color: pctColor, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    LinearProgressIndicator(
+                      value: (row.overallPercent / 100.0).clamp(0.0, 1.0),
+                      minHeight: 8,
+                      borderRadius: BorderRadius.circular(6),
+                      color: pctColor,
+                    ),
+                    if (row.items.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      ...row.items.map((item) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  item.isMet ? Icons.check_circle : Icons.radio_button_unchecked,
+                                  size: 18,
+                                  color: item.isMet ? Colors.green : cs.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    item.isIndividual ? '${item.procedureName} (Meta individual)' : item.procedureName,
+                                  ),
+                                ),
+                                Text(
+                                  '${item.completedCount} / ${item.requiredCount}',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: item.isMet ? Colors.green : cs.onSurface,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )),
+                    ] else
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          'Nenhuma meta atribuída a este aluno nesta clínica.',
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          )
-        else
-          ...rows.map((row) {
+            );
+          })
+        else if (pairRows.isNotEmpty)
+          ...pairRows.map((row) {
             final pctColor = row.overallPercent >= 100
                 ? Colors.green
                 : row.overallPercent >= 50
@@ -384,7 +496,16 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 ),
               ),
             );
-          }),
+          })
+        else
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(20),
+              child: Center(
+                child: Text('Nenhum aluno ou dupla vinculado a este semestre/clínica para exibir progresso.'),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -400,26 +521,48 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Expanded(
+            const SizedBox(
+              width: 420,
               child: Text(
-                'Duplas formais sincronizam o nome canônico nos relatórios e compartilham acesso clínico aos pacientes da dupla.',
+                'Vincule os alunos de cada clínica/disciplina individualmente ou em duplas formais para acompanhar metas e acesso clínico.',
                 style: TextStyle(fontSize: 13),
               ),
             ),
             if (isSupervisor && state.selectedSemester != null)
-              FilledButton.icon(
-                onPressed: () => _showCreatePairDialog(
-                  context,
-                  state.selectedSemester!.id,
-                  clinics,
-                  students,
-                  notifier,
-                ),
-                icon: const Icon(Icons.group_add_rounded, size: 18),
-                label: const Text('Nova Dupla'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _showEnrollStudentsDialog(
+                      context,
+                      state,
+                      clinics,
+                      students,
+                      notifier,
+                    ),
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                    label: const Text('Vincular Alunos'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () => _showCreatePairDialog(
+                      context,
+                      state.selectedSemester!.id,
+                      clinics,
+                      students,
+                      notifier,
+                      initialClinicId: state.selectedClinicId,
+                    ),
+                    icon: const Icon(Icons.group_add_rounded, size: 18),
+                    label: const Text('Nova Dupla'),
+                  ),
+                ],
               ),
           ],
         ),
@@ -428,14 +571,20 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
-              child: Center(child: Text('Nenhuma dupla cadastrada para o filtro atual.')),
+              child: Center(child: Text('Nenhum aluno ou dupla cadastrado para o filtro atual.')),
             ),
           )
         else
           ...state.pairs.map((p) => Card(
                 margin: const EdgeInsets.only(bottom: 10),
                 child: ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.groups_outlined)),
+                  leading: CircleAvatar(
+                    child: Icon(
+                      (p.studentBName != null && p.studentBName!.isNotEmpty)
+                          ? Icons.groups_outlined
+                          : Icons.person_outline,
+                    ),
+                  ),
                   title: Text(p.displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text(
                     '${p.clinicName} • ${p.classGroup}\n'
@@ -451,12 +600,12 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                             final confirmed = await _confirmDelete(
                               context,
                               title: 'Remover Dupla',
-                              message: 'Deseja remover a dupla "${p.displayName}" (${p.clinicName})?',
+                              message: 'Deseja remover o vínculo "${p.displayName}" (${p.clinicName})?',
                             );
                             if (!confirmed || !mounted) return;
                             await _runMutation(
                               () => notifier.deletePair(p.id),
-                              successMessage: 'Dupla removida com sucesso.',
+                              successMessage: 'Vínculo acadêmico removido com sucesso.',
                             );
                           },
                         )
@@ -503,20 +652,44 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                   ),
                   title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text('${_dateFormat.format(s.startDate)} até ${_dateFormat.format(s.endDate)}'),
-                  trailing: s.isActive
-                      ? const Chip(
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (s.isActive)
+                        const Chip(
                           label: Text('Ativo'),
                           backgroundColor: Color(0x2222C55E),
                         )
-                      : (isAdminOrCoord
-                          ? OutlinedButton(
-                              onPressed: () => _runMutation(
-                                () => notifier.activateSemester(s.id),
-                                successMessage: 'Semestre ${s.name} definido como ativo.',
-                              ),
-                              child: const Text('Ativar'),
-                            )
-                          : null),
+                      else if (isAdminOrCoord)
+                        OutlinedButton(
+                          onPressed: () => _runMutation(
+                            () => notifier.activateSemester(s.id),
+                            successMessage: 'Semestre ${s.name} definido como ativo.',
+                          ),
+                          child: const Text('Ativar'),
+                        ),
+                      if (isAdminOrCoord) ...[
+                        const SizedBox(width: 4),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          tooltip: 'Remover semestre',
+                          onPressed: () async {
+                            final confirmed = await _confirmDelete(
+                              context,
+                              title: 'Remover Semestre Letivo',
+                              message:
+                                  'Deseja remover o semestre "${s.name}"? A exclusão só será permitida se não houver duplas/alunos ou metas vinculadas.',
+                            );
+                            if (!confirmed || !mounted) return;
+                            await _runMutation(
+                              () => notifier.deleteSemester(s.id),
+                              successMessage: 'Semestre ${s.name} removido com sucesso.',
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               )),
       ],
@@ -533,107 +706,109 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
 
     await showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Novo Semestre Letivo'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Nome (ex.: 2026.2)'),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: ctx,
-                          initialDate: start,
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2040),
-                        );
-                        if (picked != null) {
-                          setDialogState(() {
-                            start = DateTime(picked.year, picked.month, picked.day);
-                            validationError = null;
-                          });
-                        }
-                      },
-                      child: Text('Início: ${_dateFormat.format(start)}'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: ctx,
-                          initialDate: end,
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2040),
-                        );
-                        if (picked != null) {
-                          setDialogState(() {
-                            end = DateTime(picked.year, picked.month, picked.day);
-                            validationError = null;
-                          });
-                        }
-                      },
-                      child: Text('Fim: ${_dateFormat.format(end)}'),
-                    ),
-                  ),
-                ],
-              ),
-              if (validationError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    validationError!,
-                    style: TextStyle(color: Theme.of(ctx).colorScheme.error, fontSize: 12),
-                  ),
+      builder: (ctx) => _DialogControllerOwner(
+        disposables: [nameCtrl],
+        child: StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Novo Semestre Letivo'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Nome (ex.: 2026.2)'),
                 ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Definir como semestre ativo'),
-                value: setActive,
-                onChanged: (v) => setDialogState(() => setActive = v ?? true),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: ctx,
+                            initialDate: start,
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2040),
+                          );
+                          if (picked != null) {
+                            setDialogState(() {
+                              start = DateTime(picked.year, picked.month, picked.day);
+                              validationError = null;
+                            });
+                          }
+                        },
+                        child: Text('Início: ${_dateFormat.format(start)}'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: ctx,
+                            initialDate: end,
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2040),
+                          );
+                          if (picked != null) {
+                            setDialogState(() {
+                              end = DateTime(picked.year, picked.month, picked.day);
+                              validationError = null;
+                            });
+                          }
+                        },
+                        child: Text('Fim: ${_dateFormat.format(end)}'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (validationError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      validationError!,
+                      style: TextStyle(color: Theme.of(ctx).colorScheme.error, fontSize: 12),
+                    ),
+                  ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Definir como semestre ativo'),
+                  value: setActive,
+                  onChanged: (v) => setDialogState(() => setActive = v ?? true),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+              FilledButton(
+                onPressed: () async {
+                  final name = nameCtrl.text.trim();
+                  if (name.isEmpty) {
+                    setDialogState(() => validationError = 'Informe o nome do semestre.');
+                    return;
+                  }
+                  if (!end.isAfter(start)) {
+                    setDialogState(() => validationError = 'A data de término deve ser posterior à data de início.');
+                    return;
+                  }
+                  Navigator.pop(ctx);
+                  await _runMutation(
+                    () => notifier.createSemester(
+                      name: name,
+                      startDate: start,
+                      endDate: end,
+                      isActive: setActive,
+                    ),
+                    successMessage: 'Semestre $name cadastrado com sucesso.',
+                  );
+                },
+                child: const Text('Salvar'),
               ),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-            FilledButton(
-              onPressed: () async {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) {
-                  setDialogState(() => validationError = 'Informe o nome do semestre.');
-                  return;
-                }
-                if (!end.isAfter(start)) {
-                  setDialogState(() => validationError = 'A data de término deve ser posterior à data de início.');
-                  return;
-                }
-                Navigator.pop(ctx);
-                await _runMutation(
-                  () => notifier.createSemester(
-                    name: name,
-                    startDate: start,
-                    endDate: end,
-                    isActive: setActive,
-                  ),
-                  successMessage: 'Semestre $name cadastrado com sucesso.',
-                );
-              },
-              child: const Text('Salvar'),
-            ),
-          ],
         ),
       ),
     );
-    nameCtrl.dispose();
   }
 
   Future<void> _showCreatePairDialog(
@@ -641,176 +816,456 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     String semesterId,
     List<Clinic> clinics,
     List<User> students,
-    AcademicViewModel notifier,
-  ) async {
+    AcademicViewModel notifier, {
+    String? initialClinicId,
+  }) async {
     final activeClinics = clinics.where((c) => c.isActive).toList();
-    String? clinicId = activeClinics.isNotEmpty ? activeClinics.first.id : null;
+    String? clinicId = (initialClinicId != null && activeClinics.any((c) => c.id == initialClinicId))
+        ? initialClinicId
+        : (activeClinics.isNotEmpty ? activeClinics.first.id : null);
     String? studentAId = students.isNotEmpty ? students.first.id : null;
     String? studentBId;
     final classCtrl = TextEditingController(text: 'Turma A');
 
     await showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Nova Dupla / Turma'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  value: clinicId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
-                  items: activeClinics
-                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                      .toList(),
-                  onChanged: (v) => setDialogState(() => clinicId = v),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: classCtrl,
-                  decoration: const InputDecoration(labelText: 'Turma (ex.: Turma A - Manhã)'),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: studentAId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Aluno A (obrigatório)'),
-                  items: students
-                      .map((u) => DropdownMenuItem(value: u.id, child: Text(u.name)))
-                      .toList(),
-                  onChanged: (v) => setDialogState(() {
-                    studentAId = v;
-                    if (studentBId == v) studentBId = null;
-                  }),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String?>(
-                  value: studentBId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Aluno B (opcional)'),
-                  items: [
-                    const DropdownMenuItem<String?>(value: null, child: Text('Atendimento Individual')),
-                    ...students
-                        .where((u) => u.id != studentAId)
-                        .map((u) => DropdownMenuItem<String?>(value: u.id, child: Text(u.name))),
-                  ],
-                  onChanged: (v) => setDialogState(() => studentBId = v),
-                ),
-              ],
+      builder: (ctx) => _DialogControllerOwner(
+        disposables: [classCtrl],
+        child: StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Nova Dupla / Turma'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: clinicId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
+                    items: activeClinics
+                        .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                        .toList(),
+                    onChanged: (v) => setDialogState(() => clinicId = v),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: classCtrl,
+                    decoration: const InputDecoration(labelText: 'Turma (ex.: Turma A - Manhã)'),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: studentAId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Aluno A (obrigatório)'),
+                    items: students
+                        .map((u) => DropdownMenuItem(value: u.id, child: Text(u.name)))
+                        .toList(),
+                    onChanged: (v) => setDialogState(() {
+                      studentAId = v;
+                      if (studentBId == v) studentBId = null;
+                    }),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String?>(
+                    value: studentBId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Aluno B (opcional)'),
+                    items: [
+                      const DropdownMenuItem<String?>(value: null, child: Text('Atendimento Individual')),
+                      ...students
+                          .where((u) => u.id != studentAId)
+                          .map((u) => DropdownMenuItem<String?>(value: u.id, child: Text(u.name))),
+                    ],
+                    onChanged: (v) => setDialogState(() => studentBId = v),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+              FilledButton(
+                onPressed: (clinicId != null && studentAId != null)
+                    ? () async {
+                        final group = classCtrl.text.trim().isEmpty ? 'Turma Única' : classCtrl.text.trim();
+                        Navigator.pop(ctx);
+                        await _runMutation(
+                          () => notifier.createPair(
+                            semesterId: semesterId,
+                            clinicId: clinicId!,
+                            classGroup: group,
+                            studentAId: studentAId!,
+                            studentBId: studentBId,
+                          ),
+                          successMessage: 'Dupla acadêmica cadastrada com sucesso.',
+                        );
+                      }
+                    : null,
+                child: const Text('Cadastrar Dupla'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-            FilledButton(
-              onPressed: (clinicId != null && studentAId != null)
-                  ? () async {
-                      final group = classCtrl.text.trim().isEmpty ? 'Turma Única' : classCtrl.text.trim();
-                      Navigator.pop(ctx);
-                      await _runMutation(
-                        () => notifier.createPair(
-                          semesterId: semesterId,
-                          clinicId: clinicId!,
-                          classGroup: group,
-                          studentAId: studentAId!,
-                          studentBId: studentBId,
-                        ),
-                        successMessage: 'Dupla acadêmica cadastrada com sucesso.',
-                      );
-                    }
-                  : null,
-              child: const Text('Cadastrar Dupla'),
-            ),
-          ],
         ),
       ),
     );
-    classCtrl.dispose();
+  }
+
+  Future<void> _showEnrollStudentsDialog(
+    BuildContext context,
+    AcademicState state,
+    List<Clinic> clinics,
+    List<User> students,
+    AcademicViewModel notifier,
+  ) async {
+    final semesterId = state.selectedSemester?.id;
+    if (semesterId == null) return;
+
+    final activeClinics = clinics.where((c) => c.isActive).toList();
+    String? clinicId = (state.selectedClinicId != null && activeClinics.any((c) => c.id == state.selectedClinicId))
+        ? state.selectedClinicId
+        : (activeClinics.isNotEmpty ? activeClinics.first.id : null);
+    final classCtrl = TextEditingController(text: 'Turma Única');
+    final searchCtrl = TextEditingController();
+    final selectedStudentIds = <String>{};
+
+    Set<String> enrolledInClinic(String? cId) {
+      if (cId == null) return const {};
+      final ids = <String>{};
+      for (final p in state.pairs) {
+        if (p.clinicId == cId && p.isActive) {
+          ids.add(p.studentAId);
+          if (p.studentBId != null && p.studentBId!.isNotEmpty) {
+            ids.add(p.studentBId!);
+          }
+        }
+      }
+      return ids;
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => _DialogControllerOwner(
+        disposables: [classCtrl, searchCtrl],
+        child: StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final alreadyEnrolled = enrolledInClinic(clinicId);
+            final query = searchCtrl.text.trim().toLowerCase();
+            final filteredStudents = students
+                .where((u) => query.isEmpty || u.name.toLowerCase().contains(query) || u.email.toLowerCase().contains(query))
+                .toList()
+              ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+            return AlertDialog(
+              title: const Text('Vincular Alunos à Clínica'),
+              content: SizedBox(
+                width: 440,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      value: clinicId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
+                      items: activeClinics
+                          .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                          .toList(),
+                      onChanged: (v) => setDialogState(() {
+                        clinicId = v;
+                        final enrolled = enrolledInClinic(v);
+                        selectedStudentIds.removeWhere(enrolled.contains);
+                      }),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: classCtrl,
+                      decoration: const InputDecoration(labelText: 'Turma (ex.: Turma A - Manhã)'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: searchCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Filtrar alunos por nome ou e-mail',
+                        prefixIcon: Icon(Icons.search, size: 18),
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setDialogState(() {}),
+                    ),
+                    const SizedBox(height: 10),
+                    if (filteredStudents.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 16),
+                        child: Text('Nenhum usuário com perfil de Aluno encontrado.'),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 260),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: filteredStudents.length,
+                          itemBuilder: (_, index) {
+                            final student = filteredStudents[index];
+                            final isEnrolled = alreadyEnrolled.contains(student.id);
+                            final isChecked = isEnrolled || selectedStudentIds.contains(student.id);
+                            return CheckboxListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              value: isChecked,
+                              title: Text(student.name),
+                              subtitle: Text(
+                                isEnrolled ? 'Já vinculado nesta clínica' : student.email,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isEnrolled ? Colors.green.shade700 : null,
+                                ),
+                              ),
+                              onChanged: isEnrolled
+                                  ? null
+                                  : (checked) => setDialogState(() {
+                                        if (checked == true) {
+                                          selectedStudentIds.add(student.id);
+                                        } else {
+                                          selectedStudentIds.remove(student.id);
+                                        }
+                                      }),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+                FilledButton(
+                  onPressed: (clinicId != null && selectedStudentIds.isNotEmpty)
+                      ? () async {
+                          final group = classCtrl.text.trim().isEmpty ? 'Turma Única' : classCtrl.text.trim();
+                          final ids = selectedStudentIds.toList();
+                          Navigator.pop(ctx);
+                          try {
+                            final res = await notifier.enrollClinicStudents(
+                              semesterId: semesterId,
+                              clinicId: clinicId!,
+                              classGroup: group,
+                              studentIds: ids,
+                            );
+                            if (mounted) {
+                              final msg = res.skippedCount > 0
+                                  ? '${res.enrolledCount} aluno(s) vinculado(s) (${res.skippedCount} já cadastrado(s)).'
+                                  : '${res.enrolledCount} aluno(s) vinculado(s) à clínica com sucesso.';
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(msg), backgroundColor: Colors.green),
+                              );
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(_extractErrorMessage(e)),
+                                  backgroundColor: Colors.red,
+                                  duration: const Duration(seconds: 5),
+                                ),
+                              );
+                            }
+                          }
+                        }
+                      : null,
+                  child: Text('Vincular (${selectedStudentIds.length})'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _showCreateGoalDialog(
     BuildContext context,
-    String semesterId,
+    AcademicState state,
     List<Clinic> clinics,
-    AcademicViewModel notifier,
-  ) async {
+    List<User> students,
+    AcademicViewModel notifier, {
+    String? initialClinicId,
+    String? initialStudentId,
+  }) async {
+    final semesterId = state.selectedSemester?.id;
+    if (semesterId == null) return;
+
     final activeClinics = clinics.where((c) => c.isActive).toList();
-    String? clinicId = activeClinics.isNotEmpty ? activeClinics.first.id : null;
+    String? clinicId = (initialClinicId != null && activeClinics.any((c) => c.id == initialClinicId))
+        ? initialClinicId
+        : (activeClinics.isNotEmpty ? activeClinics.first.id : null);
+
+    // Monta mapa de alunos disponíveis combinando activeUsersLookupProvider e alunos já presentes em pairs/progress
+    final studentMap = <String, String>{
+      for (final u in students) u.id: u.name,
+    };
+    for (final p in state.pairs) {
+      if (p.studentAId.isNotEmpty && p.studentAName.isNotEmpty) {
+        studentMap.putIfAbsent(p.studentAId, () => p.studentAName);
+      }
+      if (p.studentBId != null && p.studentBId!.isNotEmpty && p.studentBName != null && p.studentBName!.isNotEmpty) {
+        studentMap.putIfAbsent(p.studentBId!, () => p.studentBName!);
+      }
+    }
+    for (final s in state.progress?.studentProgress ?? const <StudentGoalProgress>[]) {
+      if (s.studentId.isNotEmpty && s.studentName.isNotEmpty) {
+        studentMap.putIfAbsent(s.studentId, () => s.studentName);
+      }
+    }
+
+    String? selectedStudentId =
+        (initialStudentId != null && studentMap.containsKey(initialStudentId)) ? initialStudentId : null;
     final procCtrl = TextEditingController();
     final reqCtrl = TextEditingController(text: '3');
     final descCtrl = TextEditingController();
 
+    Set<String> enrolledInClinic(String? cId) {
+      if (cId == null) return const {};
+      final ids = <String>{};
+      for (final p in state.pairs) {
+        if (p.clinicId == cId && p.isActive) {
+          ids.add(p.studentAId);
+          if (p.studentBId != null && p.studentBId!.isNotEmpty) {
+            ids.add(p.studentBId!);
+          }
+        }
+      }
+      return ids;
+    }
+
     await showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Nova Meta de Produção Mínima'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  value: clinicId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
-                  items: activeClinics
-                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                      .toList(),
-                  onChanged: (v) => setDialogState(() => clinicId = v),
+      builder: (ctx) => _DialogControllerOwner(
+        disposables: [procCtrl, reqCtrl, descCtrl],
+        child: StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final enrolledIds = enrolledInClinic(clinicId);
+            final orderedStudents = studentMap.entries.toList()
+              ..sort((a, b) {
+                final aEnrolled = enrolledIds.contains(a.key);
+                final bEnrolled = enrolledIds.contains(b.key);
+                if (aEnrolled != bEnrolled) return aEnrolled ? -1 : 1;
+                return a.value.toLowerCase().compareTo(b.value.toLowerCase());
+              });
+
+            return AlertDialog(
+              title: const Text('Nova Meta de Produção Mínima'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      value: clinicId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
+                      items: activeClinics
+                          .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                          .toList(),
+                      onChanged: (v) => setDialogState(() => clinicId = v),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String?>(
+                      value: selectedStudentId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Aluno (individual ou meta geral)'),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Todos os alunos da clínica (Meta geral)'),
+                        ),
+                        ...orderedStudents.map((e) => DropdownMenuItem<String?>(
+                              value: e.key,
+                              child: Text(
+                                enrolledIds.contains(e.key) ? '${e.value} (vinculado)' : e.value,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            )),
+                      ],
+                      onChanged: (v) => setDialogState(() => selectedStudentId = v),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: procCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Procedimento (ou * para qualquer procedimento)',
+                        hintText: 'Ex.: Restauração, Endodontia, Exodontia',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: reqCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Quantidade mínima no semestre'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: descCtrl,
+                      decoration: const InputDecoration(labelText: 'Observação (opcional)'),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: procCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Procedimento (ou * para qualquer procedimento)',
-                    hintText: 'Ex.: Restauração, Endodontia, Exodontia',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: reqCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Quantidade mínima no semestre'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: descCtrl,
-                  decoration: const InputDecoration(labelText: 'Observação (opcional)'),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+                FilledButton(
+                  onPressed: (clinicId != null)
+                      ? () async {
+                          final proc = procCtrl.text.trim();
+                          final req = int.tryParse(reqCtrl.text.trim()) ?? 0;
+                          if (proc.isEmpty || req <= 0) return;
+                          final desc = descCtrl.text.trim();
+                          Navigator.pop(ctx);
+                          await _runMutation(
+                            () => notifier.createGoal(
+                              semesterId: semesterId,
+                              clinicId: clinicId!,
+                              procedureName: proc,
+                              requiredCount: req,
+                              description: desc.isEmpty ? null : desc,
+                              studentId: selectedStudentId,
+                            ),
+                            successMessage: selectedStudentId != null
+                                ? 'Meta individual cadastrada com sucesso.'
+                                : 'Meta cadastrada com sucesso.',
+                          );
+                        }
+                      : null,
+                  child: const Text('Salvar Meta'),
                 ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-            FilledButton(
-              onPressed: (clinicId != null)
-                  ? () async {
-                      final proc = procCtrl.text.trim();
-                      final req = int.tryParse(reqCtrl.text.trim()) ?? 0;
-                      if (proc.isEmpty || req <= 0) return;
-                      final desc = descCtrl.text.trim();
-                      Navigator.pop(ctx);
-                      await _runMutation(
-                        () => notifier.createGoal(
-                          semesterId: semesterId,
-                          clinicId: clinicId!,
-                          procedureName: proc,
-                          requiredCount: req,
-                          description: desc.isEmpty ? null : desc,
-                        ),
-                        successMessage: 'Meta cadastrada com sucesso.',
-                      );
-                    }
-                  : null,
-              child: const Text('Salvar Meta'),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
-    procCtrl.dispose();
-    reqCtrl.dispose();
-    descCtrl.dispose();
   }
+}
+
+/// Garante que TextEditingControllers criados para um diálogo sejam descartados
+/// somente após o término da animação de fechamento da rota (evitando "used after disposed").
+class _DialogControllerOwner extends StatefulWidget {
+  final List<ChangeNotifier> disposables;
+  final Widget child;
+
+  const _DialogControllerOwner({
+    required this.disposables,
+    required this.child,
+  });
+
+  @override
+  State<_DialogControllerOwner> createState() => _DialogControllerOwnerState();
+}
+
+class _DialogControllerOwnerState extends State<_DialogControllerOwner> {
+  @override
+  void dispose() {
+    for (final d in widget.disposables) {
+      d.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
