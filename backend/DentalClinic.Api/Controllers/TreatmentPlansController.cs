@@ -117,9 +117,11 @@ public class TreatmentPlansController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients
-                    .Groups(ClinicHub.ProntuarioGroupsForPatient(patientId))
-                    .SendAsync("ProntuarioUpdated", new
+                await ClinicHub.SendToGroupsAsync(
+                    _hubContext,
+                    ClinicHub.ProntuarioGroupsForPatient(patientId),
+                    "ProntuarioUpdated",
+                    new
                     {
                         patientId,
                         sheetType = "treatment_plan"
@@ -189,7 +191,7 @@ public class TreatmentPlansController : ControllerBase
                         }
                         if (waitEntries.Count > 0 && _hubContext != null)
                         {
-                            await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("WaitListUpdated", new
+                            await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "WaitListUpdated", new
                             {
                                 clinicId = matchingAppt.ClinicId,
                                 patientId = plan.PatientId
@@ -201,7 +203,7 @@ public class TreatmentPlansController : ControllerBase
 
             if (_hubContext != null)
             {
-                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("AppointmentUpdated", new
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "AppointmentUpdated", new
                 {
                     id = finishedApptId,
                     patientId = plan.PatientId,

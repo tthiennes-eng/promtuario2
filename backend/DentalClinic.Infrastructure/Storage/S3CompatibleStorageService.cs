@@ -88,8 +88,10 @@ public sealed class S3CompatibleStorageService : IStorageService
         {
             Content = new ByteArrayContent(payload)
         };
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue(
-            string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType);
+        request.Content.Headers.ContentType =
+            MediaTypeHeaderValue.TryParse(contentType, out var parsedContentType)
+                ? parsedContentType
+                : new MediaTypeHeaderValue("application/octet-stream");
 
         SignRequestV4(request, payload, DateTime.UtcNow);
         using var response = await _httpClient.SendAsync(request);

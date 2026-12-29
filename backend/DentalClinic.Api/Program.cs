@@ -333,6 +333,7 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 var app = builder.Build();
+ClinicHub.ConfigureDistributedBus(app.Services.GetRequiredService<IDistributedRealtimeBus>());
 
 app.UseForwardedHeaders();
 app.UseMiddleware<RequestCorrelationMiddleware>();

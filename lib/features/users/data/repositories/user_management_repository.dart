@@ -207,6 +207,25 @@ class UserManagementRepository implements IUserManagementRepository {
     }
   }
 
+  @override
+  Future<void> deleteUser(String userId) async {
+    if (OfflineDemoSession.isActive) {
+      await (_localDb.delete(_localDb.usersLocal)..where((t) => t.id.equals(userId))).go();
+      return;
+    }
+    try {
+      await _apiClient.instance.delete('/users/$userId');
+      if (OfflinePolicy.isOfflineModeEnabled) {
+        await (_localDb.delete(_localDb.usersLocal)..where((t) => t.id.equals(userId))).go();
+      }
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
+  }
+
   Future<void> _updateLocalCache(List<User> users, {bool replaceAll = false}) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return;
     await _localDb.transaction(() async {

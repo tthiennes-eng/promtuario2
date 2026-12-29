@@ -16,6 +16,7 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
+import 'package:promt/features/users/presentation/views/user_list_screen.dart';
 
 class _TestAuthRepository implements IAuthRepository {
   User currentUser;
@@ -145,11 +146,22 @@ class _TestProceduresRepo implements IProceduresRepository {
 }
 
 class _TestUserRepo implements IUserManagementRepository {
+  final List<User> users;
+  final List<String> deletedUserIds = [];
+
+  _TestUserRepo([List<User>? initialUsers]) : users = List<User>.from(initialUsers ?? const []);
+
   @override
-  Future<List<User>> getUsers({UserRole? role, String? query}) async => const [];
+  Future<List<User>> getUsers({UserRole? role, String? query}) async => List<User>.from(users);
 
   @override
   Future<String> resetPassword(String userId) async => 'Temp!Pass9876';
+
+  @override
+  Future<void> deleteUser(String userId) async {
+    deletedUserIds.add(userId);
+    users.removeWhere((u) => u.id == userId);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -276,6 +288,84 @@ void main() {
       expect(suggestion.waitDays, 12);
       expect(suggestion.compatibilityScore, 3);
       expect(suggestion.compatibilityReason, contains('Compatível'));
+    });
+  });
+
+  group('UserListScreen delete user action', () {
+    testWidgets('shows delete button for other users, confirms and calls deleteUser', (tester) async {
+      const adminUser = User(
+        id: 'u-admin',
+        name: 'Administrador',
+        email: 'admin@ufma.br',
+        role: UserRole.admin,
+      );
+      const studentUser = User(
+        id: 'u-stu',
+        name: 'Aluno Removível',
+        email: 'aluno.del@ufma.br',
+        role: UserRole.aluno,
+      );
+      final userRepo = _TestUserRepo([adminUser, studentUser]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            userManagementRepositoryProvider.overrideWithValue(userRepo),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, adminUser)),
+          ],
+          child: const MaterialApp(home: UserListScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Apenas 1 botão de excluir visível (oculto para o próprio admin logado)
+      final deleteButton = find.byTooltip('Excluir Usuário');
+      expect(deleteButton, findsOneWidget);
+
+      await tester.tap(deleteButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Excluir Usuário'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Excluir'));
+      await tester.pumpAndSettle();
+
+      expect(userRepo.deletedUserIds, ['u-stu']);
+      expect(find.text('Aluno Removível'), findsNothing);
+    });
+  });
+
+  group('AcademicManagementScreen hardening', () {
+    testWidgets('requires confirmation dialog before deleting a student pair', (tester) async {
+      const coordUser = User(
+        id: 'u-coord',
+        name: 'Prof. Coordenador',
+        email: 'coord@ufma.br',
+        role: UserRole.coordenador,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            academicRepositoryProvider.overrideWithValue(_TestAcademicRepository()),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo()),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, coordUser)),
+          ],
+          child: const MaterialApp(home: AcademicManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Duplas & Turmas'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Remover dupla'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remover Dupla'), findsOneWidget);
+
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ana Silva / Bruno Costa'), findsOneWidget);
     });
   });
 }

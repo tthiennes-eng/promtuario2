@@ -190,6 +190,9 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         }
     }
 
+    private const string AtomicIncrExpireLua =
+        "local c = redis.call('INCR', KEYS[1]); if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; return c";
+
     private async Task<long> ExecuteIncrWithTtlAsync(string redisKey, long windowMs, CancellationToken cancellationToken)
     {
         using var client = new TcpClient();
@@ -204,21 +207,18 @@ public sealed class RedisRateLimitStore : IRateLimitStore
             _ = await ReadRespLineAsync(stream, timeoutCts.Token);
         }
 
-        await WriteRespCommandAsync(stream, new[] { "INCR", redisKey }, timeoutCts.Token);
+        await WriteRespCommandAsync(
+            stream,
+            new[] { "EVAL", AtomicIncrExpireLua, "1", redisKey, windowMs.ToString(CultureInfo.InvariantCulture) },
+            timeoutCts.Token);
         var incrReply = await ReadRespLineAsync(stream, timeoutCts.Token);
-        if (!long.TryParse(incrReply, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
-            throw new InvalidOperationException($"Resposta Redis inesperada para INCR: {incrReply}");
-
-        if (count == 1)
-        {
-            await WriteRespCommandAsync(stream, new[] { "PEXPIRE", redisKey, windowMs.ToString(CultureInfo.InvariantCulture) }, timeoutCts.Token);
-            _ = await ReadRespLineAsync(stream, timeoutCts.Token);
-        }
+        if (incrReply == null || !long.TryParse(incrReply, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
+            throw new InvalidOperationException($"Resposta Redis inesperada para EVAL/INCR: {incrReply ?? "<EOF>"}");
 
         return count;
     }
 
-    private async Task<string> SendRedisCommandAsync(string[] args, CancellationToken cancellationToken)
+    private async Task<string?> SendRedisCommandAsync(string[] args, CancellationToken cancellationToken)
     {
         using var client = new TcpClient();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -250,10 +250,11 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         await stream.FlushAsync(ct);
     }
 
-    internal static async Task<string> ReadRespLineAsync(Stream stream, CancellationToken ct)
+    public static async Task<string?> ReadRespLineAsync(Stream stream, CancellationToken ct)
     {
         var line = await ReadRawLineAsync(stream, ct);
-        if (string.IsNullOrEmpty(line)) return string.Empty;
+        if (line == null) return null;
+        if (line.Length == 0) return string.Empty;
         return line[0] switch
         {
             '+' or ':' => line[1..],
@@ -263,7 +264,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         };
     }
 
-    private static async Task<string> ReadBulkStringAsync(Stream stream, string lenStr, CancellationToken ct)
+    private static async Task<string?> ReadBulkStringAsync(Stream stream, string lenStr, CancellationToken ct)
     {
         if (!int.TryParse(lenStr, out var len) || len < 0) return string.Empty;
         var buf = new byte[len + 2];
@@ -271,20 +272,23 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         while (offset < buf.Length)
         {
             var n = await stream.ReadAsync(buf.AsMemory(offset, buf.Length - offset), ct);
-            if (n == 0) break;
+            if (n == 0) return null;
             offset += n;
         }
-        return Encoding.UTF8.GetString(buf, 0, Math.Min(len, offset));
+        return Encoding.UTF8.GetString(buf, 0, len);
     }
 
-    private static async Task<string> ReadRawLineAsync(Stream stream, CancellationToken ct)
+    private static async Task<string?> ReadRawLineAsync(Stream stream, CancellationToken ct)
     {
         var bytes = new List<byte>(64);
         var single = new byte[1];
         while (true)
         {
             var n = await stream.ReadAsync(single.AsMemory(0, 1), ct);
-            if (n == 0) break;
+            if (n == 0)
+            {
+                return bytes.Count == 0 ? null : Encoding.UTF8.GetString(bytes.ToArray());
+            }
             if (single[0] == '\n')
             {
                 if (bytes.Count > 0 && bytes[^1] == '\r')
@@ -410,6 +414,11 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                 while (!stoppingToken.IsCancellationRequested && client.Connected)
                 {
                     var line = await RedisRateLimitStore.ReadRespLineAsync(stream, stoppingToken);
+                    if (line == null)
+                    {
+                        // Conexão TCP encerrada pelo servidor Redis: força reconexão limpa em vez de busy-loop
+                        throw new IOException("Conexão Redis Pub/Sub encerrada pelo servidor (EOF).");
+                    }
                     if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("{", StringComparison.Ordinal))
                         continue;
 

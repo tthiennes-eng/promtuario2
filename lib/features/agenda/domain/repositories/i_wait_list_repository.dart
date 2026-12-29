@@ -19,6 +19,7 @@ abstract class IWaitListRepository {
   Future<List<WaitListSuggestion>> getSuggestions(
     String clinicId, {
     String? procedureName,
+    String? excludePatientId,
     int limit = 5,
   });
 }

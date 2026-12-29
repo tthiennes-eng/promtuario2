@@ -58,9 +58,11 @@ public class EvolutionsController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients
-                    .Groups(ClinicHub.ProntuarioGroupsForPatient(patientId))
-                    .SendAsync("ProntuarioUpdated", new
+                await ClinicHub.SendToGroupsAsync(
+                    _hubContext,
+                    ClinicHub.ProntuarioGroupsForPatient(patientId),
+                    "ProntuarioUpdated",
+                    new
                     {
                         patientId,
                         sheetType = "evolution"

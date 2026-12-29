@@ -493,7 +493,8 @@ public static class DatabaseBootstrap
                     ativo boolean NOT NULL DEFAULT true,
                     criado_em timestamp with time zone NOT NULL DEFAULT now(),
                     atualizado_em timestamp with time zone NULL
-                );" + EnsureIndexSql("duplas_academicas", "ix_duplas_semestre_clinica_a", "IX_duplas_academicas_semestre_id_clinica_id_aluno_a_id", "CREATE INDEX ix_duplas_semestre_clinica_a ON public.duplas_academicas (semestre_id, clinica_id, aluno_a_id);")),
+                );" + EnsureIndexSql("duplas_academicas", "ix_duplas_semestre_clinica_a", "IX_duplas_academicas_semestre_id_clinica_id_aluno_a_id", "CREATE INDEX ix_duplas_semestre_clinica_a ON public.duplas_academicas (semestre_id, clinica_id, aluno_a_id);")
+                    + EnsureIndexSql("duplas_academicas", "ix_duplas_semestre_clinica_b", "IX_duplas_academicas_semestre_id_clinica_id_aluno_b_id", "CREATE INDEX ix_duplas_semestre_clinica_b ON public.duplas_academicas (semestre_id, clinica_id, aluno_b_id);")),
             ("table_metas_academicas", @"
                 CREATE TABLE IF NOT EXISTS public.metas_academicas (
                     id uuid PRIMARY KEY,

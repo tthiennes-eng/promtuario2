@@ -17,4 +17,7 @@ abstract class IUserManagementRepository {
 
   /// Gera uma senha temporária para o usuário e exige troca obrigatória no primeiro login.
   Future<String> resetPassword(String userId);
+
+  /// Exclui permanentemente um usuário sem registros clínicos/acadêmicos vinculados.
+  Future<void> deleteUser(String userId);
 }

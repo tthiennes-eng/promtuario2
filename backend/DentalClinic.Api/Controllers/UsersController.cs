@@ -346,6 +346,68 @@ public class UsersController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// Exclui permanentemente um usuário sem registros clínicos/acadêmicos vinculados.
+    /// Usuários com histórico clínico devem ser apenas desativados para preservação legal do prontuário.
+    /// </summary>
+    [HttpDelete("{id}")]
+    [Authorize(Roles = "Admin,Coordinator")]
+    public async Task<IActionResult> Delete(Guid id)
+    {
+        if (CurrentUserId.HasValue && CurrentUserId.Value == id)
+            return BadRequest(new { message = "Você não pode excluir a própria conta." });
+
+        var user = await _userRepository.GetByIdAsync(id);
+        if (user == null) return NotFound(new { message = "Usuário não encontrado." });
+
+        if (IsCoordinatorOnly && IsAdminUser(user))
+            return Forbid();
+
+        if (IsAdminUser(user) && user.IsActive)
+        {
+            var allUsers = await _userRepository.GetAllAsync();
+            var otherActiveAdmins = allUsers.Count(u => u.Id != id && u.IsActive && IsAdminUser(u));
+            if (otherActiveAdmins == 0)
+                return BadRequest(new { message = "Não é possível excluir o único Administrador ativo do sistema." });
+        }
+
+        if (await _userRepository.HasClinicalOrAcademicReferencesAsync(id))
+        {
+            return Conflict(new
+            {
+                message = "Este usuário possui registros clínicos ou acadêmicos vinculados e não pode ser excluído permanentemente. Desative a conta no interruptor de status para bloquear o acesso preservando o histórico."
+            });
+        }
+
+        try
+        {
+            if (_userSessionRepository != null)
+            {
+                await _userSessionRepository.RevokeAllUserSessionsAsync(id);
+            }
+            await ClinicHub.RevokeUserConnectionsAsync(_hubContext, id);
+
+            await _userRepository.DeleteAsync(user);
+            _logger.LogInformation("Usuário {TargetUserId} excluído por {ActorUserId}.", id, CurrentUserId);
+            return NoContent();
+        }
+        catch (Exception ex)
+        {
+            var root = ex;
+            while (root.InnerException != null) root = root.InnerException;
+            if (root.Message.Contains("23503", StringComparison.OrdinalIgnoreCase) ||
+                root.Message.Contains("foreign key", StringComparison.OrdinalIgnoreCase))
+            {
+                return Conflict(new
+                {
+                    message = "Este usuário possui registros vinculados no banco de dados e não pode ser excluído. Desative a conta para bloquear o acesso."
+                });
+            }
+            _logger.LogError(ex, "Erro ao excluir usuário {TargetUserId}.", id);
+            return StatusCode(500, new { message = "Erro interno ao excluir usuário." });
+        }
+    }
+
     private static string GenerateTemporaryPassword(int length)
     {
         const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";

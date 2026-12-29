@@ -2227,6 +2227,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
       suggestions = await ref.read(waitListRepositoryProvider).getSuggestions(
             freedAppt.clinicId,
             procedureName: freedAppt.procedureName,
+            excludePatientId: freedAppt.patientId,
             limit: 5,
           );
     } catch (_) {

@@ -32,7 +32,13 @@ fi
 CHECKSUM_FILE="${ARCHIVE_ENC}.sha256"
 if [[ -f "${CHECKSUM_FILE}" ]]; then
   echo "[1/4] Verificando integridade SHA-256..."
-  sha256sum -c "${CHECKSUM_FILE}"
+  EXPECTED_SHA="$(awk 'NR==1 {print $1}' "${CHECKSUM_FILE}")"
+  ACTUAL_SHA="$(sha256sum "${ARCHIVE_ENC}" | awk '{print $1}')"
+  if [[ -z "${EXPECTED_SHA}" || "${EXPECTED_SHA}" != "${ACTUAL_SHA}" ]]; then
+    echo "[ERRO] Falha na verificação SHA-256! Esperado: ${EXPECTED_SHA}, obtido: ${ACTUAL_SHA}" >&2
+    exit 1
+  fi
+  echo "[OK] Checksum SHA-256 validado (${ACTUAL_SHA})."
 else
   echo "[AVISO] Arquivo ${CHECKSUM_FILE} não encontrado; prosseguindo sem verificação externa de checksum."
 fi

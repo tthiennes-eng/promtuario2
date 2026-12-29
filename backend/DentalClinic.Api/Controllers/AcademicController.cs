@@ -137,6 +137,9 @@ public class AcademicController : ControllerBase
         return Ok(pairs.Select(MapPair));
     }
 
+    private static bool IsStudentUser(User user) =>
+        user.Role == UserRole.Student || (user.Roles != null && user.Roles.Contains(UserRole.Student));
+
     [HttpPost("pairs")]
     [Authorize(Roles = "Admin,Coordinator,Professor")]
     public async Task<IActionResult> CreatePair([FromBody] SaveStudentPairRequest request)
@@ -151,6 +154,8 @@ public class AcademicController : ControllerBase
         var studentA = await _userRepository.GetByIdAsync(request.StudentAId);
         if (studentA == null || !studentA.IsActive)
             return BadRequest(new { message = "Aluno A não encontrado ou inativo." });
+        if (!IsStudentUser(studentA))
+            return BadRequest(new { message = "O usuário selecionado para Aluno A deve possuir perfil de Aluno." });
 
         User? studentB = null;
         if (request.StudentBId.HasValue && request.StudentBId.Value != Guid.Empty)
@@ -158,6 +163,8 @@ public class AcademicController : ControllerBase
             studentB = await _userRepository.GetByIdAsync(request.StudentBId.Value);
             if (studentB == null || !studentB.IsActive)
                 return BadRequest(new { message = "Aluno B não encontrado ou inativo." });
+            if (!IsStudentUser(studentB))
+                return BadRequest(new { message = "O usuário selecionado para Aluno B deve possuir perfil de Aluno." });
         }
 
         var displayName = !string.IsNullOrWhiteSpace(request.DisplayName)
@@ -194,6 +201,8 @@ public class AcademicController : ControllerBase
         var studentA = await _userRepository.GetByIdAsync(request.StudentAId);
         if (studentA == null || !studentA.IsActive)
             return BadRequest(new { message = "Aluno A não encontrado ou inativo." });
+        if (!IsStudentUser(studentA))
+            return BadRequest(new { message = "O usuário selecionado para Aluno A deve possuir perfil de Aluno." });
 
         User? studentB = null;
         if (request.StudentBId.HasValue && request.StudentBId.Value != Guid.Empty)
@@ -201,6 +210,8 @@ public class AcademicController : ControllerBase
             studentB = await _userRepository.GetByIdAsync(request.StudentBId.Value);
             if (studentB == null || !studentB.IsActive)
                 return BadRequest(new { message = "Aluno B não encontrado ou inativo." });
+            if (!IsStudentUser(studentB))
+                return BadRequest(new { message = "O usuário selecionado para Aluno B deve possuir perfil de Aluno." });
         }
 
         var displayName = !string.IsNullOrWhiteSpace(request.DisplayName)

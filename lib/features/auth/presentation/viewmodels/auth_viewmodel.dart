@@ -50,7 +50,8 @@ class AuthState {
 class AuthViewModel extends StateNotifier<AuthState> {
   AuthViewModel(this.ref) : super(AuthState()) {
     ref.listen<RealtimeService>(realtimeServiceProvider, (_, next) {
-      if (state.user != null && !OfflineDemoSession.isActive) {
+      final currentUser = state.user;
+      if (currentUser != null && !currentUser.mustChangePassword && !OfflineDemoSession.isActive) {
         ref.read(notificationHandlerProvider).init();
         next.init();
       }
@@ -75,9 +76,11 @@ class AuthViewModel extends StateNotifier<AuthState> {
 
     if (user != null) {
       state = state.copyWith(user: user, isInitialized: true, clearError: true);
-      // Inicializa serviços de fundo sem bloquear a entrada do usuário
-      ref.read(realtimeServiceProvider).init();
-      ref.read(notificationHandlerProvider).init();
+      // Inicializa serviços de fundo somente quando o usuário não precisa trocar senha temporária
+      if (!user.mustChangePassword) {
+        ref.read(realtimeServiceProvider).init();
+        ref.read(notificationHandlerProvider).init();
+      }
     } else {
       state = state.copyWith(isInitialized: true);
     }
@@ -192,11 +195,12 @@ class AuthViewModel extends StateNotifier<AuthState> {
       // Define o usuário no estado IMEDIATAMENTE para liberar a tela
       state = state.copyWith(user: user, isLoading: false, clearError: true);
 
-      // Dispara inicializações em segundo plano (Background)
-      // Não usamos 'await' aqui para não travar o carregamento do login
-      ref.read(realtimeServiceProvider).init();
-      ref.read(notificationHandlerProvider).init();
-      ref.read(auditRepositoryProvider).registerAccess(user.id, 'ACCESS');
+      // Dispara inicializações em segundo plano somente quando o usuário já tem senha definitiva
+      if (!user.mustChangePassword) {
+        ref.read(realtimeServiceProvider).init();
+        ref.read(notificationHandlerProvider).init();
+        ref.read(auditRepositoryProvider).registerAccess(user.id, 'ACCESS');
+      }
     } on DioException catch (e) {
       String message = 'Falha na autenticação. Verifique suas credenciais.';
       final statusCode = e.response?.statusCode;
@@ -344,12 +348,16 @@ class AuthViewModel extends StateNotifier<AuthState> {
       newPassword: newPassword,
     );
     state = state.copyWith(user: updatedUser, clearError: true);
-    // Reconecta SignalR com o novo token de sessão após revogação das conexões anteriores
-    unawaited(ref.read(realtimeServiceProvider).stop().then((_) {
-      if (state.user != null) {
-        ref.read(realtimeServiceProvider).init();
-      }
-    }).catchError((_) {}));
+    if (!updatedUser.mustChangePassword) {
+      ref.read(notificationHandlerProvider).init();
+      ref.read(auditRepositoryProvider).registerAccess(updatedUser.id, 'ACCESS');
+      // Reconecta SignalR com o novo token de sessão após revogação das conexões anteriores
+      unawaited(ref.read(realtimeServiceProvider).stop().then((_) {
+        if (state.user != null && !state.user!.mustChangePassword) {
+          ref.read(realtimeServiceProvider).init();
+        }
+      }).catchError((_) {}));
+    }
   }
 
   /// Marca a inicialização como concluída em caso de falha na restauração da sessão.

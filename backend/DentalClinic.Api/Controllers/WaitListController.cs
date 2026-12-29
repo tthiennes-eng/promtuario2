@@ -261,8 +261,11 @@ public class WaitListController : ControllerBase
         {
             try
             {
-                await _hubContext.Clients.Group(DentalClinic.Api.Hubs.ClinicHub.ScheduleGroup)
-                    .SendAsync("WaitListUpdated", new { clinicId = entry.ClinicId, entryId = entry.Id });
+                await DentalClinic.Api.Hubs.ClinicHub.SendToGroupAsync(
+                    _hubContext,
+                    DentalClinic.Api.Hubs.ClinicHub.ScheduleGroup,
+                    "WaitListUpdated",
+                    new { clinicId = entry.ClinicId, entryId = entry.Id });
             }
             catch (Exception hubEx)
             {
@@ -297,8 +300,11 @@ public class WaitListController : ControllerBase
         {
             try
             {
-                await _hubContext.Clients.Group(DentalClinic.Api.Hubs.ClinicHub.ScheduleGroup)
-                    .SendAsync("WaitListUpdated", new { clinicId = entry.ClinicId, entryId = entry.Id, resolved = true });
+                await DentalClinic.Api.Hubs.ClinicHub.SendToGroupAsync(
+                    _hubContext,
+                    DentalClinic.Api.Hubs.ClinicHub.ScheduleGroup,
+                    "WaitListUpdated",
+                    new { clinicId = entry.ClinicId, entryId = entry.Id, resolved = true });
             }
             catch (Exception hubEx)
             {

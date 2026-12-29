@@ -376,7 +376,7 @@ public class PatientsController : ControllerBase
 
             try
             {
-                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientCreated", new { id = patient.Id });
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "PatientCreated", new { id = patient.Id });
             }
             catch (Exception hubEx)
             {
@@ -606,7 +606,7 @@ public class PatientsController : ControllerBase
             }
             if (_hubContext != null)
             {
-                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientUpdated", new { id = updatedPatientId });
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "PatientUpdated", new { id = updatedPatientId });
             }
         }
         catch (Exception hubEx)
@@ -657,7 +657,7 @@ public class PatientsController : ControllerBase
             try
             {
                 await ClinicHub.RevokePatientGroupAllAsync(_hubContext, id);
-                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientDeleted", id);
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "PatientDeleted", id);
             }
             catch (Exception hubEx)
             {

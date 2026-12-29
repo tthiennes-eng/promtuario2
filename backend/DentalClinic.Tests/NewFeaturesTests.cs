@@ -139,6 +139,72 @@ public class NewFeaturesTests
     }
 
     [Fact]
+    public async Task UsersController_Delete_EnforcesRbac_LastAdminGuard_ClinicalReferenceCheck_AndDeletesCleanUser()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var userRepo = new UserRepository(db);
+        var sessionRepo = new TrackingUserSessionRepo();
+        var hasher = new StubHasher();
+
+        var admin = User.Create("Admin Único", "admin.del@ufma.br", "", null, null, null, UserRole.Admin);
+        var coord = User.Create("Coordenador", "coord.del@ufma.br", "", null, null, null, UserRole.Coordinator);
+        var studentClean = User.Create("Aluno Novo", "novo.del@ufma.br", "", null, null, null, UserRole.Student);
+        var studentWithHistory = User.Create("Aluno Com Histórico", "hist.del@ufma.br", "", null, null, null, UserRole.Student);
+        var clinic = Clinic.CreateBasic("Clínica I", "Geral", 4, 8, 18);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Histórico",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+
+        db.Users.AddRange(admin, coord, studentClean, studentWithHistory);
+        db.Clinics.Add(clinic);
+        db.Patients.Add(patient);
+        db.Appointments.Add(Appointment.Create(
+            patient.Id,
+            admin.Id,
+            DateTime.UtcNow.AddDays(1),
+            DateTime.UtcNow.AddDays(1).AddHours(1),
+            clinic.Id,
+            "Consulta",
+            null,
+            studentWithHistory.Id,
+            studentWithHistory.Name));
+        await db.SaveChangesAsync();
+
+        var controller = new UsersController(
+            userRepo,
+            hasher,
+            NullLogger<UsersController>.Instance,
+            sessionRepo);
+
+        // Coordenador NÃO pode excluir Admin
+        controller.WithUser("Coordinator", coord.Id, coord.Name);
+        Assert.IsType<ForbidResult>(await controller.Delete(admin.Id));
+
+        // Auto-exclusão bloqueada
+        Assert.IsType<BadRequestObjectResult>(await controller.Delete(coord.Id));
+
+        // Usuário com histórico clínico retorna 409 Conflict
+        controller.WithUser("Admin", admin.Id, admin.Name);
+        Assert.IsType<ConflictObjectResult>(await controller.Delete(studentWithHistory.Id));
+        Assert.NotNull(await userRepo.GetByIdAsync(studentWithHistory.Id));
+
+        // Usuário sem vínculos clínicos é excluído com sucesso (204 NoContent) e sessões revogadas
+        Assert.IsType<NoContentResult>(await controller.Delete(studentClean.Id));
+        Assert.Null(await userRepo.GetByIdAsync(studentClean.Id));
+        Assert.Contains(studentClean.Id, sessionRepo.RevokedUserIds);
+
+        // Único Admin ativo não pode ser excluído por outro Admin simulado
+        var fakeOtherAdminId = Guid.NewGuid();
+        controller.WithUser("Admin", fakeOtherAdminId, "Outro Admin");
+        Assert.IsType<BadRequestObjectResult>(await controller.Delete(admin.Id));
+    }
+
+    [Fact]
     public async Task PasswordChangeEnforcementMiddleware_BlocksClinicalRoutes_AllowsExemptRoutes()
     {
         var userRepo = new InMemoryUserRepo();
@@ -601,5 +667,113 @@ public class NewFeaturesTests
         Assert.True(fallbackDecision.Allowed);
         var fallbackBlocked = await redisStore.IncrementWindowAsync("stats:u1", 1, TimeSpan.FromMinutes(1));
         Assert.False(fallbackBlocked.Allowed);
+
+        // EOF no stream TCP retorna null em vez de string vazia (evita busy-loop 100% CPU no backplane)
+        using var emptyStream = new MemoryStream(Array.Empty<byte>());
+        var eofResult = await RedisRateLimitStore.ReadRespLineAsync(emptyStream, CancellationToken.None);
+        Assert.Null(eofResult);
+    }
+
+    [Fact]
+    public async Task AuditFixes_ChangePasswordRateLimit_S3ParameterizedMime_AcademicStudentRole_AndAppointmentsPairAccess()
+    {
+        // 1. AuthController.ChangePassword aplica rate-limit por usuário (HTTP 429 após 10 tentativas)
+        var userRepo = new InMemoryUserRepo();
+        var sessionRepo = new TrackingUserSessionRepo();
+        var hasher = new StubHasher();
+        var student = User.Create("Aluno Rate", "rate@ufma.br", "", null, null, null, UserRole.Student);
+        student.SetPasswordHash(hasher.HashPassword("SenhaAtual123!"));
+        await userRepo.AddAsync(student);
+
+        var authService = new AuthService(userRepo, sessionRepo, new StubTokenService(), hasher, NullLogger<AuthService>.Instance);
+        var authCtrl = new AuthController(
+            authService,
+            userRepo,
+            NullLogger<AuthController>.Instance,
+            rateLimitStore: new InMemoryRateLimitStore()).WithUser("Student", student.Id, student.Name);
+
+        for (var i = 0; i < 10; i++)
+        {
+            var r = await authCtrl.ChangePassword(new ChangePasswordRequest("Errada123!", "NovaSenha123!"));
+            Assert.IsType<BadRequestObjectResult>(r);
+        }
+        var throttled = await authCtrl.ChangePassword(new ChangePasswordRequest("Errada123!", "NovaSenha123!"));
+        var statusObj = Assert.IsType<ObjectResult>(throttled);
+        Assert.Equal(StatusCodes.Status429TooManyRequests, statusObj.StatusCode);
+
+        // 2. S3CompatibleStorageService aceita Content-Type parametrizado sem lançar FormatException
+        var handler = new CapturingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var s3Cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Storage:S3:Bucket"] = "sigodonto-test",
+            ["Storage:S3:Endpoint"] = "https://minio.local:9000",
+            ["Storage:S3:Region"] = "us-east-1",
+            ["Storage:S3:AccessKey"] = "AKIAIOSFODNN7EXAMPLE",
+            ["Storage:S3:SecretKey"] = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        }).Build();
+        using var http = new HttpClient(handler);
+        var s3 = new S3CompatibleStorageService(s3Cfg, http);
+        await using var txtStream = new MemoryStream(Encoding.UTF8.GetBytes("laudo"));
+        var uploaded = await s3.UploadFileAsync(txtStream, "laudo.txt", "text/plain; charset=utf-8");
+        Assert.StartsWith("s3://sigodonto-test/", uploaded);
+
+        // 3. AcademicController.CreatePair rejeita usuários sem perfil Student (ex: Professor)
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinic = Clinic.CreateBasic("Dentística", "Desc", 4, 8, 18);
+        var prof = User.Create("Prof. João", "prof.joao@ufma.br", "", null, null, null, UserRole.Professor);
+        var stuA = User.Create("Aluno A", "stua@ufma.br", "", null, null, null, UserRole.Student);
+        var stuB = User.Create("Aluno B", "stub@ufma.br", "", null, null, null, UserRole.Student);
+        var stuC = User.Create("Aluno C", "stuc@ufma.br", "", null, null, null, UserRole.Student);
+        var pat = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Agenda Dupla",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1990, 5, 1, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, stuA, stuB, stuC);
+        db.Patients.Add(pat);
+        await db.SaveChangesAsync();
+
+        var sem = AcademicSemester.Create("2026.2", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(90), isActive: true);
+        await academicRepo.AddSemesterAsync(sem);
+
+        var acadCtrl = new AcademicController(
+            academicRepo,
+            new ClinicRepository(db),
+            new UserRepository(db),
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db),
+            new InMemoryAppointmentRepo(),
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        var nonStudentRes = await acadCtrl.CreatePair(new SaveStudentPairRequest(sem.Id, clinic.Id, "Turma A", prof.Id, stuB.Id));
+        Assert.IsType<BadRequestObjectResult>(nonStudentRes);
+
+        var validPairRes = await acadCtrl.CreatePair(new SaveStudentPairRequest(sem.Id, clinic.Id, "Turma A", stuA.Id, stuB.Id));
+        var createdPair = Assert.IsType<ObjectResult>(validPairRes);
+        Assert.Equal(201, createdPair.StatusCode);
+
+        // 4. AppointmentsController libera GetById e RegisterStart para parceiro ativo da dupla (stuB) e bloqueia stuC
+        var appt = Appointment.Create(pat.Id, prof.Id, DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2), clinic.Id, "Restauração", null, stuA.Id, stuA.Name);
+        var apptRepo = new InMemoryAppointmentRepo(appt);
+        var apptCtrl = new AppointmentsController(
+            apptRepo,
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            null!,
+            academicRepository: academicRepo);
+
+        apptCtrl.WithUser("Student", stuB.Id, stuB.Name);
+        Assert.IsType<OkObjectResult>(await apptCtrl.GetById(appt.Id));
+        Assert.IsType<NoContentResult>(await apptCtrl.RegisterStart(appt.Id));
+
+        apptCtrl.WithUser("Student", stuC.Id, stuC.Name);
+        Assert.IsType<ForbidResult>(await apptCtrl.GetById(appt.Id));
     }
 }

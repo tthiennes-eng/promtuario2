@@ -93,6 +93,12 @@ class UserManagementViewModel extends StateNotifier<AsyncValue<List<User>>> {
     }
     return temporaryPassword;
   }
+
+  Future<void> deleteUser(String userId) async {
+    await ref.read(userManagementRepositoryProvider).deleteUser(userId);
+    if (!mounted) return;
+    await _loadCurrentFilters(showLoading: false);
+  }
 }
 
 final userManagementViewModelProvider = StateNotifierProvider<UserManagementViewModel, AsyncValue<List<User>>>((ref) {

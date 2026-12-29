@@ -248,19 +248,36 @@ public class AuthController : ControllerBase
         return Ok(result.Data);
     }
 
+    private static readonly TimeSpan ChangePasswordRateWindow = TimeSpan.FromMinutes(15);
+    private const int ChangePasswordMaxPerWindow = 10;
+
     /// <summary>
     /// Permite ao usuário autenticado alterar a própria senha, revogando todas as sessões antigas
-    /// e retornando novos tokens de sessão ativa.
+    /// e retornando novos tokens de sessão ativa (com controle de taxa por usuário).
     /// </summary>
     [Authorize]
     [HttpPost("change-password")]
     [ProducesResponseType(typeof(TokenDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
     {
         var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
             return Unauthorized();
+
+        var rateKey = $"changepw:user:{userId:D}";
+        var quota = await _rateLimitStore.IncrementWindowAsync(rateKey, ChangePasswordMaxPerWindow, ChangePasswordRateWindow);
+        if (!quota.Allowed)
+        {
+            if (quota.FirstThrottleHit)
+            {
+                await TryWriteAuthAuditAsync(userId, "PASSWORD_CHANGE_THROTTLED", JsonSerializer.Serialize(new { userId }));
+            }
+            return StatusCode(
+                StatusCodes.Status429TooManyRequests,
+                new { message = "Muitas tentativas de alteração de senha. Aguarde alguns minutos e tente novamente." });
+        }
 
         var clientIp = ResolveClientIp();
         var result = await _authService.ChangePasswordAsync(
@@ -275,6 +292,7 @@ public class AuthController : ControllerBase
             return BadRequest(new { message = result.Message });
         }
 
+        await _rateLimitStore.ResetAsync(rateKey);
         await ClinicHub.RevokeUserConnectionsAsync(_hubContext, userId);
         await TryWriteAuthAuditAsync(userId, "PASSWORD_CHANGED", JsonSerializer.Serialize(new { userId }));
         return Ok(result.Data);

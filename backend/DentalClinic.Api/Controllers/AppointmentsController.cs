@@ -33,6 +33,7 @@ public class AppointmentsController : ControllerBase
     private readonly IWaitListRepository? _waitListRepository;
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
     private readonly IProntuarioRepository? _prontuarioRepository;
+    private readonly IAcademicRepository? _academicRepository;
 
     public AppointmentsController(
         IAppointmentRepository appointmentRepository,
@@ -43,7 +44,8 @@ public class AppointmentsController : ControllerBase
         IHubContext<ClinicHub> hubContext,
         IWaitListRepository? waitListRepository = null,
         ITreatmentPlanRepository? treatmentPlanRepository = null,
-        IProntuarioRepository? prontuarioRepository = null)
+        IProntuarioRepository? prontuarioRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _userRepository = userRepository;
@@ -54,6 +56,24 @@ public class AppointmentsController : ControllerBase
         _waitListRepository = waitListRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
         _prontuarioRepository = prontuarioRepository;
+        _academicRepository = academicRepository;
+    }
+
+    private async Task<HashSet<Guid>> GetEligibleStudentIdsAsync(Guid? currentUserId)
+    {
+        var ids = new HashSet<Guid>();
+        if (!currentUserId.HasValue || currentUserId.Value == Guid.Empty)
+            return ids;
+        ids.Add(currentUserId.Value);
+        if (_academicRepository != null)
+        {
+            var partners = await _academicRepository.GetActivePartnerStudentIdsAsync(currentUserId.Value);
+            foreach (var partnerId in partners)
+            {
+                if (partnerId != Guid.Empty) ids.Add(partnerId);
+            }
+        }
+        return ids;
     }
 
     private sealed class CompositeLockReleaser : IDisposable
@@ -234,7 +254,7 @@ public class AppointmentsController : ControllerBase
                               !appointment.StudentId.HasValue &&
                               appointment.Status == AppointmentStatus.Arrived;
 
-        if (!IsStudentAllowedForAppointment(appointment) && !isClaimableOpen)
+        if (!await IsStudentAllowedForAppointmentAsync(appointment) && !isClaimableOpen)
             return Forbid();
 
         string? clinicName = null;
@@ -278,6 +298,9 @@ public class AppointmentsController : ControllerBase
                             User.IsInRole("Student") &&
                             !CanManageSchedule();
         var currentUserId = GetCurrentUserId();
+        var eligibleStudentIds = isStudentOnly
+            ? await GetEligibleStudentIdsAsync(currentUserId)
+            : new HashSet<Guid>();
 
         var responses = new List<AppointmentResponse>();
         foreach (var a in appointments)
@@ -289,10 +312,10 @@ public class AppointmentsController : ControllerBase
                 continue;
             }
 
-            // Aluno só vê seus próprios agendamentos (completos) ou agendamentos em aberto com chegada registrada
-            // (para poder clicar em "Assumir Atendimento"), sem expor notas clínicas.
-            var isOwn = currentUserId.HasValue && a.StudentId == currentUserId.Value;
-            if (isOwn)
+            // Aluno vê seus próprios agendamentos e os da dupla acadêmica ativa (completos)
+            // ou agendamentos em aberto com chegada registrada (para assumir atendimento), sem expor notas clínicas.
+            var isOwnOrPartner = a.StudentId.HasValue && eligibleStudentIds.Contains(a.StudentId.Value);
+            if (isOwnOrPartner)
             {
                 responses.Add(new AppointmentResponse(a, cName));
                 continue;
@@ -326,6 +349,9 @@ public class AppointmentsController : ControllerBase
             && !DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
             && !DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
         var currentStudentId = GetCurrentUserId();
+        var eligibleStudentIds = isStudentOnly
+            ? await GetEligibleStudentIdsAsync(currentStudentId)
+            : new HashSet<Guid>();
 
         var allActivePatients = (await _patientRepository.GetAllOrderedByRegistrationAsync())
             .Where(p => p.IsActive)
@@ -341,7 +367,7 @@ public class AppointmentsController : ControllerBase
         if (isStudentOnly)
         {
             studentLinkedIds = await DentalClinic.Api.Infrastructure.PatientAccessGuard.GetLinkedPatientIdsForStudentAsync(
-                User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
+                User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _academicRepository);
             claimableArrivedIds = await _appointmentRepository.GetUnassignedArrivedPatientIdsAsync(effectiveClinicId);
         }
 
@@ -421,9 +447,9 @@ public class AppointmentsController : ControllerBase
                             a.Status == AppointmentStatus.InProgress)
                 .OrderBy(a =>
                 {
-                    if (isStudentOnly && currentStudentId.HasValue)
+                    if (isStudentOnly && eligibleStudentIds.Count > 0)
                     {
-                        if (a.StudentId == currentStudentId.Value) return 0;
+                        if (a.StudentId.HasValue && eligibleStudentIds.Contains(a.StudentId.Value)) return 0;
                         if (a.Status == AppointmentStatus.Arrived &&
                             (!a.StudentId.HasValue || a.StudentId.Value == Guid.Empty))
                             return 1;
@@ -445,12 +471,12 @@ public class AppointmentsController : ControllerBase
             var lastCompleted = completedAppts.FirstOrDefault();
 
             plansByPatient.TryGetValue(patient.Id, out var patientPlans);
-            var isLinkedToStudent = !isStudentOnly || (currentStudentId.HasValue && (
+            var isLinkedToStudent = !isStudentOnly || (eligibleStudentIds.Count > 0 && (
                 (studentLinkedIds?.Contains(patient.Id) ?? false) ||
                 allPatientAppts.Any(a =>
-                    a.StudentId == currentStudentId.Value &&
+                    a.StudentId.HasValue && eligibleStudentIds.Contains(a.StudentId.Value) &&
                     DentalClinic.Api.Infrastructure.PatientAccessGuard.IsGrantingAppointmentStatus(a.Status)) ||
-                (patientPlans?.Any(p => p.CreatedByUserId == currentStudentId.Value) ?? false)));
+                (patientPlans?.Any(p => eligibleStudentIds.Contains(p.CreatedByUserId)) ?? false)));
 
             var isClaimableByStudent = nextAppt != null
                 && nextAppt.Status == AppointmentStatus.Arrived
@@ -722,7 +748,7 @@ public class AppointmentsController : ControllerBase
             if (_hubContext != null)
             {
                 // Envia apenas metadados sem PII para o grupo autenticado da agenda (HIGH-11)
-                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("AppointmentCreated", new
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "AppointmentCreated", new
                 {
                     id = created.Id,
                     clinicId = created.ClinicId,
@@ -810,7 +836,7 @@ public class AppointmentsController : ControllerBase
         {
             if (_hubContext != null)
             {
-                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("AppointmentUpdated", new
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "AppointmentUpdated", new
                 {
                     id = appointmentId
                 });
@@ -835,14 +861,17 @@ public class AppointmentsController : ControllerBase
                User.IsInRole("Secretary");
     }
 
-    private bool IsStudentAllowedForAppointment(Appointment appointment)
+    private async Task<bool> IsStudentAllowedForAppointmentAsync(Appointment appointment)
     {
         if (CanManageSchedule()) return true;
         if (User?.Identity?.IsAuthenticated != true) return false;
         // Impede aluno de manipular agendamentos sem aluno atribuído (HIGH-09)
         if (!appointment.StudentId.HasValue || appointment.StudentId.Value == Guid.Empty) return false;
         var rawUserId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        return Guid.TryParse(rawUserId, out var currentUserId) && currentUserId == appointment.StudentId.Value;
+        if (!Guid.TryParse(rawUserId, out var currentUserId)) return false;
+        if (currentUserId == appointment.StudentId.Value) return true;
+        var eligibleIds = await GetEligibleStudentIdsAsync(currentUserId);
+        return eligibleIds.Contains(appointment.StudentId.Value);
     }
 
     private static bool HasRole(User user, UserRole role) =>
@@ -987,7 +1016,7 @@ public class AppointmentsController : ControllerBase
             }
             if (_hubContext != null)
             {
-                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("WaitListUpdated", new { clinicId, patientId });
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "WaitListUpdated", new { clinicId, patientId });
             }
         }
         catch (Exception ex)
@@ -1065,7 +1094,7 @@ public class AppointmentsController : ControllerBase
             if (_hubContext != null)
             {
                 // Não envia nome completo (PII) em broadcast amplo — apenas identificadores/clínica (HIGH-11)
-                await _hubContext.Clients.Group(ClinicHub.ScheduleGroup).SendAsync("PatientArrived", new
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "PatientArrived", new
                 {
                     appointmentId = appointment.Id,
                     clinicId = appointment.ClinicId,
@@ -1112,7 +1141,7 @@ public class AppointmentsController : ControllerBase
 
                 if (appointment.IsTerminalStatus)
                     return Conflict(new { message = "Não é possível iniciar um agendamento concluído, cancelado ou com falta." });
-                if (!IsStudentAllowedForAppointment(appointment))
+                if (!await IsStudentAllowedForAppointmentAsync(appointment))
                     return Forbid();
 
                 var inactiveErr = await ValidateActivePatientAndClinicAsync(appointment.PatientId, appointment.ClinicId, "iniciar atendimento");
@@ -1161,7 +1190,7 @@ public class AppointmentsController : ControllerBase
 
                 if (appointment.IsTerminalStatus)
                     return Conflict(new { message = "Não é possível finalizar um agendamento concluído, cancelado ou com falta." });
-                if (!IsStudentAllowedForAppointment(appointment))
+                if (!await IsStudentAllowedForAppointmentAsync(appointment))
                     return Forbid();
 
                 var inactiveErr = await ValidateActivePatientAndClinicAsync(appointment.PatientId, appointment.ClinicId, "finalizar atendimento");

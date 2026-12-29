@@ -152,8 +152,10 @@ class WaitListRepository implements IWaitListRepository {
   Future<List<WaitListSuggestion>> getSuggestions(
     String clinicId, {
     String? procedureName,
+    String? excludePatientId,
     int limit = 5,
   }) async {
+    final trimmedExclude = excludePatientId?.trim();
     if (!OfflineDemoSession.isActive) {
       try {
         final response = await _apiClient.instance.get(
@@ -161,6 +163,8 @@ class WaitListRepository implements IWaitListRepository {
           queryParameters: {
             if (procedureName != null && procedureName.trim().isNotEmpty)
               'procedure': procedureName.trim(),
+            if (trimmedExclude != null && trimmedExclude.isNotEmpty)
+              'excludePatientId': trimmedExclude,
             'limit': limit,
           },
         );
@@ -168,6 +172,7 @@ class WaitListRepository implements IWaitListRepository {
         return list
             .whereType<Map>()
             .map((m) => WaitListSuggestion.fromJson(Map<String, dynamic>.from(m)))
+            .where((s) => trimmedExclude == null || trimmedExclude.isEmpty || s.patientId != trimmedExclude)
             .toList();
       } on DioException catch (e) {
         final status = e.response?.statusCode;
@@ -183,7 +188,9 @@ class WaitListRepository implements IWaitListRepository {
     }
 
     // Fallback local (desktop offline / modo demo): ranqueia entradas da clínica
-    final entries = await getWaitListByClinic(clinicId);
+    final entries = (await getWaitListByClinic(clinicId))
+        .where((e) => trimmedExclude == null || trimmedExclude.isEmpty || e.patientId != trimmedExclude)
+        .toList();
     final now = DateTime.now();
     final procNorm = procedureName?.trim().toLowerCase() ?? '';
     final scored = entries.map((e) {

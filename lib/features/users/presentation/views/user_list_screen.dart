@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -45,6 +46,75 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
         ref.read(userManagementViewModelProvider.notifier).search(value);
       }
     });
+  }
+
+  String _extractErrorMessage(Object error, String fallback) {
+    if (error is DioException) {
+      final data = error.response?.data;
+      if (data is Map) {
+        final msg = (data['message'] ?? data['Message'])?.toString().trim();
+        if (msg != null && msg.isNotEmpty) return msg;
+      } else if (data is String && data.trim().isNotEmpty) {
+        return data.trim();
+      }
+    }
+    return fallback;
+  }
+
+  Future<void> _confirmAndDeleteUser(BuildContext context, User user) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.delete_forever_rounded, color: Colors.red),
+            SizedBox(width: 8),
+            Expanded(child: Text('Excluir Usuário')),
+          ],
+        ),
+        content: Text(
+          'Deseja excluir permanentemente o usuário ${user.name} (${user.email})?\n\n'
+          'Esta ação não pode ser desfeita. Caso o usuário já possua registros clínicos ou acadêmicos '
+          'vinculados, a exclusão será bloqueada automaticamente e você poderá apenas desativar a conta.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await ref.read(userManagementViewModelProvider.notifier).deleteUser(user.id);
+      if (mounted) {
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(
+            content: Text('Usuário ${user.name} excluído com sucesso.'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        final msg = _extractErrorMessage(e, 'Erro ao excluir usuário: $e');
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _confirmAndResetPassword(BuildContext context, User user) async {
@@ -145,7 +215,7 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
       if (mounted) {
         ScaffoldMessenger.of(this.context).showSnackBar(
           SnackBar(
-            content: Text('Erro ao redefinir senha: $e'),
+            content: Text(_extractErrorMessage(e, 'Erro ao redefinir senha: $e')),
             backgroundColor: Colors.red,
           ),
         );
@@ -262,12 +332,18 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (canModifyUser && !isSelf)
+                              if (canModifyUser && !isSelf) ...[
                                 IconButton(
                                   icon: const Icon(Icons.lock_reset_rounded),
                                   tooltip: 'Redefinir Senha (gerar temporária)',
                                   onPressed: () => _confirmAndResetPassword(context, user),
                                 ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                  tooltip: 'Excluir Usuário',
+                                  onPressed: () => _confirmAndDeleteUser(context, user),
+                                ),
+                              ],
                               Switch(
                                 value: user.isActive,
                                 onChanged: (canModifyUser && !isSelf)

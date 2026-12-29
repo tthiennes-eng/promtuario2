@@ -169,9 +169,11 @@ public class AnexosController : ControllerBase
         if (_hubContext == null) return;
         try
         {
-            await _hubContext.Clients
-                .Groups(ClinicHub.ProntuarioGroupsForPatient(pacienteId))
-                .SendAsync("ProntuarioUpdated", new { patientId = pacienteId, sheetType = "exam" });
+            await ClinicHub.SendToGroupsAsync(
+                _hubContext,
+                ClinicHub.ProntuarioGroupsForPatient(pacienteId),
+                "ProntuarioUpdated",
+                new { patientId = pacienteId, sheetType = "exam" });
         }
         catch (Exception ex)
         {
@@ -378,9 +380,9 @@ public class AnexosController : ControllerBase
             }
             if (!IsInlineSafeExtension(ext))
             {
-                return File(remoteStream, contentType, fileDownloadName: Path.GetFileName(anexo.Nome), enableRangeProcessing: true);
+                return File(remoteStream, contentType, fileDownloadName: Path.GetFileName(anexo.Nome), enableRangeProcessing: remoteStream.CanSeek);
             }
-            return File(remoteStream, contentType, enableRangeProcessing: true);
+            return File(remoteStream, contentType, enableRangeProcessing: remoteStream.CanSeek);
         }
 
         var safeFileName = Path.GetFileName(anexo.Url);

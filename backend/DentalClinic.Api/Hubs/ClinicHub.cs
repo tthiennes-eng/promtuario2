@@ -38,6 +38,51 @@ public class ClinicHub : Hub
     public static IReadOnlyList<string> ProntuarioGroupsForPatient(Guid patientId) =>
         new[] { PatientGroup(patientId), SupervisorsGroup };
 
+    private static IDistributedRealtimeBus _distributedBus = new NoOpDistributedRealtimeBus();
+
+    public static void ConfigureDistributedBus(IDistributedRealtimeBus? bus)
+    {
+        _distributedBus = bus ?? new NoOpDistributedRealtimeBus();
+    }
+
+    public static Task PublishDistributedGroupEventAsync(
+        string groupName,
+        string method,
+        object payload,
+        CancellationToken cancellationToken = default) =>
+        _distributedBus.PublishGroupEventAsync(groupName, method, payload, cancellationToken);
+
+    public static async Task SendToGroupAsync(
+        IHubContext<ClinicHub>? hubContext,
+        string groupName,
+        string method,
+        object payload,
+        CancellationToken cancellationToken = default)
+    {
+        if (hubContext != null)
+        {
+            await hubContext.Clients.Group(groupName).SendAsync(method, payload, cancellationToken);
+        }
+        await _distributedBus.PublishGroupEventAsync(groupName, method, payload, cancellationToken);
+    }
+
+    public static async Task SendToGroupsAsync(
+        IHubContext<ClinicHub>? hubContext,
+        IReadOnlyList<string> groupNames,
+        string method,
+        object payload,
+        CancellationToken cancellationToken = default)
+    {
+        if (hubContext != null && groupNames.Count > 0)
+        {
+            await hubContext.Clients.Groups(groupNames).SendAsync(method, payload, cancellationToken);
+        }
+        foreach (var group in groupNames)
+        {
+            await _distributedBus.PublishGroupEventAsync(group, method, payload, cancellationToken);
+        }
+    }
+
     private static void RegisterConnection(Guid userId, string connectionId, HubCallerContext context)
     {
         lock (ConnectionRegistryLock)
@@ -593,11 +638,13 @@ public class ClinicHub : Hub
             }
         }
 
-        await Clients.OthersInGroup(PatientGroup(parsedId)).SendAsync("ReceiveOdontogramUpdate", new
+        var eventPayload = new
         {
             patientId = parsedId,
             updatedBy = senderId,
             data = updateData
-        });
+        };
+        await Clients.OthersInGroup(PatientGroup(parsedId)).SendAsync("ReceiveOdontogramUpdate", eventPayload);
+        await PublishDistributedGroupEventAsync(PatientGroup(parsedId), "ReceiveOdontogramUpdate", eventPayload);
     }
 }

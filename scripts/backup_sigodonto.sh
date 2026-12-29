@@ -84,7 +84,7 @@ CHECKSUM_FILE="${ARCHIVE_ENC}.sha256"
 tar -cf - -C "${WORK_DIR}" database.dump uploads.tar.gz manifest.json \
   | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -out "${ARCHIVE_ENC}"
 
-sha256sum "${ARCHIVE_ENC}" > "${CHECKSUM_FILE}"
+(cd "${BACKUP_DIR}" && sha256sum "$(basename "${ARCHIVE_ENC}")") > "${CHECKSUM_FILE}"
 chmod 600 "${ARCHIVE_ENC}" "${CHECKSUM_FILE}"
 
 echo "[$(date -u +%FT%TZ)] Backup local gerado: ${ARCHIVE_ENC} ($(du -h "${ARCHIVE_ENC}" | awk '{print $1}'))"

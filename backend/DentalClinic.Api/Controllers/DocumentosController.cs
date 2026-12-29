@@ -66,9 +66,11 @@ public class DocumentosController : ControllerBase
         if (_hubContext == null) return;
         try
         {
-            await _hubContext.Clients
-                .Groups(ClinicHub.ProntuarioGroupsForPatient(patientId))
-                .SendAsync("ProntuarioUpdated", new { patientId, sheetType });
+            await ClinicHub.SendToGroupsAsync(
+                _hubContext,
+                ClinicHub.ProntuarioGroupsForPatient(patientId),
+                "ProntuarioUpdated",
+                new { patientId, sheetType });
         }
         catch (Exception ex)
         {

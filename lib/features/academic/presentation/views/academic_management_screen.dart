@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -35,6 +36,62 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  String _extractErrorMessage(Object error) {
+    if (error is DioException) {
+      final data = error.response?.data;
+      if (data is Map) {
+        final msg = (data['message'] ?? data['Message'])?.toString().trim();
+        if (msg != null && msg.isNotEmpty) return msg;
+      } else if (data is String && data.trim().isNotEmpty) {
+        return data.trim();
+      }
+    }
+    return error.toString().replaceFirst('Exception: ', '');
+  }
+
+  Future<void> _runMutation(
+    Future<void> Function() action, {
+    required String successMessage,
+  }) async {
+    try {
+      await action();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(successMessage), backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_extractErrorMessage(e)),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<bool> _confirmDelete(BuildContext context, {required String title, required String message}) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remover'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
   }
 
   @override
@@ -104,6 +161,15 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     List<Clinic> clinics,
   ) {
     final cs = Theme.of(context).colorScheme;
+    final rawSemesterId = state.selectedSemester?.id;
+    final safeSemesterId = rawSemesterId != null && state.semesters.any((s) => s.id == rawSemesterId)
+        ? rawSemesterId
+        : null;
+    final rawClinicId = state.selectedClinicId;
+    final safeClinicId = rawClinicId != null && clinics.any((c) => c.id == rawClinicId)
+        ? rawClinicId
+        : null;
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
@@ -118,7 +184,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           SizedBox(
             width: 240,
             child: DropdownButtonFormField<String>(
-              value: state.selectedSemester?.id,
+              value: safeSemesterId,
               isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Semestre Letivo',
@@ -139,7 +205,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           SizedBox(
             width: 260,
             child: DropdownButtonFormField<String?>(
-              value: state.selectedClinicId,
+              value: safeClinicId,
               isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Disciplina / Clínica',
@@ -207,7 +273,16 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 label: Text('${g.clinicName}: ${g.procedureName} (mín. ${g.requiredCount})'),
                 onDeleted: isSupervisor
                     ? () async {
-                        await notifier.deleteGoal(g.id);
+                        final confirmed = await _confirmDelete(
+                          context,
+                          title: 'Remover Meta',
+                          message: 'Deseja remover a meta "${g.procedureName}" da clínica ${g.clinicName}?',
+                        );
+                        if (!confirmed || !mounted) return;
+                        await _runMutation(
+                          () => notifier.deleteGoal(g.id),
+                          successMessage: 'Meta removida com sucesso.',
+                        );
                       }
                     : null,
               );
@@ -372,7 +447,18 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                       ? IconButton(
                           icon: const Icon(Icons.delete_outline, color: Colors.red),
                           tooltip: 'Remover dupla',
-                          onPressed: () => notifier.deletePair(p.id),
+                          onPressed: () async {
+                            final confirmed = await _confirmDelete(
+                              context,
+                              title: 'Remover Dupla',
+                              message: 'Deseja remover a dupla "${p.displayName}" (${p.clinicName})?',
+                            );
+                            if (!confirmed || !mounted) return;
+                            await _runMutation(
+                              () => notifier.deletePair(p.id),
+                              successMessage: 'Dupla removida com sucesso.',
+                            );
+                          },
                         )
                       : null,
                 ),
@@ -424,7 +510,10 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                         )
                       : (isAdminOrCoord
                           ? OutlinedButton(
-                              onPressed: () => notifier.activateSemester(s.id),
+                              onPressed: () => _runMutation(
+                                () => notifier.activateSemester(s.id),
+                                successMessage: 'Semestre ${s.name} definido como ativo.',
+                              ),
                               child: const Text('Ativar'),
                             )
                           : null),
@@ -498,13 +587,17 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
             FilledButton(
               onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) return;
+                final name = nameCtrl.text.trim();
+                if (name.isEmpty) return;
                 Navigator.pop(ctx);
-                await notifier.createSemester(
-                  name: nameCtrl.text.trim(),
-                  startDate: start,
-                  endDate: end,
-                  isActive: setActive,
+                await _runMutation(
+                  () => notifier.createSemester(
+                    name: name,
+                    startDate: start,
+                    endDate: end,
+                    isActive: setActive,
+                  ),
+                  successMessage: 'Semestre $name cadastrado com sucesso.',
                 );
               },
               child: const Text('Salvar'),
@@ -585,13 +678,17 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             FilledButton(
               onPressed: (clinicId != null && studentAId != null)
                   ? () async {
+                      final group = classCtrl.text.trim().isEmpty ? 'Turma Única' : classCtrl.text.trim();
                       Navigator.pop(ctx);
-                      await notifier.createPair(
-                        semesterId: semesterId,
-                        clinicId: clinicId!,
-                        classGroup: classCtrl.text.trim().isEmpty ? 'Turma Única' : classCtrl.text.trim(),
-                        studentAId: studentAId!,
-                        studentBId: studentBId,
+                      await _runMutation(
+                        () => notifier.createPair(
+                          semesterId: semesterId,
+                          clinicId: clinicId!,
+                          classGroup: group,
+                          studentAId: studentAId!,
+                          studentBId: studentBId,
+                        ),
+                        successMessage: 'Dupla acadêmica cadastrada com sucesso.',
                       );
                     }
                   : null,
@@ -660,15 +757,20 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             FilledButton(
               onPressed: (clinicId != null)
                   ? () async {
+                      final proc = procCtrl.text.trim();
                       final req = int.tryParse(reqCtrl.text.trim()) ?? 0;
-                      if (procCtrl.text.trim().isEmpty || req <= 0) return;
+                      if (proc.isEmpty || req <= 0) return;
+                      final desc = descCtrl.text.trim();
                       Navigator.pop(ctx);
-                      await notifier.createGoal(
-                        semesterId: semesterId,
-                        clinicId: clinicId!,
-                        procedureName: procCtrl.text.trim(),
-                        requiredCount: req,
-                        description: descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
+                      await _runMutation(
+                        () => notifier.createGoal(
+                          semesterId: semesterId,
+                          clinicId: clinicId!,
+                          procedureName: proc,
+                          requiredCount: req,
+                          description: desc.isEmpty ? null : desc,
+                        ),
+                        successMessage: 'Meta cadastrada com sucesso.',
                       );
                     }
                   : null,
