@@ -26,6 +26,7 @@ public class TreatmentPlansController : ControllerBase
     private readonly IUserRepository? _userRepository;
     private readonly IProntuarioRepository? _prontuarioRepository;
     private readonly IPatientRepository? _patientRepository;
+    private readonly IAcademicRepository? _academicRepository;
 
     public TreatmentPlansController(
         ITreatmentPlanRepository repository,
@@ -35,7 +36,8 @@ public class TreatmentPlansController : ControllerBase
         IWaitListRepository? waitListRepository = null,
         IUserRepository? userRepository = null,
         IProntuarioRepository? prontuarioRepository = null,
-        IPatientRepository? patientRepository = null)
+        IPatientRepository? patientRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         _repository = repository;
         _logger = logger;
@@ -45,6 +47,7 @@ public class TreatmentPlansController : ControllerBase
         _userRepository = userRepository;
         _prontuarioRepository = prontuarioRepository;
         _patientRepository = patientRepository;
+        _academicRepository = academicRepository;
     }
 
     private async Task<IActionResult?> ValidatePatientWritableAsync(Guid patientId)
@@ -86,7 +89,8 @@ public class TreatmentPlansController : ControllerBase
             _appointmentRepository,
             _prontuarioRepository,
             _repository,
-            _patientRepository);
+            _patientRepository,
+            _academicRepository);
 
     private async Task<string?> ResolveResponsiblePairAsync(Guid patientId, Guid actorUserId)
     {
@@ -98,7 +102,8 @@ public class TreatmentPlansController : ControllerBase
                 null,
                 Request,
                 _appointmentRepository,
-                _userRepository);
+                _userRepository,
+                _academicRepository);
         }
         catch
         {

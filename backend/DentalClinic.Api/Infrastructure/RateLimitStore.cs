@@ -1,0 +1,436 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using DentalClinic.Api.Hubs;
+using Microsoft.AspNetCore.SignalR;
+
+namespace DentalClinic.Api.Infrastructure;
+
+public readonly record struct RateLimitDecision(bool Allowed, bool FirstThrottleHit, long CurrentCount);
+
+/// <summary>
+/// Abstração para controle de taxa (in-memory para instância única ou Redis distribuído para múltiplas réplicas).
+/// </summary>
+public interface IRateLimitStore
+{
+    Task<RateLimitDecision> IncrementWindowAsync(string key, int maxRequests, TimeSpan window, CancellationToken cancellationToken = default);
+    Task<RateLimitDecision> TryConsumeCooldownAsync(string key, TimeSpan cooldown, CancellationToken cancellationToken = default);
+    Task ResetAsync(string key, CancellationToken cancellationToken = default);
+    Task<bool> CheckHealthAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Implementação em memória com poda automática e limite rígido anti-OOM para deployments de instância única.
+/// </summary>
+public sealed class InMemoryRateLimitStore : IRateLimitStore
+{
+    private const int MaxEntries = 4096;
+    private readonly ConcurrentDictionary<string, (long Count, DateTime WindowStart)> _windows = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (DateTime StartedAt, long ThrottledHits)> _cooldowns = new(StringComparer.Ordinal);
+
+    public Task<RateLimitDecision> IncrementWindowAsync(string key, int maxRequests, TimeSpan window, CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        PruneWindows(window, now);
+
+        var state = _windows.AddOrUpdate(
+            key,
+            _ => (1L, now),
+            (_, existing) => now - existing.WindowStart > window
+                ? (1L, now)
+                : (existing.Count + 1, existing.WindowStart));
+
+        var allowed = state.Count <= maxRequests;
+        var firstThrottle = state.Count == maxRequests + 1;
+        return Task.FromResult(new RateLimitDecision(allowed, firstThrottle, state.Count));
+    }
+
+    public Task<RateLimitDecision> TryConsumeCooldownAsync(string key, TimeSpan cooldown, CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        PruneCooldowns(cooldown, now);
+
+        var state = _cooldowns.AddOrUpdate(
+            key,
+            _ => (now, 0L),
+            (_, existing) => now - existing.StartedAt < cooldown
+                ? (existing.StartedAt, existing.ThrottledHits + 1)
+                : (now, 0L));
+
+        if (state.ThrottledHits == 0)
+            return Task.FromResult(new RateLimitDecision(true, false, 1));
+
+        return Task.FromResult(new RateLimitDecision(false, state.ThrottledHits == 1, state.ThrottledHits + 1));
+    }
+
+    public Task ResetAsync(string key, CancellationToken cancellationToken = default)
+    {
+        _windows.TryRemove(key, out _);
+        _cooldowns.TryRemove(key, out _);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> CheckHealthAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+    private void PruneWindows(TimeSpan window, DateTime now)
+    {
+        if (_windows.Count <= MaxEntries) return;
+        foreach (var kv in _windows)
+        {
+            if (now - kv.Value.WindowStart > window)
+                _windows.TryRemove(kv.Key, out _);
+        }
+        if (_windows.Count > MaxEntries)
+        {
+            var excess = _windows.Count - (MaxEntries / 2);
+            foreach (var k in _windows.OrderBy(e => e.Value.WindowStart).Take(excess).Select(e => e.Key).ToList())
+                _windows.TryRemove(k, out _);
+        }
+    }
+
+    private void PruneCooldowns(TimeSpan window, DateTime now)
+    {
+        if (_cooldowns.Count <= MaxEntries) return;
+        foreach (var kv in _cooldowns)
+        {
+            if (now - kv.Value.StartedAt > window)
+                _cooldowns.TryRemove(kv.Key, out _);
+        }
+        if (_cooldowns.Count > MaxEntries)
+        {
+            var excess = _cooldowns.Count - (MaxEntries / 2);
+            foreach (var k in _cooldowns.OrderBy(e => e.Value.StartedAt).Take(excess).Select(e => e.Key).ToList())
+                _cooldowns.TryRemove(k, out _);
+        }
+    }
+}
+
+/// <summary>
+/// Cliente Redis RESP2 leve (sem dependências externas) para Rate Limiting distribuído com fallback seguro para memória.
+/// Aceita strings no formato "host:port", "host:port,password=secret" ou "redis://[:password@]host:port".
+/// </summary>
+public sealed class RedisRateLimitStore : IRateLimitStore
+{
+    private readonly RedisEndpointConfig _config;
+    private readonly InMemoryRateLimitStore _fallback;
+    private readonly ILogger<RedisRateLimitStore>? _logger;
+    private readonly string _prefix;
+
+    public RedisRateLimitStore(
+        string connectionString,
+        InMemoryRateLimitStore fallback,
+        ILogger<RedisRateLimitStore>? logger = null,
+        string keyPrefix = "sigodonto:rl:")
+    {
+        _config = RedisEndpointConfig.Parse(connectionString);
+        _fallback = fallback;
+        _logger = logger;
+        _prefix = keyPrefix;
+    }
+
+    public async Task<RateLimitDecision> IncrementWindowAsync(string key, int maxRequests, TimeSpan window, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var redisKey = _prefix + key;
+            var windowMs = Math.Max(1000L, (long)window.TotalMilliseconds);
+            var count = await ExecuteIncrWithTtlAsync(redisKey, windowMs, cancellationToken);
+            return new RateLimitDecision(count <= maxRequests, count == maxRequests + 1, count);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Redis indisponível ao aplicar rate-limit ({Key}); usando fallback em memória.", key);
+            return await _fallback.IncrementWindowAsync(key, maxRequests, window, cancellationToken);
+        }
+    }
+
+    public async Task<RateLimitDecision> TryConsumeCooldownAsync(string key, TimeSpan cooldown, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var redisKey = _prefix + "cd:" + key;
+            var windowMs = Math.Max(1000L, (long)cooldown.TotalMilliseconds);
+            var count = await ExecuteIncrWithTtlAsync(redisKey, windowMs, cancellationToken);
+            if (count == 1)
+                return new RateLimitDecision(true, false, 1);
+            return new RateLimitDecision(false, count == 2, count);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Redis indisponível ao aplicar cooldown ({Key}); usando fallback em memória.", key);
+            return await _fallback.TryConsumeCooldownAsync(key, cooldown, cancellationToken);
+        }
+    }
+
+    public async Task ResetAsync(string key, CancellationToken cancellationToken = default)
+    {
+        await _fallback.ResetAsync(key, cancellationToken);
+        try
+        {
+            await SendRedisCommandAsync(new[] { "DEL", _prefix + key, _prefix + "cd:" + key }, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "Falha não crítica ao limpar chave Redis {Key}.", key);
+        }
+    }
+
+    public async Task<bool> CheckHealthAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var resp = await SendRedisCommandAsync(new[] { "PING" }, cancellationToken);
+            return string.Equals(resp, "PONG", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task<long> ExecuteIncrWithTtlAsync(string redisKey, long windowMs, CancellationToken cancellationToken)
+    {
+        using var client = new TcpClient();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
+        await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
+
+        await using var stream = client.GetStream();
+        if (!string.IsNullOrEmpty(_config.Password))
+        {
+            await WriteRespCommandAsync(stream, new[] { "AUTH", _config.Password }, timeoutCts.Token);
+            _ = await ReadRespLineAsync(stream, timeoutCts.Token);
+        }
+
+        await WriteRespCommandAsync(stream, new[] { "INCR", redisKey }, timeoutCts.Token);
+        var incrReply = await ReadRespLineAsync(stream, timeoutCts.Token);
+        if (!long.TryParse(incrReply, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
+            throw new InvalidOperationException($"Resposta Redis inesperada para INCR: {incrReply}");
+
+        if (count == 1)
+        {
+            await WriteRespCommandAsync(stream, new[] { "PEXPIRE", redisKey, windowMs.ToString(CultureInfo.InvariantCulture) }, timeoutCts.Token);
+            _ = await ReadRespLineAsync(stream, timeoutCts.Token);
+        }
+
+        return count;
+    }
+
+    private async Task<string> SendRedisCommandAsync(string[] args, CancellationToken cancellationToken)
+    {
+        using var client = new TcpClient();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
+        await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
+
+        await using var stream = client.GetStream();
+        if (!string.IsNullOrEmpty(_config.Password))
+        {
+            await WriteRespCommandAsync(stream, new[] { "AUTH", _config.Password }, timeoutCts.Token);
+            _ = await ReadRespLineAsync(stream, timeoutCts.Token);
+        }
+
+        await WriteRespCommandAsync(stream, args, timeoutCts.Token);
+        return await ReadRespLineAsync(stream, timeoutCts.Token);
+    }
+
+    internal static async Task WriteRespCommandAsync(Stream stream, string[] args, CancellationToken ct)
+    {
+        var sb = new StringBuilder();
+        sb.Append('*').Append(args.Length).Append("\r\n");
+        foreach (var arg in args)
+        {
+            var bytes = Encoding.UTF8.GetBytes(arg);
+            sb.Append('$').Append(bytes.Length).Append("\r\n").Append(arg).Append("\r\n");
+        }
+        var payload = Encoding.UTF8.GetBytes(sb.ToString());
+        await stream.WriteAsync(payload, ct);
+        await stream.FlushAsync(ct);
+    }
+
+    internal static async Task<string> ReadRespLineAsync(Stream stream, CancellationToken ct)
+    {
+        var line = await ReadRawLineAsync(stream, ct);
+        if (string.IsNullOrEmpty(line)) return string.Empty;
+        return line[0] switch
+        {
+            '+' or ':' => line[1..],
+            '-' => throw new InvalidOperationException($"Erro Redis: {line[1..]}"),
+            '$' => await ReadBulkStringAsync(stream, line[1..], ct),
+            _ => line
+        };
+    }
+
+    private static async Task<string> ReadBulkStringAsync(Stream stream, string lenStr, CancellationToken ct)
+    {
+        if (!int.TryParse(lenStr, out var len) || len < 0) return string.Empty;
+        var buf = new byte[len + 2];
+        var offset = 0;
+        while (offset < buf.Length)
+        {
+            var n = await stream.ReadAsync(buf.AsMemory(offset, buf.Length - offset), ct);
+            if (n == 0) break;
+            offset += n;
+        }
+        return Encoding.UTF8.GetString(buf, 0, Math.Min(len, offset));
+    }
+
+    private static async Task<string> ReadRawLineAsync(Stream stream, CancellationToken ct)
+    {
+        var bytes = new List<byte>(64);
+        var single = new byte[1];
+        while (true)
+        {
+            var n = await stream.ReadAsync(single.AsMemory(0, 1), ct);
+            if (n == 0) break;
+            if (single[0] == '\n')
+            {
+                if (bytes.Count > 0 && bytes[^1] == '\r')
+                    bytes.RemoveAt(bytes.Count - 1);
+                break;
+            }
+            bytes.Add(single[0]);
+        }
+        return Encoding.UTF8.GetString(bytes.ToArray());
+    }
+}
+
+public sealed record RedisEndpointConfig(string Host, int Port, string? Password)
+{
+    public static RedisEndpointConfig Parse(string connectionString)
+    {
+        var trimmed = connectionString.Trim();
+        if (trimmed.StartsWith("redis://", StringComparison.OrdinalIgnoreCase) &&
+            Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            string? pass = null;
+            if (!string.IsNullOrEmpty(uri.UserInfo))
+            {
+                var idx = uri.UserInfo.IndexOf(':');
+                pass = idx >= 0 ? Uri.UnescapeDataString(uri.UserInfo[(idx + 1)..]) : Uri.UnescapeDataString(uri.UserInfo);
+            }
+            return new RedisEndpointConfig(uri.Host, uri.Port > 0 ? uri.Port : 6379, pass);
+        }
+
+        var parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var hostPort = parts[0];
+        string? password = null;
+        for (var i = 1; i < parts.Length; i++)
+        {
+            if (parts[i].StartsWith("password=", StringComparison.OrdinalIgnoreCase))
+                password = parts[i]["password=".Length..];
+        }
+
+        var colonIdx = hostPort.LastIndexOf(':');
+        if (colonIdx > 0 && int.TryParse(hostPort[(colonIdx + 1)..], out var parsedPort))
+        {
+            return new RedisEndpointConfig(hostPort[..colonIdx], parsedPort, password);
+        }
+        return new RedisEndpointConfig(hostPort, 6379, password);
+    }
+}
+
+/// <summary>
+/// Backplane leve via Redis Pub/Sub para replicar eventos SignalR entre múltiplas instâncias da API
+/// quando Redis:ConnectionString estiver configurado.
+/// </summary>
+public interface IDistributedRealtimeBus
+{
+    Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default);
+}
+
+public sealed class NoOpDistributedRealtimeBus : IDistributedRealtimeBus
+{
+    public Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+}
+
+public sealed class RedisSignalRBackplaneService : BackgroundService, IDistributedRealtimeBus
+{
+    private const string ChannelName = "sigodonto:signalr:events";
+    private readonly string _instanceId = Guid.NewGuid().ToString("N");
+    private readonly RedisEndpointConfig _config;
+    private readonly IHubContext<ClinicHub> _hubContext;
+    private readonly ILogger<RedisSignalRBackplaneService> _logger;
+
+    public RedisSignalRBackplaneService(
+        string connectionString,
+        IHubContext<ClinicHub> hubContext,
+        ILogger<RedisSignalRBackplaneService> logger)
+    {
+        _config = RedisEndpointConfig.Parse(connectionString);
+        _hubContext = hubContext;
+        _logger = logger;
+    }
+
+    public async Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var envelope = JsonSerializer.Serialize(new BackplaneMessage(_instanceId, groupName, method, JsonSerializer.SerializeToElement(payload)));
+            using var client = new TcpClient();
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
+            await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
+            await using var stream = client.GetStream();
+            if (!string.IsNullOrEmpty(_config.Password))
+            {
+                await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "AUTH", _config.Password }, timeoutCts.Token);
+                _ = await RedisRateLimitStore.ReadRespLineAsync(stream, timeoutCts.Token);
+            }
+            await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "PUBLISH", ChannelName, envelope }, timeoutCts.Token);
+            _ = await RedisRateLimitStore.ReadRespLineAsync(stream, timeoutCts.Token);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Falha não crítica ao publicar evento SignalR no backplane Redis.");
+        }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                using var client = new TcpClient();
+                await client.ConnectAsync(_config.Host, _config.Port, stoppingToken);
+                await using var stream = client.GetStream();
+                if (!string.IsNullOrEmpty(_config.Password))
+                {
+                    await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "AUTH", _config.Password }, stoppingToken);
+                    _ = await RedisRateLimitStore.ReadRespLineAsync(stream, stoppingToken);
+                }
+
+                await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "SUBSCRIBE", ChannelName }, stoppingToken);
+                _logger.LogInformation("Backplane SignalR via Redis inscrito no canal {Channel}.", ChannelName);
+
+                while (!stoppingToken.IsCancellationRequested && client.Connected)
+                {
+                    var line = await RedisRateLimitStore.ReadRespLineAsync(stream, stoppingToken);
+                    if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("{", StringComparison.Ordinal))
+                        continue;
+
+                    var msg = JsonSerializer.Deserialize<BackplaneMessage>(line);
+                    if (msg == null || msg.InstanceId == _instanceId || string.IsNullOrWhiteSpace(msg.GroupName))
+                        continue;
+
+                    await _hubContext.Clients.Group(msg.GroupName).SendAsync(msg.Method, msg.Payload, stoppingToken);
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Conexão com backplane Redis SignalR interrompida; reconectando em 5s.");
+                try { await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken); } catch { break; }
+            }
+        }
+    }
+
+    private sealed record BackplaneMessage(string InstanceId, string GroupName, string Method, JsonElement Payload);
+}

@@ -25,6 +25,7 @@ public class DocumentosController : ControllerBase
     private readonly IPatientRepository? _patientRepository;
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
     private readonly IHubContext<ClinicHub>? _hubContext;
+    private readonly IAcademicRepository? _academicRepository;
 
     public DocumentosController(
         IProntuarioRepository prontuarioRepository,
@@ -34,7 +35,8 @@ public class DocumentosController : ControllerBase
         IUserRepository? userRepository = null,
         IPatientRepository? patientRepository = null,
         ITreatmentPlanRepository? treatmentPlanRepository = null,
-        IHubContext<ClinicHub>? hubContext = null)
+        IHubContext<ClinicHub>? hubContext = null,
+        IAcademicRepository? academicRepository = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _clinicRepository = clinicRepository;
@@ -44,6 +46,7 @@ public class DocumentosController : ControllerBase
         _patientRepository = patientRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
         _hubContext = hubContext;
+        _academicRepository = academicRepository;
     }
 
     private async Task<Guid?> ResolveClinicIdAsync(Guid? requestedClinicId)
@@ -111,7 +114,9 @@ public class DocumentosController : ControllerBase
                 null,
                 Request,
                 _appointmentRepository,
-                _userRepository);
+                _userRepository,
+                _academicRepository,
+                clinicId);
             var prescription = Prescription.Create(request.PatientId, doctorId, clinicId.Value, request.Observations?.Trim(), responsiblePair);
             foreach (var item in validItems)
             {
@@ -137,7 +142,7 @@ public class DocumentosController : ControllerBase
     public async Task<IActionResult> GetPrescriptions(Guid patientId)
     {
         if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository))
+                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository, _academicRepository))
         {
             return Forbid();
         }
@@ -184,7 +189,9 @@ public class DocumentosController : ControllerBase
                 null,
                 Request,
                 _appointmentRepository,
-                _userRepository);
+                _userRepository,
+                _academicRepository,
+                clinicId);
             var certificate = MedicalCertificate.Create(
                 request.PatientId,
                 doctorId,
@@ -210,7 +217,7 @@ public class DocumentosController : ControllerBase
     public async Task<IActionResult> GetCertificates(Guid patientId)
     {
         if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository))
+                User, patientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository, _academicRepository))
         {
             return Forbid();
         }

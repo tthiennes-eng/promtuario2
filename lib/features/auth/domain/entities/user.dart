@@ -9,6 +9,7 @@ class User {
   final String email;
   final UserRole role;
   final bool isActive;
+  final bool mustChangePassword;
 
   const User({
     required this.id,
@@ -16,7 +17,26 @@ class User {
     required this.email,
     required this.role,
     this.isActive = true,
+    this.mustChangePassword = false,
   });
+
+  User copyWith({
+    String? id,
+    String? name,
+    String? email,
+    UserRole? role,
+    bool? isActive,
+    bool? mustChangePassword,
+  }) {
+    return User(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      email: email ?? this.email,
+      role: role ?? this.role,
+      isActive: isActive ?? this.isActive,
+      mustChangePassword: mustChangePassword ?? this.mustChangePassword,
+    );
+  }
 
   factory User.fromJson(Map<String, dynamic> json) {
     final rawActive = json['isActive'];
@@ -25,12 +45,19 @@ class User {
         : rawActive == null
             ? true
             : rawActive.toString().trim().toLowerCase() != 'false';
+    final rawMustChange = json['mustChangePassword'] ?? json['MustChangePassword'];
+    final mustChangePassword = rawMustChange is bool
+        ? rawMustChange
+        : rawMustChange is num
+            ? rawMustChange != 0
+            : rawMustChange?.toString().trim().toLowerCase() == 'true';
     return User(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
       role: UserRole.parse(json['role']?.toString()),
       isActive: isActive,
+      mustChangePassword: mustChangePassword,
     );
   }
 
@@ -40,6 +67,7 @@ class User {
     'email': email,
     'role': role.name,
     'isActive': isActive,
+    'mustChangePassword': mustChangePassword,
   };
 }
 

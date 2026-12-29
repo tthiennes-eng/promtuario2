@@ -9,6 +9,7 @@ import 'package:promt/core/theme/app_theme.dart';
 import 'package:promt/core/utils/whatsapp_launcher.dart';
 import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
 import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
@@ -1872,6 +1873,18 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     },
                   ),
                 if (canManageAgenda &&
+                    (appt.status == AppointmentStatus.scheduled ||
+                        appt.status == AppointmentStatus.confirmed))
+                  _ActionBtn(
+                    icon: Icons.notifications_active_outlined,
+                    label: 'Registrar Lembrete',
+                    color: const Color(0xFF0EA5E9),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _sendAppointmentReminder(appt, clinicLabel);
+                    },
+                  ),
+                if (canManageAgenda &&
                     appt.status != AppointmentStatus.completed &&
                     appt.status != AppointmentStatus.cancelled)
                   _ActionBtn(
@@ -1944,6 +1957,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       sheetContext: context,
                       action: () => notifier.updateStatus(appt.id, AppointmentStatus.noShow),
                       successMessage: 'Falta registrada com sucesso.',
+                      onSuccess: () => _offerWaitListSuggestions(appt, clinics),
                     ),
                   ),
                 if (canManageAgenda &&
@@ -1957,6 +1971,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       sheetContext: context,
                       action: () => notifier.updateStatus(appt.id, AppointmentStatus.cancelled),
                       successMessage: 'Agendamento cancelado.',
+                      onSuccess: () => _offerWaitListSuggestions(appt, clinics),
                     ),
                   ),
               ],
@@ -2096,6 +2111,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     required BuildContext sheetContext,
     required Future<void> Function() action,
     required String successMessage,
+    Future<void> Function()? onSuccess,
   }) async {
     Navigator.pop(sheetContext);
     try {
@@ -2104,6 +2120,9 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(successMessage), backgroundColor: Colors.green),
         );
+      }
+      if (onSuccess != null && mounted) {
+        await onSuccess();
       }
     } catch (e) {
       if (mounted) {
@@ -2115,6 +2134,199 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         );
       }
     }
+  }
+
+  Future<void> _sendAppointmentReminder(Appointment appt, String clinicLabel) async {
+    try {
+      final result = await ref.read(appointmentRepositoryProvider).sendReminder(appt.id);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.notifications_active_rounded, color: Color(0xFF0EA5E9)),
+              SizedBox(width: 8),
+              Expanded(child: Text('Lembrete Registrado')),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Paciente: ${result.patientName}',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              if (result.patientPhone != null && result.patientPhone!.trim().isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('Telefone: ${result.patientPhone}'),
+                ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(dialogCtx).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SelectableText(result.reminderMessage),
+              ),
+            ],
+          ),
+          actions: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: result.reminderMessage));
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Mensagem de lembrete copiada.'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              label: const Text('Copiar'),
+            ),
+            if (result.patientPhone != null && result.patientPhone!.trim().isNotEmpty)
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(dialogCtx);
+                  _openWhatsAppConfirmation(appt, clinicLabel);
+                },
+                icon: const Icon(Icons.chat_outlined, size: 18),
+                label: const Text('WhatsApp'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('Fechar'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erro ao registrar lembrete: ${e.toString().replaceFirst('Exception: ', '')}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _offerWaitListSuggestions(
+    Appointment freedAppt,
+    List<Clinic> clinics,
+  ) async {
+    List<WaitListSuggestion> suggestions;
+    try {
+      suggestions = await ref.read(waitListRepositoryProvider).getSuggestions(
+            freedAppt.clinicId,
+            procedureName: freedAppt.procedureName,
+            limit: 5,
+          );
+    } catch (_) {
+      return;
+    }
+
+    if (!mounted || suggestions.isEmpty) return;
+
+    final matchedClinic = clinics.where((c) => c.id == freedAppt.clinicId).firstOrNull;
+    final timeFormatted = DateFormat('dd/MM HH:mm').format(freedAppt.startTime.toLocal());
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.auto_awesome_rounded, color: Color(0xFF0EA5E9)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Vaga Liberada ($timeFormatted) — Sugestões da Fila',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(sheetCtx),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Pacientes compatíveis da fila de espera ordenados por compatibilidade, prioridade e tempo de espera:',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 360),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: suggestions.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (_, idx) {
+                  final s = suggestions[idx];
+                  final isUrgent = s.priority.toLowerCase().contains('urg') ||
+                      s.priority.toLowerCase().contains('alta');
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                    leading: CircleAvatar(
+                      backgroundColor: isUrgent
+                          ? Colors.red.withValues(alpha: 0.14)
+                          : Theme.of(sheetCtx).colorScheme.primaryContainer,
+                      child: Text(
+                        '${idx + 1}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: isUrgent ? Colors.red : Theme.of(sheetCtx).colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      s.patientName,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      '${s.compatibilityReason} • Prioridade: ${s.priority} • Espera: ${s.waitDays}d'
+                      '${s.patientPhone != null && s.patientPhone!.isNotEmpty ? ' • Tel: ${s.patientPhone}' : ''}',
+                    ),
+                    trailing: FilledButton.tonal(
+                      onPressed: () {
+                        Navigator.pop(sheetCtx);
+                        context.push(
+                          '/dashboard/agenda/add',
+                          extra: {
+                            if (matchedClinic != null) 'clinic': matchedClinic,
+                            'time': freedAppt.startTime,
+                            'patientId': s.patientId,
+                            'patientName': s.patientName,
+                          },
+                        );
+                      },
+                      child: const Text('Encaixar'),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _infoRow(IconData icon, String label, String value) {

@@ -242,6 +242,7 @@ public class ClinicHub : Hub
     private readonly IUserSessionRepository? _userSessionRepository;
     private readonly ILogAuditoriaRepository? _auditRepository;
     private readonly IPatientRepository? _patientRepository;
+    private readonly IAcademicRepository? _academicRepository;
 
     public ClinicHub(
         IAppointmentRepository appointmentRepository,
@@ -250,7 +251,8 @@ public class ClinicHub : Hub
         IUserRepository? userRepository = null,
         IUserSessionRepository? userSessionRepository = null,
         ILogAuditoriaRepository? auditRepository = null,
-        IPatientRepository? patientRepository = null)
+        IPatientRepository? patientRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _prontuarioRepository = prontuarioRepository;
@@ -259,6 +261,7 @@ public class ClinicHub : Hub
         _userSessionRepository = userSessionRepository;
         _auditRepository = auditRepository;
         _patientRepository = patientRepository;
+        _academicRepository = academicRepository;
     }
 
     private static IReadOnlyList<UserRole> GetEffectiveRoles(User user) =>
@@ -452,15 +455,25 @@ public class ClinicHub : Hub
             if (isLiveSupervisor) return true;
             if (!effectiveRoles.Contains(UserRole.Student)) return false;
 
-            // Mesmo se o token antigo tiver claim de supervisor, verifica vínculo real quando rebaixado para Student
+            // Mesmo se o token antigo tiver claim de supervisor, verifica vínculo real (incluindo dupla acadêmica ativa) quando rebaixado para Student
+            var eligibleStudentIds = new HashSet<Guid> { liveUser.Id };
+            if (_academicRepository != null)
+            {
+                var partnerIds = await _academicRepository.GetActivePartnerStudentIdsAsync(liveUser.Id);
+                foreach (var partnerId in partnerIds)
+                {
+                    if (partnerId != Guid.Empty) eligibleStudentIds.Add(partnerId);
+                }
+            }
+
             var appointments = await _appointmentRepository.GetByPatientIdAsync(patientId);
-            if (appointments.Any(a => a.StudentId == liveUser.Id && PatientAccessGuard.IsGrantingAppointmentStatus(a.Status)))
+            if (appointments.Any(a => a.StudentId.HasValue && eligibleStudentIds.Contains(a.StudentId.Value) && PatientAccessGuard.IsGrantingAppointmentStatus(a.Status)))
                 return true;
             var evolutions = await _prontuarioRepository.GetEvolutionHistoryAsync(patientId);
-            if (evolutions.Any(e => e.StudentId == liveUser.Id))
+            if (evolutions.Any(e => eligibleStudentIds.Contains(e.StudentId)))
                 return true;
             var plans = await _treatmentPlanRepository.GetAllByPatientIdAsync(patientId);
-            return plans.Any(p => p.CreatedByUserId == liveUser.Id);
+            return plans.Any(p => eligibleStudentIds.Contains(p.CreatedByUserId));
         }
 
         return await PatientAccessGuard.CanAccessPatientClinicallyAsync(
@@ -469,7 +482,8 @@ public class ClinicHub : Hub
             _appointmentRepository,
             _prontuarioRepository,
             _treatmentPlanRepository,
-            _patientRepository);
+            _patientRepository,
+            _academicRepository);
     }
 
     /// <summary>

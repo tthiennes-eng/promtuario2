@@ -114,7 +114,8 @@ public class UsersController : ControllerBase
             u.Name,
             canViewSensitiveInfo ? u.EmailAddress.Value : string.Empty,
             (u.Roles.FirstOrDefault() != default ? u.Roles.First() : u.Role).ToString(),
-            u.IsActive
+            u.IsActive,
+            u.MustChangePassword
         ));
 
         return Ok(userDtos);
@@ -139,7 +140,8 @@ public class UsersController : ControllerBase
             user.Name,
             canViewSensitiveInfo ? user.EmailAddress.Value : string.Empty,
             (user.Roles.FirstOrDefault() != default ? user.Roles.First() : user.Role).ToString(),
-            user.IsActive));
+            user.IsActive,
+            user.MustChangePassword));
     }
 
     /// <summary>
@@ -302,6 +304,74 @@ public class UsersController : ControllerBase
             await ClinicHub.RevokeUserConnectionsAsync(_hubContext, id);
         }
         return NoContent();
+    }
+
+    /// <summary>
+    /// Gera uma senha temporária criptograficamente segura para o usuário e ativa MustChangePassword = true,
+    /// revogando todas as sessões e conexões SignalR ativas.
+    /// </summary>
+    [HttpPost("{id}/reset-password")]
+    [Authorize(Roles = "Admin,Coordinator")]
+    public async Task<IActionResult> ResetPassword(Guid id)
+    {
+        if (CurrentUserId.HasValue && CurrentUserId.Value == id)
+            return BadRequest(new { message = "Utilize a opção 'Alterar Senha' para modificar a sua própria senha." });
+
+        var user = await _userRepository.GetByIdAsync(id);
+        if (user == null) return NotFound(new { message = "Usuário não encontrado." });
+
+        if (IsCoordinatorOnly && IsAdminUser(user))
+            return Forbid();
+
+        var temporaryPassword = GenerateTemporaryPassword(12);
+        var hash = _passwordHasher.HashPassword(temporaryPassword);
+        user.RequirePasswordChange(hash);
+        await _userRepository.UpdateAsync(user);
+
+        if (_userSessionRepository != null)
+        {
+            await _userSessionRepository.RevokeAllUserSessionsAsync(id);
+        }
+        await ClinicHub.RevokeUserConnectionsAsync(_hubContext, id);
+
+        _logger.LogInformation("Senha temporária gerada para o usuário {TargetUserId} por {ActorUserId}.", id, CurrentUserId);
+
+        return Ok(new
+        {
+            userId = user.Id,
+            userName = user.Name,
+            temporaryPassword,
+            mustChangePassword = true,
+            message = "Senha temporária gerada com sucesso. O usuário deverá alterá-la no primeiro login."
+        });
+    }
+
+    private static string GenerateTemporaryPassword(int length)
+    {
+        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string lower = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string symbols = "!@#$%&*";
+        const string all = upper + lower + digits + symbols;
+
+        var chars = new char[Math.Max(10, length)];
+        chars[0] = upper[System.Security.Cryptography.RandomNumberGenerator.GetInt32(upper.Length)];
+        chars[1] = lower[System.Security.Cryptography.RandomNumberGenerator.GetInt32(lower.Length)];
+        chars[2] = digits[System.Security.Cryptography.RandomNumberGenerator.GetInt32(digits.Length)];
+        chars[3] = symbols[System.Security.Cryptography.RandomNumberGenerator.GetInt32(symbols.Length)];
+        for (var i = 4; i < chars.Length; i++)
+        {
+            chars[i] = all[System.Security.Cryptography.RandomNumberGenerator.GetInt32(all.Length)];
+        }
+
+        // Fisher-Yates shuffle com CSPRNG
+        for (var i = chars.Length - 1; i > 0; i--)
+        {
+            var j = System.Security.Cryptography.RandomNumberGenerator.GetInt32(i + 1);
+            (chars[i], chars[j]) = (chars[j], chars[i]);
+        }
+
+        return new string(chars);
     }
 }
 

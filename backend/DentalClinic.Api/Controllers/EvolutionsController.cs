@@ -22,6 +22,7 @@ public class EvolutionsController : ControllerBase
     private readonly IUserRepository? _userRepository;
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
     private readonly IPatientRepository? _patientRepository;
+    private readonly IAcademicRepository? _academicRepository;
 
     public EvolutionsController(
         IProntuarioRepository prontuarioRepository,
@@ -30,7 +31,8 @@ public class EvolutionsController : ControllerBase
         IAppointmentRepository? appointmentRepository = null,
         IUserRepository? userRepository = null,
         ITreatmentPlanRepository? treatmentPlanRepository = null,
-        IPatientRepository? patientRepository = null)
+        IPatientRepository? patientRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _logger = logger;
@@ -39,6 +41,7 @@ public class EvolutionsController : ControllerBase
         _userRepository = userRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
         _patientRepository = patientRepository;
+        _academicRepository = academicRepository;
     }
 
     private static string ResolveProfessorDisplayName(DentalClinic.Core.Domain.Entities.Evolution evolution)
@@ -131,7 +134,8 @@ public class EvolutionsController : ControllerBase
                 _appointmentRepository,
                 _prontuarioRepository,
                 _treatmentPlanRepository,
-                _patientRepository);
+                _patientRepository,
+                _academicRepository);
             if (!canAccess)
                 return Forbid();
         }
@@ -167,7 +171,9 @@ public class EvolutionsController : ControllerBase
                 request.ResponsiblePair,
                 Request,
                 _appointmentRepository,
-                _userRepository);
+                _userRepository,
+                _academicRepository,
+                request.ClinicId);
 
             var created = await _prontuarioRepository.AddEvolutionAsync(
                 request.PatientId,

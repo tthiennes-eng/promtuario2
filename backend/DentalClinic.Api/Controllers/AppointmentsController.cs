@@ -1499,6 +1499,44 @@ public class AppointmentsController : ControllerBase
         await NotifyAppointmentUpdatedAsync(appointment.Id);
         return Ok(new AppointmentResponse(appointment, clinicName));
     }
+
+    /// <summary>
+    /// Registra envio de lembrete/confirmação de consulta para o paciente e retorna texto padronizado + contato.
+    /// </summary>
+    [HttpPost("{id}/reminder")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
+    public async Task<IActionResult> SendReminder(Guid id)
+    {
+        var appointment = await _appointmentRepository.GetByIdNoTrackingAsync(id);
+        if (appointment == null) return NotFound(new { message = "Agendamento não encontrado." });
+
+        if (appointment.IsTerminalStatus)
+            return BadRequest(new { message = "Não é possível enviar lembrete para um agendamento concluído, cancelado ou com falta." });
+
+        var patient = await _patientRepository.GetByIdNoTrackingAsync(appointment.PatientId);
+        if (patient == null || !patient.IsActive)
+            return BadRequest(new { message = "Paciente não encontrado ou inativo." });
+
+        var clinic = _clinicRepository != null ? await _clinicRepository.GetByIdNoTrackingAsync(appointment.ClinicId) : null;
+        var brtStart = DentalClinic.Core.Common.BrazilTimeHelper.ToBrazilTime(appointment.StartTime);
+        var clinicName = clinic?.Name ?? "Clínica Odontológica";
+        var reminderText =
+            $"Olá {patient.FullName}, lembramos da sua consulta odontológica na {clinicName} em {brtStart:dd/MM/yyyy} às {brtStart:HH:mm}. Por favor, confirme sua presença.";
+
+        _logger.LogInformation("Lembrete de consulta registrado para agendamento {AppointmentId} (paciente {PatientId}).", id, appointment.PatientId);
+
+        return Ok(new
+        {
+            appointmentId = appointment.Id,
+            patientId = patient.Id,
+            patientName = patient.FullName,
+            patientPhone = patient.Phone,
+            clinicName,
+            startTime = appointment.StartTime,
+            reminderMessage = reminderText,
+            sentAtUtc = DateTime.UtcNow
+        });
+    }
 }
 
 public record UpdateStatusRequest(JsonElement Status);

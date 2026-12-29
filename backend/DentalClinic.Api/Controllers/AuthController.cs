@@ -25,6 +25,8 @@ public class AuthController : ControllerBase
     private readonly INotificationRepository? _notificationRepository;
     private readonly IHubContext<ClinicHub>? _hubContext;
     private readonly ILogAuditoriaRepository? _auditRepository;
+    private readonly DentalClinic.Api.Infrastructure.IRateLimitStore _rateLimitStore;
+    private static readonly DentalClinic.Api.Infrastructure.InMemoryRateLimitStore DefaultInMemoryRateLimitStore = new();
 
     public AuthController(
         IAuthService authService,
@@ -32,7 +34,8 @@ public class AuthController : ControllerBase
         ILogger<AuthController> logger,
         INotificationRepository? notificationRepository = null,
         IHubContext<ClinicHub>? hubContext = null,
-        ILogAuditoriaRepository? auditRepository = null)
+        ILogAuditoriaRepository? auditRepository = null,
+        DentalClinic.Api.Infrastructure.IRateLimitStore? rateLimitStore = null)
     {
         _authService = authService;
         _userRepository = userRepository;
@@ -40,6 +43,7 @@ public class AuthController : ControllerBase
         _notificationRepository = notificationRepository;
         _hubContext = hubContext;
         _auditRepository = auditRepository;
+        _rateLimitStore = rateLimitStore ?? DefaultInMemoryRateLimitStore;
     }
 
     /// <summary>
@@ -68,17 +72,12 @@ public class AuthController : ControllerBase
             user.Name,
             user.EmailAddress.Value,
             user.Role.ToString().ToLowerInvariant(),
-            user.IsActive);
+            user.IsActive,
+            user.MustChangePassword);
 
         return Ok(userDto);
     }
 
-    private const int MaxRateLimitEntries = 4096;
-    private static readonly ConcurrentDictionary<string, (DateTime StartedAt, int ThrottledHits)> ForgotPasswordEmailCooldown = new();
-    private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> ForgotPasswordIpRate = new();
-    private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> LoginIpRate = new();
-    private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> LoginAccountRate = new();
-    private static readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> RefreshIpRate = new();
     private static readonly TimeSpan ForgotEmailCooldownWindow = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ForgotIpWindow = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan LoginRateWindow = TimeSpan.FromMinutes(5);
@@ -100,122 +99,45 @@ public class AuthController : ControllerBase
     }
 
     private static string BuildLoginAccountKey(string clientIp, string normalizedEmail) =>
-        $"{(string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp)}|{normalizedEmail}";
+        $"login:acct:{(string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp)}|{normalizedEmail}";
 
-    private static void PruneWindowedDict(ConcurrentDictionary<string, (int Count, DateTime WindowStart)> dict, TimeSpan window, DateTime now)
+    private async Task<(bool Allowed, bool FirstThrottleHit)> TryConsumeLoginQuotaAsync(string normalizedEmail, string clientIp)
     {
-        if (dict.Count <= MaxRateLimitEntries) return;
-        foreach (var kv in dict)
-        {
-            if (now - kv.Value.WindowStart > window)
-                dict.TryRemove(kv.Key, out _);
-        }
-        // Evicção rígida caso ainda acima do teto (previne OOM sob flood de IPs forjados - HIGH-06)
-        if (dict.Count > MaxRateLimitEntries)
-        {
-            var excess = dict.Count - (MaxRateLimitEntries / 2);
-            foreach (var key in dict.OrderBy(k => k.Value.WindowStart).Take(excess).Select(k => k.Key).ToList())
-            {
-                dict.TryRemove(key, out _);
-            }
-        }
-    }
-
-    private static void PruneCooldownDict(ConcurrentDictionary<string, (DateTime StartedAt, int ThrottledHits)> dict, TimeSpan window, DateTime now)
-    {
-        if (dict.Count <= MaxRateLimitEntries) return;
-        foreach (var kv in dict)
-        {
-            if (now - kv.Value.StartedAt > window)
-                dict.TryRemove(kv.Key, out _);
-        }
-        if (dict.Count > MaxRateLimitEntries)
-        {
-            var excess = dict.Count - (MaxRateLimitEntries / 2);
-            foreach (var key in dict.OrderBy(k => k.Value.StartedAt).Take(excess).Select(k => k.Key).ToList())
-            {
-                dict.TryRemove(key, out _);
-            }
-        }
-    }
-
-    private static (bool Allowed, bool FirstThrottleHit) TryConsumeLoginQuota(string normalizedEmail, string clientIp)
-    {
-        var now = DateTime.UtcNow;
-        PruneWindowedDict(LoginIpRate, LoginRateWindow, now);
-        PruneWindowedDict(LoginAccountRate, LoginRateWindow, now);
-
         if (!string.IsNullOrWhiteSpace(clientIp))
         {
-            var ipState = LoginIpRate.AddOrUpdate(
-                clientIp,
-                _ => (1, now),
-                (_, existing) => now - existing.WindowStart > LoginRateWindow
-                    ? (1, now)
-                    : (existing.Count + 1, existing.WindowStart));
-            if (ipState.Count > LoginIpMaxPerWindow)
-                return (false, ipState.Count == LoginIpMaxPerWindow + 1);
+            var ipDecision = await _rateLimitStore.IncrementWindowAsync($"login:ip:{clientIp}", LoginIpMaxPerWindow, LoginRateWindow);
+            if (!ipDecision.Allowed)
+                return (false, ipDecision.FirstThrottleHit);
         }
 
         if (!string.IsNullOrWhiteSpace(normalizedEmail))
         {
-            var accountKey = BuildLoginAccountKey(clientIp, normalizedEmail);
-            var acctState = LoginAccountRate.AddOrUpdate(
-                accountKey,
-                _ => (1, now),
-                (_, existing) => now - existing.WindowStart > LoginRateWindow
-                    ? (1, now)
-                    : (existing.Count + 1, existing.WindowStart));
-            if (acctState.Count > LoginAccountMaxPerWindow)
-                return (false, acctState.Count == LoginAccountMaxPerWindow + 1);
+            var acctDecision = await _rateLimitStore.IncrementWindowAsync(BuildLoginAccountKey(clientIp, normalizedEmail), LoginAccountMaxPerWindow, LoginRateWindow);
+            if (!acctDecision.Allowed)
+                return (false, acctDecision.FirstThrottleHit);
         }
 
         return (true, false);
     }
 
-    private static bool TryConsumeRefreshQuota(string clientIp)
+    private async Task<bool> TryConsumeRefreshQuotaAsync(string clientIp)
     {
-        var now = DateTime.UtcNow;
-        PruneWindowedDict(RefreshIpRate, RefreshRateWindow, now);
-        var key = string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp;
-        var state = RefreshIpRate.AddOrUpdate(
-            key,
-            _ => (1, now),
-            (_, existing) => now - existing.WindowStart > RefreshRateWindow
-                ? (1, now)
-                : (existing.Count + 1, existing.WindowStart));
-        return state.Count <= RefreshIpMaxPerWindow;
+        var key = $"refresh:ip:{(string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp)}";
+        var decision = await _rateLimitStore.IncrementWindowAsync(key, RefreshIpMaxPerWindow, RefreshRateWindow);
+        return decision.Allowed;
     }
 
-    private static (bool Allowed, bool FirstThrottleHit) TryConsumeForgotPasswordQuota(string normalizedEmail, string clientIp)
+    private async Task<(bool Allowed, bool FirstThrottleHit)> TryConsumeForgotPasswordQuotaAsync(string normalizedEmail, string clientIp)
     {
-        var now = DateTime.UtcNow;
-        PruneCooldownDict(ForgotPasswordEmailCooldown, ForgotEmailCooldownWindow, now);
-        PruneWindowedDict(ForgotPasswordIpRate, ForgotIpWindow, now);
-
         if (!string.IsNullOrWhiteSpace(clientIp))
         {
-            var ipState = ForgotPasswordIpRate.AddOrUpdate(
-                clientIp,
-                _ => (1, now),
-                (_, existing) => now - existing.WindowStart > ForgotIpWindow
-                    ? (1, now)
-                    : (existing.Count + 1, existing.WindowStart));
-            if (ipState.Count > ForgotIpMaxPerWindow)
-                return (false, ipState.Count == ForgotIpMaxPerWindow + 1);
+            var ipDecision = await _rateLimitStore.IncrementWindowAsync($"forgot:ip:{clientIp}", ForgotIpMaxPerWindow, ForgotIpWindow);
+            if (!ipDecision.Allowed)
+                return (false, ipDecision.FirstThrottleHit);
         }
 
-        var emailState = ForgotPasswordEmailCooldown.AddOrUpdate(
-            normalizedEmail,
-            _ => (now, 0),
-            (_, existing) => now - existing.StartedAt < ForgotEmailCooldownWindow
-                ? (existing.StartedAt, existing.ThrottledHits + 1)
-                : (now, 0));
-
-        if (emailState.ThrottledHits == 0)
-            return (true, false);
-
-        return (false, emailState.ThrottledHits == 1);
+        var emailDecision = await _rateLimitStore.TryConsumeCooldownAsync($"forgot:email:{normalizedEmail}", ForgotEmailCooldownWindow);
+        return (emailDecision.Allowed, emailDecision.FirstThrottleHit);
     }
 
     private async Task TryWriteAuthAuditAsync(Guid? userId, string action, string detailsJson)
@@ -262,7 +184,7 @@ public class AuthController : ControllerBase
         var normalizedEmail = rawEmail.ToLowerInvariant();
         var clientIp = ResolveClientIp() ?? string.Empty;
 
-        var (loginAllowed, firstLoginThrottle) = TryConsumeLoginQuota(normalizedEmail, clientIp);
+        var (loginAllowed, firstLoginThrottle) = await TryConsumeLoginQuotaAsync(normalizedEmail, clientIp);
         if (!loginAllowed)
         {
             _logger.LogWarning("Login throttled para {Email} (IP: {Ip}).", normalizedEmail, clientIp);
@@ -285,7 +207,7 @@ public class AuthController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(normalizedEmail))
         {
-            LoginAccountRate.TryRemove(BuildLoginAccountKey(clientIp, normalizedEmail), out _);
+            await _rateLimitStore.ResetAsync(BuildLoginAccountKey(clientIp, normalizedEmail));
         }
 
         await TryWriteAuthAuditAsync(result.Data?.User?.Id, "LOGIN_SUCCESS", JsonSerializer.Serialize(new { email = normalizedEmail }));
@@ -300,7 +222,7 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Refresh([FromBody] RefreshTokenRequest request)
     {
         var clientIp = ResolveClientIp() ?? string.Empty;
-        if (!TryConsumeRefreshQuota(clientIp))
+        if (!await TryConsumeRefreshQuotaAsync(clientIp))
         {
             _logger.LogWarning("Refresh throttled (IP: {Ip}).", clientIp);
             return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "Muitas tentativas de renovação de sessão. Aguarde alguns minutos." });
@@ -323,6 +245,38 @@ public class AuthController : ControllerBase
             return Unauthorized(new { message = result.Message });
         }
 
+        return Ok(result.Data);
+    }
+
+    /// <summary>
+    /// Permite ao usuário autenticado alterar a própria senha, revogando todas as sessões antigas
+    /// e retornando novos tokens de sessão ativa.
+    /// </summary>
+    [Authorize]
+    [HttpPost("change-password")]
+    [ProducesResponseType(typeof(TokenDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
+    {
+        var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+            return Unauthorized();
+
+        var clientIp = ResolveClientIp();
+        var result = await _authService.ChangePasswordAsync(
+            userId,
+            request?.CurrentPassword ?? string.Empty,
+            request?.NewPassword ?? string.Empty,
+            clientIp);
+
+        if (!result.Success)
+        {
+            await TryWriteAuthAuditAsync(userId, "PASSWORD_CHANGE_FAILED", JsonSerializer.Serialize(new { reason = result.Message }));
+            return BadRequest(new { message = result.Message });
+        }
+
+        await ClinicHub.RevokeUserConnectionsAsync(_hubContext, userId);
+        await TryWriteAuthAuditAsync(userId, "PASSWORD_CHANGED", JsonSerializer.Serialize(new { userId }));
         return Ok(result.Data);
     }
 
@@ -362,7 +316,7 @@ public class AuthController : ControllerBase
 
         var normalizedEmail = rawEmail.ToLowerInvariant();
         var clientIp = ResolveClientIp() ?? string.Empty;
-        var (allowed, firstForgotThrottle) = TryConsumeForgotPasswordQuota(normalizedEmail, clientIp);
+        var (allowed, firstForgotThrottle) = await TryConsumeForgotPasswordQuotaAsync(normalizedEmail, clientIp);
 
         if (allowed)
         {

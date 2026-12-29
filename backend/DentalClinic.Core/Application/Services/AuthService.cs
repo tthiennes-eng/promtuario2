@@ -117,7 +117,7 @@ public class AuthService : IAuthService
         user.ResetFailedLogin();
         await _userRepository.UpdateAsync(user);
 
-        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLowerInvariant(), user.IsActive);
+        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLowerInvariant(), user.IsActive, user.MustChangePassword);
         return Result<TokenDto>.Ok(new TokenDto(accessToken, refreshToken, userDto));
     }
 
@@ -173,7 +173,7 @@ public class AuthService : IAuthService
             _logger.LogDebug(ex, "Falha não crítica ao podar sessões expiradas.");
         }
 
-        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLowerInvariant(), user.IsActive);
+        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLowerInvariant(), user.IsActive, user.MustChangePassword);
         return Result<TokenDto>.Ok(new TokenDto(newAccessToken, newRefreshToken, userDto));
     }
 
@@ -183,5 +183,50 @@ public class AuthService : IAuthService
         {
             await _sessionRepository.RevokeAllUserSessionsAsync(userGuid);
         }
+    }
+
+    public async Task<Result<TokenDto>> ChangePasswordAsync(
+        Guid userId,
+        string currentPassword,
+        string newPassword,
+        string? ipAddress = null)
+    {
+        if (userId == Guid.Empty)
+            return Result<TokenDto>.Failure("Usuário inválido.");
+
+        if (string.IsNullOrEmpty(currentPassword) || string.IsNullOrEmpty(newPassword))
+            return Result<TokenDto>.Failure("Informe a senha atual e a nova senha.");
+
+        if (newPassword.Length < 8 || newPassword.Length > 256)
+            return Result<TokenDto>.Failure("A nova senha deve ter entre 8 e 256 caracteres.");
+
+        if (string.Equals(currentPassword, newPassword, StringComparison.Ordinal))
+            return Result<TokenDto>.Failure("A nova senha deve ser diferente da senha atual.");
+
+        var user = await _userRepository.GetByIdAsync(userId);
+        if (user == null || !user.IsActive)
+            return Result<TokenDto>.Failure("Usuário inativo ou inexistente.");
+
+        if (!_passwordHasher.VerifyPassword(currentPassword, user.PasswordHash))
+            return Result<TokenDto>.Failure("A senha atual está incorreta.");
+
+        var newHash = _passwordHasher.HashPassword(newPassword);
+        user.CompletePasswordChange(newHash);
+        await _userRepository.UpdateAsync(user);
+
+        // Revoga todas as sessões anteriores antes de emitir uma nova sessão autenticada
+        await _sessionRepository.RevokeAllUserSessionsAsync(user.Id);
+
+        var effectiveIp = string.IsNullOrWhiteSpace(ipAddress) ? "127.0.0.1" : ipAddress.Trim();
+        if (effectiveIp.Length > 45) effectiveIp = effectiveIp[..45];
+
+        var refreshToken = _tokenService.GenerateRefreshToken();
+        var refreshDays = ResolveRefreshTokenExpirationDays();
+        var session = UserSession.Create(user.Id, refreshToken, refreshDays, effectiveIp);
+        await _sessionRepository.AddAsync(session);
+
+        var accessToken = _tokenService.GenerateAccessToken(user, session.Id);
+        var userDto = new UserDto(user.Id, user.Name, user.EmailAddress.Value, user.Role.ToString().ToLowerInvariant(), user.IsActive, user.MustChangePassword);
+        return Result<TokenDto>.Ok(new TokenDto(accessToken, refreshToken, userDto));
     }
 }

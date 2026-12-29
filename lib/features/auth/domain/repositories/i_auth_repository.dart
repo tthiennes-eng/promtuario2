@@ -15,4 +15,10 @@ abstract class IAuthRepository {
 
   /// Tenta renovar o access token utilizando o refresh token.
   Future<String?> refreshToken();
+
+  /// Altera a senha do usuário autenticado, revogando sessões antigas e retornando o usuário atualizado.
+  Future<User> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  });
 }

@@ -44,7 +44,8 @@ public static class PatientAccessGuard
         IAppointmentRepository? appointmentRepository,
         IProntuarioRepository? prontuarioRepository,
         ITreatmentPlanRepository? treatmentPlanRepository,
-        IPatientRepository? patientRepository = null)
+        IPatientRepository? patientRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         if (user?.Identity?.IsAuthenticated != true) return false;
 
@@ -62,24 +63,35 @@ public static class PatientAccessGuard
         var studentId = GetUserId(user);
         if (studentId == Guid.Empty) return false;
 
+        // Inclui os IDs dos parceiros de dupla acadêmica ativa para acesso horizontal compartilhado
+        var authorizedStudentIds = new HashSet<Guid> { studentId };
+        if (academicRepository != null)
+        {
+            var partners = await academicRepository.GetActivePartnerStudentIdsAsync(studentId);
+            foreach (var partnerId in partners)
+            {
+                authorizedStudentIds.Add(partnerId);
+            }
+        }
+
         if (appointmentRepository != null)
         {
             var appointments = await appointmentRepository.GetByPatientIdAsync(patientId);
-            if (appointments.Any(a => a.StudentId == studentId && IsGrantingAppointmentStatus(a.Status)))
+            if (appointments.Any(a => a.StudentId.HasValue && authorizedStudentIds.Contains(a.StudentId.Value) && IsGrantingAppointmentStatus(a.Status)))
                 return true;
         }
 
         if (prontuarioRepository != null)
         {
             var evolutions = await prontuarioRepository.GetEvolutionHistoryAsync(patientId);
-            if (evolutions.Any(e => e.StudentId == studentId))
+            if (evolutions.Any(e => authorizedStudentIds.Contains(e.StudentId)))
                 return true;
         }
 
         if (treatmentPlanRepository != null)
         {
             var plans = await treatmentPlanRepository.GetAllByPatientIdAsync(patientId);
-            if (plans.Any(p => p.CreatedByUserId == studentId))
+            if (plans.Any(p => authorizedStudentIds.Contains(p.CreatedByUserId)))
                 return true;
         }
 
@@ -87,14 +99,15 @@ public static class PatientAccessGuard
     }
 
     /// <summary>
-    /// Retorna em lote todos os PatientIds vinculados ao aluno autenticado (3 queries SELECT DISTINCT),
+    /// Retorna em lote todos os PatientIds vinculados ao aluno autenticado e aos parceiros de dupla ativa,
     /// evitando explosão N+1 em listagens paginadas de pacientes.
     /// </summary>
     public static async Task<HashSet<Guid>> GetLinkedPatientIdsForStudentAsync(
         ClaimsPrincipal? user,
         IAppointmentRepository? appointmentRepository,
         IProntuarioRepository? prontuarioRepository,
-        ITreatmentPlanRepository? treatmentPlanRepository)
+        ITreatmentPlanRepository? treatmentPlanRepository,
+        IAcademicRepository? academicRepository = null)
     {
         var linked = new HashSet<Guid>();
         if (user?.Identity?.IsAuthenticated != true || !user.IsInRole("Student"))
@@ -103,22 +116,35 @@ public static class PatientAccessGuard
         var studentId = GetUserId(user);
         if (studentId == Guid.Empty) return linked;
 
-        if (appointmentRepository != null)
+        var studentIds = new HashSet<Guid> { studentId };
+        if (academicRepository != null)
         {
-            foreach (var id in await appointmentRepository.GetLinkedPatientIdsByStudentAsync(studentId))
-                linked.Add(id);
+            var partners = await academicRepository.GetActivePartnerStudentIdsAsync(studentId);
+            foreach (var partnerId in partners)
+            {
+                studentIds.Add(partnerId);
+            }
         }
 
-        if (prontuarioRepository != null)
+        foreach (var sid in studentIds)
         {
-            foreach (var id in await prontuarioRepository.GetLinkedPatientIdsByStudentAsync(studentId))
-                linked.Add(id);
-        }
+            if (appointmentRepository != null)
+            {
+                foreach (var id in await appointmentRepository.GetLinkedPatientIdsByStudentAsync(sid))
+                    linked.Add(id);
+            }
 
-        if (treatmentPlanRepository != null)
-        {
-            foreach (var id in await treatmentPlanRepository.GetLinkedPatientIdsByStudentAsync(studentId))
-                linked.Add(id);
+            if (prontuarioRepository != null)
+            {
+                foreach (var id in await prontuarioRepository.GetLinkedPatientIdsByStudentAsync(sid))
+                    linked.Add(id);
+            }
+
+            if (treatmentPlanRepository != null)
+            {
+                foreach (var id in await treatmentPlanRepository.GetLinkedPatientIdsByStudentAsync(sid))
+                    linked.Add(id);
+            }
         }
 
         return linked;

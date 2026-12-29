@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../viewmodels/user_management_viewmodel.dart';
@@ -44,6 +45,112 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
         ref.read(userManagementViewModelProvider.notifier).search(value);
       }
     });
+  }
+
+  Future<void> _confirmAndResetPassword(BuildContext context, User user) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Gerar Senha Temporária'),
+        content: Text(
+          'Deseja redefinir a senha de ${user.name}?\n\n'
+          'Uma senha temporária segura será gerada, todas as sessões ativas desse usuário serão encerradas '
+          'e ele será obrigado a cadastrar uma nova senha no próximo login.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            icon: const Icon(Icons.lock_reset_rounded, size: 18),
+            label: const Text('Gerar Senha'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final tempPassword =
+          await ref.read(userManagementViewModelProvider.notifier).resetPassword(user.id);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: this.context,
+        barrierDismissible: false,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.vpn_key_rounded, color: Colors.amber),
+              SizedBox(width: 8),
+              Expanded(child: Text('Senha Temporária Gerada')),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Entregue esta senha temporária ao usuário ${user.name}:'),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Theme.of(dialogCtx).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Theme.of(dialogCtx).colorScheme.outlineVariant),
+                ),
+                child: SelectableText(
+                  tempPassword,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.4,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Por segurança, esta senha não será exibida novamente. No primeiro acesso, o sistema exigirá a troca obrigatória.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+          actions: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: tempPassword));
+                if (dialogCtx.mounted) {
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Senha temporária copiada para a área de transferência.'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              label: const Text('Copiar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('Concluir'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(
+            content: Text('Erro ao redefinir senha: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -136,9 +243,12 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                         final user = users[index];
                         final isSelf = currentUser?.id == user.id;
                         final canModifyUser = isCurrentAdmin || user.role != UserRole.admin;
-                        final subtitleText = user.email.trim().isNotEmpty
+                        final subtitleBase = user.email.trim().isNotEmpty
                             ? '${user.email} • ${user.role.displayName}'
                             : user.role.displayName;
+                        final subtitleText = user.mustChangePassword
+                            ? '$subtitleBase • Troca de senha pendente'
+                            : subtitleBase;
                         return ListTile(
                           leading: CircleAvatar(
                             child: Text(
@@ -149,26 +259,37 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                           ),
                           title: Text(user.name, style: const TextStyle(fontWeight: FontWeight.bold)),
                           subtitle: Text(subtitleText),
-                          trailing: Switch(
-                            value: user.isActive,
-                            onChanged: (canModifyUser && !isSelf)
-                                ? (val) async {
-                                    try {
-                                      await ref
-                                          .read(userManagementViewModelProvider.notifier)
-                                          .toggleStatus(user.id, val);
-                                    } catch (e) {
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(
-                                            content: Text('Erro ao alterar status: $e'),
-                                            backgroundColor: Colors.red,
-                                          ),
-                                        );
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (canModifyUser && !isSelf)
+                                IconButton(
+                                  icon: const Icon(Icons.lock_reset_rounded),
+                                  tooltip: 'Redefinir Senha (gerar temporária)',
+                                  onPressed: () => _confirmAndResetPassword(context, user),
+                                ),
+                              Switch(
+                                value: user.isActive,
+                                onChanged: (canModifyUser && !isSelf)
+                                    ? (val) async {
+                                        try {
+                                          await ref
+                                              .read(userManagementViewModelProvider.notifier)
+                                              .toggleStatus(user.id, val);
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text('Erro ao alterar status: $e'),
+                                                backgroundColor: Colors.red,
+                                              ),
+                                            );
+                                          }
+                                        }
                                       }
-                                    }
-                                  }
-                                : null,
+                                    : null,
+                              ),
+                            ],
                           ),
                           onTap: (canModifyUser && !isSelf)
                               ? () => _showEditRoleDialog(context, user, isCurrentAdmin)

@@ -186,6 +186,27 @@ class UserManagementRepository implements IUserManagementRepository {
     }
   }
 
+  @override
+  Future<String> resetPassword(String userId) async {
+    if (OfflineDemoSession.isActive) {
+      throw Exception('Redefinição de senha temporária indisponível no Modo Demo Offline.');
+    }
+    try {
+      final response = await _apiClient.instance.post('/users/$userId/reset-password');
+      final raw = response.data;
+      if (raw is Map) {
+        final temp = (raw['temporaryPassword'] ?? raw['TemporaryPassword'])?.toString() ?? '';
+        if (temp.isNotEmpty) return temp;
+      }
+      throw const FormatException('Resposta inesperada ao gerar senha temporária.');
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
+  }
+
   Future<void> _updateLocalCache(List<User> users, {bool replaceAll = false}) async {
     if (!OfflinePolicy.isOfflineModeEnabled) return;
     await _localDb.transaction(() async {

@@ -1,0 +1,212 @@
+import 'package:dio/dio.dart';
+import 'package:promt/core/demo/offline_demo_seeder.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/offline_policy.dart';
+import '../../domain/entities/academic_models.dart';
+
+abstract class IAcademicRepository {
+  Future<List<AcademicSemester>> getSemesters();
+  Future<AcademicSemester> createSemester({
+    required String name,
+    required DateTime startDate,
+    required DateTime endDate,
+    bool isActive = false,
+  });
+  Future<void> activateSemester(String id);
+
+  Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId});
+  Future<StudentPair> createPair({
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required String studentAId,
+    String? studentBId,
+    String? displayName,
+  });
+  Future<void> deletePair(String id);
+
+  Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId});
+  Future<AcademicGoal> createGoal({
+    required String semesterId,
+    required String clinicId,
+    required String procedureName,
+    required int requiredCount,
+    String? description,
+  });
+  Future<void> deleteGoal(String id);
+
+  Future<AcademicProgressSummary> getGoalsProgress({String? semesterId, String? clinicId});
+}
+
+class AcademicRepository implements IAcademicRepository {
+  final ApiClient _apiClient;
+
+  AcademicRepository(this._apiClient);
+
+  Never _rethrowWithOfflineCheck(Object e) {
+    if (e is DioException && !OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+      throw const OfflineDisabledException();
+    }
+    throw e;
+  }
+
+  @override
+  Future<List<AcademicSemester>> getSemesters() async {
+    if (OfflineDemoSession.isActive) return const [];
+    try {
+      final response = await _apiClient.instance.get('/academic/semesters');
+      final list = response.data is List ? response.data as List : const [];
+      return list
+          .whereType<Map>()
+          .map((m) => AcademicSemester.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<AcademicSemester> createSemester({
+    required String name,
+    required DateTime startDate,
+    required DateTime endDate,
+    bool isActive = false,
+  }) async {
+    try {
+      final response = await _apiClient.instance.post('/academic/semesters', data: {
+        'name': name.trim(),
+        'startDate': startDate.toUtc().toIso8601String(),
+        'endDate': endDate.toUtc().toIso8601String(),
+        'isActive': isActive,
+      });
+      return AcademicSemester.fromJson(Map<String, dynamic>.from(response.data as Map));
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<void> activateSemester(String id) async {
+    try {
+      await _apiClient.instance.patch('/academic/semesters/$id/activate');
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId}) async {
+    if (OfflineDemoSession.isActive) return const [];
+    try {
+      final response = await _apiClient.instance.get('/academic/pairs', queryParameters: {
+        if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
+        if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+      });
+      final list = response.data is List ? response.data as List : const [];
+      return list
+          .whereType<Map>()
+          .map((m) => StudentPair.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<StudentPair> createPair({
+    required String semesterId,
+    required String clinicId,
+    required String classGroup,
+    required String studentAId,
+    String? studentBId,
+    String? displayName,
+  }) async {
+    try {
+      final response = await _apiClient.instance.post('/academic/pairs', data: {
+        'semesterId': semesterId,
+        'clinicId': clinicId,
+        'classGroup': classGroup.trim(),
+        'studentAId': studentAId,
+        if (studentBId != null && studentBId.isNotEmpty) 'studentBId': studentBId,
+        if (displayName != null && displayName.trim().isNotEmpty) 'displayName': displayName.trim(),
+      });
+      return StudentPair.fromJson(Map<String, dynamic>.from(response.data as Map));
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<void> deletePair(String id) async {
+    try {
+      await _apiClient.instance.delete('/academic/pairs/$id');
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId}) async {
+    if (OfflineDemoSession.isActive) return const [];
+    try {
+      final response = await _apiClient.instance.get('/academic/goals', queryParameters: {
+        if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
+        if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+      });
+      final list = response.data is List ? response.data as List : const [];
+      return list
+          .whereType<Map>()
+          .map((m) => AcademicGoal.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<AcademicGoal> createGoal({
+    required String semesterId,
+    required String clinicId,
+    required String procedureName,
+    required int requiredCount,
+    String? description,
+  }) async {
+    try {
+      final response = await _apiClient.instance.post('/academic/goals', data: {
+        'semesterId': semesterId,
+        'clinicId': clinicId,
+        'procedureName': procedureName.trim(),
+        'requiredCount': requiredCount,
+        if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
+      });
+      return AcademicGoal.fromJson(Map<String, dynamic>.from(response.data as Map));
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<void> deleteGoal(String id) async {
+    try {
+      await _apiClient.instance.delete('/academic/goals/$id');
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<AcademicProgressSummary> getGoalsProgress({String? semesterId, String? clinicId}) async {
+    if (OfflineDemoSession.isActive) {
+      return const AcademicProgressSummary(semester: null, goals: [], pairProgress: []);
+    }
+    try {
+      final response = await _apiClient.instance.get('/academic/goals/progress', queryParameters: {
+        if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
+        if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+      });
+      return AcademicProgressSummary.fromJson(Map<String, dynamic>.from(response.data as Map));
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+}

@@ -1,0 +1,281 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:promt/core/providers/providers.dart';
+import 'package:promt/core/router/app_router.dart';
+import 'package:promt/features/academic/data/repositories/academic_repository.dart';
+import 'package:promt/features/academic/domain/entities/academic_models.dart';
+import 'package:promt/features/academic/presentation/views/academic_management_screen.dart';
+import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
+import 'package:promt/features/auth/data/models/user_model.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/domain/repositories/i_auth_repository.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/auth/presentation/views/change_password_screen.dart';
+import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/procedures/domain/entities/procedure.dart';
+import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
+import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
+
+class _TestAuthRepository implements IAuthRepository {
+  User currentUser;
+  String? lastCurrentPassword;
+  String? lastNewPassword;
+
+  _TestAuthRepository(this.currentUser);
+
+  @override
+  Future<User> login(String email, String password, {bool rememberMe = true}) async => currentUser;
+
+  @override
+  Future<void> logout() async {}
+
+  @override
+  Future<User?> getCurrentUser() async => currentUser;
+
+  @override
+  Future<String?> refreshToken() async => 'token';
+
+  @override
+  Future<User> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    lastCurrentPassword = currentPassword;
+    lastNewPassword = newPassword;
+    currentUser = currentUser.copyWith(mustChangePassword: false);
+    return currentUser;
+  }
+}
+
+class _TestAcademicRepository implements IAcademicRepository {
+  final AcademicSemester semester = AcademicSemester(
+    id: 'sem-1',
+    name: '2026.2',
+    startDate: DateTime(2026, 8, 1),
+    endDate: DateTime(2026, 12, 15),
+    isActive: true,
+  );
+
+  @override
+  Future<List<AcademicSemester>> getSemesters() async => [semester];
+
+  @override
+  Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId}) async => const [
+        StudentPair(
+          id: 'pair-1',
+          semesterId: 'sem-1',
+          semesterName: '2026.2',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          classGroup: 'Turma A',
+          studentAId: 'stu-1',
+          studentAName: 'Ana Silva',
+          studentBId: 'stu-2',
+          studentBName: 'Bruno Costa',
+          displayName: 'Ana Silva / Bruno Costa',
+        ),
+      ];
+
+  @override
+  Future<AcademicProgressSummary> getGoalsProgress({String? semesterId, String? clinicId}) async {
+    return AcademicProgressSummary(
+      semester: semester,
+      goals: const [
+        AcademicGoal(
+          id: 'goal-1',
+          semesterId: 'sem-1',
+          semesterName: '2026.2',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          procedureName: 'Restauração',
+          requiredCount: 4,
+        ),
+      ],
+      pairProgress: const [
+        StudentPairProgress(
+          pairId: 'pair-1',
+          displayName: 'Ana Silva / Bruno Costa',
+          classGroup: 'Turma A',
+          clinicId: 'cli-1',
+          clinicName: 'Dentística',
+          overallPercent: 50.0,
+          goalsMet: 0,
+          totalGoals: 1,
+          validatedProceduresTotal: 2,
+          items: [
+            AcademicGoalItemProgress(
+              goalId: 'goal-1',
+              procedureName: 'Restauração',
+              requiredCount: 4,
+              completedCount: 2,
+              percent: 50.0,
+              isMet: false,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => Future.value(null);
+}
+
+class _TestProceduresRepo implements IProceduresRepository {
+  @override
+  Future<List<Clinic>> getClinics({bool onlyActive = false, bool throwOnRemoteError = false}) async => [
+        Clinic(id: 'cli-1', name: 'Dentística', description: 'Restauradora', capacity: 6),
+      ];
+
+  @override
+  Future<List<Procedure>> getAllProcedures() async => const [];
+
+  @override
+  Future<List<Procedure>> getProceduresByClinic(String clinicId) async => const [];
+
+  @override
+  Future<void> saveClinic(Clinic clinic) async {}
+
+  @override
+  Future<void> syncClinics() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _TestUserRepo implements IUserManagementRepository {
+  @override
+  Future<List<User>> getUsers({UserRole? role, String? query}) async => const [];
+
+  @override
+  Future<String> resetPassword(String userId) async => 'Temp!Pass9876';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _PresetAuthViewModel extends AuthViewModel {
+  _PresetAuthViewModel(super.ref, User initialUser) {
+    state = AuthState(user: initialUser, isInitialized: true);
+  }
+}
+
+void main() {
+  group('User & UserModel mustChangePassword parsing', () {
+    test('parses mustChangePassword camelCase and PascalCase accurately', () {
+      final fromModel = UserModel.fromJson({
+        'id': 'u-1',
+        'name': 'Aluno Temp',
+        'email': 'temp@ufma.br',
+        'role': 'Student',
+        'isActive': true,
+        'mustChangePassword': true,
+      }).toEntity();
+
+      expect(fromModel.mustChangePassword, isTrue);
+      expect(fromModel.role, UserRole.aluno);
+
+      final roundTrip = User.fromJson(fromModel.toJson());
+      expect(roundTrip.mustChangePassword, isTrue);
+      expect(roundTrip.copyWith(mustChangePassword: false).mustChangePassword, isFalse);
+    });
+  });
+
+  group('Forced password change router redirect & ChangePasswordScreen', () {
+    testWidgets('redirects user with mustChangePassword=true to /change-password', (tester) async {
+      const tempUser = User(
+        id: 'u-temp',
+        name: 'Usuário Temporário',
+        email: 'temp@ufma.br',
+        role: UserRole.aluno,
+        mustChangePassword: true,
+      );
+      final authRepo = _TestAuthRepository(tempUser);
+
+      final container = ProviderContainer(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(authRepo),
+          authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, tempUser)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChangePasswordScreen), findsOneWidget);
+      expect(find.text('Troca Obrigatória de Senha'), findsOneWidget);
+      expect(find.textContaining('senha temporária'), findsWidgets);
+    });
+  });
+
+  group('AcademicManagementScreen & AcademicModels', () {
+    testWidgets('renders goals progress, pairs and semesters tabs cleanly', (tester) async {
+      const coordUser = User(
+        id: 'u-coord',
+        name: 'Prof. Coordenador',
+        email: 'coord@ufma.br',
+        role: UserRole.coordenador,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            academicRepositoryProvider.overrideWithValue(_TestAcademicRepository()),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo()),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, coordUser)),
+          ],
+          child: const MaterialApp(home: AcademicManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Gestão Acadêmica'), findsOneWidget);
+      expect(find.text('Ana Silva / Bruno Costa'), findsOneWidget);
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(find.text('50% (0/1)'), findsOneWidget);
+
+      await tester.tap(find.text('Duplas & Turmas'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Aluno A: Ana Silva'), findsOneWidget);
+
+      await tester.tap(find.text('Semestres'));
+      await tester.pumpAndSettle();
+      expect(find.text('2026.2'), findsWidgets);
+      expect(find.text('Ativo'), findsOneWidget);
+    });
+  });
+
+  group('WaitListSuggestion parsing', () {
+    test('parses ranked suggestion payload from backend', () {
+      final suggestion = WaitListSuggestion.fromJson({
+        'id': 'wl-1',
+        'patientId': 'pat-1',
+        'patientName': 'Maria Fila',
+        'patientPhone': '98999991234',
+        'clinicId': 'cli-1',
+        'specialty': 'Endodontics',
+        'priority': 'Urgente',
+        'observation': 'Dor em molar',
+        'createdAt': '2026-12-01T10:00:00Z',
+        'waitDays': 12,
+        'compatibilityScore': 3,
+        'compatibilityReason': 'Compatível com o procedimento cancelado',
+      });
+
+      expect(suggestion.patientName, 'Maria Fila');
+      expect(suggestion.priority, 'Urgente');
+      expect(suggestion.waitDays, 12);
+      expect(suggestion.compatibilityScore, 3);
+      expect(suggestion.compatibilityReason, contains('Compatível'));
+    });
+  });
+}

@@ -26,6 +26,7 @@ public class AnexosController : ControllerBase
     private readonly IHubContext<ClinicHub>? _hubContext;
     private readonly IWebHostEnvironment? _environment;
     private readonly IPatientRepository? _patientRepository;
+    private readonly IAcademicRepository? _academicRepository;
 
     public AnexosController(
         IStorageService storageService,
@@ -38,7 +39,8 @@ public class AnexosController : ControllerBase
         ITreatmentPlanRepository? treatmentPlanRepository = null,
         IHubContext<ClinicHub>? hubContext = null,
         IWebHostEnvironment? environment = null,
-        IPatientRepository? patientRepository = null)
+        IPatientRepository? patientRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         _storageService = storageService;
         _anexoRepository = anexoRepository;
@@ -51,6 +53,7 @@ public class AnexosController : ControllerBase
         _hubContext = hubContext;
         _environment = environment;
         _patientRepository = patientRepository;
+        _academicRepository = academicRepository;
     }
 
     private static readonly HashSet<string> AdministrativeAttachmentTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -250,7 +253,8 @@ public class AnexosController : ControllerBase
                 null,
                 Request,
                 _appointmentRepository,
-                _userRepository);
+                _userRepository,
+                _academicRepository);
 
             var anexo = Anexo.Create(
                 pacienteId,
@@ -299,7 +303,7 @@ public class AnexosController : ControllerBase
         else
         {
             var canAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository);
+                User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository, _academicRepository);
             if (!canAccess)
             {
                 if (PatientAccessGuard.IsAdministrativeRole(User) && await IsPatientActiveForNonAdminAsync(pacienteId))
@@ -344,7 +348,7 @@ public class AnexosController : ControllerBase
         else
         {
             var canAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
-                User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository);
+                User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository, _academicRepository);
             if (!canAccess)
             {
                 if (!PatientAccessGuard.IsAdministrativeRole(User) ||
@@ -354,6 +358,29 @@ public class AnexosController : ControllerBase
                     return Forbid();
                 }
             }
+        }
+
+        // Cabeçalhos obrigatórios anti-XSS / anti-MIME-sniffing (HIGH-07)
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
+        Response.Headers["Cache-Control"] = "no-store, private";
+
+        var ext = Path.GetExtension(anexo.Nome).ToLowerInvariant();
+        var contentType = ResolveContentType(anexo.Nome);
+
+        if (anexo.Url.StartsWith("s3://", StringComparison.OrdinalIgnoreCase) ||
+            _storageService is not DentalClinic.Infrastructure.Storage.LocalStorageService)
+        {
+            var remoteStream = await _storageService.OpenReadAsync(anexo.Url, HttpContext?.RequestAborted ?? CancellationToken.None);
+            if (remoteStream == null)
+            {
+                return NotFound("Arquivo físico não encontrado no storage externo.");
+            }
+            if (!IsInlineSafeExtension(ext))
+            {
+                return File(remoteStream, contentType, fileDownloadName: Path.GetFileName(anexo.Nome), enableRangeProcessing: true);
+            }
+            return File(remoteStream, contentType, enableRangeProcessing: true);
         }
 
         var safeFileName = Path.GetFileName(anexo.Url);
@@ -374,13 +401,6 @@ public class AnexosController : ControllerBase
             return NotFound("Arquivo físico não encontrado.");
         }
 
-        // Cabeçalhos obrigatórios anti-XSS / anti-MIME-sniffing (HIGH-07)
-        Response.Headers["X-Content-Type-Options"] = "nosniff";
-        Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
-        Response.Headers["Cache-Control"] = "no-store, private";
-
-        var ext = Path.GetExtension(anexo.Nome).ToLowerInvariant();
-        var contentType = ResolveContentType(anexo.Nome);
         if (!IsInlineSafeExtension(ext))
         {
             return PhysicalFile(fullPath, contentType, fileDownloadName: Path.GetFileName(anexo.Nome), enableRangeProcessing: true);

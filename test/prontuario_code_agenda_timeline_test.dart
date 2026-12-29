@@ -148,6 +148,15 @@ class _LiveQueueAppointmentRepository implements IAppointmentRepository {
 
   @override
   Future<void> syncAppointments() async {}
+
+  @override
+  Future<AppointmentReminderResult> sendReminder(String id) async =>
+      AppointmentReminderResult(
+        appointmentId: id,
+        patientName: 'Paciente',
+        clinicName: 'Clínica',
+        reminderMessage: 'Lembrete de teste',
+      );
 }
 
 class _MemorySecureStorage extends FlutterSecureStorage {

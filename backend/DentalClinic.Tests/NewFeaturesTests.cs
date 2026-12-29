@@ -1,0 +1,605 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using DentalClinic.Api.Controllers;
+using DentalClinic.Api.Infrastructure;
+using DentalClinic.Api.Middlewares;
+using DentalClinic.Core.Application.DTOs;
+using DentalClinic.Core.Application.Interfaces;
+using DentalClinic.Core.Application.Services;
+using DentalClinic.Core.Domain.Entities;
+using DentalClinic.Core.Domain.Repositories;
+using DentalClinic.Infrastructure.Persistence.Repositories;
+using DentalClinic.Infrastructure.Storage;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace DentalClinic.Tests;
+
+public class NewFeaturesTests
+{
+    private sealed class StubTokenService : ITokenService
+    {
+        public string GenerateAccessToken(User user, Guid? sessionId = null) =>
+            $"jwt-{user.Id:N}-{sessionId?.ToString("N") ?? "none"}";
+        public string GenerateRefreshToken() => $"ref-{Guid.NewGuid():N}";
+        public ClaimsPrincipal GetPrincipalFromExpiredToken(string token) => new(new ClaimsIdentity());
+    }
+
+    private sealed class CapturingHttpMessageHandler : HttpMessageHandler
+    {
+        public List<HttpRequestMessage> Requests { get; } = new();
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
+
+        public CapturingHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
+        {
+            _responder = responder;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(_responder(request));
+        }
+    }
+
+    // ==================== 1. ALTERAÇÃO E REDEFINIÇÃO SEGURA DE SENHA ====================
+
+    [Fact]
+    public async Task AuthService_ChangePassword_RevokesOldSessions_ClearsFlag_AndIssuesNewTokens()
+    {
+        var userRepo = new InMemoryUserRepo();
+        var sessionRepo = new TrackingUserSessionRepo();
+        var hasher = new StubHasher();
+        var user = User.Create("Aluno Teste", "aluno.pass@ufma.br", "", null, null, null, UserRole.Student);
+        user.RequirePasswordChange(hasher.HashPassword("TempPass@123"));
+        await userRepo.AddAsync(user);
+
+        var oldSession = UserSession.Create(user.Id, "old-refresh-token", 7, "127.0.0.1");
+        await sessionRepo.AddAsync(oldSession);
+
+        var authService = new AuthService(
+            userRepo,
+            sessionRepo,
+            new StubTokenService(),
+            hasher,
+            NullLogger<AuthService>.Instance);
+
+        // Senha atual incorreta falha
+        var wrongCurrent = await authService.ChangePasswordAsync(user.Id, "WrongPass", "NovaSenhaSegura!2026", "127.0.0.1");
+        Assert.False(wrongCurrent.Success);
+
+        // Nova senha igual à atual falha
+        var samePass = await authService.ChangePasswordAsync(user.Id, "TempPass@123", "TempPass@123", "127.0.0.1");
+        Assert.False(samePass.Success);
+
+        // Nova senha muito curta falha
+        var shortPass = await authService.ChangePasswordAsync(user.Id, "TempPass@123", "1234567", "127.0.0.1");
+        Assert.False(shortPass.Success);
+
+        // Alteração válida revoga sessões antigas, limpa MustChangePassword e retorna novos tokens
+        var ok = await authService.ChangePasswordAsync(user.Id, "TempPass@123", "NovaSenhaSegura!2026", "127.0.0.1");
+        Assert.True(ok.Success);
+        Assert.NotNull(ok.Data);
+        Assert.False(ok.Data!.User.MustChangePassword);
+        Assert.False(user.MustChangePassword);
+        Assert.Contains(user.Id, sessionRepo.RevokedUserIds);
+        Assert.True(oldSession.IsRevoked);
+        Assert.True(hasher.VerifyPassword("NovaSenhaSegura!2026", user.PasswordHash));
+    }
+
+    [Fact]
+    public async Task UsersController_ResetPassword_GeneratesTemporaryPassword_EnforcesRbacAndRevokesSessions()
+    {
+        var userRepo = new InMemoryUserRepo();
+        var sessionRepo = new TrackingUserSessionRepo();
+        var hasher = new StubHasher();
+
+        var admin = User.Create("Admin", "admin@ufma.br", "", null, null, null, UserRole.Admin);
+        var coord = User.Create("Coordenador", "coord@ufma.br", "", null, null, null, UserRole.Coordinator);
+        var student = User.Create("Aluno Alvo", "alvo@ufma.br", "", null, null, null, UserRole.Student);
+        student.SetPasswordHash(hasher.HashPassword("SenhaOriginal123"));
+        await userRepo.AddAsync(admin);
+        await userRepo.AddAsync(coord);
+        await userRepo.AddAsync(student);
+
+        var controller = new UsersController(
+            userRepo,
+            hasher,
+            NullLogger<UsersController>.Instance,
+            sessionRepo);
+
+        // Coordenador NÃO pode redefinir senha de Administrador
+        controller.WithUser("Coordinator", coord.Id, coord.Name);
+        var forbidResult = await controller.ResetPassword(admin.Id);
+        Assert.IsType<ForbidResult>(forbidResult);
+
+        // Auto-reset bloqueado
+        var selfResult = await controller.ResetPassword(coord.Id);
+        Assert.IsType<BadRequestObjectResult>(selfResult);
+
+        // Coordenador pode redefinir senha de Aluno
+        var okResult = await controller.ResetPassword(student.Id);
+        var okObj = Assert.IsType<OkObjectResult>(okResult);
+        var json = JsonSerializer.Serialize(okObj.Value);
+        using var doc = JsonDocument.Parse(json);
+        var tempPassword = doc.RootElement.GetProperty("temporaryPassword").GetString();
+
+        Assert.False(string.IsNullOrWhiteSpace(tempPassword));
+        Assert.True(tempPassword!.Length >= 12);
+        Assert.True(student.MustChangePassword);
+        Assert.True(hasher.VerifyPassword(tempPassword, student.PasswordHash));
+        Assert.Contains(student.Id, sessionRepo.RevokedUserIds);
+    }
+
+    [Fact]
+    public async Task PasswordChangeEnforcementMiddleware_BlocksClinicalRoutes_AllowsExemptRoutes()
+    {
+        var userRepo = new InMemoryUserRepo();
+        var user = User.Create("Aluno Temporário", "temp@ufma.br", "", null, null, null, UserRole.Student);
+        user.RequirePasswordChange("hashed:temp");
+        await userRepo.AddAsync(user);
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IUserRepository>(userRepo);
+        using var provider = services.BuildServiceProvider();
+
+        var nextCalled = false;
+        var middleware = new PasswordChangeEnforcementMiddleware(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
+
+        HttpContext BuildContext(string path)
+        {
+            var ctx = new DefaultHttpContext
+            {
+                RequestServices = provider
+            };
+            ctx.Request.Path = path;
+            ctx.Response.Body = new MemoryStream();
+            ctx.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+                new Claim(ClaimTypes.Role, "Student"),
+            }, "TestAuth"));
+            return ctx;
+        }
+
+        // Rota protegida bloqueada com HTTP 403 PASSWORD_CHANGE_REQUIRED
+        var blockedCtx = BuildContext("/api/patients");
+        await middleware.InvokeAsync(blockedCtx);
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status403Forbidden, blockedCtx.Response.StatusCode);
+        blockedCtx.Response.Body.Position = 0;
+        var bodyText = await new StreamReader(blockedCtx.Response.Body).ReadToEndAsync();
+        Assert.Contains("PASSWORD_CHANGE_REQUIRED", bodyText);
+
+        // Rota isenta (/api/auth/change-password) liberada
+        nextCalled = false;
+        var allowedCtx = BuildContext("/api/auth/change-password");
+        await middleware.InvokeAsync(allowedCtx);
+        Assert.True(nextCalled);
+
+        // Após completar troca de senha, /api/patients é liberada
+        user.CompletePasswordChange("hashed:newpass");
+        nextCalled = false;
+        var unlockedCtx = BuildContext("/api/patients");
+        await middleware.InvokeAsync(unlockedCtx);
+        Assert.True(nextCalled);
+    }
+
+    // ==================== 2 & 3. SEMESTRES, DUPLAS, ACESSO HORIZONTAL E METAS ====================
+
+    [Fact]
+    public async Task AcademicPairs_GrantHorizontalPartnerAccess_AndResolveCanonicalPairName()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinic = Clinic.CreateBasic("Dentística", "Restauradora", 6, 8, 18);
+        var studentA = User.Create("Ana Silva", "ana@ufma.br", "", null, null, null, UserRole.Student);
+        var studentB = User.Create("Bruno Costa", "bruno@ufma.br", "", null, null, null, UserRole.Student);
+        var studentC = User.Create("Carlos Outro", "carlos@ufma.br", "", null, null, null, UserRole.Student);
+        var doctor = User.Create("Prof. Marcos", "marcos@ufma.br", "", null, null, null, UserRole.Professor);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente da Dupla",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1992, 3, 10, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(studentA, studentB, studentC, doctor);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var semester = AcademicSemester.Create("2026.2", DateTime.UtcNow.AddDays(-30), DateTime.UtcNow.AddDays(120), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+
+        var pair = StudentPair.Create(semester.Id, clinic.Id, "Turma A", studentA.Id, studentB.Id, "Ana Silva / Bruno Costa");
+        await academicRepo.AddPairAsync(pair);
+
+        // Apenas Student A possui agendamento com o paciente
+        var appt = Appointment.Create(
+            patient.Id,
+            doctor.Id,
+            DateTime.UtcNow.AddHours(-1),
+            DateTime.UtcNow.AddHours(1),
+            clinic.Id,
+            "Restauração",
+            null,
+            studentA.Id,
+            studentA.Name);
+        var apptRepo = new InMemoryAppointmentRepo(appt);
+
+        ClaimsPrincipal PrincipalFor(User u) => new(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, u.Id.ToString()),
+            new Claim(ClaimTypes.Role, "Student"),
+            new Claim(ClaimTypes.Name, u.Name)
+        }, "TestAuth"));
+
+        // Student B (parceiro formal na dupla) ganha acesso horizontal ao paciente de Student A
+        var partnerCanAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            PrincipalFor(studentB),
+            patient.Id,
+            apptRepo,
+            null,
+            null,
+            null,
+            academicRepo);
+        Assert.True(partnerCanAccess);
+
+        // Student C (fora da dupla) continua bloqueado
+        var outsiderCanAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+            PrincipalFor(studentC),
+            patient.Id,
+            apptRepo,
+            null,
+            null,
+            null,
+            academicRepo);
+        Assert.False(outsiderCanAccess);
+
+        // ResponsiblePairResolver normaliza qualquer variação de grafia para o nome canônico da dupla
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Headers["X-Responsible-Pair"] = "ana e bruno (grafia livre)";
+        var resolvedName = await ResponsiblePairResolver.ResolveForWriteAsync(
+            patient.Id,
+            studentB.Id,
+            null,
+            httpContext.Request,
+            apptRepo,
+            new UserRepository(db),
+            academicRepo,
+            clinic.Id);
+        Assert.Equal("Ana Silva / Bruno Costa", resolvedName);
+    }
+
+    [Fact]
+    public async Task AcademicController_GoalsProgress_CountsOnlyCompletedItemsWithProfessorSignedEvolution()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var userRepo = new UserRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var apptRepo = new InMemoryAppointmentRepo();
+
+        var clinic = Clinic.CreateBasic("Clínica Endodontia", "Endo", 6, 8, 18);
+        var studentA = User.Create("Helena Rocha", "helena@ufma.br", "", null, null, null, UserRole.Student);
+        var studentB = User.Create("Igor Mendes", "igor@ufma.br", "", null, null, null, UserRole.Student);
+        var prof = User.Create("Prof. Claudia", "claudia@ufma.br", "", null, null, null, UserRole.Professor);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Meta",
+            CPF = "11144477735",
+            BirthDate = new DateTime(1988, 7, 15, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(studentA, studentB, prof);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var semester = AcademicSemester.Create("2026.2", DateTime.UtcNow.AddDays(-20), DateTime.UtcNow.AddDays(90), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+        var pair = StudentPair.Create(semester.Id, clinic.Id, "Turma B", studentA.Id, studentB.Id, "Helena Rocha / Igor Mendes");
+        await academicRepo.AddPairAsync(pair);
+        var goal = AcademicGoal.Create(semester.Id, clinic.Id, "Endodontia", 2, "Mínimo 2 tratamentos endodônticos");
+        await academicRepo.AddGoalAsync(goal);
+
+        // Plano com itens:
+        // - item1: Completed + evolução ASSINADA -> DEVE CONTAR
+        // - item2 (patient2): Completed + evolução NÃO assinada -> NÃO deve contar
+        // - item3: Planned (pendente) -> NÃO deve contar
+        var plan1 = TreatmentPlan.Create(patient.Id, studentA.Id, "Plano Endo 1", pair.DisplayName);
+        var item1 = TreatmentItem.Create(plan1.Id, Guid.NewGuid(), "Endodontia Molar", 0m, 16, null);
+        item1.UpdateStatus(TreatmentItemStatus.Completed);
+        var item3 = TreatmentItem.Create(plan1.Id, Guid.NewGuid(), "Endodontia Pré-molar", 0m, 14, null);
+        plan1.Items.Add(item1);
+        plan1.Items.Add(item3);
+        db.TreatmentPlans.Add(plan1);
+
+        var patient2 = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Sem Assinatura",
+            CPF = "98765432100",
+            BirthDate = new DateTime(1995, 2, 20, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Patients.Add(patient2);
+        var plan2 = TreatmentPlan.Create(patient2.Id, studentB.Id, "Plano Endo 2", pair.DisplayName);
+        var item2 = TreatmentItem.Create(plan2.Id, Guid.NewGuid(), "Endodontia Incisivo", 0m, 11, null);
+        item2.UpdateStatus(TreatmentItemStatus.Completed);
+        plan2.Items.Add(item2);
+        db.TreatmentPlans.Add(plan2);
+
+        // Evolução ASSINADA para patient1
+        var signedEvo = Evolution.Create(patient.Id, studentA.Id, prof.Id, clinic.Id, $"Obturação concluída [item:{item1.Id}]", pair.DisplayName);
+        signedEvo.Sign(prof.Id);
+        db.Evolutions.Add(signedEvo);
+
+        // Evolução NÃO assinada para patient2
+        var unsignedEvo = Evolution.Create(patient2.Id, studentB.Id, prof.Id, clinic.Id, $"Aguardando assinatura [item:{item2.Id}]", pair.DisplayName);
+        db.Evolutions.Add(unsignedEvo);
+        await db.SaveChangesAsync();
+
+        var controller = new AcademicController(
+            academicRepo,
+            clinicRepo,
+            userRepo,
+            planRepo,
+            prontuarioRepo,
+            apptRepo,
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        var result = await controller.GetGoalsProgress(semester.Id, clinic.Id);
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var json = JsonSerializer.Serialize(ok.Value);
+        using var doc = JsonDocument.Parse(json);
+        var pairProgress = doc.RootElement.GetProperty("pairProgress")[0];
+        var itemProgress = pairProgress.GetProperty("items")[0];
+
+        Assert.Equal(1, itemProgress.GetProperty("completedCount").GetInt32());
+        Assert.Equal(2, itemProgress.GetProperty("requiredCount").GetInt32());
+        Assert.Equal(50.0, itemProgress.GetProperty("percent").GetDouble());
+        Assert.False(itemProgress.GetProperty("isMet").GetBoolean());
+    }
+
+    // ==================== 4. FILA DE ESPERA INTELIGENTE & LEMBRETE ====================
+
+    [Fact]
+    public async Task WaitListController_GetSuggestions_RanksByProcedureCompatibility_Priority_AndWaitTime()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Integrada", "Geral", 6, 8, 18);
+        var pNormalOld = new Patient { Id = Guid.NewGuid(), FullName = "Antigo Normal", CPF = "11111111111", BirthDate = DateTime.UtcNow.AddYears(-30), IsActive = true };
+        var pUrgent = new Patient { Id = Guid.NewGuid(), FullName = "Urgente Dor", CPF = "22222222222", BirthDate = DateTime.UtcNow.AddYears(-40), IsActive = true };
+        var pCompatible = new Patient { Id = Guid.NewGuid(), FullName = "Compatível Endo", CPF = "33333333333", BirthDate = DateTime.UtcNow.AddYears(-25), IsActive = true };
+        db.Clinics.Add(clinic);
+        db.Patients.AddRange(pNormalOld, pUrgent, pCompatible);
+        await db.SaveChangesAsync();
+
+        var eOld = WaitListEntry.Create(pNormalOld.Id, clinic.Id, Specialty.IntegratedClinic, "Normal", "Limpeza");
+        var eUrgent = WaitListEntry.Create(pUrgent.Id, clinic.Id, Specialty.IntegratedClinic, "Urgente", "Dor aguda");
+        var eCompat = WaitListEntry.Create(pCompatible.Id, clinic.Id, Specialty.Endodontics, "Normal", "Tratamento Endodontia canal");
+        db.WaitListEntries.AddRange(eOld, eUrgent, eCompat);
+        await db.SaveChangesAsync();
+
+        var controller = new WaitListController(
+            new WaitListRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<WaitListController>.Instance).WithUser("Receptionist");
+
+        var res = await controller.GetSuggestions(clinic.Id, procedure: "Endodontia", limit: 5);
+        var ok = Assert.IsType<OkObjectResult>(res);
+        var json = JsonSerializer.Serialize(ok.Value);
+        using var doc = JsonDocument.Parse(json);
+        var list = doc.RootElement;
+
+        Assert.Equal(3, list.GetArrayLength());
+        Assert.Equal("Compatível Endo", list[0].GetProperty("patientName").GetString());
+        Assert.Equal("Urgente Dor", list[1].GetProperty("patientName").GetString());
+        Assert.Equal("Antigo Normal", list[2].GetProperty("patientName").GetString());
+    }
+
+    [Fact]
+    public async Task AppointmentsController_SendReminder_ReturnsFormattedMessage_AndRejectsCancelled()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica I", "Geral", 4, 8, 18);
+        var doctor = User.Create("Prof. Ana", "ana.doc@ufma.br", "", null, null, null, UserRole.Professor);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Maria Lembrada",
+            CPF = "52998224725",
+            Phone = "98999990000",
+            BirthDate = new DateTime(1990, 5, 1, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.Add(clinic);
+        db.Users.Add(doctor);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var appt = Appointment.Create(patient.Id, doctor.Id, DateTime.UtcNow.AddDays(1), DateTime.UtcNow.AddDays(1).AddHours(1), clinic.Id, "Avaliação");
+        var apptRepo = new InMemoryAppointmentRepo(appt);
+
+        var controller = new AppointmentsController(
+            apptRepo,
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            null!).WithUser("Receptionist");
+
+        var okRes = await controller.SendReminder(appt.Id);
+        var okObj = Assert.IsType<OkObjectResult>(okRes);
+        var json = JsonSerializer.Serialize(okObj.Value);
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal("98999990000", doc.RootElement.GetProperty("patientPhone").GetString());
+        Assert.Contains("Maria Lembrada", doc.RootElement.GetProperty("reminderMessage").GetString());
+
+        // Cancelado não deve gerar lembrete
+        appt.UpdateStatus(AppointmentStatus.Cancelled);
+        var badRes = await controller.SendReminder(appt.Id);
+        Assert.IsType<BadRequestObjectResult>(badRes);
+    }
+
+    // ==================== 6. HEALTH CHECKS & OBSERVABILIDADE ====================
+
+    [Fact]
+    public async Task HealthChecks_AndRequestCorrelationMiddleware_WorkEndToEnd()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var dbCheck = new DatabaseHealthCheck(db);
+        var dbHealth = await dbCheck.CheckHealthAsync(new HealthCheckContext());
+        Assert.Equal(HealthStatus.Healthy, dbHealth.Status);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sigodonto_hc_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:LocalPath"] = tempDir })
+                .Build();
+            var localStorage = new LocalStorageService(cfg);
+            var storageCheck = new StorageHealthCheck(localStorage);
+            var storageHealth = await storageCheck.CheckHealthAsync(new HealthCheckContext());
+            Assert.Equal(HealthStatus.Healthy, storageHealth.Status);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+
+        // InMemoryRateLimitStore (single-instance) retorna Healthy no RedisHealthCheck
+        var redisCheck = new RedisHealthCheck(new InMemoryRateLimitStore());
+        var redisHealth = await redisCheck.CheckHealthAsync(new HealthCheckContext());
+        Assert.Equal(HealthStatus.Healthy, redisHealth.Status);
+
+        // RequestCorrelationMiddleware preserva X-Request-Id válido e ecoa na resposta
+        var mw = new RequestCorrelationMiddleware(
+            _ => Task.CompletedTask,
+            NullLogger<RequestCorrelationMiddleware>.Instance);
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Headers["X-Request-Id"] = "req-corr-12345";
+        await mw.InvokeAsync(ctx);
+        Assert.Equal("req-corr-12345", ctx.TraceIdentifier);
+        Assert.Equal("req-corr-12345", ctx.Response.Headers["X-Request-Id"].ToString());
+    }
+
+    // ==================== 7. STORAGE S3/MINIO (AWS SIGV4) ====================
+
+    [Fact]
+    public async Task S3CompatibleStorageService_SignsRequestsWithSigV4_AndSupportsCrudAndHealthCheck()
+    {
+        var payloadBytes = Encoding.UTF8.GetBytes("conteudo-exame-clinico");
+        var handler = new CapturingHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Get)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(payloadBytes)
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Storage:S3:Bucket"] = "sigodonto-test",
+            ["Storage:S3:Endpoint"] = "https://minio.local:9000",
+            ["Storage:S3:Region"] = "us-east-1",
+            ["Storage:S3:AccessKey"] = "AKIAIOSFODNN7EXAMPLE",
+            ["Storage:S3:SecretKey"] = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            ["Storage:S3:KeyPrefix"] = "anexos",
+            ["Storage:S3:ForcePathStyle"] = "true"
+        }).Build();
+
+        using var httpClient = new HttpClient(handler);
+        var service = new S3CompatibleStorageService(cfg, httpClient);
+
+        await using var uploadStream = new MemoryStream(payloadBytes);
+        var s3Uri = await service.UploadFileAsync(uploadStream, "radiografia.png", "image/png");
+        Assert.StartsWith("s3://sigodonto-test/anexos/", s3Uri);
+        Assert.EndsWith(".png", s3Uri);
+
+        // Verifica cabeçalhos AWS SigV4 no PUT
+        var putReq = handler.Requests.Single(r => r.Method == HttpMethod.Put);
+        Assert.True(putReq.Headers.TryGetValues("Authorization", out var authValues));
+        Assert.StartsWith("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/", authValues.Single());
+        Assert.True(putReq.Headers.Contains("x-amz-date"));
+        Assert.True(putReq.Headers.Contains("x-amz-content-sha256"));
+
+        // Leitura via OpenReadAsync
+        await using var readStream = await service.OpenReadAsync(s3Uri);
+        Assert.NotNull(readStream);
+        using var ms = new MemoryStream();
+        await readStream!.CopyToAsync(ms);
+        Assert.Equal(payloadBytes, ms.ToArray());
+
+        // Health check (HEAD bucket) e Delete
+        Assert.True(await service.CheckHealthAsync());
+        await service.DeleteFileAsync(s3Uri);
+        Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Head);
+        Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Delete);
+    }
+
+    // ==================== 8. RATE LIMITING DISTRIBUÍDO & FALLBACK ====================
+
+    [Fact]
+    public async Task RateLimitStore_EnforcesWindowAndCooldown_AndRedisFallsBackGracefullyWhenUnreachable()
+    {
+        var memStore = new InMemoryRateLimitStore();
+        var d1 = await memStore.IncrementWindowAsync("login:ip:1", 2, TimeSpan.FromMinutes(1));
+        var d2 = await memStore.IncrementWindowAsync("login:ip:1", 2, TimeSpan.FromMinutes(1));
+        var d3 = await memStore.IncrementWindowAsync("login:ip:1", 2, TimeSpan.FromMinutes(1));
+        var d4 = await memStore.IncrementWindowAsync("login:ip:1", 2, TimeSpan.FromMinutes(1));
+
+        Assert.True(d1.Allowed);
+        Assert.True(d2.Allowed);
+        Assert.False(d3.Allowed);
+        Assert.True(d3.FirstThrottleHit);
+        Assert.False(d4.Allowed);
+        Assert.False(d4.FirstThrottleHit);
+
+        await memStore.ResetAsync("login:ip:1");
+        var afterReset = await memStore.IncrementWindowAsync("login:ip:1", 2, TimeSpan.FromMinutes(1));
+        Assert.True(afterReset.Allowed);
+
+        // Cooldown
+        var c1 = await memStore.TryConsumeCooldownAsync("forgot:a@b.com", TimeSpan.FromMinutes(5));
+        var c2 = await memStore.TryConsumeCooldownAsync("forgot:a@b.com", TimeSpan.FromMinutes(5));
+        Assert.True(c1.Allowed);
+        Assert.False(c2.Allowed);
+        Assert.True(c2.FirstThrottleHit);
+
+        // Redis unreachable (porta fechada local) -> fallback transparente para InMemory sem lançar exceção
+        var redisStore = new RedisRateLimitStore(
+            "127.0.0.1:1",
+            new InMemoryRateLimitStore(),
+            NullLogger<RedisRateLimitStore>.Instance);
+        Assert.False(await redisStore.CheckHealthAsync());
+        var fallbackDecision = await redisStore.IncrementWindowAsync("stats:u1", 1, TimeSpan.FromMinutes(1));
+        Assert.True(fallbackDecision.Allowed);
+        var fallbackBlocked = await redisStore.IncrementWindowAsync("stats:u1", 1, TimeSpan.FromMinutes(1));
+        Assert.False(fallbackBlocked.Allowed);
+    }
+}

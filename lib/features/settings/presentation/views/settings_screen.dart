@@ -53,19 +53,31 @@ class SettingsScreen extends ConsumerWidget {
         children: [
           _buildSectionHeader('Meu Perfil'),
           Card(
-            child: ListTile(
-              leading: CircleAvatar(
-                radius: 30,
-                backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                child: Text(
-                  (user?.name.trim().isNotEmpty ?? false)
-                      ? user!.name.trim().substring(0, 1).toUpperCase()
-                      : 'U',
-                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: CircleAvatar(
+                    radius: 30,
+                    backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                    child: Text(
+                      (user?.name.trim().isNotEmpty ?? false)
+                          ? user!.name.trim().substring(0, 1).toUpperCase()
+                          : 'U',
+                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  title: Text(user?.name ?? 'Usuário', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(user?.email ?? 'email@instituicao.edu.br'),
                 ),
-              ),
-              title: Text(user?.name ?? 'Usuário', style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text(user?.email ?? 'email@instituicao.edu.br'),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.password_outlined),
+                  title: const Text('Alterar Senha'),
+                  subtitle: const Text('Trocar sua senha e encerrar sessões em outros dispositivos'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/change-password'),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 32),

@@ -50,6 +50,11 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
             .HasDefaultValue(true)
             .ValueGeneratedNever();
 
+        builder.Property(u => u.MustChangePassword)
+            .HasColumnName("exige_troca_senha")
+            .HasDefaultValue(false)
+            .ValueGeneratedNever();
+
         builder.Property(u => u.FailedLoginAttempts).HasColumnName("tentativas_falhas");
         builder.Property(u => u.LastLoginAt).HasColumnName("ultimo_login");
         builder.Property(u => u.BlockedAt).HasColumnName("bloqueado_ate");

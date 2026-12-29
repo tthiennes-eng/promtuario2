@@ -1457,6 +1457,13 @@ class _FakeAuthRepo implements IAuthRepository {
 
   @override
   Future<String?> refreshToken() async => 'fake-token';
+
+  @override
+  Future<User> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async =>
+      _user.copyWith(mustChangePassword: false);
 }
 
 class _RecordingAuditRepo implements IAuditRepository {

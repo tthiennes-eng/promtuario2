@@ -1146,4 +1146,30 @@ class AppointmentRepository implements IAppointmentRepository {
     'professorId': app.professorId,
     'professorName': app.professorName,
   };
+
+  @override
+  Future<AppointmentReminderResult> sendReminder(String id) async {
+    if (OfflineDemoSession.isActive) {
+      return AppointmentReminderResult(
+        appointmentId: id,
+        patientName: 'Paciente',
+        clinicName: 'Clínica Odontológica',
+        reminderMessage: 'Lembrete de consulta registrado (Modo Demo).',
+      );
+    }
+    try {
+      final response = await _apiClient.instance.post('/appointments/$id/reminder');
+      if (response.data is Map) {
+        return AppointmentReminderResult.fromJson(
+          Map<String, dynamic>.from(response.data as Map),
+        );
+      }
+      throw const FormatException('Resposta inesperada ao registrar lembrete da consulta.');
+    } on DioException catch (e) {
+      if (!OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
+        throw const OfflineDisabledException();
+      }
+      rethrow;
+    }
+  }
 }

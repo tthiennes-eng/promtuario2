@@ -14,4 +14,11 @@ abstract class IWaitListRepository {
 
   /// Sincroniza entradas criadas offline com o servidor.
   Future<void> syncWaitList();
+
+  /// Retorna pacientes compatíveis da fila de espera ranqueados por compatibilidade, prioridade e tempo de espera.
+  Future<List<WaitListSuggestion>> getSuggestions(
+    String clinicId, {
+    String? procedureName,
+    int limit = 5,
+  });
 }

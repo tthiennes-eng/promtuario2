@@ -128,6 +128,14 @@ class _AppShellState extends ConsumerState<AppShell> {
         route: '/dashboard/patients',
         section: 'PRINCIPAL',
       ),
+      if (role?.canEditClinicalSheets == true)
+        const _NavItem(
+          label: 'Acadêmico',
+          icon: Icons.school_outlined,
+          selectedIcon: Icons.school_rounded,
+          route: '/dashboard/academic',
+          section: 'GESTÃO',
+        ),
       if (isSupervisor) ...[
         const _NavItem(
           label: 'Assinaturas',
@@ -198,6 +206,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       '/dashboard',
       '/dashboard/agenda',
       '/dashboard/patients',
+      '/dashboard/academic',
       '/dashboard/pending-approvals',
       '/dashboard/reports',
       '/dashboard/clinics',

@@ -14,4 +14,7 @@ abstract class IUserManagementRepository {
 
   /// Altera o nível de permissão de um usuário.
   Future<void> updateUserRole(String userId, UserRole role);
+
+  /// Gera uma senha temporária para o usuário e exige troca obrigatória no primeiro login.
+  Future<String> resetPassword(String userId);
 }

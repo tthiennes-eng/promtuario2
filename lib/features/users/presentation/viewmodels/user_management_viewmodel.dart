@@ -84,6 +84,15 @@ class UserManagementViewModel extends StateNotifier<AsyncValue<List<User>>> {
     if (!mounted) return;
     await _loadCurrentFilters(showLoading: false);
   }
+
+  Future<String> resetPassword(String userId) async {
+    final temporaryPassword =
+        await ref.read(userManagementRepositoryProvider).resetPassword(userId);
+    if (mounted) {
+      await _loadCurrentFilters(showLoading: false);
+    }
+    return temporaryPassword;
+  }
 }
 
 final userManagementViewModelProvider = StateNotifierProvider<UserManagementViewModel, AsyncValue<List<User>>>((ref) {

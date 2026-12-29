@@ -29,6 +29,7 @@ import '../../features/procedures/domain/repositories/i_procedures_repository.da
 import '../../features/procedures/data/repositories/procedures_repository.dart';
 import '../../features/reports/domain/repositories/i_reports_repository.dart';
 import '../../features/reports/data/repositories/reports_repository.dart';
+import '../../features/academic/data/repositories/academic_repository.dart';
 
 import '../../features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../../features/prontuario/presentation/viewmodels/responsible_pair_provider.dart';
@@ -163,4 +164,9 @@ final reportsRepositoryProvider = Provider<IReportsRepository>((ref) {
   final localDb = ref.watch(databaseProvider);
   final currentUserId = ref.watch(authViewModelProvider.select((s) => s.user?.id));
   return ReportsRepository(apiClient, localDb, _buildQueueOwnerCheck(ref, currentUserId));
+});
+
+final academicRepositoryProvider = Provider<IAcademicRepository>((ref) {
+  final apiClient = ref.watch(apiClientProvider);
+  return AcademicRepository(apiClient);
 });

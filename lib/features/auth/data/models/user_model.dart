@@ -6,6 +6,7 @@ class UserModel {
   final String email;
   final String role;
   final bool isActive;
+  final bool mustChangePassword;
 
   UserModel({
     required this.id,
@@ -13,6 +14,7 @@ class UserModel {
     required this.email,
     required this.role,
     this.isActive = true,
+    this.mustChangePassword = false,
   });
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
@@ -31,12 +33,19 @@ class UserModel {
             : rawActive == null
                 ? true
                 : rawActive.toString().trim().toLowerCase() != 'false';
+    final rawMustChange = json['mustChangePassword'] ?? json['MustChangePassword'];
+    final mustChangePassword = rawMustChange is bool
+        ? rawMustChange
+        : rawMustChange is num
+            ? rawMustChange != 0
+            : rawMustChange?.toString().trim().toLowerCase() == 'true';
     return UserModel(
       id: (json['id'] ?? json['Id'] ?? '').toString(),
       name: (json['name'] ?? json['Name'] ?? 'Usuário').toString(),
       email: (json['email'] ?? json['Email'] ?? '').toString(),
       role: (rawRole ?? 'aluno').toString(),
       isActive: isActive,
+      mustChangePassword: mustChangePassword,
     );
   }
 
@@ -46,6 +55,7 @@ class UserModel {
     'email': email,
     'role': role,
     'isActive': isActive,
+    'mustChangePassword': mustChangePassword,
   };
 }
 
@@ -57,6 +67,7 @@ extension UserModelX on UserModel {
       email: email,
       role: UserRole.parse(role),
       isActive: isActive,
+      mustChangePassword: mustChangePassword,
     );
   }
 }

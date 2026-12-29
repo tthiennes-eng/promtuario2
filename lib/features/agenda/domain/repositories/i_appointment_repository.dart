@@ -45,4 +45,33 @@ abstract class IAppointmentRepository {
 
   /// Sincroniza agendamentos feitos em modo offline.
   Future<void> syncAppointments();
+
+  /// Registra e gera mensagem de lembrete/confirmação para um agendamento.
+  Future<AppointmentReminderResult> sendReminder(String id);
+}
+
+class AppointmentReminderResult {
+  final String appointmentId;
+  final String patientName;
+  final String? patientPhone;
+  final String clinicName;
+  final String reminderMessage;
+
+  const AppointmentReminderResult({
+    required this.appointmentId,
+    required this.patientName,
+    this.patientPhone,
+    required this.clinicName,
+    required this.reminderMessage,
+  });
+
+  factory AppointmentReminderResult.fromJson(Map<String, dynamic> json) {
+    return AppointmentReminderResult(
+      appointmentId: (json['appointmentId'] ?? '').toString(),
+      patientName: (json['patientName'] ?? 'Paciente').toString(),
+      patientPhone: json['patientPhone']?.toString(),
+      clinicName: (json['clinicName'] ?? 'Clínica').toString(),
+      reminderMessage: (json['reminderMessage'] ?? '').toString(),
+    );
+  }
 }

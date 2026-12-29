@@ -330,6 +330,28 @@ class AuthViewModel extends StateNotifier<AuthState> {
     return 'Solicitação registrada com sucesso.';
   }
 
+  /// Altera a senha do usuário autenticado, renovando os tokens e reconectando serviços em tempo real.
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    if (OfflineDemoSession.isActive) {
+      throw Exception('Alteração de senha indisponível no Modo Demo Offline.');
+    }
+    final repository = ref.read(authRepositoryProvider);
+    final updatedUser = await repository.changePassword(
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+    );
+    state = state.copyWith(user: updatedUser, clearError: true);
+    // Reconecta SignalR com o novo token de sessão após revogação das conexões anteriores
+    unawaited(ref.read(realtimeServiceProvider).stop().then((_) {
+      if (state.user != null) {
+        ref.read(realtimeServiceProvider).init();
+      }
+    }).catchError((_) {}));
+  }
+
   /// Marca a inicialização como concluída em caso de falha na restauração da sessão.
   void markInitialized() {
     state = state.copyWith(isInitialized: true);

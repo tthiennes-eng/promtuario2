@@ -160,4 +160,48 @@ class AuthRepository implements IAuthRepository {
   Future<String?> refreshToken() async {
     return _apiClient.refreshAccessToken(notifyOnExpired: false);
   }
+
+  @override
+  Future<User> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final response = await _apiClient.instance.post(
+      'auth/change-password',
+      data: {
+        'currentPassword': currentPassword,
+        'newPassword': newPassword,
+      },
+    );
+
+    final rawBody = response.data;
+    if (rawBody is! Map) {
+      throw const FormatException('Resposta inesperada do servidor ao alterar a senha.');
+    }
+    final body = Map<String, dynamic>.from(rawBody);
+    final accessToken = body['accessToken']?.toString() ?? '';
+    final refreshToken = body['refreshToken']?.toString() ?? '';
+    final rawUser = body['user'];
+    if (accessToken.isEmpty || refreshToken.isEmpty || rawUser is! Map) {
+      throw const FormatException('Dados de sessão incompletos após alteração de senha.');
+    }
+
+    final user = UserModel.fromJson(Map<String, dynamic>.from(rawUser)).toEntity();
+    await _storage.saveTokens(
+      access: accessToken,
+      refresh: refreshToken,
+      persist: false,
+    );
+    await _storage.saveUserJson(
+      jsonEncode(user.toJson()),
+      persist: false,
+    );
+
+    final rememberMe = await _storage.getRememberMe();
+    if (rememberMe && user.email.isNotEmpty) {
+      await _storage.saveSavedCredentials(email: user.email, password: newPassword);
+    }
+
+    return user;
+  }
 }

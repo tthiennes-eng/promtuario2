@@ -138,6 +138,96 @@ class WaitListRepository implements IWaitListRepository {
         .toList();
   }
 
+  static int _priorityWeight(String priority) {
+    final norm = priority.trim().toLowerCase();
+    return switch (norm) {
+      'urgente' || 'emergência' || 'emergencia' || 'crítica' || 'critica' => 4,
+      'alta' || 'preferencial' || 'prioritária' || 'prioritaria' => 3,
+      'baixa' => 1,
+      _ => 2,
+    };
+  }
+
+  @override
+  Future<List<WaitListSuggestion>> getSuggestions(
+    String clinicId, {
+    String? procedureName,
+    int limit = 5,
+  }) async {
+    if (!OfflineDemoSession.isActive) {
+      try {
+        final response = await _apiClient.instance.get(
+          'WaitList/clinic/$clinicId/suggestions',
+          queryParameters: {
+            if (procedureName != null && procedureName.trim().isNotEmpty)
+              'procedure': procedureName.trim(),
+            'limit': limit,
+          },
+        );
+        final list = response.data is List ? response.data as List : const [];
+        return list
+            .whereType<Map>()
+            .map((m) => WaitListSuggestion.fromJson(Map<String, dynamic>.from(m)))
+            .toList();
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (status == 401 || status == 403) rethrow;
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          return const [];
+        }
+      } catch (_) {
+        if (!OfflinePolicy.isOfflineModeEnabled) {
+          return const [];
+        }
+      }
+    }
+
+    // Fallback local (desktop offline / modo demo): ranqueia entradas da clínica
+    final entries = await getWaitListByClinic(clinicId);
+    final now = DateTime.now();
+    final procNorm = procedureName?.trim().toLowerCase() ?? '';
+    final scored = entries.map((e) {
+      final obsNorm = e.observation?.trim().toLowerCase() ?? '';
+      final procMatched = procNorm.isNotEmpty &&
+          obsNorm.isNotEmpty &&
+          (obsNorm.contains(procNorm) || procNorm.contains(obsNorm));
+      final prio = _priorityWeight(e.priority);
+      final waitDays = now.difference(e.createdAt).inDays.clamp(0, 9999);
+      final reason = procMatched
+          ? 'Compatível com o procedimento cancelado'
+          : prio >= 3
+              ? 'Prioridade ${e.priority}'
+              : 'Aguardando há $waitDays dia(s)';
+      return (
+        score: procMatched ? 2 : 0,
+        prio: prio,
+        createdAt: e.createdAt,
+        suggestion: WaitListSuggestion(
+          id: e.id,
+          patientId: e.patientId,
+          patientName: e.patientName,
+          clinicId: e.clinicId,
+          specialty: e.specialty,
+          priority: e.priority,
+          observation: e.observation,
+          createdAt: e.createdAt,
+          waitDays: waitDays,
+          compatibilityScore: procMatched ? 2 : 0,
+          compatibilityReason: reason,
+        ),
+      );
+    }).toList()
+      ..sort((a, b) {
+        final c1 = b.score.compareTo(a.score);
+        if (c1 != 0) return c1;
+        final c2 = b.prio.compareTo(a.prio);
+        if (c2 != 0) return c2;
+        return a.createdAt.compareTo(b.createdAt);
+      });
+
+    return scored.take(limit).map((x) => x.suggestion).toList();
+  }
+
   @override
   Future<void> addToWaitList(WaitListEntry entry) async {
     if (OfflineDemoSession.isActive) {

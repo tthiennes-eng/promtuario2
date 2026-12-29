@@ -22,4 +22,9 @@ public interface IAuthService
     /// Revoga o token de um usuário (Logout).
     /// </summary>
     Task RevokeTokenAsync(string userId);
+
+    /// <summary>
+    /// Altera a senha do usuário autenticado, revoga todas as sessões anteriores e emite nova sessão.
+    /// </summary>
+    Task<Result<TokenDto>> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword, string? ipAddress = null);
 }

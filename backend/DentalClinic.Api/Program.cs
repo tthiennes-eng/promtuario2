@@ -12,13 +12,32 @@ using DentalClinic.Infrastructure.Persistence.Repositories;
 using DentalClinic.Infrastructure.Security;
 using DentalClinic.Infrastructure.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Npgsql;
+using Serilog;
+using Serilog.Formatting.Compact;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// 0. Logs estruturados com Serilog (enriquecimento por RequestId/TraceId via LogContext)
+builder.Host.UseSerilog((context, services, configuration) =>
+{
+    configuration
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services)
+        .Enrich.FromLogContext()
+        .WriteTo.Console(new RenderedCompactJsonFormatter());
+
+    var logFilePath = context.Configuration["Logging:FilePath"];
+    if (!string.IsNullOrWhiteSpace(logFilePath))
+    {
+        configuration.WriteTo.File(new RenderedCompactJsonFormatter(), logFilePath.Trim(), rollingInterval: RollingInterval.Day, retainedFileCountLimit: 30);
+    }
+});
 
 // 1. Configuração do Banco de Dados com suporte a JSONB (trata CONNECTION_STRING vazia - HIGH-03)
 var connectionString = JwtKeyResolver.ResolveConnectionString(builder.Configuration);
@@ -52,14 +71,61 @@ builder.Services.AddScoped<IAnexoRepository, AnexoRepository>();
 builder.Services.AddScoped<IPatientChangeLogRepository, PatientChangeLogRepository>();
 builder.Services.AddScoped<ILogAuditoriaRepository, LogAuditoriaRepository>();
 builder.Services.AddScoped<IProcedureRepository, ProcedureRepository>();
+builder.Services.AddScoped<IAcademicRepository, AcademicRepository>();
 
 builder.Services.AddScoped<IPasswordHasher, PasswordHasher>();
 builder.Services.AddScoped<ITokenService>(sp =>
     new TokenService(sp.GetRequiredService<IConfiguration>(), builder.Environment.IsDevelopment()));
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IAppointmentService, AppointmentService>();
-builder.Services.AddSingleton<IStorageService>(sp =>
-    new LocalStorageService(sp.GetRequiredService<IConfiguration>(), builder.Environment.ContentRootPath));
+
+// Storage configurável: Local (padrão) ou S3/MinIO
+var storageProvider = (builder.Configuration["Storage:Provider"] ?? "Local").Trim();
+if (string.Equals(storageProvider, "S3", StringComparison.OrdinalIgnoreCase) ||
+    string.Equals(storageProvider, "MinIO", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddSingleton<IStorageService>(sp =>
+        new S3CompatibleStorageService(sp.GetRequiredService<IConfiguration>()));
+}
+else
+{
+    builder.Services.AddSingleton<IStorageService>(sp =>
+        new LocalStorageService(sp.GetRequiredService<IConfiguration>(), builder.Environment.ContentRootPath));
+}
+
+// Rate Limiting & Backplane SignalR (InMemory em instância única ou Redis distribuído quando configurado)
+var redisConnStr = builder.Configuration["Redis:ConnectionString"]?.Trim();
+var inMemoryRateLimiter = new InMemoryRateLimitStore();
+builder.Services.AddSingleton(inMemoryRateLimiter);
+if (!string.IsNullOrWhiteSpace(redisConnStr))
+{
+    builder.Services.AddSingleton<IRateLimitStore>(sp =>
+        new RedisRateLimitStore(
+            redisConnStr,
+            sp.GetRequiredService<InMemoryRateLimitStore>(),
+            sp.GetService<ILogger<RedisRateLimitStore>>()));
+    builder.Services.AddSingleton(sp =>
+        new RedisSignalRBackplaneService(
+            redisConnStr,
+            sp.GetRequiredService<Microsoft.AspNetCore.SignalR.IHubContext<ClinicHub>>(),
+            sp.GetRequiredService<ILogger<RedisSignalRBackplaneService>>()));
+    builder.Services.AddSingleton<IDistributedRealtimeBus>(sp => sp.GetRequiredService<RedisSignalRBackplaneService>());
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<RedisSignalRBackplaneService>());
+}
+else
+{
+    builder.Services.AddSingleton<IRateLimitStore>(inMemoryRateLimiter);
+    builder.Services.AddSingleton<IDistributedRealtimeBus, NoOpDistributedRealtimeBus>();
+}
+
+// Health Checks (/health/live e /health/ready)
+var healthChecksBuilder = builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("postgresql", tags: new[] { "ready" })
+    .AddCheck<StorageHealthCheck>("storage", tags: new[] { "ready" });
+if (!string.IsNullOrWhiteSpace(redisConnStr))
+{
+    healthChecksBuilder.AddCheck<RedisHealthCheck>("redis", tags: new[] { "ready" });
+}
 
 // Forwarded Headers confiáveis (somente proxies explicitamente configurados - HIGH-06, HIGH-11)
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -221,7 +287,7 @@ builder.Services.AddCors(options =>
             policy.WithOrigins(allowedOrigins)
                 .AllowAnyMethod()
                 .AllowAnyHeader()
-                .WithExposedHeaders("X-Total-Count")
+                .WithExposedHeaders("X-Total-Count", RequestCorrelationMiddleware.HeaderName)
                 .AllowCredentials();
         }
         else if (builder.Environment.IsDevelopment())
@@ -229,7 +295,7 @@ builder.Services.AddCors(options =>
             policy.SetIsOriginAllowed(origin => IsSafeDevOrigin(origin, allowLanInDev))
                 .AllowAnyMethod()
                 .AllowAnyHeader()
-                .WithExposedHeaders("X-Total-Count")
+                .WithExposedHeaders("X-Total-Count", RequestCorrelationMiddleware.HeaderName)
                 .AllowCredentials();
         }
         else
@@ -237,7 +303,7 @@ builder.Services.AddCors(options =>
             policy.WithOrigins("https://localhost")
                 .AllowAnyMethod()
                 .AllowAnyHeader()
-                .WithExposedHeaders("X-Total-Count");
+                .WithExposedHeaders("X-Total-Count", RequestCorrelationMiddleware.HeaderName);
         }
     });
 });
@@ -269,6 +335,7 @@ builder.Services.AddSwaggerGen(c =>
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+app.UseMiddleware<RequestCorrelationMiddleware>();
 app.UseMiddleware<ExceptionMiddleware>();
 
 if (app.Environment.IsDevelopment())
@@ -280,16 +347,34 @@ if (app.Environment.IsDevelopment())
     });
 }
 
-// Garante existência da pasta de uploads, servida apenas via endpoint autenticado /api/Anexos/{id}/file
-var configuredUploadsDir = builder.Configuration["Storage:LocalPath"];
-var uploadsDir = string.IsNullOrWhiteSpace(configuredUploadsDir)
-    ? Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "uploads")
-    : configuredUploadsDir.Trim();
-Directory.CreateDirectory(uploadsDir);
+// Garante existência da pasta de uploads quando usando storage local
+if (!string.Equals(storageProvider, "S3", StringComparison.OrdinalIgnoreCase) &&
+    !string.Equals(storageProvider, "MinIO", StringComparison.OrdinalIgnoreCase))
+{
+    var configuredUploadsDir = builder.Configuration["Storage:LocalPath"];
+    var uploadsDir = string.IsNullOrWhiteSpace(configuredUploadsDir)
+        ? Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "uploads")
+        : configuredUploadsDir.Trim();
+    Directory.CreateDirectory(uploadsDir);
+}
 
 app.UseCors("AllowFlutter");
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseMiddleware<PasswordChangeEnforcementMiddleware>();
+
+// Health Checks públicos para orchestrators/load balancers
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false,
+    ResponseWriter = HealthCheckResponseWriter.WriteJsonResponseAsync
+}).AllowAnonymous();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = HealthCheckResponseWriter.WriteJsonResponseAsync
+}).AllowAnonymous();
 
 app.MapControllers();
 app.MapHub<ClinicHub>("/hubs/clinic");

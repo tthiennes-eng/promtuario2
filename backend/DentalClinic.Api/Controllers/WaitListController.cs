@@ -104,6 +104,103 @@ public class WaitListController : ControllerBase
         }));
     }
 
+    /// <summary>
+    /// Fila de espera inteligente: sugere pacientes compatíveis para encaixe imediato
+    /// ordenados por compatibilidade de procedimento/especialidade, prioridade (Urgente > Alta > Normal > Baixa)
+    /// e maior tempo de espera.
+    /// </summary>
+    [HttpGet("clinic/{clinicId}/suggestions")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
+    public async Task<IActionResult> GetSuggestions(
+        Guid clinicId,
+        [FromQuery] string? procedure = null,
+        [FromQuery] string? specialty = null,
+        [FromQuery] Guid? excludePatientId = null,
+        [FromQuery] int limit = 5)
+    {
+        var safeLimit = Math.Clamp(limit, 1, 20);
+        var resolvedClinic = await ResolveClinicAsync(clinicId);
+        var effectiveClinicId = resolvedClinic?.Id ?? clinicId;
+        var entries = (await _repository.GetActiveByClinicAsync(effectiveClinicId))
+            .Where(e => !e.IsResolved &&
+                        e.Patient != null &&
+                        e.Patient.IsActive &&
+                        (!excludePatientId.HasValue || excludePatientId.Value == Guid.Empty || e.PatientId != excludePatientId.Value))
+            .ToList();
+
+        var normalizedProc = NormalizeName(procedure);
+        var targetSpecialty = !string.IsNullOrWhiteSpace(specialty)
+            ? ParseSpecialty(specialty)
+            : (!string.IsNullOrWhiteSpace(procedure) ? ParseSpecialty(procedure) : (Specialty?)null);
+        var nowUtc = DateTime.UtcNow;
+
+        var ranked = entries
+            .Select(e =>
+            {
+                var priorityWeight = PriorityRank(e.Priority);
+                var obsNorm = NormalizeName(e.Observation);
+                var procedureMatched = !string.IsNullOrEmpty(normalizedProc) &&
+                    !string.IsNullOrEmpty(obsNorm) &&
+                    (obsNorm.Contains(normalizedProc, StringComparison.Ordinal) ||
+                     normalizedProc.Contains(obsNorm, StringComparison.Ordinal));
+                var specialtyMatched = targetSpecialty.HasValue &&
+                    targetSpecialty.Value != Specialty.IntegratedClinic &&
+                    e.Specialty == targetSpecialty.Value;
+                var compatibilityScore = (procedureMatched ? 2 : 0) + (specialtyMatched ? 1 : 0);
+                var waitDays = Math.Max(0, (int)(nowUtc - e.CreatedAt).TotalDays);
+                var reason = procedureMatched
+                    ? "Compatível com o procedimento cancelado"
+                    : specialtyMatched
+                        ? "Mesma especialidade do horário liberado"
+                        : priorityWeight >= 3
+                            ? $"Prioridade {e.Priority}"
+                            : $"Aguardando há {waitDays} dia(s)";
+
+                return new
+                {
+                    Entry = e,
+                    CompatibilityScore = compatibilityScore,
+                    PriorityWeight = priorityWeight,
+                    WaitDays = waitDays,
+                    Reason = reason
+                };
+            })
+            .OrderByDescending(x => x.CompatibilityScore)
+            .ThenByDescending(x => x.PriorityWeight)
+            .ThenBy(x => x.Entry.CreatedAt)
+            .Take(safeLimit)
+            .Select(x => new
+            {
+                id = x.Entry.Id,
+                patientId = x.Entry.PatientId,
+                patientName = x.Entry.Patient?.FullName ?? "Paciente",
+                patientPhone = x.Entry.Patient?.Phone,
+                clinicId = x.Entry.ClinicId,
+                specialty = x.Entry.Specialty.ToString(),
+                priority = x.Entry.Priority,
+                observation = x.Entry.Observation,
+                createdAt = x.Entry.CreatedAt,
+                waitDays = x.WaitDays,
+                compatibilityScore = x.CompatibilityScore,
+                compatibilityReason = x.Reason
+            })
+            .ToList();
+
+        return Ok(ranked);
+    }
+
+    private static int PriorityRank(string? priority)
+    {
+        return NormalizeName(priority) switch
+        {
+            "urgente" or "emergencia" or "critica" => 4,
+            "alta" or "preferencial" or "prioritaria" => 3,
+            "normal" or "media" or "" => 2,
+            "baixa" => 1,
+            _ => 2
+        };
+    }
+
     [HttpPost]
     [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
     public async Task<IActionResult> Create([FromBody] CreateWaitListRequest request)

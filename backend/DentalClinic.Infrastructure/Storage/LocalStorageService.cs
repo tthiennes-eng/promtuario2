@@ -137,4 +137,49 @@ public class LocalStorageService : IStorageService
 
         return Task.CompletedTask;
     }
+
+    public Task<Stream?> OpenReadAsync(string fileUrl, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(fileUrl))
+            return Task.FromResult<Stream?>(null);
+
+        var trimmed = fileUrl.Trim();
+        var slashIdx = trimmed.LastIndexOfAny(new[] { '/', '\\' });
+        var fileName = slashIdx >= 0 ? trimmed[(slashIdx + 1)..] : trimmed;
+
+        if (string.IsNullOrWhiteSpace(fileName)
+            || fileName.Contains("..", StringComparison.Ordinal)
+            || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return Task.FromResult<Stream?>(null);
+        }
+
+        var filePath = Path.GetFullPath(Path.Combine(_storagePath, fileName));
+        if (!filePath.StartsWith(_storageRootWithSep, StringComparison.OrdinalIgnoreCase) || !File.Exists(filePath))
+        {
+            return Task.FromResult<Stream?>(null);
+        }
+
+        Stream stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        return Task.FromResult<Stream?>(stream);
+    }
+
+    public async Task<bool> CheckHealthAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            Directory.CreateDirectory(_storagePath);
+            var probePath = Path.Combine(_storagePath, $".health_probe_{Guid.NewGuid():N}.tmp");
+            await File.WriteAllTextAsync(probePath, "ok", cancellationToken);
+            if (File.Exists(probePath))
+            {
+                File.Delete(probePath);
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }

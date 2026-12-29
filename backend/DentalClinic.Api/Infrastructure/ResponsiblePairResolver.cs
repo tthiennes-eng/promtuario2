@@ -39,7 +39,9 @@ public static class ResponsiblePairResolver
         string? explicitPair,
         HttpRequest? request,
         IAppointmentRepository? appointmentRepository,
-        IUserRepository? userRepository)
+        IUserRepository? userRepository,
+        IAcademicRepository? academicRepository = null,
+        Guid? clinicId = null)
     {
         User? actingUser = null;
         if (userRepository != null && actingUserId != Guid.Empty)
@@ -57,22 +59,49 @@ public static class ResponsiblePairResolver
             catch { }
         }
 
+        // Prioriza dupla acadêmica formal ativa do aluno para padronização canônica nos relatórios
+        StudentPair? formalPair = null;
+        if (academicRepository != null && actingUserId != Guid.Empty)
+        {
+            try
+            {
+                var pairs = (await academicRepository.GetActivePairsForStudentAsync(actingUserId, clinicId)).ToList();
+                if (pairs.Count == 0 && clinicId.HasValue)
+                {
+                    pairs = (await academicRepository.GetActivePairsForStudentAsync(actingUserId, null)).ToList();
+                }
+                formalPair = pairs.FirstOrDefault();
+            }
+            catch { }
+        }
+
         var candidate = !string.IsNullOrWhiteSpace(explicitPair)
             ? explicitPair.Trim()
             : ExtractFromHeader(request);
 
+        var isStudentOnly = actingUser != null
+            && (actingUser.Role == UserRole.Student || actingUser.Roles.Contains(UserRole.Student))
+            && !actingUser.Roles.Contains(UserRole.Admin)
+            && !actingUser.Roles.Contains(UserRole.Coordinator)
+            && !actingUser.Roles.Contains(UserRole.Professor);
+
+        // Para alunos com dupla acadêmica formal cadastrada, prefere sempre o DisplayName canônico da dupla
+        if (isStudentOnly && formalPair != null && !string.IsNullOrWhiteSpace(formalPair.DisplayName))
+        {
+            return formalPair.DisplayName.Trim();
+        }
+
         if (!string.IsNullOrWhiteSpace(candidate))
         {
-            var isStudentOnly = actingUser != null
-                && (actingUser.Role == UserRole.Student || actingUser.Roles.Contains(UserRole.Student))
-                && !actingUser.Roles.Contains(UserRole.Admin)
-                && !actingUser.Roles.Contains(UserRole.Coordinator)
-                && !actingUser.Roles.Contains(UserRole.Professor);
-
-            if (!isStudentOnly || IsValidPairForStudent(candidate, actingUser!, appointments))
+            if (!isStudentOnly || IsValidPairForStudent(candidate, actingUser!, appointments, formalPair))
             {
                 return candidate.Length > 255 ? candidate[..255] : candidate;
             }
+        }
+
+        if (formalPair != null && !string.IsNullOrWhiteSpace(formalPair.DisplayName))
+        {
+            return formalPair.DisplayName.Trim();
         }
 
         return ResolveFromContext(
@@ -82,9 +111,20 @@ public static class ResponsiblePairResolver
             referenceUtc: DateTime.UtcNow);
     }
 
-    private static bool IsValidPairForStudent(string candidate, User student, IReadOnlyList<Appointment> appointments)
+    private static bool IsValidPairForStudent(
+        string candidate,
+        User student,
+        IReadOnlyList<Appointment> appointments,
+        StudentPair? formalPair = null)
     {
         var normalizedCandidate = candidate.Trim();
+        if (formalPair != null &&
+            !string.IsNullOrWhiteSpace(formalPair.DisplayName) &&
+            string.Equals(formalPair.DisplayName.Trim(), normalizedCandidate, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         // Aceita se corresponder exatamente à dupla de um agendamento real do aluno com o paciente
         if (appointments.Any(a =>
                 a.Status != AppointmentStatus.Cancelled &&

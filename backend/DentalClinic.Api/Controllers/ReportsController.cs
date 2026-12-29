@@ -18,6 +18,8 @@ public class ReportsController : ControllerBase
     private readonly IReportRepository _reportRepository;
     private readonly IClinicRepository _clinicRepository;
     private readonly ILogger<ReportsController> _logger;
+    private readonly DentalClinic.Api.Infrastructure.IRateLimitStore _rateLimitStore;
+    private static readonly DentalClinic.Api.Infrastructure.InMemoryRateLimitStore DefaultStatsRateLimitStore = new();
 
     private static readonly Dictionary<Guid, string> LegacyDeterministicClinicNames = new()
     {
@@ -37,11 +39,13 @@ public class ReportsController : ControllerBase
     public ReportsController(
         IReportRepository reportRepository,
         IClinicRepository clinicRepository,
-        ILogger<ReportsController> logger)
+        ILogger<ReportsController> logger,
+        DentalClinic.Api.Infrastructure.IRateLimitStore? rateLimitStore = null)
     {
         _reportRepository = reportRepository;
         _clinicRepository = clinicRepository;
         _logger = logger;
+        _rateLimitStore = rateLimitStore ?? DefaultStatsRateLimitStore;
     }
 
     private static string NormalizeName(string? name)
@@ -202,66 +206,16 @@ public class ReportsController : ControllerBase
         return Ok(items);
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Queue<DateTime>> StatsRateWindows = new();
     private const int StatsNonPrivilegedMaxPerMinute = 20;
-    private const int MaxStatsRateEntries = 4096;
 
-    private static void PruneStatsRateWindows(DateTime cutoff)
+    private async Task<bool> IsStatsRateLimitedAsync(string callerKey)
     {
-        if (StatsRateWindows.Count <= MaxStatsRateEntries) return;
-        foreach (var kv in StatsRateWindows)
-        {
-            bool empty;
-            lock (kv.Value)
-            {
-                while (kv.Value.Count > 0 && kv.Value.Peek() < cutoff)
-                    kv.Value.Dequeue();
-                empty = kv.Value.Count == 0;
-            }
-            if (empty)
-            {
-                StatsRateWindows.TryRemove(kv.Key, out _);
-            }
-        }
-        if (StatsRateWindows.Count > MaxStatsRateEntries)
-        {
-            var excess = StatsRateWindows.Count - (MaxStatsRateEntries / 2);
-            var oldestKeys = StatsRateWindows
-                .Select(kv =>
-                {
-                    DateTime oldest;
-                    lock (kv.Value)
-                    {
-                        oldest = kv.Value.Count > 0 ? kv.Value.Peek() : DateTime.MinValue;
-                    }
-                    return (kv.Key, oldest);
-                })
-                .OrderBy(x => x.oldest)
-                .Take(excess)
-                .Select(x => x.Key)
-                .ToList();
-            foreach (var key in oldestKeys)
-            {
-                StatsRateWindows.TryRemove(key, out _);
-            }
-        }
-    }
-
-    private static bool IsStatsRateLimited(string callerKey)
-    {
-        var now = DateTime.UtcNow;
-        var cutoff = now.AddMinutes(-1);
-        PruneStatsRateWindows(cutoff);
-        var queue = StatsRateWindows.GetOrAdd(callerKey, _ => new Queue<DateTime>());
-        lock (queue)
-        {
-            while (queue.Count > 0 && queue.Peek() < cutoff)
-                queue.Dequeue();
-            if (queue.Count >= StatsNonPrivilegedMaxPerMinute)
-                return true;
-            queue.Enqueue(now);
-            return false;
-        }
+        var decision = await _rateLimitStore.IncrementWindowAsync(
+            $"stats:caller:{callerKey}",
+            StatsNonPrivilegedMaxPerMinute,
+            TimeSpan.FromMinutes(1),
+            HttpContext?.RequestAborted ?? CancellationToken.None);
+        return !decision.Allowed;
     }
 
     private static DateTime QuantizeStartToMonthBoundaryUtc(DateTime start)
@@ -642,7 +596,7 @@ public class ReportsController : ControllerBase
                 var callerId = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
                     ?? HttpContext?.Connection?.RemoteIpAddress?.ToString()
                     ?? "anon";
-                if (IsStatsRateLimited(callerId))
+                if (await IsStatsRateLimitedAsync(callerId))
                 {
                     return StatusCode(429, new { message = "Muitas consultas estatísticas em sequência. Aguarde um momento e tente novamente." });
                 }

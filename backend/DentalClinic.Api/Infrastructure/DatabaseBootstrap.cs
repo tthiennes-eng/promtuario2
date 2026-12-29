@@ -470,6 +470,41 @@ public static class DatabaseBootstrap
             ("default_procedimentos_valor", @"ALTER TABLE IF EXISTS public.procedimentos ALTER COLUMN valor_base SET DEFAULT 0;"),
             ("default_clinicas_localizacao", @"ALTER TABLE IF EXISTS public.clinicas ALTER COLUMN localizacao SET DEFAULT '';"),
             ("default_usuarios_ativo", @"ALTER TABLE IF EXISTS public.usuarios ALTER COLUMN ativo SET DEFAULT true;"),
+            ("add_usuarios_exige_troca_senha", @"ALTER TABLE IF EXISTS public.usuarios ADD COLUMN IF NOT EXISTS exige_troca_senha boolean NOT NULL DEFAULT false;"),
+            ("table_semestres_letivos", @"
+                CREATE TABLE IF NOT EXISTS public.semestres_letivos (
+                    id uuid PRIMARY KEY,
+                    nome character varying(80) NOT NULL,
+                    data_inicio timestamp with time zone NOT NULL,
+                    data_fim timestamp with time zone NOT NULL,
+                    ativo boolean NOT NULL DEFAULT false,
+                    criado_em timestamp with time zone NOT NULL DEFAULT now(),
+                    atualizado_em timestamp with time zone NULL
+                );" + EnsureIndexSql("semestres_letivos", "ix_semestres_letivos_nome", "IX_semestres_letivos_nome", "CREATE UNIQUE INDEX ix_semestres_letivos_nome ON public.semestres_letivos (nome);")),
+            ("table_duplas_academicas", @"
+                CREATE TABLE IF NOT EXISTS public.duplas_academicas (
+                    id uuid PRIMARY KEY,
+                    semestre_id uuid NOT NULL REFERENCES public.semestres_letivos(id) ON DELETE RESTRICT,
+                    clinica_id uuid NOT NULL REFERENCES public.clinicas(id) ON DELETE RESTRICT,
+                    turma character varying(80) NOT NULL,
+                    aluno_a_id uuid NOT NULL REFERENCES public.usuarios(id) ON DELETE RESTRICT,
+                    aluno_b_id uuid NULL REFERENCES public.usuarios(id) ON DELETE RESTRICT,
+                    nome_dupla character varying(255) NOT NULL,
+                    ativo boolean NOT NULL DEFAULT true,
+                    criado_em timestamp with time zone NOT NULL DEFAULT now(),
+                    atualizado_em timestamp with time zone NULL
+                );" + EnsureIndexSql("duplas_academicas", "ix_duplas_semestre_clinica_a", "IX_duplas_academicas_semestre_id_clinica_id_aluno_a_id", "CREATE INDEX ix_duplas_semestre_clinica_a ON public.duplas_academicas (semestre_id, clinica_id, aluno_a_id);")),
+            ("table_metas_academicas", @"
+                CREATE TABLE IF NOT EXISTS public.metas_academicas (
+                    id uuid PRIMARY KEY,
+                    semestre_id uuid NOT NULL REFERENCES public.semestres_letivos(id) ON DELETE RESTRICT,
+                    clinica_id uuid NOT NULL REFERENCES public.clinicas(id) ON DELETE RESTRICT,
+                    procedimento character varying(200) NOT NULL,
+                    quantidade_minima integer NOT NULL DEFAULT 1,
+                    descricao character varying(500) NULL,
+                    criado_em timestamp with time zone NOT NULL DEFAULT now(),
+                    atualizado_em timestamp with time zone NULL
+                );" + EnsureIndexSql("metas_academicas", "ix_metas_semestre_clinica_proc", "IX_metas_academicas_semestre_id_clinica_id_procedimento", "CREATE UNIQUE INDEX ix_metas_semestre_clinica_proc ON public.metas_academicas (semestre_id, clinica_id, procedimento);")),
             ("idx_user_sessions_token", EnsureIndexSql("UserSessions", "ix_user_sessions_token", "IX_UserSessions_Token", @"CREATE UNIQUE INDEX ix_user_sessions_token ON public.""UserSessions"" (""Token"");")),
             ("idx_user_sessions_user_id", EnsureIndexSql("UserSessions", "ix_user_sessions_user_id", "IX_UserSessions_UserId", @"CREATE INDEX ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");")),
             ("idx_logs_auditoria_data_hora", EnsureIndexSql("logs_auditoria", "ix_logs_auditoria_data_hora", "IX_logs_auditoria_data_hora", "CREATE INDEX ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);")),

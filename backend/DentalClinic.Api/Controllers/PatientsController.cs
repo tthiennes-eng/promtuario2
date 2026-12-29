@@ -22,6 +22,7 @@ public class PatientsController : ControllerBase
     private readonly IAppointmentRepository? _appointmentRepository;
     private readonly IProntuarioRepository? _prontuarioRepository;
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
+    private readonly IAcademicRepository? _academicRepository;
 
     public PatientsController(
         IPatientRepository patientRepository,
@@ -30,7 +31,8 @@ public class PatientsController : ControllerBase
         IHubContext<ClinicHub> hubContext,
         IAppointmentRepository? appointmentRepository = null,
         IProntuarioRepository? prontuarioRepository = null,
-        ITreatmentPlanRepository? treatmentPlanRepository = null)
+        ITreatmentPlanRepository? treatmentPlanRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         _patientRepository = patientRepository;
         _patientChangeLogRepository = patientChangeLogRepository;
@@ -39,6 +41,7 @@ public class PatientsController : ControllerBase
         _appointmentRepository = appointmentRepository;
         _prontuarioRepository = prontuarioRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
+        _academicRepository = academicRepository;
     }
 
     private bool IsStudentOnly() =>
@@ -79,7 +82,8 @@ public class PatientsController : ControllerBase
             _appointmentRepository,
             _prontuarioRepository,
             _treatmentPlanRepository,
-            _patientRepository);
+            _patientRepository,
+            _academicRepository);
 
     private async Task<List<Patient>> SanitizeForCallerAsync(
         IEnumerable<Patient> patients,
@@ -90,7 +94,7 @@ public class PatientsController : ControllerBase
         if (!IsStudentOnly() || list.Count == 0) return list;
 
         var linkedIds = preloadedLinkedIds ?? await PatientAccessGuard.GetLinkedPatientIdsForStudentAsync(
-            User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
+            User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _academicRepository);
 
         var trimmedSearch = searchTerm?.Trim().ToLowerInvariant() ?? string.Empty;
         var hasSearch = trimmedSearch.Length > 0;

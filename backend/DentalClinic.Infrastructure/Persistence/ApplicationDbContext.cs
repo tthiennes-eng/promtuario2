@@ -35,6 +35,9 @@ public class ApplicationDbContext : DbContext
     public DbSet<ClinicalSheetRecord> ClinicalSheets => Set<ClinicalSheetRecord>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<Procedure> Procedures => Set<Procedure>();
+    public DbSet<AcademicSemester> AcademicSemesters => Set<AcademicSemester>();
+    public DbSet<StudentPair> StudentPairs => Set<StudentPair>();
+    public DbSet<AcademicGoal> AcademicGoals => Set<AcademicGoal>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -72,6 +75,81 @@ public class ApplicationDbContext : DbContext
                 .HasForeignKey(e => e.PatientId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(e => new { e.PatientId, e.SheetType, e.Version }).IsUnique();
+        });
+
+        modelBuilder.Entity<AcademicSemester>(entity =>
+        {
+            entity.ToTable("semestres_letivos");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.Name).HasColumnName("nome").HasMaxLength(80).IsRequired();
+            entity.Property(e => e.StartDate).HasColumnName("data_inicio").IsRequired();
+            entity.Property(e => e.EndDate).HasColumnName("data_fim").IsRequired();
+            entity.Property(e => e.IsActive).HasColumnName("ativo").HasDefaultValue(false).ValueGeneratedNever();
+            entity.Property(e => e.CreatedAt).HasColumnName("criado_em");
+            entity.Property(e => e.UpdatedAt).HasColumnName("atualizado_em");
+            entity.HasIndex(e => e.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<StudentPair>(entity =>
+        {
+            entity.ToTable("duplas_academicas");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.SemesterId).HasColumnName("semestre_id");
+            entity.Property(e => e.ClinicId).HasColumnName("clinica_id");
+            entity.Property(e => e.ClassGroup).HasColumnName("turma").HasMaxLength(80).IsRequired();
+            entity.Property(e => e.StudentAId).HasColumnName("aluno_a_id");
+            entity.Property(e => e.StudentBId).HasColumnName("aluno_b_id");
+            entity.Property(e => e.DisplayName).HasColumnName("nome_dupla").HasMaxLength(255).IsRequired();
+            entity.Property(e => e.IsActive).HasColumnName("ativo").HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(e => e.CreatedAt).HasColumnName("criado_em");
+            entity.Property(e => e.UpdatedAt).HasColumnName("atualizado_em");
+
+            entity.HasOne(e => e.Semester)
+                .WithMany()
+                .HasForeignKey(e => e.SemesterId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Clinic)
+                .WithMany()
+                .HasForeignKey(e => e.ClinicId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.StudentA)
+                .WithMany()
+                .HasForeignKey(e => e.StudentAId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.StudentB)
+                .WithMany()
+                .HasForeignKey(e => e.StudentBId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(e => new { e.SemesterId, e.ClinicId, e.StudentAId });
+            entity.HasIndex(e => new { e.SemesterId, e.ClinicId, e.StudentBId });
+        });
+
+        modelBuilder.Entity<AcademicGoal>(entity =>
+        {
+            entity.ToTable("metas_academicas");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.SemesterId).HasColumnName("semestre_id");
+            entity.Property(e => e.ClinicId).HasColumnName("clinica_id");
+            entity.Property(e => e.ProcedureName).HasColumnName("procedimento").HasMaxLength(200).IsRequired();
+            entity.Property(e => e.RequiredCount).HasColumnName("quantidade_minima");
+            entity.Property(e => e.Description).HasColumnName("descricao").HasMaxLength(500);
+            entity.Property(e => e.CreatedAt).HasColumnName("criado_em");
+            entity.Property(e => e.UpdatedAt).HasColumnName("atualizado_em");
+
+            entity.HasOne(e => e.Semester)
+                .WithMany()
+                .HasForeignKey(e => e.SemesterId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Clinic)
+                .WithMany()
+                .HasForeignKey(e => e.ClinicId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(e => new { e.SemesterId, e.ClinicId, e.ProcedureName }).IsUnique();
         });
 
         base.OnModelCreating(modelBuilder);

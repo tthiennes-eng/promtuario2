@@ -15,4 +15,17 @@ public interface IStorageService
     /// Remove um arquivo do armazenamento.
     /// </summary>
     Task DeleteFileAsync(string fileUrl);
+
+    /// <summary>
+    /// Abre um stream somente leitura para o arquivo armazenado (usado por provedores externos como S3/MinIO).
+    /// Retorna null se o arquivo não existir.
+    /// </summary>
+    Task<Stream?> OpenReadAsync(string fileUrl, CancellationToken cancellationToken = default) =>
+        Task.FromResult<Stream?>(null);
+
+    /// <summary>
+    /// Verifica se o backend de armazenamento está acessível e com permissão de escrita/leitura.
+    /// </summary>
+    Task<bool> CheckHealthAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(true);
 }

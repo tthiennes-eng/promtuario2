@@ -23,6 +23,7 @@ public class ProntuarioController : ControllerBase
     private readonly IPatientChangeLogRepository? _patientChangeLogRepository;
     private readonly ILogger<ProntuarioController>? _logger;
     private readonly IPatientRepository? _patientRepository;
+    private readonly IAcademicRepository? _academicRepository;
 
     public ProntuarioController(
         IProntuarioRepository prontuarioRepository,
@@ -33,7 +34,8 @@ public class ProntuarioController : ControllerBase
         IUserRepository? userRepository = null,
         IPatientChangeLogRepository? patientChangeLogRepository = null,
         ILogger<ProntuarioController>? logger = null,
-        IPatientRepository? patientRepository = null)
+        IPatientRepository? patientRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         _prontuarioRepository = prontuarioRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
@@ -44,6 +46,7 @@ public class ProntuarioController : ControllerBase
         _patientChangeLogRepository = patientChangeLogRepository;
         _logger = logger;
         _patientRepository = patientRepository;
+        _academicRepository = academicRepository;
     }
 
     private async Task<IActionResult?> ValidatePatientWritableAsync(Guid patientId)
@@ -64,7 +67,8 @@ public class ProntuarioController : ControllerBase
             _appointmentRepository,
             _prontuarioRepository,
             _treatmentPlanRepository,
-            _patientRepository);
+            _patientRepository,
+            _academicRepository);
 
     private async Task<bool> CanAccessAdministrativeSheetAsync(Guid patientId)
     {
@@ -93,7 +97,8 @@ public class ProntuarioController : ControllerBase
             explicitPair,
             Request,
             _appointmentRepository,
-            _userRepository);
+            _userRepository,
+            _academicRepository);
 
     private async Task NotifyProntuarioUpdatedAsync(Guid patientId, string sheetType)
     {

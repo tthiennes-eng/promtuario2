@@ -38,6 +38,7 @@ public class User : Entity
     public bool IsActive { get; set; } = true;
 
     public bool EmailConfirmed { get; set; } = false;
+    public bool MustChangePassword { get; set; } = false;
     public int FailedLoginAttempts { get; set; } = 0;
     public DateTime? LastLoginAt { get; set; }
     public DateTime? BlockedAt { get; set; }
@@ -97,6 +98,22 @@ public class User : Entity
         UpdatedAt = DateTime.UtcNow;
     }
     public void SetPasswordHash(string hash) => PasswordHash = hash;
+    public void RequirePasswordChange(string temporaryPasswordHash)
+    {
+        PasswordHash = temporaryPasswordHash;
+        MustChangePassword = true;
+        FailedLoginAttempts = 0;
+        BlockedAt = null;
+        UpdatedAt = DateTime.UtcNow;
+    }
+    public void CompletePasswordChange(string newPasswordHash)
+    {
+        PasswordHash = newPasswordHash;
+        MustChangePassword = false;
+        FailedLoginAttempts = 0;
+        BlockedAt = null;
+        UpdatedAt = DateTime.UtcNow;
+    }
     public void ConfirmEmail() => EmailConfirmed = true;
     [NotMapped]
     public bool IsLockedOut => BlockedAt.HasValue && BlockedAt.Value > DateTime.UtcNow;

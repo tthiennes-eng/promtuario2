@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/auth/presentation/views/login_screen.dart';
+import '../../features/auth/presentation/views/change_password_screen.dart';
+import '../../features/academic/presentation/views/academic_management_screen.dart';
 import '../../features/dashboard/presentation/views/dashboard_screen.dart';
 import '../../features/auth/domain/entities/user.dart';
 import '../../features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -96,10 +98,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isLoggedIn = authState.user != null;
 
       if (!isLoggedIn && !isLoggingIn) return '/login';
-      if (isLoggedIn && isLoggingIn) return '/dashboard';
-
       if (isLoggedIn) {
-        final role = authState.user!.role;
+        final user = authState.user!;
+        if (user.mustChangePassword) {
+          return location == '/change-password' ? null : '/change-password';
+        }
+        if (isLoggingIn) return '/dashboard';
+
+        final role = user.role;
         if (location.startsWith('/dashboard/audit-logs') && role != UserRole.admin) {
           return '/dashboard';
         }
@@ -109,6 +115,9 @@ final routerProvider = Provider<GoRouter>((ref) {
         if ((location.startsWith('/dashboard/pending-approvals') ||
                 location.startsWith('/dashboard/reports')) &&
             !isSupervisor) {
+          return '/dashboard';
+        }
+        if (location.startsWith('/dashboard/academic') && !role.canEditClinicalSheets) {
           return '/dashboard';
         }
         if ((location.startsWith('/dashboard/users') ||
@@ -149,6 +158,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
+      GoRoute(path: '/change-password', builder: (context, state) => const ChangePasswordScreen()),
       ShellRoute(
         builder: (context, state, child) => AppShell(
           location: state.matchedLocation,
@@ -243,6 +253,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                   ),
                 ],
               ),
+              GoRoute(path: 'academic', builder: (context, state) => const AcademicManagementScreen()),
               GoRoute(path: 'clinics', builder: (context, state) => const ClinicManagementScreen()),
               GoRoute(path: 'reports', builder: (context, state) => const ReportsScreen()),
               GoRoute(path: 'pending-approvals', builder: (context, state) => const PendingApprovalsScreen()),
