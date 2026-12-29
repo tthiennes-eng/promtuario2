@@ -134,22 +134,20 @@ public class AcademicController : ControllerBase
         if (semester == null)
             return NotFound(new { message = "Semestre letivo não encontrado." });
 
-        var (pairsCount, goalsCount) = await _academicRepository.CountSemesterDependenciesAsync(id);
-        if (pairsCount > 0 || goalsCount > 0)
-        {
-            var details = new List<string>();
-            if (pairsCount > 0) details.Add($"{pairsCount} dupla(s)/aluno(s)");
-            if (goalsCount > 0) details.Add($"{goalsCount} meta(s)");
-            return Conflict(new
-            {
-                message = $"Não é possível excluir o semestre letivo porque existem vínculos associados ({string.Join(" e ", details)}). Remova as duplas/alunos e metas vinculadas antes de excluir o semestre.",
-                pairsCount,
-                goalsCount
-            });
-        }
-
         try
         {
+            var semesterPairs = (await _academicRepository.GetPairsAsync(id, null, includeInactive: true)).ToList();
+            foreach (var pair in semesterPairs)
+            {
+                await _academicRepository.DeletePairAsync(pair);
+            }
+
+            var semesterGoals = (await _academicRepository.GetGoalsAsync(id, null)).ToList();
+            foreach (var goal in semesterGoals)
+            {
+                await _academicRepository.DeleteGoalAsync(goal);
+            }
+
             await _academicRepository.DeleteSemesterAsync(semester);
             return NoContent();
         }
@@ -157,7 +155,7 @@ public class AcademicController : ControllerBase
         {
             return Conflict(new
             {
-                message = "Não é possível excluir o semestre letivo porque existem duplas ou metas vinculadas."
+                message = "Não foi possível excluir o semestre letivo devido a uma restrição de integridade no banco de dados."
             });
         }
     }

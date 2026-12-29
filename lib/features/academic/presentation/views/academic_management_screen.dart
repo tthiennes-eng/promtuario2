@@ -1064,7 +1064,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                               title: 'Remover Semestre Letivo',
                               message:
                                   'Deseja excluir o semestre "${s.name}"?\n\n'
-                                  'Observação: a exclusão é bloqueada automaticamente caso existam alunos/duplas vinculados a este semestre.',
+                                  'Os vínculos de alunos/duplas deste semestre também serão removidos (prontuários e procedimentos dos pacientes serão preservados).',
                             );
                             if (!confirmed || !mounted) return;
                             await _runMutation(

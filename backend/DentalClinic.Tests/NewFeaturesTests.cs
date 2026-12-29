@@ -1553,7 +1553,7 @@ public class NewFeaturesTests
     }
 
     [Fact]
-    public async Task AcademicController_DeleteSemester_BlocksWhenPairsOrGoalsExist_AndSucceedsWhenEmpty()
+    public async Task AcademicController_DeleteSemester_CleansAssociatedPairsAndLegacyGoals_AndDeletesSemester()
     {
         using var db = TestHelpers.CreateInMemoryDb();
         var academicRepo = new AcademicRepository(db);
@@ -1581,27 +1581,11 @@ public class NewFeaturesTests
             new AppointmentRepository(db),
             NullLogger<AcademicController>.Instance).WithUser("Coordinator");
 
-        // 1) Bloqueia quando há dupla/aluno E meta vinculados
-        var blockedBoth = Assert.IsType<ConflictObjectResult>(await ctrl.DeleteSemester(semester.Id));
-        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(blockedBoth.Value)))
-        {
-            Assert.Equal(1, doc.RootElement.GetProperty("pairsCount").GetInt32());
-            Assert.Equal(1, doc.RootElement.GetProperty("goalsCount").GetInt32());
-        }
-
-        // 2) Remove a dupla, mas ainda há meta vinculada -> continua bloqueado (409)
-        await academicRepo.DeletePairAsync(pair);
-        var blockedGoal = Assert.IsType<ConflictObjectResult>(await ctrl.DeleteSemester(semester.Id));
-        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(blockedGoal.Value)))
-        {
-            Assert.Equal(0, doc.RootElement.GetProperty("pairsCount").GetInt32());
-            Assert.Equal(1, doc.RootElement.GetProperty("goalsCount").GetInt32());
-        }
-
-        // 3) Remove a meta -> exclusão do semestre é permitida (204)
-        await academicRepo.DeleteGoalAsync(goal);
+        // Exclusão do semestre limpa automaticamente vínculos e metas legadas e retorna 204 sem impedimento
         Assert.IsType<NoContentResult>(await ctrl.DeleteSemester(semester.Id));
         Assert.Null(await academicRepo.GetSemesterByIdAsync(semester.Id));
+        Assert.Empty(await academicRepo.GetPairsAsync(semester.Id, null, includeInactive: true));
+        Assert.Empty(await academicRepo.GetGoalsAsync(semester.Id, null));
     }
 
     [Fact]
