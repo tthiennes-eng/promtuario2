@@ -25,6 +25,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   final _dateFormat = DateFormat('dd/MM/yyyy');
+  bool _isRefreshing = false;
 
   @override
   void initState() {
@@ -36,6 +37,42 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshAll({
+    required bool isSupervisor,
+    bool showFeedback = false,
+  }) async {
+    if (_isRefreshing || !mounted) return;
+    setState(() => _isRefreshing = true);
+    try {
+      if (isSupervisor) {
+        ref.invalidate(activeUsersLookupProvider);
+      }
+      await Future.wait<void>([
+        ref.read(academicViewModelProvider.notifier).loadAll(),
+        ref.read(clinicsViewModelProvider.notifier).refresh(),
+      ]);
+      if (!mounted) return;
+      if (showFeedback) {
+        final err = ref.read(academicViewModelProvider).error;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                err != null
+                    ? 'Erro ao atualizar dados acadêmicos: ${_extractErrorMessage(err)}'
+                    : 'Dados acadêmicos atualizados.',
+              ),
+              backgroundColor: err != null ? Colors.red : Colors.green,
+              duration: Duration(seconds: err != null ? 5 : 2),
+            ),
+          );
+      }
+    } finally {
+      if (mounted) setState(() => _isRefreshing = false);
+    }
   }
 
   String _extractErrorMessage(Object error) {
@@ -107,15 +144,22 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
         ? (ref.watch(activeUsersLookupProvider).valueOrNull ?? const <User>[])
         : const <User>[];
     final students = usersLookup.where((u) => u.isActive && u.role == UserRole.aluno).toList();
+    final isBusy = _isRefreshing || state.isLoading;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Gestão Acadêmica'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: isBusy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh),
             tooltip: 'Atualizar dados acadêmicos',
-            onPressed: () => notifier.loadAll(),
+            onPressed: isBusy ? null : () => _refreshAll(isSupervisor: isSupervisor, showFeedback: true),
           ),
         ],
         bottom: TabBar(
@@ -130,11 +174,16 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
       body: Column(
         children: [
           _buildFiltersBar(context, state, notifier, clinics),
+          if (isBusy && state.semesters.isNotEmpty)
+            const LinearProgressIndicator(minHeight: 2),
           if (state.error != null)
             MaterialBanner(
               content: Text('Erro ao carregar dados acadêmicos: ${state.error}'),
               actions: [
-                TextButton(onPressed: () => notifier.loadAll(), child: const Text('Tentar novamente')),
+                TextButton(
+                  onPressed: isBusy ? null : () => _refreshAll(isSupervisor: isSupervisor, showFeedback: true),
+                  child: const Text('Tentar novamente'),
+                ),
               ],
             ),
           Expanded(
@@ -143,9 +192,18 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 : TabBarView(
                     controller: _tabController,
                     children: [
-                      _buildGoalsProgressTab(context, state, notifier, clinics, students, isSupervisor),
-                      _buildPairsTab(context, state, notifier, clinics, students, isSupervisor),
-                      _buildSemestersTab(context, state, notifier, isAdminOrCoord),
+                      RefreshIndicator(
+                        onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
+                        child: _buildGoalsProgressTab(context, state, notifier, clinics, students, isSupervisor),
+                      ),
+                      RefreshIndicator(
+                        onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
+                        child: _buildPairsTab(context, state, notifier, clinics, students, isSupervisor),
+                      ),
+                      RefreshIndicator(
+                        onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
+                        child: _buildSemestersTab(context, state, notifier, isAdminOrCoord),
+                      ),
                     ],
                   ),
           ),
@@ -245,6 +303,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     final cs = Theme.of(context).colorScheme;
 
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [
         Row(
@@ -519,6 +578,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     bool isSupervisor,
   ) {
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [
         Wrap(
@@ -623,6 +683,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     bool isAdminOrCoord,
   ) {
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [
         if (isAdminOrCoord)

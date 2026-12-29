@@ -838,6 +838,38 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.deletedSemesterIds, ['sem-1']);
     });
+
+    testWidgets('AcademicManagementScreen refresh button reloads progress, clinics, and shows feedback', (tester) async {
+      const coordUser = User(
+        id: 'u-coord',
+        name: 'Prof. Coordenador',
+        email: 'coord@ufma.br',
+        role: UserRole.coordenador,
+      );
+      final repo = _RecordingAcademicRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            academicRepositoryProvider.overrideWithValue(repo),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo([coordUser])),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, coordUser)),
+          ],
+          child: const MaterialApp(home: AcademicManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final initialCalls = repo.progressCalls;
+      expect(initialCalls, greaterThanOrEqualTo(1));
+
+      await tester.tap(find.byTooltip('Atualizar dados acadêmicos'));
+      await tester.pumpAndSettle();
+
+      expect(repo.progressCalls, greaterThan(initialCalls));
+      expect(find.text('Dados acadêmicos atualizados.'), findsOneWidget);
+    });
   });
 }
 
@@ -940,6 +972,7 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
   List<String>? lastEnrolledStudentIds;
   String? lastCreatedGoalStudentId;
   String? lastCreatedGoalProcedure;
+  int progressCalls = 0;
 
   @override
   Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId}) async => const [
@@ -958,6 +991,7 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
 
   @override
   Future<AcademicProgressSummary> getGoalsProgress({String? semesterId, String? clinicId}) async {
+    progressCalls++;
     return AcademicProgressSummary(
       semester: semester,
       goals: const [

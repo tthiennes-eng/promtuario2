@@ -19,6 +19,7 @@ namespace DentalClinic.Api.Controllers;
 [Authorize]
 [ApiController]
 [Route("api/[controller]")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class AcademicController : ControllerBase
 {
     private readonly IAcademicRepository _academicRepository;

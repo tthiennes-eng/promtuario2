@@ -51,6 +51,13 @@ class AcademicRepository implements IAcademicRepository {
 
   AcademicRepository(this._apiClient);
 
+  static final Options _noCacheOptions = Options(
+    headers: const {
+      'Cache-Control': 'no-cache',
+      'Pragma': 'no-cache',
+    },
+  );
+
   Never _rethrowWithOfflineCheck(Object e) {
     if (e is DioException && !OfflinePolicy.isOfflineModeEnabled && OfflinePolicy.isConnectivityError(e)) {
       throw const OfflineDisabledException();
@@ -62,7 +69,10 @@ class AcademicRepository implements IAcademicRepository {
   Future<List<AcademicSemester>> getSemesters() async {
     if (OfflineDemoSession.isActive) return const [];
     try {
-      final response = await _apiClient.instance.get('/academic/semesters');
+      final response = await _apiClient.instance.get(
+        '/academic/semesters',
+        options: _noCacheOptions,
+      );
       final list = response.data is List ? response.data as List : const [];
       return list
           .whereType<Map>()
@@ -117,10 +127,14 @@ class AcademicRepository implements IAcademicRepository {
   Future<List<StudentPair>> getPairs({String? semesterId, String? clinicId}) async {
     if (OfflineDemoSession.isActive) return const [];
     try {
-      final response = await _apiClient.instance.get('/academic/pairs', queryParameters: {
-        if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
-        if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
-      });
+      final response = await _apiClient.instance.get(
+        '/academic/pairs',
+        queryParameters: {
+          if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
+          if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+        },
+        options: _noCacheOptions,
+      );
       final list = response.data is List ? response.data as List : const [];
       return list
           .whereType<Map>()
@@ -191,11 +205,15 @@ class AcademicRepository implements IAcademicRepository {
   Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId, String? studentId}) async {
     if (OfflineDemoSession.isActive) return const [];
     try {
-      final response = await _apiClient.instance.get('/academic/goals', queryParameters: {
-        if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
-        if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
-        if (studentId != null && studentId.isNotEmpty) 'studentId': studentId,
-      });
+      final response = await _apiClient.instance.get(
+        '/academic/goals',
+        queryParameters: {
+          if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
+          if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+          if (studentId != null && studentId.isNotEmpty) 'studentId': studentId,
+        },
+        options: _noCacheOptions,
+      );
       final list = response.data is List ? response.data as List : const [];
       return list
           .whereType<Map>()
@@ -245,10 +263,14 @@ class AcademicRepository implements IAcademicRepository {
       return const AcademicProgressSummary(semester: null, goals: [], pairProgress: [], studentProgress: []);
     }
     try {
-      final response = await _apiClient.instance.get('/academic/goals/progress', queryParameters: {
-        if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
-        if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
-      });
+      final response = await _apiClient.instance.get(
+        '/academic/goals/progress',
+        queryParameters: {
+          if (semesterId != null && semesterId.isNotEmpty) 'semesterId': semesterId,
+          if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+        },
+        options: _noCacheOptions,
+      );
       return AcademicProgressSummary.fromJson(Map<String, dynamic>.from(response.data as Map));
     } catch (e) {
       _rethrowWithOfflineCheck(e);
