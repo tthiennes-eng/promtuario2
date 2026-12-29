@@ -168,6 +168,10 @@ class StudentPairProgress {
   final String classGroup;
   final String clinicId;
   final String clinicName;
+  final String studentAId;
+  final String studentAName;
+  final String? studentBId;
+  final String? studentBName;
   final double overallPercent;
   final int goalsMet;
   final int totalGoals;
@@ -181,6 +185,10 @@ class StudentPairProgress {
     required this.classGroup,
     required this.clinicId,
     required this.clinicName,
+    this.studentAId = '',
+    this.studentAName = '',
+    this.studentBId,
+    this.studentBName,
     required this.overallPercent,
     required this.goalsMet,
     required this.totalGoals,
@@ -189,16 +197,26 @@ class StudentPairProgress {
     this.completedProcedures = const [],
   });
 
+  bool get isFormalPair =>
+      (studentBId != null && studentBId!.trim().isNotEmpty) ||
+      (studentAId.trim().isEmpty && displayName.contains('/'));
+
   factory StudentPairProgress.fromJson(Map<String, dynamic> json) {
     final rawItems = json['items'] is List ? json['items'] as List : const [];
     final rawCompleted = json['completedProcedures'] is List ? json['completedProcedures'] as List : const [];
     final rawPct = json['overallPercent'] ?? 0;
+    final rawBId = (json['studentBId'] ?? json['StudentBId'])?.toString().trim();
+    final rawBName = (json['studentBName'] ?? json['StudentBName'])?.toString().trim();
     return StudentPairProgress(
       pairId: (json['pairId'] ?? '').toString(),
       displayName: (json['displayName'] ?? '').toString(),
       classGroup: (json['classGroup'] ?? '').toString(),
       clinicId: (json['clinicId'] ?? '').toString(),
       clinicName: (json['clinicName'] ?? '').toString(),
+      studentAId: (json['studentAId'] ?? json['StudentAId'] ?? '').toString(),
+      studentAName: (json['studentAName'] ?? json['StudentAName'] ?? '').toString(),
+      studentBId: (rawBId != null && rawBId.isNotEmpty) ? rawBId : null,
+      studentBName: (rawBName != null && rawBName.isNotEmpty) ? rawBName : null,
       overallPercent: rawPct is num ? rawPct.toDouble() : double.tryParse(rawPct.toString()) ?? 0.0,
       goalsMet: (json['goalsMet'] as num?)?.toInt() ?? 0,
       totalGoals: (json['totalGoals'] as num?)?.toInt() ?? 0,

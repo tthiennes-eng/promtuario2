@@ -296,8 +296,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Gestão Acadêmica'), findsOneWidget);
-      expect(find.text('Individual (0)'), findsOneWidget);
-      expect(find.text('Dupla (2)'), findsOneWidget);
+      expect(find.text('Individual (2)'), findsOneWidget);
+      expect(find.text('Dupla (1)'), findsOneWidget);
       expect(find.textContaining('Todos'), findsNothing);
       expect(find.text('Ana Silva'), findsOneWidget);
       expect(find.text('Bruno Costa'), findsOneWidget);
@@ -306,14 +306,24 @@ void main() {
       expect(find.text('+ Meta'), findsNothing);
       expect(find.textContaining('%'), findsNothing);
 
-      // Alternar para Individual oculta alunos em dupla e alternar de volta para Dupla exibe novamente
-      await tester.tap(find.text('Individual (0)'));
+      // Alternar para Dupla agrupa em 1 card por dupla e alternar de volta para Individual lista cada aluno
+      await tester.tap(find.text('Dupla (1)'));
       await tester.pumpAndSettle();
+      expect(find.text('Ana Silva / Bruno Costa'), findsOneWidget);
+      expect(find.text('Dupla • Produção compartilhada'), findsOneWidget);
       expect(find.text('Ana Silva'), findsNothing);
-      expect(find.text('Nenhum aluno individual para o filtro atual.'), findsOneWidget);
-      await tester.tap(find.text('Dupla (2)'));
+      expect(find.text('Bruno Costa'), findsNothing);
+
+      await tester.tap(find.text('Ana Silva / Bruno Costa'));
+      await tester.pumpAndSettle();
+      expect(find.text('Produção compartilhada da dupla'), findsOneWidget);
+      await tester.tap(find.text('Fechar'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Individual (2)'));
       await tester.pumpAndSettle();
       expect(find.text('Ana Silva'), findsOneWidget);
+      expect(find.text('Bruno Costa'), findsOneWidget);
 
       await tester.tap(find.text('Duplas & Turmas'));
       await tester.pumpAndSettle();
