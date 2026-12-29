@@ -237,14 +237,20 @@ void main() {
     expect(find.text('Aguardando Assinatura'), findsOneWidget);
     expect(find.text('Assinar Procedimento'), findsOneWidget);
 
-    // Professor assina direto no card do procedimento
+    // Não existe menu manual de status (Marcar Pendente/Em andamento/Concluído) — somente o ícone de lixeira
+    expect(find.byType(PopupMenuButton<String>), findsNothing);
+    expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+
+    // Professor assina direto no card do procedimento -> concluído automaticamente e oculta lixeira
     await tester.tap(find.text('Assinar Procedimento'));
     await tester.pumpAndSettle();
 
     expect(fakeRepo.evolutions.first.isSignedByProfessor, isTrue);
     expect(fakeRepo.plans.first.status, TreatmentPlanStatus.completed);
     expect(fakeRepo.plans.first.items.first.status, TreatmentItemStatus.completed);
+    expect(find.text('Concluído'), findsWidgets);
     expect(find.text('Assinado pelo Professor'), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline), findsNothing);
   });
 
   testWidgets('TreatmentPlanScreen accepts multiple comma-separated teeth (11,22,23) and shows visible error on invalid tooth', (tester) async {
@@ -307,6 +313,16 @@ void main() {
     expect(fakeRepo.plans.first.items.first.observation, 'Dentes: 11, 22, 23');
     expect(find.text('Profilaxia (Limpeza)'), findsOneWidget);
     expect(find.text('Dentes: 11, 22, 23'), findsOneWidget);
+
+    // Remover pelo ícone de lixeira (com confirmação) remove o procedimento e a evolução pendente
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    expect(find.text('Remover procedimento'), findsOneWidget);
+    await tester.tap(find.text('Remover'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.plans.first.items, isEmpty);
+    expect(fakeRepo.evolutions, isEmpty);
   });
 
   testWidgets('AddProcedureDialog only lists students linked to the selected clinic', (tester) async {

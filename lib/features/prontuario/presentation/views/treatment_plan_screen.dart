@@ -374,20 +374,49 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     }
   }
 
-  Future<void> _changeItemStatus(
+  Future<void> _confirmAndRemoveItem(
     TreatmentPlan plan,
     TreatmentItem item,
-    TreatmentItemStatus newStatus,
+    Evolution? evolution,
   ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remover procedimento'),
+        content: Text('Deseja remover "${item.procedureName}" do plano de tratamento?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remover'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     try {
       await ref
           .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-          .updateItemStatus(plan.id, item.id, newStatus);
+          .removeItem(plan.id, item.id);
+      if (mounted && evolution != null && !evolution.isSignedByProfessor) {
+        try {
+          await ref
+              .read(evolutionViewModelProvider(widget.patientId).notifier)
+              .deleteEvolution(evolution.id);
+        } catch (_) {
+          // Não bloqueia a remoção do item caso o usuário não possa apagar evolução de terceiro
+        }
+      }
       _invalidateRelated();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao atualizar status: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text('Erro ao remover item: $e'), backgroundColor: Colors.red),
         );
       }
     }
@@ -747,24 +776,13 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     final isSupervisor = _canApprove(currentUser);
     final isPlanClosed = plan.status == TreatmentPlanStatus.completed ||
         plan.status == TreatmentPlanStatus.canceled;
-    final canDelete = canEdit &&
-        ((plan.status == TreatmentPlanStatus.draft) || (isSupervisor && !isPlanClosed));
-
-    // HIGH-18: Aluno só altera status (Pending/InProgress) em planos aprovados/em andamento
-    // e nunca em itens já concluídos ou cancelados.
-    final canStudentChangeStatus = !isSupervisor &&
-        canEdit &&
-        (plan.status == TreatmentPlanStatus.approved ||
-            plan.status == TreatmentPlanStatus.inProgress ||
-            plan.status == TreatmentPlanStatus.active) &&
-        item.status != TreatmentItemStatus.completed &&
-        item.status != TreatmentItemStatus.canceled;
-    final canSupervisorChangeStatus =
-        isSupervisor && plan.status != TreatmentPlanStatus.canceled;
-    final canChangeStatus = canSupervisorChangeStatus || canStudentChangeStatus;
 
     // HIGH-29: Nunca exibe "Assinado pelo Professor" se não houver evolução assinada
     final bool isSigned = evolution != null && evolution.isSignedByProfessor;
+    final bool canDelete = canEdit &&
+        !isSigned &&
+        item.status != TreatmentItemStatus.completed &&
+        ((plan.status == TreatmentPlanStatus.draft) || (isSupervisor && !isPlanClosed));
     final bool isApprovedWithoutEvolution =
         evolution == null && plan.status != TreatmentPlanStatus.draft && plan.status != TreatmentPlanStatus.canceled;
     final bool canSignNow = !isSigned &&
@@ -879,57 +897,11 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                   ],
                 ),
               ),
-              if (canChangeStatus || canDelete)
-                PopupMenuButton<String>(
-                  onSelected: (action) async {
-                    if (action == 'delete') {
-                      try {
-                        await ref
-                            .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-                            .removeItem(plan.id, item.id);
-                        if (mounted && evolution != null && !evolution.isSignedByProfessor) {
-                          try {
-                            await ref
-                                .read(evolutionViewModelProvider(widget.patientId).notifier)
-                                .deleteEvolution(evolution.id);
-                          } catch (_) {
-                            // Não bloqueia a remoção do item caso o usuário não possa apagar evolução de terceiro
-                          }
-                        }
-                        _invalidateRelated();
-                      } catch (e) {
-                        if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(content: Text('Erro ao remover item: $e'), backgroundColor: Colors.red),
-                          );
-                        }
-                      }
-                    } else {
-                      final target = TreatmentItemStatus.values
-                          .cast<TreatmentItemStatus?>()
-                          .firstWhere((s) => s?.name == action, orElse: () => null);
-                      if (target != null) {
-                        await _changeItemStatus(plan, item, target);
-                      }
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    if (canChangeStatus) ...[
-                      const PopupMenuItem(value: 'pending', child: Text('Marcar Pendente')),
-                      const PopupMenuItem(value: 'inProgress', child: Text('Marcar Em andamento')),
-                      if (isSupervisor) ...[
-                        const PopupMenuItem(value: 'completed', child: Text('Marcar Concluído')),
-                        const PopupMenuItem(value: 'canceled', child: Text('Cancelar item')),
-                      ],
-                    ],
-                    if (canDelete) ...[
-                      if (canChangeStatus) const PopupMenuDivider(),
-                      const PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Remover', style: TextStyle(color: Colors.red)),
-                      ),
-                    ],
-                  ],
+              if (canDelete)
+                IconButton(
+                  tooltip: 'Remover procedimento',
+                  icon: const Icon(Icons.delete_outline, color: Colors.red),
+                  onPressed: () => _confirmAndRemoveItem(plan, item, evolution),
                 ),
             ],
           ),
