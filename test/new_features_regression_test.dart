@@ -18,8 +18,14 @@ import 'package:promt/features/procedures/domain/repositories/i_procedures_repos
 import 'package:intl/intl.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/views/add_appointment_screen.dart';
+import 'package:promt/core/security/offline_policy.dart';
+import 'package:promt/features/agenda/data/repositories/wait_list_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
+import 'package:promt/features/prontuario/presentation/views/pending_approvals_screen.dart';
+import 'package:promt/features/prontuario/presentation/views/prontuario_screen.dart';
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
 import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 import 'package:promt/features/users/presentation/views/user_list_screen.dart';
@@ -448,6 +454,113 @@ void main() {
       expect(after.map((u) => u.id), isNot(contains('u-stu')));
     });
   });
+
+  group('Full-app sweep (7-point fixes) regression (Flutter)', () {
+    test('PendingTreatmentPlanItem.fromJson prefers responsiblePair over createdByName', () {
+      final withPair = PendingTreatmentPlanItem.fromJson({
+        'id': 'tp-1',
+        'patientId': 'pat-1',
+        'patientName': 'Maria Silva',
+        'description': 'Plano Integrado',
+        'createdByName': 'Ana Silva',
+        'responsiblePair': 'Ana Silva / Bruno Costa',
+        'createdAt': '2026-12-20T14:00:00Z',
+        'itemsCount': 1,
+        'items': [
+          {'procedureName': 'Restauração', 'toothNumber': 16},
+        ],
+      });
+      expect(withPair.createdByName, 'Ana Silva / Bruno Costa');
+
+      final withPascalPair = PendingTreatmentPlanItem.fromJson({
+        'id': 'tp-2',
+        'patientId': 'pat-1',
+        'patientName': 'Maria Silva',
+        'description': 'Plano Integrado',
+        'CreatedByName': 'Ana Silva',
+        'ResponsiblePair': 'Carla Souza / Diego Lima',
+      });
+      expect(withPascalPair.createdByName, 'Carla Souza / Diego Lima');
+
+      final fallbackToCreator = PendingTreatmentPlanItem.fromJson({
+        'id': 'tp-3',
+        'patientId': 'pat-1',
+        'patientName': 'Maria Silva',
+        'description': 'Plano Individual',
+        'createdByName': 'Ana Silva',
+        'responsiblePair': '   ',
+      });
+      expect(fallbackToCreator.createdByName, 'Ana Silva');
+    });
+
+    test('WaitListRepository ranks Prioritário strictly above Normal and below Urgente', () {
+      final urgente = WaitListRepository.priorityWeightForTesting('Urgente');
+      final prioritario = WaitListRepository.priorityWeightForTesting('Prioritário');
+      final prioritarioSemAcento = WaitListRepository.priorityWeightForTesting('prioritario');
+      final normal = WaitListRepository.priorityWeightForTesting('Normal');
+      final baixa = WaitListRepository.priorityWeightForTesting('Baixa');
+
+      expect(urgente, 4);
+      expect(prioritario, 3);
+      expect(prioritarioSemAcento, 3);
+      expect(normal, 2);
+      expect(baixa, 1);
+      expect(prioritario, greaterThan(normal));
+      expect(prioritario, lessThan(urgente));
+    });
+
+    testWidgets('ProntuarioScreen fails fast on PDF export when offline/local export is disabled', (tester) async {
+      OfflinePolicy.debugOverrideOfflineEnabled = false;
+      addTearDown(() => OfflinePolicy.debugOverrideOfflineEnabled = null);
+
+      const profUser = User(
+        id: 'u-prof',
+        name: 'Prof. Teste',
+        email: 'prof@ufma.br',
+        role: UserRole.professor,
+      );
+      final patient = Patient(
+        id: 'pat-pdf-1',
+        fullName: 'Paciente Export Teste',
+        cpf: '52998224725',
+        birthDate: DateTime(1990, 5, 10),
+        createdAt: DateTime(2026, 1, 1),
+      );
+
+      var repoReadCount = 0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, profUser)),
+            patientViewModelProvider.overrideWith((ref) => _NoopPatientViewModel(ref)),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+            prontuarioSummaryProvider.overrideWith((ref, id) async => const <String, dynamic>{}),
+            endodontiaViewModelProvider.overrideWith((ref, key) => _NoopEndodontiaViewModel(ref, key)),
+            prontuarioRepositoryProvider.overrideWith((ref) {
+              repoReadCount++;
+              throw AssertionError('prontuarioRepositoryProvider não deve ser chamado em fail-fast mobile/web');
+            }),
+          ],
+          child: MaterialApp(home: ProntuarioScreen(patient: patient)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final pdfButton = find.byTooltip('Exportar Prontuário Completo (PDF)');
+      expect(pdfButton, findsOneWidget);
+
+      await tester.tap(pdfButton);
+      await tester.pumpAndSettle();
+
+      expect(repoReadCount, 0);
+      expect(
+        find.text('A exportação local de arquivos PDF está disponível apenas nos computadores da clínica.'),
+        findsOneWidget,
+      );
+    });
+  });
 }
 
 class _NoopPatientViewModel extends PatientViewModel {
@@ -458,5 +571,14 @@ class _NoopPatientViewModel extends PatientViewModel {
   @override
   Future<void> refresh() async {
     state = const AsyncValue.data(<Patient>[]);
+  }
+}
+
+class _NoopEndodontiaViewModel extends EndodontiaViewModel {
+  _NoopEndodontiaViewModel(super.ref, super.patientId);
+
+  @override
+  Future<void> load() async {
+    state = const AsyncValue.data(null);
   }
 }

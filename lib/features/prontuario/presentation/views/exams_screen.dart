@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
@@ -116,7 +117,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   Widget _buildCardPreview(Attachment attachment) {
     if (attachment.isImageFile) {
       final localPath = attachment.localPath;
-      if (localPath != null && localPath.isNotEmpty && File(localPath).existsSync()) {
+      if (!kIsWeb && localPath != null && localPath.isNotEmpty && File(localPath).existsSync()) {
         return Image.file(
           File(localPath),
           fit: BoxFit.cover,
@@ -168,7 +169,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
 
   Widget _buildFullImage(Attachment attachment) {
     final localPath = attachment.localPath;
-    if (localPath != null && localPath.isNotEmpty && File(localPath).existsSync()) {
+    if (!kIsWeb && localPath != null && localPath.isNotEmpty && File(localPath).existsSync()) {
       return Image.file(
         File(localPath),
         fit: BoxFit.contain,
@@ -224,6 +225,17 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
   }
 
   Future<void> _openExternally(Attachment attachment) async {
+    if (kIsWeb) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Abertura externa de arquivos locais não está disponível no navegador.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
     String target = '';
     if (attachment.localPath != null &&
         attachment.localPath!.isNotEmpty &&
@@ -759,7 +771,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     // No Android/iOS, o MIME de .dcm/.dicom frequentemente não está registrado no sistema,
     // o que faz FileType.custom ocultar esses arquivos; usamos FileType.any no mobile
     // e validamos a extensão explicitamente logo após a seleção.
-    final useAnyType = Platform.isAndroid || Platform.isIOS;
+    final useAnyType = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
     FilePickerResult? result;
     try {
       result = await FilePicker.pickFiles(

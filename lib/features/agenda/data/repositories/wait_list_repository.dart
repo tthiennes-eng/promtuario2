@@ -142,11 +142,13 @@ class WaitListRepository implements IWaitListRepository {
     final norm = priority.trim().toLowerCase();
     return switch (norm) {
       'urgente' || 'emergência' || 'emergencia' || 'crítica' || 'critica' => 4,
-      'alta' || 'preferencial' || 'prioritária' || 'prioritaria' => 3,
+      'alta' || 'preferencial' || 'prioritária' || 'prioritaria' || 'prioritário' || 'prioritario' => 3,
       'baixa' => 1,
       _ => 2,
     };
   }
+
+  static int priorityWeightForTesting(String priority) => _priorityWeight(priority);
 
   @override
   Future<List<WaitListSuggestion>> getSuggestions(

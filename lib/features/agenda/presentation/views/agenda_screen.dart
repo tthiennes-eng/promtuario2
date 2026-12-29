@@ -2281,8 +2281,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 separatorBuilder: (_, __) => const Divider(height: 1),
                 itemBuilder: (_, idx) {
                   final s = suggestions[idx];
-                  final isUrgent = s.priority.toLowerCase().contains('urg') ||
-                      s.priority.toLowerCase().contains('alta');
+                  final prioLower = s.priority.toLowerCase();
+                  final isUrgent = prioLower.contains('urg') ||
+                      prioLower.contains('alta') ||
+                      prioLower.contains('priorit') ||
+                      prioLower.contains('prefer');
                   return ListTile(
                     contentPadding: const EdgeInsets.symmetric(vertical: 4),
                     leading: CircleAvatar(

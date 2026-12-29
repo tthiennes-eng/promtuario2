@@ -143,7 +143,7 @@ public class PatientsController : ControllerBase
         if (IsStudentOnly() && !string.IsNullOrWhiteSpace(searchTerm))
         {
             cpfAllowedIds = await DentalClinic.Api.Infrastructure.PatientAccessGuard.GetLinkedPatientIdsForStudentAsync(
-                User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository);
+                User, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _academicRepository);
         }
 
         var patients = (await _patientRepository.GetAllWithCpfScopeAsync(safePage, safePageSize, searchTerm, cpfAllowedIds)).ToList();

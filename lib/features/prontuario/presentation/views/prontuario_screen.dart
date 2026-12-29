@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
@@ -54,6 +56,19 @@ class ProntuarioScreen extends ConsumerWidget {
   }
 
   Future<void> _exportFullRecord(BuildContext context, WidgetRef ref, Patient activePatient) async {
+    if (kIsWeb || !OfflinePolicy.isOfflineModeEnabled) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'A exportação local de arquivos PDF está disponível apenas nos computadores da clínica.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Gerando PDF completo do prontuário...')),
     );

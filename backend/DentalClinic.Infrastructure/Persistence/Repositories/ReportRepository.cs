@@ -287,7 +287,10 @@ public class ReportRepository : IReportRepository
             var pending = evo.IsSignedByProfessor ? 0 : 1;
             if (evo.Student != null && IsStudentUser(evo.Student))
             {
-                AddEntry(evo.Student.Name, "Aluno", signedEvo: signed, pendingEvo: pending);
+                var studentLabel = !string.IsNullOrWhiteSpace(evo.ResponsiblePair)
+                    ? evo.ResponsiblePair
+                    : evo.Student.Name;
+                AddEntry(studentLabel, "Aluno", signedEvo: signed, pendingEvo: pending);
             }
             if (evo.Professor != null && !IsUnassignedStudentEvolution(evo))
             {

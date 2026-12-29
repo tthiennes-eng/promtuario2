@@ -10,10 +10,12 @@ using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Application.Services;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
+using DentalClinic.Infrastructure.Persistence;
 using DentalClinic.Infrastructure.Persistence.Repositories;
 using DentalClinic.Infrastructure.Storage;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -1052,5 +1054,174 @@ public class NewFeaturesTests
         await using var dest = new MemoryStream();
         await stream2!.CopyToAsync(dest, 1024, CancellationToken.None);
         Assert.Equal(content, dest.ToArray());
+    }
+
+    // ==================== 9. REGRESSÃO DA VARREDURA COMPLETA (7 PONTOS) ====================
+
+    [Fact]
+    public void ApplicationDbContext_HasNoPendingModelChanges()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseNpgsql("Host=localhost;Database=sigodonto_model_check;Username=postgres;Password=postgres")
+            .Options;
+
+        using var db = new ApplicationDbContext(options);
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
+    public async Task PatientsController_GetWithSearch_PreservesStudentPairHorizontalAccess()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinic = Clinic.CreateBasic("Clínica I", "Geral", 4, 8, 18);
+        var prof = User.Create("Prof. Carlos", "carlos.pair@ufma.br", "", null, null, null, UserRole.Professor);
+        var studentA = User.Create("Aluno Alfa", "alfa.pair@ufma.br", "", null, null, null, UserRole.Student);
+        var studentB = User.Create("Aluno Beta", "beta.pair@ufma.br", "", null, null, null, UserRole.Student);
+        var studentOutsider = User.Create("Aluno Externo", "ext.pair@ufma.br", "", null, null, null, UserRole.Student);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Compartilhado Dupla",
+            CPF = "52998224725",
+            Phone = "98991112222",
+            BirthDate = new DateTime(1992, 3, 15, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, studentA, studentB, studentOutsider);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var semester = AcademicSemester.Create("2026.2", DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(90), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+        await academicRepo.AddPairAsync(StudentPair.Create(semester.Id, clinic.Id, "Turma A", studentA.Id, studentB.Id, "Aluno Alfa / Aluno Beta"));
+
+        var appt = Appointment.Create(patient.Id, prof.Id, DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2), clinic.Id, "Restauração", null, studentA.Id, studentA.Name);
+        db.Appointments.Add(appt);
+        await db.SaveChangesAsync();
+
+        var ctrl = new PatientsController(
+            new PatientRepository(db),
+            new PatientChangeLogRepository(db),
+            NullLogger<PatientsController>.Instance,
+            null!,
+            appointmentRepository: new AppointmentRepository(db),
+            prontuarioRepository: new ProntuarioRepository(db),
+            treatmentPlanRepository: new TreatmentPlanRepository(db),
+            academicRepository: academicRepo);
+
+        // Parceiro da dupla (studentB) buscando por CPF e por nome deve localizar o paciente com CPF e telefone íntegros
+        ctrl.WithUser("Student", studentB.Id, studentB.Name);
+        var byCpfOk = Assert.IsType<OkObjectResult>(await ctrl.Get(page: 1, pageSize: 10, searchTerm: patient.CPF));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(byCpfOk.Value)))
+        {
+            var items = doc.RootElement.GetProperty("Items");
+            Assert.Equal(1, items.GetArrayLength());
+            Assert.Equal(patient.CPF, items[0].GetProperty("CPF").GetString());
+            Assert.Equal(patient.Phone, items[0].GetProperty("Phone").GetString());
+        }
+
+        var byNameOk = Assert.IsType<OkObjectResult>(await ctrl.Get(page: 1, pageSize: 10, searchTerm: "Compartilhado Dupla"));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(byNameOk.Value)))
+        {
+            var items = doc.RootElement.GetProperty("Items");
+            Assert.Equal(1, items.GetArrayLength());
+            Assert.Equal(patient.CPF, items[0].GetProperty("CPF").GetString());
+        }
+
+        // Aluno externo fora da dupla NÃO encontra paciente buscando por CPF
+        ctrl.WithUser("Student", studentOutsider.Id, studentOutsider.Name);
+        var outsiderCpfOk = Assert.IsType<OkObjectResult>(await ctrl.Get(page: 1, pageSize: 10, searchTerm: patient.CPF));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(outsiderCpfOk.Value)))
+        {
+            Assert.Equal(0, doc.RootElement.GetProperty("Items").GetArrayLength());
+        }
+    }
+
+    [Fact]
+    public async Task WaitListController_GetSuggestions_RanksPrioritarioAboveNormal()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Clínica Integrada", "Geral", 6, 8, 18);
+        var pNormal = new Patient { Id = Guid.NewGuid(), FullName = "Paciente Normal Antigo", CPF = "11111111111", BirthDate = DateTime.UtcNow.AddYears(-30), IsActive = true };
+        var pPrioritario = new Patient { Id = Guid.NewGuid(), FullName = "Paciente Prioritário", CPF = "22222222222", BirthDate = DateTime.UtcNow.AddYears(-65), IsActive = true };
+        var pUrgente = new Patient { Id = Guid.NewGuid(), FullName = "Paciente Urgente", CPF = "33333333333", BirthDate = DateTime.UtcNow.AddYears(-40), IsActive = true };
+        db.Clinics.Add(clinic);
+        db.Patients.AddRange(pNormal, pPrioritario, pUrgente);
+        await db.SaveChangesAsync();
+
+        var eNormal = WaitListEntry.Create(pNormal.Id, clinic.Id, Specialty.IntegratedClinic, "Normal", "Avaliação");
+        eNormal.CreatedAt = DateTime.UtcNow.AddDays(-20);
+        var ePrioritario = WaitListEntry.Create(pPrioritario.Id, clinic.Id, Specialty.IntegratedClinic, "Prioritário", "Avaliação");
+        ePrioritario.CreatedAt = DateTime.UtcNow.AddDays(-1);
+        var eUrgente = WaitListEntry.Create(pUrgente.Id, clinic.Id, Specialty.IntegratedClinic, "Urgente", "Dor");
+        eUrgente.CreatedAt = DateTime.UtcNow;
+
+        db.WaitListEntries.AddRange(eNormal, ePrioritario, eUrgente);
+        await db.SaveChangesAsync();
+
+        var controller = new WaitListController(
+            new WaitListRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<WaitListController>.Instance).WithUser("Receptionist");
+
+        var res = await controller.GetSuggestions(clinic.Id, limit: 5);
+        var ok = Assert.IsType<OkObjectResult>(res);
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
+        var list = doc.RootElement;
+
+        Assert.Equal(3, list.GetArrayLength());
+        Assert.Equal("Paciente Urgente", list[0].GetProperty("patientName").GetString());
+        Assert.Equal("Paciente Prioritário", list[1].GetProperty("patientName").GetString());
+        Assert.Equal("Prioridade Prioritário", list[1].GetProperty("compatibilityReason").GetString());
+        Assert.Equal("Paciente Normal Antigo", list[2].GetProperty("patientName").GetString());
+    }
+
+    [Fact]
+    public async Task ReportRepository_GetAcademicProduction_UnifiesPairAppointmentsAndEvolutions()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var clinic = Clinic.CreateBasic("Dentística", "Restauradora", 6, 8, 18);
+        var prof = User.Create("Prof. Renata", "renata.prod@ufma.br", "", null, null, null, UserRole.Professor);
+        var studentA = User.Create("Ana Silva", "ana.prod@ufma.br", "", null, null, null, UserRole.Student);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Produção",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1990, 8, 10, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(prof, studentA);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        const string pairLabel = "Ana Silva / Bruno Costa";
+        var start = DateTime.UtcNow.AddDays(-2);
+        var end = DateTime.UtcNow.AddDays(2);
+
+        var appt = Appointment.Create(patient.Id, prof.Id, DateTime.UtcNow.AddHours(-2), DateTime.UtcNow.AddHours(-1), clinic.Id, "Restauração Resina", null, studentA.Id, pairLabel);
+        appt.UpdateStatus(AppointmentStatus.Completed);
+        db.Appointments.Add(appt);
+
+        var evo = Evolution.Create(patient.Id, studentA.Id, prof.Id, clinic.Id, "Restauração concluída sem intercorrências.", pairLabel);
+        evo.Sign(prof.Id);
+        db.Evolutions.Add(evo);
+        await db.SaveChangesAsync();
+
+        var repo = new ReportRepository(db);
+        var production = (await repo.GetAcademicProductionAsync(start, end, clinic.Id)).ToList();
+
+        var studentRows = production.Where(p => p.Role == "Aluno").ToList();
+        var unifiedRow = Assert.Single(studentRows);
+        Assert.Equal(pairLabel, unifiedRow.PersonName);
+        Assert.Equal(1, unifiedRow.TotalAppointments);
+        Assert.Equal(1, unifiedRow.CompletedAppointments);
+        Assert.Equal(1, unifiedRow.SignedEvolutions);
+        Assert.Equal(0, unifiedRow.PendingEvolutions);
     }
 }

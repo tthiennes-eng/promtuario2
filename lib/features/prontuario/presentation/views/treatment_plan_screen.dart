@@ -1,10 +1,13 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:promt/core/demo/offline_demo_seeder.dart';
+import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/theme/app_theme.dart';
+import 'package:promt/features/academic/presentation/viewmodels/academic_viewmodel.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -134,6 +137,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     ref.invalidate(clinicalTimelineProvider(widget.patientId));
     ref.invalidate(pendingApprovalsProvider);
     ref.invalidate(dashboardSummaryProvider);
+    ref.invalidate(academicViewModelProvider);
     ref.invalidate(allAppointmentsProvider);
     ref.invalidate(agendaRegistrationQueueProvider);
     try {
@@ -386,6 +390,19 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
   }
 
   Future<void> _exportPdf(List<TreatmentPlan> plans) async {
+    if (kIsWeb || !OfflinePolicy.isOfflineModeEnabled) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'A exportação local de arquivos PDF está disponível apenas nos computadores da clínica.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
     try {
       final file = await ProntuarioPdfService.generateTreatmentPlansPdf(
         patientName: widget.patientName,

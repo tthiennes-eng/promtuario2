@@ -9,6 +9,7 @@ import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/theme/app_theme.dart';
+import 'package:promt/features/academic/presentation/viewmodels/academic_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
@@ -93,12 +94,18 @@ class PendingTreatmentPlanItem {
       return tooth != null ? '$name (Dente $tooth)' : name;
     }).toList();
 
+    final rawPair = (json['responsiblePair'] ?? json['ResponsiblePair'])?.toString().trim();
+    final rawCreator = (json['createdByName'] ?? json['CreatedByName'] ?? 'Aluno').toString().trim();
+    final effectiveAuthor = (rawPair != null && rawPair.isNotEmpty)
+        ? rawPair
+        : (rawCreator.isNotEmpty ? rawCreator : 'Aluno');
+
     return PendingTreatmentPlanItem(
       id: (json['id'] ?? '').toString(),
       patientId: (json['patientId'] ?? '').toString(),
       patientName: (json['patientName'] ?? 'Paciente').toString(),
       description: (json['description'] ?? 'Plano de tratamento').toString(),
-      createdByName: (json['createdByName'] ?? 'Aluno').toString(),
+      createdByName: effectiveAuthor,
       createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString())?.toLocal() ?? DateTime.now(),
       itemsCount: (json['itemsCount'] as num?)?.toInt() ?? summaries.length,
       procedureSummaries: summaries,
@@ -344,6 +351,7 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
       if (!mounted) return;
       ref.invalidate(pendingApprovalsProvider);
       ref.invalidate(dashboardSummaryProvider);
+      ref.invalidate(academicViewModelProvider);
       ref.invalidate(prontuarioSummaryProvider(item.patientId));
       ref.invalidate(clinicalTimelineProvider(item.patientId));
       ref.invalidate(evolutionViewModelProvider(item.patientId));

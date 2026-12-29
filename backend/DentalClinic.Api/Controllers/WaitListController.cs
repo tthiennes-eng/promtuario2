@@ -194,7 +194,7 @@ public class WaitListController : ControllerBase
         return NormalizeName(priority) switch
         {
             "urgente" or "emergencia" or "critica" => 4,
-            "alta" or "preferencial" or "prioritaria" => 3,
+            "alta" or "preferencial" or "prioritaria" or "prioritario" => 3,
             "normal" or "media" or "" => 2,
             "baixa" => 1,
             _ => 2
