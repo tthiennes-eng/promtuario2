@@ -39,6 +39,7 @@ class EvolutionViewModel extends StateNotifier<AsyncValue<List<Evolution>>> {
     String description,
     String professorId, {
     String? clinicId,
+    String? studentId,
   }) async {
     if (!mounted) return;
     final link = _keepAlive?.call();
@@ -49,6 +50,7 @@ class EvolutionViewModel extends StateNotifier<AsyncValue<List<Evolution>>> {
         description,
         professorId,
         clinicId: clinicId,
+        studentId: studentId,
       );
       if (!mounted) return;
       final result = await AsyncValue.guard(() => repo.getEvolutions(patientId));

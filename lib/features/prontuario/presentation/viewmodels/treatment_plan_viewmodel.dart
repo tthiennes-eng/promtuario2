@@ -35,7 +35,7 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
     _ref.invalidate(clinicalTimelineProvider(_patientId));
   }
 
-  Future<TreatmentItem> addItem(TreatmentItem item) async {
+  Future<TreatmentItem> addItem(TreatmentItem item, {String? studentId}) async {
     final link = _keepAlive?.call();
     try {
       final repo = _ref.read(prontuarioRepositoryProvider);
@@ -71,10 +71,10 @@ class TreatmentPlanViewModel extends StateNotifier<AsyncValue<List<TreatmentPlan
             status: TreatmentPlanStatus.draft,
             createdAt: DateTime.now(),
           );
-          await repo.saveTreatmentPlan(plan);
+          await repo.saveTreatmentPlan(plan, studentId: studentId);
         } else {
           final updatedPlan = openPlan.copyWith(items: [...openPlan.items, item]);
-          await repo.saveTreatmentPlan(updatedPlan);
+          await repo.saveTreatmentPlan(updatedPlan, studentId: studentId);
         }
         return repo.getTreatmentPlans(_patientId);
       });

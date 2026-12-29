@@ -165,24 +165,88 @@ public class EvolutionsController : ControllerBase
             resolvedProfessorId = studentId;
         }
 
+        // Resolve o aluno responsável quando um supervisor/gestor registra a evolução em nome do aluno
+        var effectiveStudentId = studentId;
+        var isSupervisorCaller = DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User);
+        if (isSupervisorCaller)
+        {
+            if (request.StudentId.HasValue && request.StudentId.Value != Guid.Empty)
+            {
+                if (_userRepository != null)
+                {
+                    var targetStudent = await _userRepository.GetByIdAsync(request.StudentId.Value);
+                    var isValidStudent = targetStudent != null && targetStudent.IsActive &&
+                        (targetStudent.Role == DentalClinic.Core.Domain.Entities.UserRole.Student ||
+                         targetStudent.Roles.Contains(DentalClinic.Core.Domain.Entities.UserRole.Student));
+                    if (!isValidStudent)
+                        return BadRequest(new { message = "O aluno responsável informado não foi encontrado ou não possui perfil de Aluno ativo." });
+                }
+                effectiveStudentId = request.StudentId.Value;
+            }
+            else if (_appointmentRepository != null)
+            {
+                var recentStudentAppt = (await _appointmentRepository.GetByPatientIdAsync(request.PatientId))
+                    .Where(a => a.Status != DentalClinic.Core.Domain.Entities.AppointmentStatus.Cancelled &&
+                                a.StudentId.HasValue && a.StudentId.Value != Guid.Empty)
+                    .OrderByDescending(a => a.StartTime)
+                    .FirstOrDefault();
+                if (recentStudentAppt?.StudentId != null)
+                {
+                    effectiveStudentId = recentStudentAppt.StudentId.Value;
+                }
+            }
+        }
+
+        // Resolve a clínica automaticamente quando omitida: prioriza agendamento do paciente ou matrícula ativa do aluno
+        var resolvedClinicId = (request.ClinicId.HasValue && request.ClinicId.Value != Guid.Empty)
+            ? request.ClinicId
+            : null;
+        if (!resolvedClinicId.HasValue && _appointmentRepository != null)
+        {
+            var patientAppts = (await _appointmentRepository.GetByPatientIdAsync(request.PatientId))
+                .Where(a => a.Status != DentalClinic.Core.Domain.Entities.AppointmentStatus.Cancelled &&
+                            a.ClinicId != Guid.Empty)
+                .OrderByDescending(a => a.StartTime)
+                .ToList();
+            var matchedAppt = patientAppts.FirstOrDefault(a => a.StudentId == effectiveStudentId)
+                ?? patientAppts.FirstOrDefault();
+            if (matchedAppt != null)
+            {
+                resolvedClinicId = matchedAppt.ClinicId;
+            }
+        }
+        if (!resolvedClinicId.HasValue && _academicRepository != null)
+        {
+            var activeSem = await _academicRepository.GetActiveSemesterAsync();
+            if (activeSem != null)
+            {
+                var activePairs = await _academicRepository.GetPairsAsync(activeSem.Id, null, includeInactive: false);
+                var studentPair = activePairs.FirstOrDefault(p => p.ContainsStudent(effectiveStudentId));
+                if (studentPair != null && studentPair.ClinicId != Guid.Empty)
+                {
+                    resolvedClinicId = studentPair.ClinicId;
+                }
+            }
+        }
+
         try
         {
             var responsiblePair = await DentalClinic.Api.Infrastructure.ResponsiblePairResolver.ResolveForWriteAsync(
                 request.PatientId,
-                studentId,
+                effectiveStudentId,
                 request.ResponsiblePair,
                 Request,
                 _appointmentRepository,
                 _userRepository,
                 _academicRepository,
-                request.ClinicId);
+                resolvedClinicId);
 
             var created = await _prontuarioRepository.AddEvolutionAsync(
                 request.PatientId,
                 request.Description.Trim(),
                 resolvedProfessorId,
-                studentId,
-                request.ClinicId,
+                effectiveStudentId,
+                resolvedClinicId,
                 responsiblePair);
 
             await NotifyProntuarioUpdatedAsync(created.PatientId);
@@ -483,4 +547,4 @@ public class EvolutionsController : ControllerBase
     }
 }
 
-public record CreateEvolutionRequest(Guid PatientId, string Description, Guid? ProfessorId, Guid? ClinicId, string? ResponsiblePair = null);
+public record CreateEvolutionRequest(Guid PatientId, string Description, Guid? ProfessorId, Guid? ClinicId, string? ResponsiblePair = null, Guid? StudentId = null);

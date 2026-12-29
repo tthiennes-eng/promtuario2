@@ -13,6 +13,7 @@ import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
+import 'package:promt/features/procedures/domain/constants/default_procedures.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
@@ -46,21 +47,7 @@ class TreatmentPlanScreen extends ConsumerStatefulWidget {
 }
 
 class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
-  static const List<String> _defaultProcedures = [
-    'Avaliação Clínica',
-    'Profilaxia (Limpeza)',
-    'Restauração de Resina',
-    'Tratamento Endodôntico (Canal)',
-    'Exodontia Simples',
-    'Exodontia de Terceiro Molar',
-    'Raspagem Periodontal',
-    'Aplicação de Flúor',
-    'Radiografia Periapical',
-    'Prótese Total',
-    'Prótese Parcial Removível (PPR)',
-    'Cirurgia Periodontal',
-    'Urgência / Emergência',
-  ];
+  static const List<String> _defaultProcedures = kDefaultClinicalProcedures;
 
   final Set<String> _signingIds = {};
 
@@ -235,13 +222,14 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _AddProcedureDialog(
+        patientId: widget.patientId,
         options: options,
         catalogProcedures: procedures,
         initialObservation: initialObservation,
-        onSave: (newItem, professorId, clinicId) async {
+        onSave: (newItem, professorId, clinicId, studentId) async {
           final savedItem = await ref
               .read(treatmentPlanViewModelProvider(widget.patientId).notifier)
-              .addItem(newItem);
+              .addItem(newItem, studentId: studentId);
 
           // Registra automaticamente a evolução/pendência de assinatura docente
           // vinculada ao ID persistido do procedimento assim que o aluno adiciona o item.
@@ -253,6 +241,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
                   description,
                   professorId ?? '',
                   clinicId: clinicId,
+                  studentId: studentId,
                 );
           } catch (e) {
             evolutionError = e.toString();
@@ -1103,6 +1092,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
 }
 
 class _AddProcedureDialog extends ConsumerStatefulWidget {
+  final String patientId;
   final List<String> options;
   final List<Procedure> catalogProcedures;
   final String? initialObservation;
@@ -1110,9 +1100,11 @@ class _AddProcedureDialog extends ConsumerStatefulWidget {
     TreatmentItem item,
     String? professorId,
     String? clinicId,
+    String? studentId,
   ) onSave;
 
   const _AddProcedureDialog({
+    required this.patientId,
     required this.options,
     this.catalogProcedures = const [],
     this.initialObservation,
@@ -1126,7 +1118,10 @@ class _AddProcedureDialog extends ConsumerStatefulWidget {
 class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
   String? _selectedProcedure;
   String? _selectedClinicId;
+  bool _clinicManuallySelected = false;
   String? _selectedProfessorId;
+  String? _selectedStudentId;
+  bool _defaultsApplied = false;
   final _toothController = TextEditingController();
   late final TextEditingController _obsController;
   bool _isSaving = false;
@@ -1195,7 +1190,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
         observation: obsText,
         status: TreatmentItemStatus.pending,
       );
-      await widget.onSave(newItem, _selectedProfessorId, _selectedClinicId);
+      await widget.onSave(newItem, _selectedProfessorId, _selectedClinicId, _selectedStudentId);
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -1211,6 +1206,11 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final currentUser = ref.watch(authViewModelProvider).user;
+    final isSupervisor = currentUser != null &&
+        (currentUser.role == UserRole.admin ||
+            currentUser.role == UserRole.coordenador ||
+            currentUser.role == UserRole.professor);
     final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[])
         .where((c) => c.isActive)
         .toList();
@@ -1222,6 +1222,39 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
                 u.role == UserRole.admin ||
                 u.role == UserRole.coordenador))
         .toList();
+    final studentUsers = users
+        .where((u) => u.isActive && u.role == UserRole.aluno)
+        .toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+    if (!_defaultsApplied) {
+      final appts = ref.watch(allAppointmentsProvider).valueOrNull;
+      if (appts != null) {
+        final patientAppts = appts
+            .where((a) => a.patientId == widget.patientId && a.status.name != 'cancelled')
+            .toList()
+          ..sort((a, b) => b.startTime.compareTo(a.startTime));
+        if (patientAppts.isNotEmpty) {
+          final latest = patientAppts.first;
+          if (!_clinicManuallySelected &&
+              _selectedClinicId == null &&
+              latest.clinicId.isNotEmpty &&
+              clinics.any((c) => c.id == latest.clinicId)) {
+            _selectedClinicId = latest.clinicId;
+          }
+          if (isSupervisor &&
+              _selectedStudentId == null &&
+              latest.studentId != null &&
+              latest.studentId!.isNotEmpty &&
+              studentUsers.any((u) => u.id == latest.studentId)) {
+            _selectedStudentId = latest.studentId;
+          }
+        }
+        _defaultsApplied = true;
+      } else if (!_clinicManuallySelected && _selectedClinicId == null && clinics.length == 1) {
+        _selectedClinicId = clinics.first.id;
+      }
+    }
 
     final safeProcedure =
         (_selectedProcedure != null && widget.options.contains(_selectedProcedure))
@@ -1234,6 +1267,10 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
     final safeProfessorId =
         (_selectedProfessorId != null && supervisors.any((p) => p.id == _selectedProfessorId))
             ? _selectedProfessorId
+            : null;
+    final safeStudentId =
+        (_selectedStudentId != null && studentUsers.any((u) => u.id == _selectedStudentId))
+            ? _selectedStudentId
             : null;
 
     return AlertDialog(
@@ -1261,6 +1298,25 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
                     : (v) => setState(() {
                           _selectedProcedure = v;
                           _errorMessage = null;
+                          if (!_clinicManuallySelected && v != null) {
+                            final lower = v.trim().toLowerCase();
+                            for (final p in widget.catalogProcedures) {
+                              if (p.name.trim().toLowerCase() == lower) {
+                                final catLower = p.category.trim().toLowerCase();
+                                if (catLower.isNotEmpty) {
+                                  final matchedClinic = clinics.where((c) {
+                                    final cn = c.name.trim().toLowerCase();
+                                    return cn.isNotEmpty &&
+                                        (cn.contains(catLower) || catLower.contains(cn));
+                                  }).firstOrNull;
+                                  if (matchedClinic != null) {
+                                    _selectedClinicId = matchedClinic.id;
+                                  }
+                                }
+                                break;
+                              }
+                            }
+                          }
                         }),
               ),
               const SizedBox(height: 14),
@@ -1281,13 +1337,41 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
                   initialValue: safeClinicId,
                   isExpanded: true,
                   decoration: const InputDecoration(
-                    labelText: 'Clínica do Atendimento (Opcional)',
+                    labelText: 'Clínica do Atendimento',
                     border: OutlineInputBorder(),
                   ),
                   items: clinics
                       .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
                       .toList(),
-                  onChanged: _isSaving ? null : (v) => setState(() => _selectedClinicId = v),
+                  onChanged: _isSaving
+                      ? null
+                      : (v) => setState(() {
+                            _selectedClinicId = v;
+                            _clinicManuallySelected = true;
+                          }),
+                ),
+              ],
+              if (isSupervisor && studentUsers.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String?>(
+                  key: ValueKey('tp_student_${safeStudentId ?? ''}'),
+                  initialValue: safeStudentId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Aluno Responsável (Meta Acadêmica - Opcional)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Automático (pelo agendamento / usuário atual)'),
+                    ),
+                    ...studentUsers.map((s) => DropdownMenuItem<String?>(
+                          value: s.id,
+                          child: Text(s.name, overflow: TextOverflow.ellipsis),
+                        )),
+                  ],
+                  onChanged: _isSaving ? null : (v) => setState(() => _selectedStudentId = v),
                 ),
               ],
               if (supervisors.isNotEmpty) ...[

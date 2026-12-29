@@ -4,15 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/procedures/domain/constants/default_procedures.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
+import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
+import 'package:promt/features/procedures/presentation/viewmodels/procedures_viewmodel.dart';
 import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 import '../../domain/entities/academic_models.dart';
 import '../viewmodels/academic_viewmodel.dart';
 
 /// Painel de Gestão Acadêmica:
-/// - Metas & Progresso (apenas itens concluídos com evolução assinada por professor)
-/// - Duplas & Turmas (Aluno A + Aluno B por disciplina/clínica e semestre)
+/// - Metas & Progresso (procedimentos assinados/concluídos vinculados ao plano de tratamento)
+/// - Duplas & Turmas (Aluno A + Aluno B ou matrícula individual por disciplina/clínica e semestre)
 /// - Semestres Letivos
 class AcademicManagementScreen extends ConsumerStatefulWidget {
   const AcademicManagementScreen({super.key});
@@ -52,6 +55,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
       await Future.wait<void>([
         ref.read(academicViewModelProvider.notifier).loadAll(),
         ref.read(clinicsViewModelProvider.notifier).refresh(),
+        ref.read(proceduresViewModelProvider.notifier).refresh(),
       ]);
       if (!mounted) return;
       if (showFeedback) {
@@ -140,6 +144,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     final isAdminOrCoord = role == UserRole.admin || role == UserRole.coordenador;
     final isSupervisor = isAdminOrCoord || role == UserRole.professor;
     final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
+    final catalogProcedures = ref.watch(proceduresViewModelProvider).valueOrNull ?? const <Procedure>[];
     final usersLookup = isSupervisor
         ? (ref.watch(activeUsersLookupProvider).valueOrNull ?? const <User>[])
         : const <User>[];
@@ -194,7 +199,15 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     children: [
                       RefreshIndicator(
                         onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
-                        child: _buildGoalsProgressTab(context, state, notifier, clinics, students, isSupervisor),
+                        child: _buildGoalsProgressTab(
+                          context,
+                          state,
+                          notifier,
+                          clinics,
+                          catalogProcedures,
+                          students,
+                          isSupervisor,
+                        ),
                       ),
                       RefreshIndicator(
                         onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
@@ -202,7 +215,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                       ),
                       RefreshIndicator(
                         onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
-                        child: _buildSemestersTab(context, state, notifier, isAdminOrCoord),
+                        child: _buildSemestersTab(context, state, notifier, isSupervisor),
                       ),
                     ],
                   ),
@@ -293,6 +306,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     AcademicState state,
     AcademicViewModel notifier,
     List<Clinic> clinics,
+    List<Procedure> catalogProcedures,
     List<User> students,
     bool isSupervisor,
   ) {
@@ -311,7 +325,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           children: [
             Expanded(
               child: Text(
-                'Produção Mínima Validada por Aluno (planos e procedimentos assinados/aprovados pelo professor)',
+                'Produção Mínima Validada por Aluno (contabilizada após assinatura do professor no plano de tratamento)',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
@@ -321,6 +335,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                   context,
                   state,
                   clinics,
+                  catalogProcedures,
                   students,
                   notifier,
                   initialClinicId: state.selectedClinicId,
@@ -337,9 +352,10 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             runSpacing: 8,
             children: goals.map((g) {
               final hasStudent = g.studentName != null && g.studentName!.isNotEmpty;
+              final procLabel = g.procedureName.trim() == '*' ? 'Qualquer procedimento' : g.procedureName;
               final labelText = hasStudent
-                  ? '${g.clinicName} • ${g.studentName}: ${g.procedureName} (mín. ${g.requiredCount})'
-                  : '${g.clinicName}: ${g.procedureName} (mín. ${g.requiredCount})';
+                  ? '${g.clinicName} • ${g.studentName}: $procLabel (mín. ${g.requiredCount})'
+                  : '${g.clinicName}: $procLabel (mín. ${g.requiredCount})';
               return Chip(
                 avatar: Icon(hasStudent ? Icons.person_outline : Icons.flag_outlined, size: 16),
                 label: Text(labelText),
@@ -349,7 +365,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                         final confirmed = await _confirmDelete(
                           context,
                           title: 'Remover Meta',
-                          message: 'Deseja remover a meta "${g.procedureName}" $targetDesc?',
+                          message: 'Deseja remover a meta "$procLabel" $targetDesc?',
                         );
                         if (!confirmed || !mounted) return;
                         await _runMutation(
@@ -368,7 +384,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
               padding: EdgeInsets.all(16),
               child: Text(
                 'Nenhuma meta mínima cadastrada para este semestre/clínica. '
-                'Coordenadores e professores podem cadastrar metas individuais por aluno ou gerais clicando em "Nova Meta".',
+                'Professores, coordenadores e administradores podem cadastrar metas clicando em "Nova Meta".',
               ),
             ),
           ),
@@ -385,97 +401,117 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 : '';
             return Card(
               margin: const EdgeInsets.only(bottom: 12),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                row.studentName,
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                              ),
-                              Text(
-                                '${row.clinicName} • ${row.classGroup}$pairSuffix • ${row.validatedProceduresTotal} procedimento(s) validado(s)',
-                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (isSupervisor && state.selectedSemester != null)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: OutlinedButton.icon(
-                              onPressed: () => _showCreateGoalDialog(
-                                context,
-                                state,
-                                clinics,
-                                students,
-                                notifier,
-                                initialClinicId: row.clinicId,
-                                initialStudentId: row.studentId,
-                              ),
-                              icon: const Icon(Icons.add_task_rounded, size: 16),
-                              label: const Text('+ Meta'),
-                            ),
-                          ),
-                        Chip(
-                          backgroundColor: pctColor.withValues(alpha: 0.14),
-                          label: Text(
-                            '${row.overallPercent.toStringAsFixed(0)}% (${row.goalsMet}/${row.totalGoals})',
-                            style: TextStyle(color: pctColor, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    LinearProgressIndicator(
-                      value: (row.overallPercent / 100.0).clamp(0.0, 1.0),
-                      minHeight: 8,
-                      borderRadius: BorderRadius.circular(6),
-                      color: pctColor,
-                    ),
-                    if (row.items.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      ...row.items.map((item) => Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Row(
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _showStudentProceduresPopup(context, row),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Icon(
-                                  item.isMet ? Icons.check_circle : Icons.radio_button_unchecked,
-                                  size: 18,
-                                  color: item.isMet ? Colors.green : cs.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    item.isIndividual ? '${item.procedureName} (Meta individual)' : item.procedureName,
-                                  ),
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        row.studentName,
+                                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Icon(Icons.open_in_new_rounded, size: 15, color: cs.primary),
+                                  ],
                                 ),
                                 Text(
-                                  '${item.completedCount} / ${item.requiredCount}',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: item.isMet ? Colors.green : cs.onSurface,
-                                  ),
+                                  '${row.clinicName} • ${row.classGroup}$pairSuffix • ${row.validatedProceduresTotal} procedimento(s) validado(s)',
+                                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                                 ),
                               ],
                             ),
-                          )),
-                    ] else
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(
-                          'Nenhuma meta atribuída a este aluno nesta clínica.',
-                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                        ),
+                          ),
+                          if (isSupervisor && state.selectedSemester != null)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: OutlinedButton.icon(
+                                onPressed: () => _showCreateGoalDialog(
+                                  context,
+                                  state,
+                                  clinics,
+                                  catalogProcedures,
+                                  students,
+                                  notifier,
+                                  initialClinicId: row.clinicId,
+                                  initialStudentId: row.studentId,
+                                ),
+                                icon: const Icon(Icons.add_task_rounded, size: 16),
+                                label: const Text('+ Meta'),
+                              ),
+                            ),
+                          Chip(
+                            backgroundColor: pctColor.withValues(alpha: 0.14),
+                            label: Text(
+                              '${row.overallPercent.toStringAsFixed(0)}% (${row.goalsMet}/${row.totalGoals})',
+                              style: TextStyle(color: pctColor, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
                       ),
-                  ],
+                      const SizedBox(height: 10),
+                      LinearProgressIndicator(
+                        value: (row.overallPercent / 100.0).clamp(0.0, 1.0),
+                        minHeight: 8,
+                        borderRadius: BorderRadius.circular(6),
+                        color: pctColor,
+                      ),
+                      if (row.items.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        ...row.items.map((item) => Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    item.isMet ? Icons.check_circle : Icons.radio_button_unchecked,
+                                    size: 18,
+                                    color: item.isMet ? Colors.green : cs.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      item.isIndividual
+                                          ? '${item.procedureName == '*' ? 'Qualquer procedimento' : item.procedureName} (Meta individual)'
+                                          : (item.procedureName == '*' ? 'Qualquer procedimento' : item.procedureName),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${item.completedCount} / ${item.requiredCount} (${item.percent.toStringAsFixed(0)}%)',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: item.isMet ? Colors.green : cs.onSurface,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )),
+                      ] else
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Text(
+                            'Nenhuma meta atribuída a este aluno nesta clínica.',
+                            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                          ),
+                        ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Clique no aluno para ver os procedimentos realizados e suas descrições',
+                        style: TextStyle(fontSize: 11.5, color: cs.primary),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -569,6 +605,181 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     );
   }
 
+  Future<void> _showStudentProceduresPopup(BuildContext context, StudentGoalProgress row) async {
+    final cs = Theme.of(context).colorScheme;
+    final dateTimeFormat = DateFormat('dd/MM/yyyy HH:mm');
+    final pctColor = row.overallPercent >= 100
+        ? Colors.green
+        : row.overallPercent >= 50
+            ? Colors.amber.shade700
+            : cs.primary;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const CircleAvatar(child: Icon(Icons.person_outline)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(row.studentName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                  Text(
+                    '${row.clinicName} • ${row.classGroup}',
+                    style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            Chip(
+              backgroundColor: pctColor.withValues(alpha: 0.14),
+              label: Text(
+                '${row.overallPercent.toStringAsFixed(0)}%',
+                style: TextStyle(color: pctColor, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (row.items.isNotEmpty) ...[
+                  Text(
+                    'Resumo das Metas',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: cs.primary),
+                  ),
+                  const SizedBox(height: 6),
+                  ...row.items.map((item) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Icon(
+                              item.isMet ? Icons.check_circle : Icons.radio_button_unchecked,
+                              size: 16,
+                              color: item.isMet ? Colors.green : cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                item.procedureName == '*' ? 'Qualquer procedimento' : item.procedureName,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            Text(
+                              '${item.completedCount}/${item.requiredCount} (${item.percent.toStringAsFixed(0)}%)',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: item.isMet ? Colors.green : cs.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )),
+                  const Divider(height: 22),
+                ],
+                Text(
+                  'Procedimentos Realizados (${row.completedProcedures.length})',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: cs.primary),
+                ),
+                const SizedBox(height: 8),
+                if (row.completedProcedures.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      'Nenhum procedimento assinado pelo professor registrado neste semestre para este aluno.',
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    ),
+                  )
+                else
+                  ...row.completedProcedures.map((proc) {
+                    final date = proc.signedAt ?? proc.performedAt;
+                    final metaParts = <String>[
+                      if (proc.patientName != null && proc.patientName!.isNotEmpty) 'Paciente: ${proc.patientName}',
+                      if (proc.signedByProfessorName != null && proc.signedByProfessorName!.isNotEmpty)
+                        'Assinado por: ${proc.signedByProfessorName}',
+                      if (date != null) dateTimeFormat.format(date),
+                    ];
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(color: cs.outlineVariant),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.verified_outlined, size: 17, color: Colors.green),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    proc.procedureName,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                  ),
+                                ),
+                                if (proc.toothNumber != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: cs.primaryContainer,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'Dente ${proc.toothNumber}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: cs.onPrimaryContainer,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              proc.description.trim().isNotEmpty
+                                  ? proc.description.trim()
+                                  : 'Sem descrição clínica adicional.',
+                              style: TextStyle(fontSize: 13, color: cs.onSurface),
+                            ),
+                            if (metaParts.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                metaParts.join(' • '),
+                                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Fechar'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPairsTab(
     BuildContext context,
     AcademicState state,
@@ -577,6 +788,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     List<User> students,
     bool isSupervisor,
   ) {
+    final studentProgressList = state.progress?.studentProgress ?? const <StudentGoalProgress>[];
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
@@ -590,7 +802,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             const SizedBox(
               width: 420,
               child: Text(
-                'Vincule os alunos de cada clínica/disciplina individualmente ou em duplas formais para acompanhar metas e acesso clínico.',
+                'Recrute os alunos de cada clínica/disciplina individualmente ou em duplas formais para acompanhar metas e acesso clínico.',
                 style: TextStyle(fontSize: 13),
               ),
             ),
@@ -635,43 +847,51 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             ),
           )
         else
-          ...state.pairs.map((p) => Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    child: Icon(
-                      (p.studentBName != null && p.studentBName!.isNotEmpty)
-                          ? Icons.groups_outlined
-                          : Icons.person_outline,
-                    ),
+          ...state.pairs.map((p) {
+            final matchingProgress = studentProgressList
+                .where((s) => s.clinicId == p.clinicId && s.studentId == p.studentAId)
+                .firstOrNull;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                onTap: matchingProgress != null
+                    ? () => _showStudentProceduresPopup(context, matchingProgress)
+                    : null,
+                leading: CircleAvatar(
+                  child: Icon(
+                    (p.studentBName != null && p.studentBName!.isNotEmpty)
+                        ? Icons.groups_outlined
+                        : Icons.person_outline,
                   ),
-                  title: Text(p.displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(
-                    '${p.clinicName} • ${p.classGroup}\n'
-                    'Aluno A: ${p.studentAName}'
-                    '${p.studentBName != null && p.studentBName!.isNotEmpty ? ' • Aluno B: ${p.studentBName}' : ' (Individual)'}',
-                  ),
-                  isThreeLine: true,
-                  trailing: isSupervisor
-                      ? IconButton(
-                          icon: const Icon(Icons.delete_outline, color: Colors.red),
-                          tooltip: 'Remover dupla',
-                          onPressed: () async {
-                            final confirmed = await _confirmDelete(
-                              context,
-                              title: 'Remover Dupla',
-                              message: 'Deseja remover o vínculo "${p.displayName}" (${p.clinicName})?',
-                            );
-                            if (!confirmed || !mounted) return;
-                            await _runMutation(
-                              () => notifier.deletePair(p.id),
-                              successMessage: 'Vínculo acadêmico removido com sucesso.',
-                            );
-                          },
-                        )
-                      : null,
                 ),
-              )),
+                title: Text(p.displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text(
+                  '${p.clinicName} • ${p.classGroup}\n'
+                  'Aluno A: ${p.studentAName}'
+                  '${p.studentBName != null && p.studentBName!.isNotEmpty ? ' • Aluno B: ${p.studentBName}' : ' (Individual)'}',
+                ),
+                isThreeLine: true,
+                trailing: isSupervisor
+                    ? IconButton(
+                        icon: const Icon(Icons.delete_outline, color: Colors.red),
+                        tooltip: 'Remover dupla',
+                        onPressed: () async {
+                          final confirmed = await _confirmDelete(
+                            context,
+                            title: 'Remover Dupla',
+                            message: 'Deseja remover o vínculo "${p.displayName}" (${p.clinicName})?',
+                          );
+                          if (!confirmed || !mounted) return;
+                          await _runMutation(
+                            () => notifier.deletePair(p.id),
+                            successMessage: 'Vínculo acadêmico removido com sucesso.',
+                          );
+                        },
+                      )
+                    : null,
+              ),
+            );
+          }),
       ],
     );
   }
@@ -1144,6 +1364,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     BuildContext context,
     AcademicState state,
     List<Clinic> clinics,
+    List<Procedure> catalogProcedures,
     List<User> students,
     AcademicViewModel notifier, {
     String? initialClinicId,
@@ -1177,7 +1398,49 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
 
     String? selectedStudentId =
         (initialStudentId != null && studentMap.containsKey(initialStudentId)) ? initialStudentId : null;
-    final procCtrl = TextEditingController();
+
+    const customProcedureKey = '__custom_procedure__';
+    List<String> buildProcedureOptions(String? cId) {
+      final seenLower = <String>{};
+      final options = <String>[];
+      void addOption(String raw) {
+        final trimmed = raw.trim();
+        if (trimmed.isEmpty) return;
+        if (seenLower.add(trimmed.toLowerCase())) {
+          options.add(trimmed);
+        }
+      }
+
+      // 1) Procedimentos do catálogo cuja categoria corresponde à clínica selecionada
+      if (cId != null && cId.isNotEmpty) {
+        final clinicNameLower = activeClinics
+            .where((c) => c.id == cId)
+            .map((c) => c.name.trim().toLowerCase())
+            .firstOrNull;
+        if (clinicNameLower != null && clinicNameLower.isNotEmpty) {
+          for (final p in catalogProcedures) {
+            final catLower = p.category.trim().toLowerCase();
+            if (catLower.isNotEmpty &&
+                (catLower.contains(clinicNameLower) || clinicNameLower.contains(catLower))) {
+              addOption(p.name);
+            }
+          }
+        }
+      }
+      // 2) Demais procedimentos do catálogo
+      for (final p in catalogProcedures) {
+        addOption(p.name);
+      }
+      // 3) Lista padrão compartilhada com o Plano de Tratamento
+      for (final name in kDefaultClinicalProcedures) {
+        addOption(name);
+      }
+      return options;
+    }
+
+    final initialOptions = buildProcedureOptions(clinicId);
+    String selectedProcedureOption = initialOptions.isNotEmpty ? initialOptions.first : '*';
+    final customProcCtrl = TextEditingController();
     final reqCtrl = TextEditingController(text: '3');
     final descCtrl = TextEditingController();
 
@@ -1198,7 +1461,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     await showDialog<void>(
       context: context,
       builder: (ctx) => _DialogControllerOwner(
-        disposables: [procCtrl, reqCtrl, descCtrl],
+        disposables: [customProcCtrl, reqCtrl, descCtrl],
         child: StatefulBuilder(
           builder: (ctx, setDialogState) {
             final enrolledIds = enrolledInClinic(clinicId);
@@ -1209,6 +1472,12 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 if (aEnrolled != bEnrolled) return aEnrolled ? -1 : 1;
                 return a.value.toLowerCase().compareTo(b.value.toLowerCase());
               });
+            final procedureOptions = buildProcedureOptions(clinicId);
+            final validDropdownValue = (selectedProcedureOption == '*' ||
+                    selectedProcedureOption == customProcedureKey ||
+                    procedureOptions.contains(selectedProcedureOption))
+                ? selectedProcedureOption
+                : (procedureOptions.isNotEmpty ? procedureOptions.first : '*');
 
             return AlertDialog(
               title: const Text('Nova Meta de Produção Mínima'),
@@ -1246,13 +1515,42 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                       onChanged: (v) => setDialogState(() => selectedStudentId = v),
                     ),
                     const SizedBox(height: 10),
-                    TextField(
-                      controller: procCtrl,
+                    DropdownButtonFormField<String>(
+                      value: validDropdownValue,
+                      isExpanded: true,
                       decoration: const InputDecoration(
-                        labelText: 'Procedimento (ou * para qualquer procedimento)',
-                        hintText: 'Ex.: Restauração, Endodontia, Exodontia',
+                        labelText: 'Procedimento do Plano de Tratamento',
                       ),
+                      items: [
+                        const DropdownMenuItem<String>(
+                          value: '*',
+                          child: Text('Qualquer procedimento (*)'),
+                        ),
+                        ...procedureOptions.map((name) => DropdownMenuItem<String>(
+                              value: name,
+                              child: Text(name, overflow: TextOverflow.ellipsis),
+                            )),
+                        const DropdownMenuItem<String>(
+                          value: customProcedureKey,
+                          child: Text('Outro procedimento (digitar nome)...'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          setDialogState(() => selectedProcedureOption = v);
+                        }
+                      },
                     ),
+                    if (validDropdownValue == customProcedureKey) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: customProcCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Nome do procedimento',
+                          hintText: 'Ex.: Restauração de Resina, Endodontia',
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     TextField(
                       controller: reqCtrl,
@@ -1272,7 +1570,9 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 FilledButton(
                   onPressed: (clinicId != null)
                       ? () async {
-                          final proc = procCtrl.text.trim();
+                          final proc = validDropdownValue == customProcedureKey
+                              ? customProcCtrl.text.trim()
+                              : validDropdownValue.trim();
                           final req = int.tryParse(reqCtrl.text.trim()) ?? 0;
                           if (proc.isEmpty || req <= 0) return;
                           final desc = descCtrl.text.trim();

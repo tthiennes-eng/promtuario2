@@ -36,7 +36,7 @@ class _FakeProntuarioRepo implements IProntuarioRepository {
       List<TreatmentPlan>.from(plans);
 
   @override
-  Future<void> saveTreatmentPlan(TreatmentPlan plan) async {
+  Future<void> saveTreatmentPlan(TreatmentPlan plan, {String? studentId}) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     plans
       ..clear()
@@ -53,13 +53,14 @@ class _FakeProntuarioRepo implements IProntuarioRepository {
     String description,
     String professorId, {
     String? clinicId,
+    String? studentId,
   }) async {
     evolutions.insert(
       0,
       Evolution(
         id: 'evo-${evolutions.length + 1}',
         patientId: patientId,
-        studentId: 'stu-1',
+        studentId: (studentId != null && studentId.isNotEmpty) ? studentId : 'stu-1',
         studentName: 'Aluno Teste',
         professorId: professorId.isEmpty ? 'u-1' : professorId,
         professorName: 'Prof. Teste',

@@ -61,6 +61,7 @@ public class TreatmentPlanRepository : ITreatmentPlanRepository
     {
         return await _context.Set<TreatmentPlan>()
             .AsNoTracking()
+            .Include(p => p.Patient)
             .Include(p => p.Items)
             .OrderByDescending(p => p.UpdatedAt ?? p.CreatedAt)
             .ToListAsync();

@@ -206,6 +206,47 @@ class StudentPairProgress {
   }
 }
 
+class StudentCompletedProcedure {
+  final String itemId;
+  final String procedureName;
+  final int? toothNumber;
+  final String description;
+  final String? patientName;
+  final String? signedByProfessorName;
+  final DateTime? signedAt;
+  final DateTime? performedAt;
+
+  const StudentCompletedProcedure({
+    required this.itemId,
+    required this.procedureName,
+    this.toothNumber,
+    required this.description,
+    this.patientName,
+    this.signedByProfessorName,
+    this.signedAt,
+    this.performedAt,
+  });
+
+  factory StudentCompletedProcedure.fromJson(Map<String, dynamic> json) {
+    final rawTooth = json['toothNumber'] ?? json['ToothNumber'];
+    final parsedTooth = rawTooth is int ? rawTooth : int.tryParse(rawTooth?.toString() ?? '');
+    final rawPatient = (json['patientName'] ?? json['PatientName'])?.toString();
+    final rawProf = (json['signedByProfessorName'] ?? json['SignedByProfessorName'])?.toString();
+    final rawSignedAt = (json['signedAt'] ?? json['SignedAt'])?.toString();
+    final rawPerformedAt = (json['performedAt'] ?? json['PerformedAt'])?.toString();
+    return StudentCompletedProcedure(
+      itemId: (json['itemId'] ?? json['ItemId'] ?? '').toString(),
+      procedureName: (json['procedureName'] ?? json['ProcedureName'] ?? '').toString(),
+      toothNumber: parsedTooth,
+      description: (json['description'] ?? json['Description'] ?? '').toString(),
+      patientName: (rawPatient != null && rawPatient.trim().isNotEmpty) ? rawPatient.trim() : null,
+      signedByProfessorName: (rawProf != null && rawProf.trim().isNotEmpty) ? rawProf.trim() : null,
+      signedAt: rawSignedAt != null ? DateTime.tryParse(rawSignedAt)?.toLocal() : null,
+      performedAt: rawPerformedAt != null ? DateTime.tryParse(rawPerformedAt)?.toLocal() : null,
+    );
+  }
+}
+
 class StudentGoalProgress {
   final String studentId;
   final String studentName;
@@ -218,6 +259,7 @@ class StudentGoalProgress {
   final int totalGoals;
   final int validatedProceduresTotal;
   final List<AcademicGoalItemProgress> items;
+  final List<StudentCompletedProcedure> completedProcedures;
 
   const StudentGoalProgress({
     required this.studentId,
@@ -231,10 +273,12 @@ class StudentGoalProgress {
     required this.totalGoals,
     required this.validatedProceduresTotal,
     required this.items,
+    this.completedProcedures = const [],
   });
 
   factory StudentGoalProgress.fromJson(Map<String, dynamic> json) {
     final rawItems = json['items'] is List ? json['items'] as List : const [];
+    final rawCompleted = json['completedProcedures'] is List ? json['completedProcedures'] as List : const [];
     final rawPct = json['overallPercent'] ?? 0;
     final rawPair = (json['pairDisplayName'] ?? json['PairDisplayName'])?.toString();
     return StudentGoalProgress(
@@ -251,6 +295,10 @@ class StudentGoalProgress {
       items: rawItems
           .whereType<Map>()
           .map((m) => AcademicGoalItemProgress.fromJson(Map<String, dynamic>.from(m)))
+          .toList(),
+      completedProcedures: rawCompleted
+          .whereType<Map>()
+          .map((m) => StudentCompletedProcedure.fromJson(Map<String, dynamic>.from(m)))
           .toList(),
     );
   }

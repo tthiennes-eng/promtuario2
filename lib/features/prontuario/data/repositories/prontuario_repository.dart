@@ -877,7 +877,7 @@ class ProntuarioRepository implements IProntuarioRepository {
   }
 
   @override
-  Future<void> saveTreatmentPlan(TreatmentPlan plan) async {
+  Future<void> saveTreatmentPlan(TreatmentPlan plan, {String? studentId}) async {
     _rememberPlanOwner(plan);
     if (OfflineDemoSession.isActive) {
       await _saveLocalTreatmentPlan(plan, isSynced: true);
@@ -886,6 +886,7 @@ class ProntuarioRepository implements IProntuarioRepository {
     final data = {
       'patientId': plan.patientId,
       'description': plan.description,
+      if (studentId != null && studentId.isNotEmpty) 'studentId': studentId,
       'items': plan.items.map((i) => {
         'id': i.id,
         'procedureId': i.procedureId,
@@ -1650,6 +1651,7 @@ class ProntuarioRepository implements IProntuarioRepository {
     String description,
     String professorId, {
     String? clinicId,
+    String? studentId,
   }) async {
     final pair = _resolvedPair(patientId);
     if (OfflineDemoSession.isActive) {
@@ -1662,7 +1664,7 @@ class ProntuarioRepository implements IProntuarioRepository {
         drift_db.EvolutionsLocalCompanion(
           id: Value(OfflineDemoSession.newDemoUuid()),
           patientId: Value(patientId),
-          studentId: Value(_currentUser?.id ?? kDemoOfflineUserId),
+          studentId: Value((studentId != null && studentId.isNotEmpty) ? studentId : (_currentUser?.id ?? kDemoOfflineUserId)),
           studentName: Value(pair ?? _currentUser?.name ?? 'Usuário Demo (Offline)'),
           professorId: Value(professorId.isNotEmpty ? professorId : null),
           professorName: Value(labels.professorName),
@@ -1687,6 +1689,7 @@ class ProntuarioRepository implements IProntuarioRepository {
           'description': description,
           if (professorId.isNotEmpty) 'professorId': professorId,
           if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+          if (studentId != null && studentId.isNotEmpty) 'studentId': studentId,
           if (pair != null) 'responsiblePair': pair,
         },
         options: _pairOptions(patientId, pair),

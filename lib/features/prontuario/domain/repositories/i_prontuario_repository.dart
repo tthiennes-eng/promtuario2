@@ -13,6 +13,7 @@ abstract class IProntuarioRepository {
     String description,
     String professorId, {
     String? clinicId,
+    String? studentId,
   });
   Future<List<Evolution>> getEvolutions(String patientId);
   Future<void> signEvolution(String evolutionId);
@@ -42,7 +43,7 @@ abstract class IProntuarioRepository {
   Future<List<Map<String, dynamic>>> getClinicalTimeline(String patientId);
 
   Future<List<TreatmentPlan>> getTreatmentPlans(String patientId);
-  Future<void> saveTreatmentPlan(TreatmentPlan plan);
+  Future<void> saveTreatmentPlan(TreatmentPlan plan, {String? studentId});
   Future<TreatmentPlan?> updateTreatmentItemStatus(
     String planId,
     String itemId,

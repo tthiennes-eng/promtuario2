@@ -318,7 +318,36 @@ public class TreatmentPlansController : ControllerBase
             }
         }
 
-        var responsiblePair = await ResolveResponsiblePairAsync(request.PatientId, userId);
+        var effectiveOwnerUserId = userId;
+        if (IsSupervisor())
+        {
+            if (request.StudentId.HasValue && request.StudentId.Value != Guid.Empty)
+            {
+                if (_userRepository != null)
+                {
+                    var targetStudent = await _userRepository.GetByIdAsync(request.StudentId.Value);
+                    var isValidStudent = targetStudent != null && targetStudent.IsActive &&
+                        (targetStudent.Role == UserRole.Student || targetStudent.Roles.Contains(UserRole.Student));
+                    if (!isValidStudent)
+                        return BadRequest(new { message = "O aluno responsável informado não foi encontrado ou não possui perfil de Aluno ativo." });
+                }
+                effectiveOwnerUserId = request.StudentId.Value;
+            }
+            else if (_appointmentRepository != null)
+            {
+                var recentStudentAppt = (await _appointmentRepository.GetByPatientIdAsync(request.PatientId))
+                    .Where(a => a.Status != AppointmentStatus.Cancelled &&
+                                a.StudentId.HasValue && a.StudentId.Value != Guid.Empty)
+                    .OrderByDescending(a => a.StartTime)
+                    .FirstOrDefault();
+                if (recentStudentAppt?.StudentId != null)
+                {
+                    effectiveOwnerUserId = recentStudentAppt.StudentId.Value;
+                }
+            }
+        }
+
+        var responsiblePair = await ResolveResponsiblePairAsync(request.PatientId, effectiveOwnerUserId);
 
         var patientLock = AcquirePlanLock(request.PatientId);
         await patientLock.WaitAsync();
@@ -436,7 +465,7 @@ public class TreatmentPlansController : ControllerBase
                 return Ok(existing);
             }
 
-            var plan = TreatmentPlan.Create(request.PatientId, userId, request.Description?.Trim() ?? "Plano de tratamento", responsiblePair);
+            var plan = TreatmentPlan.Create(request.PatientId, effectiveOwnerUserId, request.Description?.Trim() ?? "Plano de tratamento", responsiblePair);
             var seenNewIds = new HashSet<Guid>();
             foreach (var item in filteredNewItems)
             {
@@ -869,6 +898,6 @@ public class TreatmentPlansController : ControllerBase
 }
 
 public record TreatmentPlanItemInput(Guid ProcedureId, string ProcedureName, decimal? Value, int? ToothNumber, string? Observation, Guid? Id = null);
-public record CreateTreatmentPlanRequest(Guid PatientId, string? Description, List<TreatmentPlanItemInput>? Items);
+public record CreateTreatmentPlanRequest(Guid PatientId, string? Description, List<TreatmentPlanItemInput>? Items, Guid? StudentId = null);
 public record AddTreatmentItemRequest(Guid ProcedureId, string ProcedureName, decimal? Value, int? ToothNumber, string? Observation, Guid? Id = null);
 public record UpdateTreatmentItemStatusRequest(string Status);

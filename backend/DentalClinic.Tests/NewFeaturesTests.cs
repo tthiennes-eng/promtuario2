@@ -1845,4 +1845,138 @@ public class NewFeaturesTests
             Assert.True(stu.GetProperty("items")[0].GetProperty("isMet").GetBoolean());
         }
     }
+
+    [Fact]
+    public async Task AcademicController_MatchesTreatmentPlanProcedures_AutoResolvesClinic_AllowsProfessorSemesters_AndReturnsStudentCompletedProcedures()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var userRepo = new UserRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        // Cria duas clínicas para garantir que o fallback de clínica padrão (clínica 1) NÃO roube a evolução da clínica 2
+        var clinicOther = Clinic.CreateBasic("Clínica Triagem", "Geral", 4, 8, 18);
+        var clinicEndo = Clinic.CreateBasic("Endodontia", "Canal", 6, 8, 18);
+        var prof = User.Create("Prof. Ricardo", "ricardo.endo@ufma.br", "", null, null, null, UserRole.Professor);
+        var student = User.Create("Lucas Ferreira", "lucas.endo@ufma.br", "", null, null, null, UserRole.Student);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Maria Clara Paciente",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1990, 8, 20, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.AddRange(clinicOther, clinicEndo);
+        db.Users.AddRange(prof, student);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        // 1) Verifica atributos [Authorize(Roles = "Admin,Coordinator,Professor")] nos endpoints de semestre
+        var semesterActions = new[] { "CreateSemester", "UpdateSemester", "ActivateSemester", "DeleteSemester" };
+        foreach (var actionName in semesterActions)
+        {
+            var method = typeof(AcademicController).GetMethod(actionName);
+            Assert.NotNull(method);
+            var authAttr = Assert.Single(method!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), inherit: false)
+                .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
+            var roles = (authAttr.Roles ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            Assert.Contains("Professor", roles);
+            Assert.Contains("Coordinator", roles);
+            Assert.Contains("Admin", roles);
+            Assert.DoesNotContain("Student", roles);
+        }
+
+        // Professor cria, ativa e remove um semestre vazio e cria o semestre ativo oficial
+        var academicCtrl = new AcademicController(
+            academicRepo, clinicRepo, userRepo, planRepo, prontuarioRepo, apptRepo,
+            NullLogger<AcademicController>.Instance).WithUser("Professor", prof.Id, prof.Name);
+
+        var tempSemRes = Assert.IsType<ObjectResult>(await academicCtrl.CreateSemester(
+            new SaveSemesterRequest("2027.0-Temp", DateTime.UtcNow.AddDays(-60), DateTime.UtcNow.AddDays(-10), false)));
+        Assert.Equal(201, tempSemRes.StatusCode);
+        using var tempDoc = JsonDocument.Parse(JsonSerializer.Serialize(tempSemRes.Value));
+        var tempSemId = tempDoc.RootElement.GetProperty("id").GetGuid();
+        Assert.IsType<NoContentResult>(await academicCtrl.ActivateSemester(tempSemId));
+        Assert.IsType<NoContentResult>(await academicCtrl.DeleteSemester(tempSemId));
+
+        var activeSemRes = Assert.IsType<ObjectResult>(await academicCtrl.CreateSemester(
+            new SaveSemesterRequest("2027.2", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(120), true)));
+        Assert.Equal(201, activeSemRes.StatusCode);
+        using var activeDoc = JsonDocument.Parse(JsonSerializer.Serialize(activeSemRes.Value));
+        var semesterId = activeDoc.RootElement.GetProperty("id").GetGuid();
+
+        // Recruta aluno na clínica Endodontia (segunda clínica) e cria meta com nome curto "Endodontia"
+        Assert.IsType<ObjectResult>(await academicCtrl.EnrollClinicStudents(
+            new EnrollClinicStudentsRequest(semesterId, clinicEndo.Id, "Turma B", new List<Guid> { student.Id })));
+        Assert.IsType<ObjectResult>(await academicCtrl.CreateGoal(
+            new SaveAcademicGoalRequest(semesterId, clinicEndo.Id, "Endodontia", 2, "Meta Canal", student.Id)));
+
+        // 2) Plano de tratamento com procedimento do catálogo padrão "Tratamento Endodôntico (Canal)"
+        var plan = TreatmentPlan.Create(patient.Id, student.Id, "Plano Endodôntico");
+        var item = TreatmentItem.Create(plan.Id, Guid.NewGuid(), "Tratamento Endodôntico (Canal)", 0m, 16, null);
+        plan.Items.Add(item);
+        db.TreatmentPlans.Add(plan);
+        await db.SaveChangesAsync();
+
+        // Professor lança a evolução pelo Plano de Tratamento sem informar ClinicId explícito, passando StudentId do aluno
+        var evoCtrl = new EvolutionsController(
+            prontuarioRepo,
+            NullLogger<EvolutionsController>.Instance,
+            null!,
+            appointmentRepository: apptRepo,
+            userRepository: userRepo,
+            treatmentPlanRepository: planRepo,
+            patientRepository: new PatientRepository(db),
+            academicRepository: academicRepo).WithUser("Professor", prof.Id, prof.Name);
+
+        var createEvoRes = Assert.IsType<OkObjectResult>(await evoCtrl.Create(new CreateEvolutionRequest(
+            PatientId: patient.Id,
+            Description: $"Instrumentação e obturação do dente 16 [item:{item.Id}]",
+            ProfessorId: prof.Id,
+            ClinicId: null,
+            StudentId: student.Id)));
+        using var evoDoc = JsonDocument.Parse(JsonSerializer.Serialize(createEvoRes.Value));
+        var evoId = evoDoc.RootElement.GetProperty("id").GetGuid();
+
+        // A evolução deve ter sido atribuída ao aluno e auto-resolvida para clinicEndo (e não clinicOther!)
+        var createdEvo = await prontuarioRepo.GetEvolutionByIdAsync(evoId);
+        Assert.NotNull(createdEvo);
+        Assert.Equal(student.Id, createdEvo!.StudentId);
+        Assert.Equal(clinicEndo.Id, createdEvo.ClinicId);
+
+        // Antes da assinatura do professor: contador = 0 e nenhum procedimento no popup
+        var beforeSignOk = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semesterId, clinicEndo.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(beforeSignOk.Value)))
+        {
+            var stu = doc.RootElement.GetProperty("studentProgress")[0];
+            Assert.Equal(0, stu.GetProperty("items")[0].GetProperty("completedCount").GetInt32());
+            Assert.Equal(0, stu.GetProperty("completedProcedures").GetArrayLength());
+        }
+
+        // 3) Professor assina a evolução (único requisito) -> meta "Endodontia" casa com "Tratamento Endodôntico (Canal)"
+        Assert.IsType<OkObjectResult>(await evoCtrl.Sign(evoId));
+
+        var afterSignOk = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semesterId, clinicEndo.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(afterSignOk.Value)))
+        {
+            var stu = doc.RootElement.GetProperty("studentProgress")[0];
+            Assert.Equal(1, stu.GetProperty("items")[0].GetProperty("completedCount").GetInt32());
+            Assert.Equal(50.0, stu.GetProperty("overallPercent").GetDouble());
+
+            // Popup do aluno retorna o procedimento realizado com descrição limpa (sem [item:...]), paciente e professor
+            var procs = stu.GetProperty("completedProcedures");
+            Assert.Equal(1, procs.GetArrayLength());
+            var proc = procs[0];
+            Assert.Equal("Tratamento Endodôntico (Canal)", proc.GetProperty("procedureName").GetString());
+            Assert.Equal(16, proc.GetProperty("toothNumber").GetInt32());
+            Assert.Equal("Instrumentação e obturação do dente 16", proc.GetProperty("description").GetString());
+            Assert.Equal("Maria Clara Paciente", proc.GetProperty("patientName").GetString());
+            Assert.Equal("Prof. Ricardo", proc.GetProperty("signedByProfessorName").GetString());
+            Assert.NotEqual(JsonValueKind.Null, proc.GetProperty("signedAt").ValueKind);
+        }
+    }
 }

@@ -60,7 +60,7 @@ public class AcademicController : ControllerBase
     }
 
     [HttpPost("semesters")]
-    [Authorize(Roles = "Admin,Coordinator")]
+    [Authorize(Roles = "Admin,Coordinator,Professor")]
     public async Task<IActionResult> CreateSemester([FromBody] SaveSemesterRequest request)
     {
         try
@@ -80,7 +80,7 @@ public class AcademicController : ControllerBase
     }
 
     [HttpPut("semesters/{id}")]
-    [Authorize(Roles = "Admin,Coordinator")]
+    [Authorize(Roles = "Admin,Coordinator,Professor")]
     public async Task<IActionResult> UpdateSemester(Guid id, [FromBody] SaveSemesterRequest request)
     {
         var semester = await _academicRepository.GetSemesterByIdAsync(id);
@@ -112,7 +112,7 @@ public class AcademicController : ControllerBase
     }
 
     [HttpPatch("semesters/{id}/activate")]
-    [Authorize(Roles = "Admin,Coordinator")]
+    [Authorize(Roles = "Admin,Coordinator,Professor")]
     public async Task<IActionResult> ActivateSemester(Guid id)
     {
         try
@@ -127,7 +127,7 @@ public class AcademicController : ControllerBase
     }
 
     [HttpDelete("semesters/{id}")]
-    [Authorize(Roles = "Admin,Coordinator")]
+    [Authorize(Roles = "Admin,Coordinator,Professor")]
     public async Task<IActionResult> DeleteSemester(Guid id)
     {
         var semester = await _academicRepository.GetSemesterByIdAsync(id);
@@ -556,7 +556,37 @@ public class AcademicController : ControllerBase
         public HashSet<string> PairDisplayNames { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static List<TreatmentItem> CollectValidatedCompletedItems(
+    private sealed record ValidatedProcedureRecord(
+        TreatmentItem Item,
+        string? PatientName,
+        string Description,
+        string? SignedByProfessorName,
+        DateTime? SignedAt,
+        DateTime PerformedAt);
+
+    private static string StripItemTag(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        return Regex.Replace(text, @"\s*\[item:[0-9a-fA-F\-]{8,36}\]\s*", " ", RegexOptions.IgnoreCase).Trim();
+    }
+
+    private static string BuildProcedureDescription(TreatmentItem item, Evolution? matchedEvo, TreatmentPlan plan)
+    {
+        var obs = item.Observation?.Trim() ?? string.Empty;
+        var evoDesc = StripItemTag(matchedEvo?.Description);
+
+        if (!string.IsNullOrEmpty(evoDesc) && !string.IsNullOrEmpty(obs))
+        {
+            if (evoDesc.Contains(obs, StringComparison.OrdinalIgnoreCase))
+                return evoDesc;
+            return $"{obs} — {evoDesc}";
+        }
+        if (!string.IsNullOrEmpty(evoDesc)) return evoDesc;
+        if (!string.IsNullOrEmpty(obs)) return obs;
+        return plan.Description?.Trim() ?? string.Empty;
+    }
+
+    private static List<ValidatedProcedureRecord> CollectValidatedCompletedItems(
         Guid clinicId,
         HashSet<Guid> directStudentIds,
         HashSet<string> pairDisplayNames,
@@ -568,7 +598,7 @@ public class AcademicController : ControllerBase
         DateTime semesterStart,
         DateTime semesterEndInclusive)
     {
-        var validatedCompletedItems = new List<TreatmentItem>();
+        var validatedCompletedItems = new List<ValidatedProcedureRecord>();
         var seenItemIds = new HashSet<Guid>();
 
         foreach (var plan in allPlans)
@@ -591,7 +621,8 @@ public class AcademicController : ControllerBase
                     .Where(e => e.ClinicId == clinicId &&
                                 (directStudentIds.Contains(e.StudentId) ||
                                  (!string.IsNullOrWhiteSpace(e.ResponsiblePair) &&
-                                  pairDisplayNames.Contains(e.ResponsiblePair.Trim()))))
+                                  pairDisplayNames.Contains(e.ResponsiblePair.Trim())) ||
+                                 isPlanOwned))
                     .ToList();
 
             var canUseApprovedPlanWithoutEvo = planApprovedInWindow && isPlanOwned &&
@@ -602,13 +633,13 @@ public class AcademicController : ControllerBase
             if (matchedClinicSignedEvos.Count == 0 && !canUseApprovedPlanWithoutEvo)
                 continue;
 
-            var taggedItemIds = new HashSet<Guid>();
-            var hasUntaggedEvoInClinic = false;
+            var taggedEvoByItemId = new Dictionary<Guid, Evolution>();
+            Evolution? latestUntaggedEvo = null;
             foreach (var evo in matchedClinicSignedEvos)
             {
                 if (string.IsNullOrWhiteSpace(evo.Description))
                 {
-                    hasUntaggedEvoInClinic = true;
+                    latestUntaggedEvo ??= evo;
                     continue;
                 }
                 var matches = ItemTagRegex.Matches(evo.Description);
@@ -617,29 +648,33 @@ public class AcademicController : ControllerBase
                 {
                     if (Guid.TryParse(m.Groups[1].Value, out var taggedId))
                     {
-                        taggedItemIds.Add(taggedId);
+                        taggedEvoByItemId.TryAdd(taggedId, evo);
                         matchedAnyValidGuid = true;
                     }
                 }
                 if (!matchedAnyValidGuid)
                 {
-                    hasUntaggedEvoInClinic = true;
+                    latestUntaggedEvo ??= evo;
                 }
             }
 
+            var hasUntaggedEvoInClinic = latestUntaggedEvo != null;
             taggedClinicsByPatientItem.TryGetValue(plan.PatientId, out var patientTaggedMap);
 
             foreach (var item in plan.Items)
             {
                 if (item.Status == TreatmentItemStatus.Cancelled) continue;
+
+                // 1) Correspondência explícita por [item:<id>] em evolução assinada por professor nesta clínica
+                // (a evolução assinada já está filtrada dentro da janela do semestre):
+                // a assinatura do professor é o único requisito para contabilizar na meta do aluno.
+                var isDirectlyTagged = taggedEvoByItemId.TryGetValue(item.Id, out var directEvo);
+
                 var itemTimestamp = item.UpdatedAt ?? item.CreatedAt;
-                var inSemesterWindow = (itemTimestamp >= semesterStart && itemTimestamp <= semesterEndInclusive)
+                var inSemesterWindow = isDirectlyTagged
+                    || (itemTimestamp >= semesterStart && itemTimestamp <= semesterEndInclusive)
                     || planApprovedInWindow;
                 if (!inSemesterWindow) continue;
-
-                // 1) Correspondência explícita por [item:<id>] em evolução assinada por professor nesta clínica:
-                // assim que o professor assina o procedimento/plano de tratamento, já conta como aprovado na meta.
-                var isDirectlyTagged = taggedItemIds.Contains(item.Id);
 
                 // Evita vazamento entre clínicas se o item foi explicitamente vinculado a outra clínica
                 var taggedOnlyInOtherClinic = !isDirectlyTagged &&
@@ -660,7 +695,15 @@ public class AcademicController : ControllerBase
 
                 if ((isDirectlyTagged || isFallbackValidated || isApprovedPlanValidated) && seenItemIds.Add(item.Id))
                 {
-                    validatedCompletedItems.Add(item);
+                    var matchedEvo = directEvo ?? (isFallbackValidated ? latestUntaggedEvo : null);
+                    var description = BuildProcedureDescription(item, matchedEvo, plan);
+                    validatedCompletedItems.Add(new ValidatedProcedureRecord(
+                        Item: item,
+                        PatientName: plan.Patient?.FullName,
+                        Description: description,
+                        SignedByProfessorName: matchedEvo?.Professor?.Name,
+                        SignedAt: matchedEvo?.SignedAt ?? plan.ApprovedAt,
+                        PerformedAt: matchedEvo?.CreatedAt ?? itemTimestamp));
                 }
             }
         }
@@ -668,12 +711,95 @@ public class AcademicController : ControllerBase
         return validatedCompletedItems;
     }
 
+    private static readonly HashSet<string> ProcedureStopWords = new(StringComparer.Ordinal)
+    {
+        "de", "da", "do", "dos", "das", "em", "no", "na", "nos", "nas",
+        "para", "com", "por", "e", "a", "o", "as", "os", "um", "uma",
+        "tratamento", "procedimento", "simples", "geral"
+    };
+
+    private static readonly string[][] DentalSynonymGroups =
+    {
+        new[] { "endodont", "canal" },
+        new[] { "exodont", "extracao", "extrair" },
+        new[] { "profilax", "limpeza" },
+        new[] { "restaurac", "resina", "restaurad" },
+        new[] { "periodont", "raspagem" },
+        new[] { "ppr", "parcial removivel" },
+        new[] { "protese total", "dentadura" },
+        new[] { "radiograf", "raio x", "raiox", "periapical" },
+        new[] { "fluor", "fluorterapia" }
+    };
+
+    private static List<string> ExtractSignificantTokens(string normalizedText)
+    {
+        return Regex.Split(normalizedText, @"[^a-z0-9]+")
+            .Where(t => t.Length >= 3 && !ProcedureStopWords.Contains(t))
+            .ToList();
+    }
+
+    private static bool TokensMatch(string tokenA, string tokenB)
+    {
+        if (tokenA == tokenB) return true;
+        if (tokenA.Length >= 4 && tokenB.Length >= 4 &&
+            (tokenA.StartsWith(tokenB, StringComparison.Ordinal) ||
+             tokenB.StartsWith(tokenA, StringComparison.Ordinal)))
+            return true;
+
+        // Prefixo radical comum de pelo menos 5 caracteres (ex.: "endodontia" <-> "endodontico", "periodontia" <-> "periodontal")
+        if (tokenA.Length >= 5 && tokenB.Length >= 5)
+        {
+            var common = 0;
+            var max = Math.Min(tokenA.Length, tokenB.Length);
+            while (common < max && tokenA[common] == tokenB[common]) common++;
+            if (common >= 5) return true;
+        }
+        return false;
+    }
+
+    private static bool ProcedureMatchesGoal(string completedProcNormalized, string goalProcRaw)
+    {
+        if (string.IsNullOrWhiteSpace(goalProcRaw)) return false;
+        if (goalProcRaw.Trim() == "*") return true;
+
+        var normalizedGoalProc = NormalizeProcedureText(goalProcRaw);
+        if (string.IsNullOrEmpty(completedProcNormalized) || string.IsNullOrEmpty(normalizedGoalProc))
+            return false;
+
+        // 1) Correspondência direta ou por substring (ex.: "restauracao" em "restauracao de resina")
+        if (completedProcNormalized.Contains(normalizedGoalProc, StringComparison.Ordinal) ||
+            normalizedGoalProc.Contains(completedProcNormalized, StringComparison.Ordinal))
+            return true;
+
+        // 2) Correspondência por sinônimos clínicos odontológicos (ex.: "endodontia" <-> "tratamento endodontico (canal)")
+        foreach (var group in DentalSynonymGroups)
+        {
+            var goalInGroup = group.Any(term => normalizedGoalProc.Contains(term, StringComparison.Ordinal));
+            var completedInGroup = group.Any(term => completedProcNormalized.Contains(term, StringComparison.Ordinal));
+            if (goalInGroup && completedInGroup)
+                return true;
+        }
+
+        // 3) Correspondência por radicais de palavras significativas
+        var goalTokens = ExtractSignificantTokens(normalizedGoalProc);
+        var completedTokens = ExtractSignificantTokens(completedProcNormalized);
+        if (goalTokens.Count > 0 && completedTokens.Count > 0)
+        {
+            if (goalTokens.All(gt => completedTokens.Any(ct => TokensMatch(gt, ct))))
+                return true;
+            if (completedTokens.All(ct => goalTokens.Any(gt => TokensMatch(gt, ct))))
+                return true;
+        }
+
+        return false;
+    }
+
     private static (List<object> Items, int GoalsMet, double OverallPercent) EvaluateGoalsProgress(
         List<AcademicGoal> applicableGoals,
-        List<TreatmentItem> validatedCompletedItems)
+        List<ValidatedProcedureRecord> validatedCompletedItems)
     {
         var normalizedCompletedNames = validatedCompletedItems
-            .Select(i => NormalizeProcedureText(i.ProcedureName))
+            .Select(v => NormalizeProcedureText(v.Item.ProcedureName))
             .ToList();
 
         var goalItems = new List<object>();
@@ -682,14 +808,9 @@ public class AcademicController : ControllerBase
 
         foreach (var goal in applicableGoals)
         {
-            var normalizedGoalProc = NormalizeProcedureText(goal.ProcedureName);
-            var completedCount = goal.ProcedureName == "*"
+            var completedCount = goal.ProcedureName.Trim() == "*"
                 ? validatedCompletedItems.Count
-                : normalizedCompletedNames.Count(procNorm =>
-                    !string.IsNullOrEmpty(procNorm) &&
-                    !string.IsNullOrEmpty(normalizedGoalProc) &&
-                    (procNorm.Contains(normalizedGoalProc, StringComparison.Ordinal) ||
-                     normalizedGoalProc.Contains(procNorm, StringComparison.Ordinal)));
+                : normalizedCompletedNames.Count(procNorm => ProcedureMatchesGoal(procNorm, goal.ProcedureName));
 
             var pct = goal.RequiredCount > 0
                 ? Math.Min(100.0, Math.Round(completedCount * 100.0 / goal.RequiredCount, 1))
@@ -858,49 +979,14 @@ public class AcademicController : ControllerBase
             .ThenBy(e => e.StudentName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        if ((pairs.Count == 0 && studentEntries.Count == 0) || goals.Count == 0)
+        if (pairs.Count == 0 && studentEntries.Count == 0)
         {
             return Ok(new
             {
                 semester = MapSemester(semester),
                 goals = goals.Select(MapGoal),
-                pairProgress = pairs.Select(p =>
-                {
-                    var memberIds = new HashSet<Guid> { p.StudentAId };
-                    if (p.StudentBId.HasValue && p.StudentBId.Value != Guid.Empty)
-                        memberIds.Add(p.StudentBId.Value);
-                    return new
-                    {
-                        pairId = p.Id,
-                        displayName = p.DisplayName,
-                        classGroup = p.ClassGroup,
-                        clinicId = p.ClinicId,
-                        clinicName = p.Clinic?.Name ?? string.Empty,
-                        studentAId = p.StudentAId,
-                        studentAName = p.StudentA?.Name ?? string.Empty,
-                        studentBId = p.StudentBId,
-                        studentBName = p.StudentB?.Name,
-                        overallPercent = 0.0,
-                        goalsMet = 0,
-                        totalGoals = goals.Count(g => g.ClinicId == p.ClinicId && (!g.StudentId.HasValue || memberIds.Contains(g.StudentId.Value))),
-                        validatedProceduresTotal = 0,
-                        items = Array.Empty<object>()
-                    };
-                }),
-                studentProgress = studentEntries.Select(s => new
-                {
-                    studentId = s.StudentId,
-                    studentName = s.StudentName,
-                    clinicId = s.ClinicId,
-                    clinicName = s.ClinicName,
-                    classGroup = s.ClassGroup,
-                    pairDisplayName = s.PairDisplayName,
-                    overallPercent = 0.0,
-                    goalsMet = 0,
-                    totalGoals = ResolveGoalsForStudent(goals, s.ClinicId, s.StudentId).Count,
-                    validatedProceduresTotal = 0,
-                    items = Array.Empty<object>()
-                })
+                pairProgress = Array.Empty<object>(),
+                studentProgress = Array.Empty<object>()
             });
         }
 
@@ -913,23 +999,9 @@ public class AcademicController : ControllerBase
                 : semester.EndDate;
         var allPlans = (await _treatmentPlanRepository.GetAllPlansAsync()).ToList();
 
-        // Coleta pacientes com itens não cancelados dentro do período do semestre (ou planos aprovados no semestre)
+        // Coleta pacientes com ao menos um item não cancelado (a filtragem de janela do semestre ocorre por item, aprovação ou assinatura da evolução)
         var relevantPatientIds = allPlans
-            .Where(pl =>
-            {
-                var planApprovedInWindow = (pl.Status == TreatmentPlanStatus.Approved
-                    || pl.Status == TreatmentPlanStatus.InProgress
-                    || pl.Status == TreatmentPlanStatus.Completed)
-                    && ((pl.ApprovedAt.HasValue && pl.ApprovedAt.Value >= semester.StartDate && pl.ApprovedAt.Value <= semesterEndInclusive)
-                        || (!pl.ApprovedAt.HasValue && (pl.UpdatedAt ?? pl.CreatedAt) >= semester.StartDate && (pl.UpdatedAt ?? pl.CreatedAt) <= semesterEndInclusive));
-
-                return pl.Items.Any(i =>
-                {
-                    if (i.Status == TreatmentItemStatus.Cancelled) return false;
-                    var ts = i.UpdatedAt ?? i.CreatedAt;
-                    return planApprovedInWindow || (ts >= semester.StartDate && ts <= semesterEndInclusive);
-                });
-            })
+            .Where(pl => pl.Items.Any(i => i.Status != TreatmentItemStatus.Cancelled))
             .Select(pl => pl.PatientId)
             .Distinct()
             .ToList();
@@ -976,15 +1048,16 @@ public class AcademicController : ControllerBase
         }
 
         // Carrega evoluções assinadas por professor no período do semestre para os pacientes relevantes
-        // (mantendo todas as clínicas do paciente para detectar tags [item:<id>] pertencentes a outra clínica)
+        // (considera tanto CreatedAt quanto SignedAt dentro da janela do semestre, mantendo todas as clínicas do paciente
+        // para detectar tags [item:<id>] pertencentes a outra clínica)
         var signedEvolutionsByPatient = new Dictionary<Guid, List<Evolution>>();
         var taggedClinicsByPatientItem = new Dictionary<Guid, Dictionary<Guid, HashSet<Guid>>>();
         foreach (var pid in relevantPatientIds)
         {
             var evos = (await _prontuarioRepository.GetEvolutionHistoryAsync(pid))
                 .Where(e => e.IsSignedByProfessor &&
-                            e.CreatedAt >= semester.StartDate &&
-                            e.CreatedAt <= semesterEndInclusive)
+                            ((e.CreatedAt >= semester.StartDate && e.CreatedAt <= semesterEndInclusive) ||
+                             (e.SignedAt.HasValue && e.SignedAt.Value >= semester.StartDate && e.SignedAt.Value <= semesterEndInclusive)))
                 .ToList();
             if (evos.Count > 0)
             {
@@ -1102,7 +1175,21 @@ public class AcademicController : ControllerBase
                 goalsMet,
                 totalGoals = applicableGoals.Count,
                 validatedProceduresTotal = validatedCompletedItems.Count,
-                items = goalItems
+                items = goalItems,
+                completedProcedures = validatedCompletedItems
+                    .OrderByDescending(v => v.SignedAt ?? v.PerformedAt)
+                    .Select(v => new
+                    {
+                        itemId = v.Item.Id,
+                        procedureName = v.Item.ProcedureName,
+                        toothNumber = v.Item.ToothNumber,
+                        description = v.Description,
+                        patientName = v.PatientName,
+                        signedByProfessorName = v.SignedByProfessorName,
+                        signedAt = v.SignedAt,
+                        performedAt = v.PerformedAt
+                    })
+                    .ToList()
             });
         }
 

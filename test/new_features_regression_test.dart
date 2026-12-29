@@ -757,6 +757,18 @@ void main() {
                 'isMet': false,
               },
             ],
+            'completedProcedures': [
+              {
+                'itemId': 'item-1',
+                'procedureName': 'Restauração de Resina',
+                'toothNumber': 16,
+                'description': 'Restauração classe I concluída.',
+                'patientName': 'Paciente Teste',
+                'signedByProfessorName': 'Prof. Carlos',
+                'signedAt': '2027-03-10T14:30:00Z',
+                'performedAt': '2027-03-10T14:00:00Z',
+              },
+            ],
           },
         ],
       });
@@ -766,6 +778,13 @@ void main() {
       expect(summary.studentProgress.single.studentName, 'Alice Souza');
       expect(summary.studentProgress.single.items.single.isIndividual, isTrue);
       expect(summary.studentProgress.single.items.single.completedCount, 2);
+      expect(summary.studentProgress.single.completedProcedures.length, 1);
+      final proc = summary.studentProgress.single.completedProcedures.single;
+      expect(proc.procedureName, 'Restauração de Resina');
+      expect(proc.toothNumber, 16);
+      expect(proc.description, 'Restauração classe I concluída.');
+      expect(proc.patientName, 'Paciente Teste');
+      expect(proc.signedByProfessorName, 'Prof. Carlos');
     });
 
     testWidgets('AcademicManagementScreen supports enrolling clinic students, creating per-student goals, and deleting a semester', (tester) async {
@@ -807,14 +826,16 @@ void main() {
       await tester.tap(find.text('+ Meta').first);
       await tester.pumpAndSettle();
       expect(find.text('Nova Meta de Produção Mínima'), findsOneWidget);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Procedimento (ou * para qualquer procedimento)'),
-        'Endodontia',
-      );
+      await tester.tap(find.byWidgetPredicate(
+        (w) => w is DropdownButtonFormField<String> && w.decoration.labelText == 'Procedimento do Plano de Tratamento',
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tratamento Endodôntico (Canal)').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Salvar Meta'));
       await tester.pumpAndSettle();
       expect(repo.lastCreatedGoalStudentId, 'stu-1');
-      expect(repo.lastCreatedGoalProcedure, 'Endodontia');
+      expect(repo.lastCreatedGoalProcedure, 'Tratamento Endodôntico (Canal)');
 
       // 2) Aba Duplas & Turmas: botão "Vincular Alunos" seleciona aluno não vinculado
       await tester.tap(find.text('Duplas & Turmas'));
@@ -837,6 +858,115 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Remover'));
       await tester.pumpAndSettle();
       expect(repo.deletedSemesterIds, ['sem-1']);
+    });
+
+    testWidgets('AcademicManagementScreen opens student procedures popup with descriptions on tap', (tester) async {
+      const profUser = User(
+        id: 'u-prof',
+        name: 'Prof. Carlos',
+        email: 'carlos.prof@ufma.br',
+        role: UserRole.professor,
+      );
+      final repo = _RecordingAcademicRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            academicRepositoryProvider.overrideWithValue(repo),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo([profUser])),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, profUser)),
+          ],
+          child: const MaterialApp(home: AcademicManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Ana Silva'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Procedimentos Realizados (1)'), findsOneWidget);
+      expect(find.text('Restauração de Resina'), findsOneWidget);
+      expect(find.text('Dente 16'), findsOneWidget);
+      expect(find.text('Restauração classe I em resina composta'), findsOneWidget);
+      expect(find.textContaining('Paciente: Paciente Demo'), findsOneWidget);
+      expect(find.textContaining('Assinado por: Prof. Carlos'), findsOneWidget);
+
+      await tester.tap(find.text('Fechar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Procedimentos Realizados (1)'), findsNothing);
+    });
+
+    testWidgets('AcademicManagementScreen grants write controls to Professor and read-only view to Student', (tester) async {
+      const profUser = User(
+        id: 'u-prof',
+        name: 'Prof. Helena',
+        email: 'helena@ufma.br',
+        role: UserRole.professor,
+      );
+      const studentUser = User(
+        id: 'stu-1',
+        name: 'Ana Silva',
+        email: 'ana@ufma.br',
+        role: UserRole.aluno,
+      );
+      final repo = _RecordingAcademicRepository();
+
+      // 1) Professor pode gerenciar metas, vínculos e semestres
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('prof-academic-scope'),
+          overrides: [
+            academicRepositoryProvider.overrideWithValue(repo),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo([profUser, studentUser])),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, profUser)),
+          ],
+          child: const MaterialApp(home: AcademicManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Nova Meta'), findsOneWidget);
+      expect(find.text('+ Meta'), findsOneWidget);
+
+      await tester.tap(find.text('Duplas & Turmas'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vincular Alunos'), findsOneWidget);
+      expect(find.text('Nova Dupla'), findsOneWidget);
+
+      await tester.tap(find.text('Semestres'));
+      await tester.pumpAndSettle();
+      expect(find.text('Novo Semestre Letivo'), findsOneWidget);
+      expect(find.byTooltip('Remover semestre'), findsOneWidget);
+
+      // 2) Aluno visualiza apenas em modo somente leitura em todas as abas
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('student-academic-scope'),
+          overrides: [
+            academicRepositoryProvider.overrideWithValue(repo),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo([profUser, studentUser])),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, studentUser)),
+          ],
+          child: const MaterialApp(home: AcademicManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Nova Meta'), findsNothing);
+      expect(find.text('+ Meta'), findsNothing);
+
+      await tester.tap(find.text('Duplas & Turmas'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vincular Alunos'), findsNothing);
+      expect(find.text('Nova Dupla'), findsNothing);
+
+      await tester.tap(find.text('Semestres'));
+      await tester.pumpAndSettle();
+      expect(find.text('Novo Semestre Letivo'), findsNothing);
+      expect(find.byTooltip('Remover semestre'), findsNothing);
     });
 
     testWidgets('AcademicManagementScreen refresh button reloads progress, clinics, and shows feedback', (tester) async {
@@ -1008,7 +1138,7 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
         ),
       ],
       pairProgress: const [],
-      studentProgress: const [
+      studentProgress: [
         StudentGoalProgress(
           studentId: 'stu-1',
           studentName: 'Ana Silva',
@@ -1019,7 +1149,7 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
           goalsMet: 0,
           totalGoals: 1,
           validatedProceduresTotal: 2,
-          items: [
+          items: const [
             AcademicGoalItemProgress(
               goalId: 'goal-ana',
               procedureName: 'Restauração',
@@ -1029,6 +1159,18 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
               completedCount: 2,
               percent: 50.0,
               isMet: false,
+            ),
+          ],
+          completedProcedures: [
+            StudentCompletedProcedure(
+              itemId: 'item-rest-1',
+              procedureName: 'Restauração de Resina',
+              toothNumber: 16,
+              description: 'Restauração classe I em resina composta',
+              patientName: 'Paciente Demo',
+              signedByProfessorName: 'Prof. Carlos',
+              signedAt: DateTime(2026, 9, 10, 14, 30),
+              performedAt: DateTime(2026, 9, 10, 14, 0),
             ),
           ],
         ),

@@ -159,7 +159,7 @@ class _CapturingTreatmentPlanRepo implements IProntuarioRepository {
       List<TreatmentPlan>.from(stored);
 
   @override
-  Future<void> saveTreatmentPlan(TreatmentPlan plan) async {
+  Future<void> saveTreatmentPlan(TreatmentPlan plan, {String? studentId}) async {
     savedCalls.add(plan);
     final idx = stored.indexWhere((p) => p.id == plan.id);
     if (idx >= 0) {
