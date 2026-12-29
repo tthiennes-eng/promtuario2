@@ -224,6 +224,15 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
     await loadAll();
   }
 
+  Future<int> clearPairs({required String semesterId, String? clinicId}) async {
+    final removed = await ref.read(academicRepositoryProvider).clearPairs(
+          semesterId: semesterId,
+          clinicId: clinicId,
+        );
+    await loadAll();
+    return removed;
+  }
+
   Future<void> createGoal({
     required String semesterId,
     required String clinicId,

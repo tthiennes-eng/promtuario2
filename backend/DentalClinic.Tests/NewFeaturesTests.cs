@@ -2095,4 +2095,66 @@ public class NewFeaturesTests
         Assert.Contains(afterSplitPairs, p => p.StudentAId == ana.Id);
         Assert.Contains(afterSplitPairs, p => p.StudentAId == bruno.Id);
     }
+
+    [Fact]
+    public async Task AcademicController_ClearPairs_RemovesAllLinksAndLegacyGoals_AndPreventsGhostStudents()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var userRepo = new UserRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        var clinicA = Clinic.CreateBasic("Dentística", "Restauradora", 6, 8, 18);
+        var clinicB = Clinic.CreateBasic("Endodontia", "Canal", 6, 8, 18);
+        var prof = User.Create("Prof. Clara", "clara.clear@ufma.br", "", null, null, null, UserRole.Professor);
+        var ana = User.Create("Ana Limpeza", "ana.clear@ufma.br", "", null, null, null, UserRole.Student);
+        var bruno = User.Create("Bruno Limpeza", "bruno.clear@ufma.br", "", null, null, null, UserRole.Student);
+        db.Clinics.AddRange(clinicA, clinicB);
+        db.Users.AddRange(prof, ana, bruno);
+        await db.SaveChangesAsync();
+
+        var semester = AcademicSemester.Create("2028.2", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(120), isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+
+        // Cria vínculos nas duas clínicas + uma meta legada individual sem vínculo para Bruno em clinicB
+        await academicRepo.AddPairAsync(StudentPair.Create(semester.Id, clinicA.Id, "Turma A", ana.Id, bruno.Id, "Ana Limpeza / Bruno Limpeza"));
+        await academicRepo.AddPairAsync(StudentPair.Create(semester.Id, clinicB.Id, "Turma B", ana.Id, null, "Ana Limpeza"));
+        await academicRepo.AddGoalAsync(AcademicGoal.Create(semester.Id, clinicB.Id, "Endodontia", 2, "Meta legada", bruno.Id));
+
+        var ctrl = new AcademicController(
+            academicRepo, clinicRepo, userRepo, planRepo, prontuarioRepo, apptRepo,
+            NullLogger<AcademicController>.Instance).WithUser("Professor", prof.Id, prof.Name);
+
+        // Meta legada individual de Bruno em clinicB NÃO gera aluno fantasma em studentProgress
+        var progClinicB = Assert.IsType<OkObjectResult>(await ctrl.GetGoalsProgress(semester.Id, clinicB.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(progClinicB.Value)))
+        {
+            var students = doc.RootElement.GetProperty("studentProgress").EnumerateArray().ToList();
+            var onlyAna = Assert.Single(students);
+            Assert.Equal("Ana Limpeza", onlyAna.GetProperty("studentName").GetString());
+        }
+
+        // Limpa apenas clinicA -> clinicB permanece intacta
+        var clearA = Assert.IsType<OkObjectResult>(await ctrl.ClearPairs(semester.Id, clinicA.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(clearA.Value)))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("removedPairsCount").GetInt32());
+        }
+        Assert.Empty(await academicRepo.GetPairsAsync(semester.Id, clinicA.Id));
+        Assert.Single(await academicRepo.GetPairsAsync(semester.Id, clinicB.Id));
+
+        // Limpa todo o semestre (clinicId = null) -> remove vínculos restantes E metas legadas, liberando DeleteSemester
+        var clearAll = Assert.IsType<OkObjectResult>(await ctrl.ClearPairs(semester.Id, null));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(clearAll.Value)))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("removedPairsCount").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("removedGoalsCount").GetInt32());
+        }
+        Assert.Empty(await academicRepo.GetPairsAsync(semester.Id, null, includeInactive: true));
+        Assert.Empty(await academicRepo.GetGoalsAsync(semester.Id, null));
+        Assert.IsType<NoContentResult>(await ctrl.DeleteSemester(semester.Id));
+    }
 }

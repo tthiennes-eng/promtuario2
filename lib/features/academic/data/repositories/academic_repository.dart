@@ -42,6 +42,7 @@ abstract class IAcademicRepository {
   });
   Future<void> splitPair(String id);
   Future<void> deletePair(String id);
+  Future<int> clearPairs({required String semesterId, String? clinicId});
 
   Future<List<AcademicGoal>> getGoals({String? semesterId, String? clinicId, String? studentId});
   Future<AcademicGoal> createGoal({
@@ -243,6 +244,23 @@ class AcademicRepository implements IAcademicRepository {
   Future<void> deletePair(String id) async {
     try {
       await _apiClient.instance.delete('/academic/pairs/$id');
+    } catch (e) {
+      _rethrowWithOfflineCheck(e);
+    }
+  }
+
+  @override
+  Future<int> clearPairs({required String semesterId, String? clinicId}) async {
+    try {
+      final response = await _apiClient.instance.delete(
+        '/academic/pairs/clear',
+        queryParameters: {
+          'semesterId': semesterId,
+          if (clinicId != null && clinicId.isNotEmpty) 'clinicId': clinicId,
+        },
+      );
+      final map = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
+      return (map['removedPairsCount'] as num?)?.toInt() ?? 0;
     } catch (e) {
       _rethrowWithOfflineCheck(e);
     }

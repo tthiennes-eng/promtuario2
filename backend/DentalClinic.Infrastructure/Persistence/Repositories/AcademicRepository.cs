@@ -242,7 +242,14 @@ public class AcademicRepository : IAcademicRepository
 
     public async Task DeleteGoalAsync(AcademicGoal goal)
     {
-        _context.AcademicGoals.Remove(goal);
+        var entity = goal;
+        if (_context.Entry(goal).State == EntityState.Detached)
+        {
+            var tracked = await _context.AcademicGoals.FindAsync(goal.Id);
+            if (tracked == null) return;
+            entity = tracked;
+        }
+        _context.AcademicGoals.Remove(entity);
         await _context.SaveChangesAsync();
     }
 }

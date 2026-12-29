@@ -495,6 +495,45 @@ public class AcademicController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Remove todos os vínculos de alunos/duplas (e eventuais metas legadas) de um semestre
+    /// ou de uma clínica específica dentro do semestre.
+    /// </summary>
+    [HttpDelete("pairs/clear")]
+    [Authorize(Roles = "Admin,Coordinator,Professor")]
+    public async Task<IActionResult> ClearPairs(
+        [FromQuery] Guid semesterId,
+        [FromQuery] Guid? clinicId = null)
+    {
+        if (semesterId == Guid.Empty)
+            return BadRequest(new { message = "Informe o semestre letivo." });
+
+        var semester = await _academicRepository.GetSemesterByIdAsync(semesterId);
+        if (semester == null)
+            return NotFound(new { message = "Semestre letivo não encontrado." });
+
+        var targetPairs = (await _academicRepository.GetPairsAsync(semesterId, clinicId, includeInactive: true)).ToList();
+        foreach (var p in targetPairs)
+        {
+            await _academicRepository.DeletePairAsync(p);
+        }
+
+        var targetGoals = (await _academicRepository.GetGoalsAsync(semesterId, clinicId)).ToList();
+        foreach (var g in targetGoals)
+        {
+            await _academicRepository.DeleteGoalAsync(g);
+        }
+
+        return Ok(new
+        {
+            removedPairsCount = targetPairs.Count,
+            removedGoalsCount = targetGoals.Count,
+            message = targetPairs.Count > 0 || targetGoals.Count > 0
+                ? $"Todos os vínculos removidos com sucesso ({targetPairs.Count} vínculo(s))."
+                : "Nenhum vínculo encontrado para o filtro selecionado."
+        });
+    }
+
     // ==================== METAS / PRODUÇÃO MÍNIMA ====================
 
     [HttpGet("goals")]
@@ -1144,17 +1183,6 @@ public class AcademicController : ControllerBase
                     partnerId: pair.StudentAId,
                     partnerName: nameA);
             }
-        }
-
-        foreach (var goal in goals.Where(g => g.StudentId.HasValue))
-        {
-            RegisterStudent(
-                goal.ClinicId,
-                goal.Clinic?.Name ?? string.Empty,
-                goal.StudentId!.Value,
-                goal.Student?.Name ?? "Aluno",
-                "Individual",
-                null);
         }
 
         var studentEntries = studentEntriesMap.Values

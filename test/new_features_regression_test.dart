@@ -296,12 +296,24 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Gestão Acadêmica'), findsOneWidget);
+      expect(find.text('Individual (0)'), findsOneWidget);
+      expect(find.text('Dupla (2)'), findsOneWidget);
+      expect(find.textContaining('Todos'), findsNothing);
       expect(find.text('Ana Silva'), findsOneWidget);
       expect(find.text('Bruno Costa'), findsOneWidget);
       expect(find.text('Dupla: Ana Silva / Bruno Costa'), findsNWidgets(2));
       expect(find.text('Nova Meta'), findsNothing);
       expect(find.text('+ Meta'), findsNothing);
       expect(find.textContaining('%'), findsNothing);
+
+      // Alternar para Individual oculta alunos em dupla e alternar de volta para Dupla exibe novamente
+      await tester.tap(find.text('Individual (0)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ana Silva'), findsNothing);
+      expect(find.text('Nenhum aluno individual para o filtro atual.'), findsOneWidget);
+      await tester.tap(find.text('Dupla (2)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ana Silva'), findsOneWidget);
 
       await tester.tap(find.text('Duplas & Turmas'));
       await tester.pumpAndSettle();
@@ -995,6 +1007,14 @@ void main() {
 
       expect(find.text('Nova Meta'), findsNothing);
       expect(find.text('+ Meta'), findsNothing);
+      expect(find.text('Remover todos os vínculos'), findsOneWidget);
+
+      await tester.tap(find.text('Remover todos os vínculos'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remover Todos os Vínculos'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Remover Todos'));
+      await tester.pumpAndSettle();
+      expect(repo.clearedSemesterIds, ['sem-1']);
 
       await tester.tap(find.text('Duplas & Turmas'));
       await tester.pumpAndSettle();
@@ -1028,10 +1048,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('Remover todos os vínculos'), findsNothing);
+
       await tester.tap(find.text('Duplas & Turmas'));
       await tester.pumpAndSettle();
       expect(find.text('Vincular Alunos'), findsNothing);
       expect(find.text('Nova Dupla'), findsNothing);
+      expect(find.text('Remover todos os vínculos'), findsNothing);
       expect(find.byTooltip('Juntar em dupla'), findsNothing);
       expect(find.byTooltip('Separar dupla'), findsNothing);
 
@@ -1172,6 +1195,7 @@ class _InMemoryStorageService extends StorageService {
 class _RecordingAcademicRepository extends _TestAcademicRepository {
   final List<String> deletedSemesterIds = [];
   final List<String> splitPairIds = [];
+  final List<String> clearedSemesterIds = [];
   List<String>? lastEnrolledStudentIds;
   String? lastCreatedPairStudentAId;
   String? lastCreatedPairStudentBId;
@@ -1284,6 +1308,12 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
   @override
   Future<void> splitPair(String id) async {
     splitPairIds.add(id);
+  }
+
+  @override
+  Future<int> clearPairs({required String semesterId, String? clinicId}) async {
+    clearedSemesterIds.add(semesterId);
+    return 2;
   }
 
   @override

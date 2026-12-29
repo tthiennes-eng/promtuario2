@@ -10,7 +10,7 @@ import 'package:promt/features/users/presentation/viewmodels/user_management_vie
 import '../../domain/entities/academic_models.dart';
 import '../viewmodels/academic_viewmodel.dart';
 
-enum _StudentBondFilter { all, paired, individual }
+enum _StudentBondFilter { individual, paired }
 
 /// Painel de Gestão Acadêmica:
 /// - Alunos & Produção (alunos vinculados às clínicas; clique para ver produção compartilhada do plano de tratamento)
@@ -28,7 +28,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
   late final TabController _tabController;
   final _dateFormat = DateFormat('dd/MM/yyyy');
   bool _isRefreshing = false;
-  _StudentBondFilter _bondFilter = _StudentBondFilter.all;
+  _StudentBondFilter _bondFilter = _StudentBondFilter.individual;
+  bool _hasSelectedBondFilter = false;
 
   @override
   void initState() {
@@ -202,7 +203,13 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     children: [
                       RefreshIndicator(
                         onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
-                        child: _buildStudentsProductionTab(context, state),
+                        child: _buildStudentsProductionTab(
+                          context,
+                          state,
+                          notifier,
+                          clinics,
+                          isSupervisor,
+                        ),
                       ),
                       RefreshIndicator(
                         onRefresh: () => _refreshAll(isSupervisor: isSupervisor),
@@ -296,50 +303,116 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     );
   }
 
-  Widget _buildStudentsProductionTab(BuildContext context, AcademicState state) {
+  Future<void> _confirmAndClearAllPairs(
+    BuildContext context,
+    AcademicState state,
+    AcademicViewModel notifier,
+    List<Clinic> clinics,
+  ) async {
+    final semester = state.selectedSemester;
+    if (semester == null) return;
+    final clinicId = state.selectedClinicId;
+    final clinicName = clinicId != null
+        ? clinics.where((c) => c.id == clinicId).map((c) => c.name).firstOrNull
+        : null;
+    final scopeDesc = clinicName != null
+        ? 'da clínica "$clinicName" no semestre ${semester.name}'
+        : 'de todas as clínicas no semestre ${semester.name}';
+
+    final confirmed = await _confirmAction(
+      context,
+      title: 'Remover Todos os Vínculos',
+      message:
+          'Deseja remover todos os alunos e duplas vinculados $scopeDesc?\n\n'
+          'Os prontuários e procedimentos já registrados dos pacientes não serão apagados.',
+      confirmLabel: 'Remover Todos',
+    );
+    if (!confirmed || !mounted) return;
+    await _runMutation(
+      () async {
+        await notifier.clearPairs(
+          semesterId: semester.id,
+          clinicId: clinicId,
+        );
+      },
+      successMessage: 'Todos os vínculos removidos com sucesso.',
+    );
+  }
+
+  Widget _buildStudentsProductionTab(
+    BuildContext context,
+    AcademicState state,
+    AcademicViewModel notifier,
+    List<Clinic> clinics,
+    bool isSupervisor,
+  ) {
     final allRows = state.progress?.studentProgress ?? const <StudentGoalProgress>[];
-    final filteredRows = allRows.where((row) {
-      return switch (_bondFilter) {
-        _StudentBondFilter.all => true,
-        _StudentBondFilter.paired => row.isInPair,
-        _StudentBondFilter.individual => !row.isInPair,
-      };
-    }).toList();
+    final individualRows = allRows.where((r) => !r.isInPair).toList();
+    final pairedRows = allRows.where((r) => r.isInPair).toList();
+
+    final effectiveFilter = _hasSelectedBondFilter
+        ? _bondFilter
+        : (individualRows.isEmpty && pairedRows.isNotEmpty
+            ? _StudentBondFilter.paired
+            : _StudentBondFilter.individual);
+
+    final filteredRows = effectiveFilter == _StudentBondFilter.paired ? pairedRows : individualRows;
+    final hasAnyLinks = allRows.isNotEmpty || state.pairs.isNotEmpty;
     final cs = Theme.of(context).colorScheme;
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          'Alunos vinculados às clínicas — clique em um aluno para ver sua produção do plano de tratamento.',
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(
+              width: 440,
+              child: Text(
+                'Alunos vinculados às clínicas — clique em um aluno para ver sua produção do plano de tratamento.',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ),
+            if (isSupervisor && state.selectedSemester != null && hasAnyLinks)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red,
+                  side: const BorderSide(color: Colors.red),
+                ),
+                onPressed: () => _confirmAndClearAllPairs(context, state, notifier, clinics),
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                label: const Text('Remover todos os vínculos'),
+              ),
+          ],
         ),
         const SizedBox(height: 12),
-        if (allRows.isNotEmpty) ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ChoiceChip(
-                label: Text('Todos (${allRows.length})'),
-                selected: _bondFilter == _StudentBondFilter.all,
-                onSelected: (_) => setState(() => _bondFilter = _StudentBondFilter.all),
-              ),
-              ChoiceChip(
-                label: Text('Em Dupla (${allRows.where((r) => r.isInPair).length})'),
-                selected: _bondFilter == _StudentBondFilter.paired,
-                onSelected: (_) => setState(() => _bondFilter = _StudentBondFilter.paired),
-              ),
-              ChoiceChip(
-                label: Text('Individual (${allRows.where((r) => !r.isInPair).length})'),
-                selected: _bondFilter == _StudentBondFilter.individual,
-                onSelected: (_) => setState(() => _bondFilter = _StudentBondFilter.individual),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ChoiceChip(
+              label: Text('Individual (${individualRows.length})'),
+              selected: effectiveFilter == _StudentBondFilter.individual,
+              onSelected: (_) => setState(() {
+                _hasSelectedBondFilter = true;
+                _bondFilter = _StudentBondFilter.individual;
+              }),
+            ),
+            ChoiceChip(
+              label: Text('Dupla (${pairedRows.length})'),
+              selected: effectiveFilter == _StudentBondFilter.paired,
+              onSelected: (_) => setState(() {
+                _hasSelectedBondFilter = true;
+                _bondFilter = _StudentBondFilter.paired;
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
         if (filteredRows.isEmpty)
           Card(
             child: Padding(
@@ -348,7 +421,9 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 child: Text(
                   allRows.isEmpty
                       ? 'Nenhum aluno vinculado a este semestre/clínica. Use a aba "Duplas & Turmas" para vincular alunos ou formar duplas.'
-                      : 'Nenhum aluno encontrado para o filtro selecionado.',
+                      : effectiveFilter == _StudentBondFilter.paired
+                          ? 'Nenhum aluno em dupla para o filtro atual.'
+                          : 'Nenhum aluno individual para o filtro atual.',
                 ),
               ),
             ),
@@ -722,6 +797,16 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     icon: const Icon(Icons.group_add_rounded, size: 18),
                     label: const Text('Nova Dupla'),
                   ),
+                  if (state.pairs.isNotEmpty)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red,
+                        side: const BorderSide(color: Colors.red),
+                      ),
+                      onPressed: () => _confirmAndClearAllPairs(context, state, notifier, clinics),
+                      icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                      label: const Text('Remover todos os vínculos'),
+                    ),
                 ],
               ),
           ],
