@@ -65,6 +65,17 @@ else
   tar -czf "${UPLOADS_TAR}" -C "${WORK_DIR}/empty_uploads" .
 fi
 
+compute_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo "[ERRO] Nem 'sha256sum' nem 'shasum' estão disponíveis no sistema." >&2
+    exit 1
+  fi
+}
+
 # 3. Manifesto com metadados de integridade
 cat > "${WORK_DIR}/manifest.json" <<EOF
 {
@@ -72,8 +83,8 @@ cat > "${WORK_DIR}/manifest.json" <<EOF
   "backupName": "${BACKUP_NAME}",
   "createdAtUtc": "$(date -u +%FT%TZ)",
   "hostname": "$(hostname -f 2>/dev/null || hostname)",
-  "databaseSha256": "$(sha256sum "${DB_DUMP_FILE}" | awk '{print $1}')",
-  "uploadsSha256": "$(sha256sum "${UPLOADS_TAR}" | awk '{print $1}')"
+  "databaseSha256": "$(compute_sha256 "${DB_DUMP_FILE}")",
+  "uploadsSha256": "$(compute_sha256 "${UPLOADS_TAR}")"
 }
 EOF
 
@@ -84,7 +95,7 @@ CHECKSUM_FILE="${ARCHIVE_ENC}.sha256"
 tar -cf - -C "${WORK_DIR}" database.dump uploads.tar.gz manifest.json \
   | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -out "${ARCHIVE_ENC}"
 
-(cd "${BACKUP_DIR}" && sha256sum "$(basename "${ARCHIVE_ENC}")") > "${CHECKSUM_FILE}"
+printf '%s  %s\n' "$(compute_sha256 "${ARCHIVE_ENC}")" "$(basename "${ARCHIVE_ENC}")" > "${CHECKSUM_FILE}"
 chmod 600 "${ARCHIVE_ENC}" "${CHECKSUM_FILE}"
 
 echo "[$(date -u +%FT%TZ)] Backup local gerado: ${ARCHIVE_ENC} ($(du -h "${ARCHIVE_ENC}" | awk '{print $1}'))"

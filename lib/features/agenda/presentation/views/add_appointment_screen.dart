@@ -88,9 +88,10 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
   @override
   void initState() {
     super.initState();
-    _selectedDate = widget.initialDateTime ?? DateTime.now();
-    _startTime = widget.initialDateTime != null
-        ? TimeOfDay.fromDateTime(widget.initialDateTime!)
+    final localInitial = widget.initialDateTime?.toLocal();
+    _selectedDate = localInitial ?? DateTime.now();
+    _startTime = localInitial != null
+        ? TimeOfDay.fromDateTime(localInitial)
         : const TimeOfDay(hour: 8, minute: 0);
 
     if (widget.initialPatientId != null && widget.initialPatientId!.trim().isNotEmpty) {

@@ -15,7 +15,13 @@ import 'package:promt/features/auth/presentation/views/change_password_screen.da
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
+import 'package:intl/intl.dart';
+import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/presentation/views/add_appointment_screen.dart';
+import 'package:promt/features/patients/domain/entities/patient.dart';
+import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
+import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 import 'package:promt/features/users/presentation/views/user_list_screen.dart';
 
 class _TestAuthRepository implements IAuthRepository {
@@ -368,4 +374,89 @@ void main() {
       expect(find.text('Ana Silva / Bruno Costa'), findsOneWidget);
     });
   });
+
+  group('Audit 10-point fixes regression (Flutter)', () {
+    testWidgets('AddAppointmentScreen converts UTC initialDateTime to local date and time', (tester) async {
+      const adminUser = User(
+        id: 'u-admin',
+        name: 'Administrador',
+        email: 'admin@ufma.br',
+        role: UserRole.admin,
+      );
+      final utcSlot = DateTime.utc(2026, 7, 15, 17, 30);
+      final expectedLocal = utcSlot.toLocal();
+      final expectedDateText = DateFormat('dd/MM/yyyy').format(expectedLocal);
+      final expectedTimeText =
+          '${expectedLocal.hour.toString().padLeft(2, '0')}:${expectedLocal.minute.toString().padLeft(2, '0')}';
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, adminUser)),
+            proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+            userManagementRepositoryProvider.overrideWithValue(_TestUserRepo([adminUser])),
+            allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+            patientViewModelProvider.overrideWith((ref) => _NoopPatientViewModel(ref)),
+          ],
+          child: MaterialApp(
+            home: AddAppointmentScreen(
+              initialDateTime: utcSlot,
+              initialPatientId: 'pat-1',
+              initialPatientName: 'Paciente Encaixe',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(expectedDateText), findsOneWidget);
+      expect(find.text(expectedTimeText), findsOneWidget);
+    });
+
+    test('UserManagementViewModel invalidates activeUsersLookupProvider after deleteUser', () async {
+      const adminUser = User(
+        id: 'u-admin',
+        name: 'Administrador',
+        email: 'admin@ufma.br',
+        role: UserRole.admin,
+      );
+      const studentUser = User(
+        id: 'u-stu',
+        name: 'Aluno Cache',
+        email: 'cache@ufma.br',
+        role: UserRole.aluno,
+      );
+      final userRepo = _TestUserRepo([adminUser, studentUser]);
+      final container = ProviderContainer(
+        overrides: [
+          authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, adminUser)),
+          userManagementRepositoryProvider.overrideWithValue(userRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Mantém activeUsersLookupProvider vivo enquanto deleteUser executa
+      final sub = container.listen(activeUsersLookupProvider, (_, __) {});
+      addTearDown(sub.close);
+
+      final before = await container.read(activeUsersLookupProvider.future);
+      expect(before.map((u) => u.id), contains('u-stu'));
+
+      await container.read(userManagementViewModelProvider.notifier).deleteUser('u-stu');
+
+      final after = await container.read(activeUsersLookupProvider.future);
+      expect(after.map((u) => u.id), isNot(contains('u-stu')));
+    });
+  });
+}
+
+class _NoopPatientViewModel extends PatientViewModel {
+  _NoopPatientViewModel(super.ref) {
+    state = const AsyncValue.data(<Patient>[]);
+  }
+
+  @override
+  Future<void> refresh() async {
+    state = const AsyncValue.data(<Patient>[]);
+  }
 }

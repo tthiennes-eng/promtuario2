@@ -2312,7 +2312,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                           '/dashboard/agenda/add',
                           extra: {
                             if (matchedClinic != null) 'clinic': matchedClinic,
-                            'time': freedAppt.startTime,
+                            'time': freedAppt.startTime.toLocal(),
                             'patientId': s.patientId,
                             'patientName': s.patientName,
                           },

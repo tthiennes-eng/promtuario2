@@ -29,11 +29,22 @@ if [[ -z "${BACKUP_PASSPHRASE:-}" ]]; then
   exit 1
 fi
 
+compute_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo "[ERRO] Nem 'sha256sum' nem 'shasum' estão disponíveis no sistema." >&2
+    exit 1
+  fi
+}
+
 CHECKSUM_FILE="${ARCHIVE_ENC}.sha256"
 if [[ -f "${CHECKSUM_FILE}" ]]; then
   echo "[1/4] Verificando integridade SHA-256..."
   EXPECTED_SHA="$(awk 'NR==1 {print $1}' "${CHECKSUM_FILE}")"
-  ACTUAL_SHA="$(sha256sum "${ARCHIVE_ENC}" | awk '{print $1}')"
+  ACTUAL_SHA="$(compute_sha256 "${ARCHIVE_ENC}")"
   if [[ -z "${EXPECTED_SHA}" || "${EXPECTED_SHA}" != "${ACTUAL_SHA}" ]]; then
     echo "[ERRO] Falha na verificação SHA-256! Esperado: ${EXPECTED_SHA}, obtido: ${ACTUAL_SHA}" >&2
     exit 1

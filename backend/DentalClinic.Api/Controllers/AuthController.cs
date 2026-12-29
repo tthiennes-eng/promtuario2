@@ -373,12 +373,11 @@ public class AuthController : ControllerBase
                                 NotificationType.SystemAlert,
                                 user.Id.ToString());
                             await _notificationRepository.AddAsync(notification);
-                            if (_hubContext != null)
-                            {
-                                await _hubContext.Clients
-                                    .Group(ClinicHub.UserGroup(recipient.Id))
-                                    .SendAsync("ReceiveNotification", notification);
-                            }
+                            await ClinicHub.SendToGroupAsync(
+                                _hubContext,
+                                ClinicHub.UserGroup(recipient.Id),
+                                "ReceiveNotification",
+                                notification);
                         }
                     }
                 }

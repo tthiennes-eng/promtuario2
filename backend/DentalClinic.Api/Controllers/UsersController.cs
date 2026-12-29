@@ -115,7 +115,7 @@ public class UsersController : ControllerBase
             canViewSensitiveInfo ? u.EmailAddress.Value : string.Empty,
             (u.Roles.FirstOrDefault() != default ? u.Roles.First() : u.Role).ToString(),
             u.IsActive,
-            u.MustChangePassword
+            canViewSensitiveInfo && u.MustChangePassword
         ));
 
         return Ok(userDtos);
@@ -141,7 +141,7 @@ public class UsersController : ControllerBase
             canViewSensitiveInfo ? user.EmailAddress.Value : string.Empty,
             (user.Roles.FirstOrDefault() != default ? user.Roles.First() : user.Role).ToString(),
             user.IsActive,
-            user.MustChangePassword));
+            canViewSensitiveInfo && user.MustChangePassword));
     }
 
     /// <summary>

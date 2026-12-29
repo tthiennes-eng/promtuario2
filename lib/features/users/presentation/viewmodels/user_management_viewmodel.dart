@@ -69,18 +69,21 @@ class UserManagementViewModel extends StateNotifier<AsyncValue<List<User>>> {
 
   Future<void> createUser(User user, String password) async {
     await ref.read(userManagementRepositoryProvider).createUser(user, password);
+    ref.invalidate(activeUsersLookupProvider);
     if (!mounted) return;
     await _loadCurrentFilters(showLoading: false);
   }
 
   Future<void> toggleStatus(String userId, bool active) async {
     await ref.read(userManagementRepositoryProvider).toggleUserStatus(userId, active);
+    ref.invalidate(activeUsersLookupProvider);
     if (!mounted) return;
     await _loadCurrentFilters(showLoading: false);
   }
 
   Future<void> updateRole(String userId, UserRole role) async {
     await ref.read(userManagementRepositoryProvider).updateUserRole(userId, role);
+    ref.invalidate(activeUsersLookupProvider);
     if (!mounted) return;
     await _loadCurrentFilters(showLoading: false);
   }
@@ -96,6 +99,7 @@ class UserManagementViewModel extends StateNotifier<AsyncValue<List<User>>> {
 
   Future<void> deleteUser(String userId) async {
     await ref.read(userManagementRepositoryProvider).deleteUser(userId);
+    ref.invalidate(activeUsersLookupProvider);
     if (!mounted) return;
     await _loadCurrentFilters(showLoading: false);
   }

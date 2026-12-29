@@ -192,7 +192,7 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
             OutlinedButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: tempPassword));
-                if (dialogCtx.mounted) {
+                if (mounted) {
                   ScaffoldMessenger.of(this.context).showSnackBar(
                     const SnackBar(
                       content: Text('Senha temporária copiada para a área de transferência.'),

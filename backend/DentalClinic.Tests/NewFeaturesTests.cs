@@ -776,4 +776,281 @@ public class NewFeaturesTests
         apptCtrl.WithUser("Student", stuC.Id, stuC.Name);
         Assert.IsType<ForbidResult>(await apptCtrl.GetById(appt.Id));
     }
+
+    // ==================== 8. REGRESSÃO DA VARREDURA (10 PONTOS) ====================
+
+    private sealed class CapturingDistributedBus : IDistributedRealtimeBus
+    {
+        public List<(string Group, string Method)> Events { get; } = new();
+
+        public Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default)
+        {
+            Events.Add((groupName, method));
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task UsersController_GetAndGetById_RedactsMustChangePasswordForNonPrivilegedRoles()
+    {
+        var userRepo = new InMemoryUserRepo();
+        var hasher = new StubHasher();
+        var admin = User.Create("Admin", "admin.red@ufma.br", "", null, null, null, UserRole.Admin);
+        var student = User.Create("Aluno Consulta", "consulta@ufma.br", "", null, null, null, UserRole.Student);
+        var target = User.Create("Usuario Temp", "temp.red@ufma.br", "", null, null, null, UserRole.Professor);
+        target.RequirePasswordChange(hasher.HashPassword("TempPass@999"));
+        await userRepo.AddAsync(admin);
+        await userRepo.AddAsync(student);
+        await userRepo.AddAsync(target);
+
+        var ctrl = new UsersController(userRepo, hasher, NullLogger<UsersController>.Instance);
+
+        // Aluno consultando lista e GetById de terceiros NÃO vê MustChangePassword nem e-mail
+        ctrl.WithUser("Student", student.Id, student.Name);
+        var listOk = Assert.IsType<OkObjectResult>(await ctrl.Get());
+        var listDtos = Assert.IsAssignableFrom<IEnumerable<UserDto>>(listOk.Value).ToList();
+        var targetFromList = Assert.Single(listDtos, d => d.Id == target.Id);
+        Assert.False(targetFromList.MustChangePassword);
+        Assert.Equal(string.Empty, targetFromList.Email);
+
+        var byIdStudentOk = Assert.IsType<OkObjectResult>(await ctrl.GetById(target.Id));
+        var byIdStudentDto = Assert.IsType<UserDto>(byIdStudentOk.Value);
+        Assert.False(byIdStudentDto.MustChangePassword);
+
+        // Próprio usuário vê seu próprio MustChangePassword = true em GetById
+        ctrl.WithUser("Professor", target.Id, target.Name);
+        var byIdSelfOk = Assert.IsType<OkObjectResult>(await ctrl.GetById(target.Id));
+        var byIdSelfDto = Assert.IsType<UserDto>(byIdSelfOk.Value);
+        Assert.True(byIdSelfDto.MustChangePassword);
+
+        // Admin vê MustChangePassword = true na listagem
+        ctrl.WithUser("Admin", admin.Id, admin.Name);
+        var listAdminOk = Assert.IsType<OkObjectResult>(await ctrl.Get());
+        var listAdminDtos = Assert.IsAssignableFrom<IEnumerable<UserDto>>(listAdminOk.Value).ToList();
+        Assert.True(Assert.Single(listAdminDtos, d => d.Id == target.Id).MustChangePassword);
+    }
+
+    [Fact]
+    public async Task AcademicController_CreateAndUpdatePair_RejectsDuplicateActivePairsIncludingSwapped()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinic = Clinic.CreateBasic("Clínica I", "Geral", 6, 8, 18);
+        var stuA = User.Create("Aluno A", "dup.a@ufma.br", "", null, null, null, UserRole.Student);
+        var stuB = User.Create("Aluno B", "dup.b@ufma.br", "", null, null, null, UserRole.Student);
+        var stuC = User.Create("Aluno C", "dup.c@ufma.br", "", null, null, null, UserRole.Student);
+        db.Clinics.Add(clinic);
+        db.Users.AddRange(stuA, stuB, stuC);
+        await db.SaveChangesAsync();
+
+        var sem = AcademicSemester.Create("2026.2", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(90), isActive: true);
+        await academicRepo.AddSemesterAsync(sem);
+
+        var ctrl = new AcademicController(
+            academicRepo,
+            new ClinicRepository(db),
+            new UserRepository(db),
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db),
+            new InMemoryAppointmentRepo(),
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        var first = Assert.IsType<ObjectResult>(await ctrl.CreatePair(new SaveStudentPairRequest(sem.Id, clinic.Id, "Turma A", stuA.Id, stuB.Id)));
+        Assert.Equal(201, first.StatusCode);
+
+        // Mesma ordem -> 409 Conflict
+        Assert.IsType<ConflictObjectResult>(await ctrl.CreatePair(new SaveStudentPairRequest(sem.Id, clinic.Id, "Turma A", stuA.Id, stuB.Id)));
+
+        // Ordem invertida (B, A) -> 409 Conflict
+        Assert.IsType<ConflictObjectResult>(await ctrl.CreatePair(new SaveStudentPairRequest(sem.Id, clinic.Id, "Turma B", stuB.Id, stuA.Id)));
+
+        // Dupla diferente (A, C) -> 201, mas tentar atualizar para (B, A) -> 409 Conflict
+        var second = Assert.IsType<ObjectResult>(await ctrl.CreatePair(new SaveStudentPairRequest(sem.Id, clinic.Id, "Turma A", stuA.Id, stuC.Id)));
+        Assert.Equal(201, second.StatusCode);
+        using var secondDoc = JsonDocument.Parse(JsonSerializer.Serialize(second.Value));
+        var secondId = secondDoc.RootElement.GetProperty("id").GetGuid();
+
+        Assert.IsType<ConflictObjectResult>(await ctrl.UpdatePair(secondId, new SaveStudentPairRequest(sem.Id, clinic.Id, "Turma A", stuB.Id, stuA.Id, IsActive: true)));
+    }
+
+    [Fact]
+    public async Task AcademicController_GoalsProgress_NormalizesAccents_PreventsCrossClinicLeak_AndIncludesBrazilEndOfDay()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicDent = Clinic.CreateBasic("Dentística", "Restauradora", 6, 8, 18);
+        var clinicEndo = Clinic.CreateBasic("Endodontia", "Canal", 6, 8, 18);
+        var stuA = User.Create("Clara Lima", "clara@ufma.br", "", null, null, null, UserRole.Student);
+        var prof = User.Create("Prof. André", "andre@ufma.br", "", null, null, null, UserRole.Professor);
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Multi-Clínica",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1991, 4, 12, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Clinics.AddRange(clinicDent, clinicEndo);
+        db.Users.AddRange(stuA, prof);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        // Semestre com EndDate meia-noite UTC (2026-06-30): último dia em BRT vai até 2026-07-01T02:59:59Z
+        var startUtc = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc);
+        var endUtc = new DateTime(2026, 6, 30, 0, 0, 0, DateTimeKind.Utc);
+        var semester = AcademicSemester.Create("2026.1", startUtc, endUtc, isActive: true);
+        await academicRepo.AddSemesterAsync(semester);
+
+        var pairDent = StudentPair.Create(semester.Id, clinicDent.Id, "Turma A", stuA.Id, null, "Clara Lima");
+        await academicRepo.AddPairAsync(pairDent);
+
+        // Meta com acento ("Restauração") + meta geral ("*") na Dentística
+        await academicRepo.AddGoalAsync(AcademicGoal.Create(semester.Id, clinicDent.Id, "Restauração", 1));
+        await academicRepo.AddGoalAsync(AcademicGoal.Create(semester.Id, clinicDent.Id, "*", 2));
+
+        // Plano pertencente a stuA contendo 2 itens concluídos:
+        // 1) "Restauracao Resina" (SEM acento) concluído às 22:30 BRT do último dia (01:30Z do dia 01/07) -> tagueado na Dentística
+        // 2) "Endodontia Molar" tagueado na Endodontia -> NÃO pode vazar para a Dentística!
+        var lastDayEveningBrtInUtc = new DateTime(2026, 7, 1, 1, 30, 0, DateTimeKind.Utc);
+        var plan = TreatmentPlan.Create(patient.Id, stuA.Id, "Plano Integrado", pairDent.DisplayName);
+        var itemRest = TreatmentItem.Create(plan.Id, Guid.NewGuid(), "Restauracao Resina", 0m, 11, null);
+        itemRest.UpdateStatus(TreatmentItemStatus.Completed);
+        itemRest.UpdatedAt = lastDayEveningBrtInUtc;
+        var itemEndo = TreatmentItem.Create(plan.Id, Guid.NewGuid(), "Endodontia Molar", 0m, 16, null);
+        itemEndo.UpdateStatus(TreatmentItemStatus.Completed);
+        itemEndo.UpdatedAt = new DateTime(2026, 5, 10, 15, 0, 0, DateTimeKind.Utc);
+        plan.Items.Add(itemRest);
+        plan.Items.Add(itemEndo);
+        db.TreatmentPlans.Add(plan);
+
+        var evoDent = Evolution.Create(patient.Id, stuA.Id, prof.Id, clinicDent.Id, $"Restauracao realizada [item:{itemRest.Id}]", pairDent.DisplayName);
+        evoDent.CreatedAt = lastDayEveningBrtInUtc;
+        evoDent.Sign(prof.Id);
+
+        var evoEndo = Evolution.Create(patient.Id, stuA.Id, prof.Id, clinicEndo.Id, $"Canal obturado [item:{itemEndo.Id}]", pairDent.DisplayName);
+        evoEndo.CreatedAt = new DateTime(2026, 5, 10, 16, 0, 0, DateTimeKind.Utc);
+        evoEndo.Sign(prof.Id);
+
+        db.Evolutions.AddRange(evoDent, evoEndo);
+        await db.SaveChangesAsync();
+
+        var ctrl = new AcademicController(
+            academicRepo,
+            new ClinicRepository(db),
+            new UserRepository(db),
+            new TreatmentPlanRepository(db),
+            new ProntuarioRepository(db),
+            new InMemoryAppointmentRepo(),
+            NullLogger<AcademicController>.Instance).WithUser("Coordinator");
+
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.GetGoalsProgress(semester.Id, clinicDent.Id));
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
+        var row = doc.RootElement.GetProperty("pairProgress")[0];
+
+        // Apenas 1 procedimento validado na Dentística (sem vazar o item da Endodontia)
+        Assert.Equal(1, row.GetProperty("validatedProceduresTotal").GetInt32());
+        var items = row.GetProperty("items").EnumerateArray().ToList();
+        var restGoal = Assert.Single(items, x => x.GetProperty("procedureName").GetString() == "Restauração");
+        Assert.Equal(1, restGoal.GetProperty("completedCount").GetInt32());
+        Assert.True(restGoal.GetProperty("isMet").GetBoolean());
+    }
+
+    [Fact]
+    public void RedisEndpointConfig_ParsesAclUsernameAndBuildsCorrectAuthCommand()
+    {
+        var aclUri = RedisEndpointConfig.Parse("redis://siguser:s3cr%21et@redis.local:6380");
+        Assert.Equal("redis.local", aclUri.Host);
+        Assert.Equal(6380, aclUri.Port);
+        Assert.Equal("siguser", aclUri.Username);
+        Assert.Equal("s3cr!et", aclUri.Password);
+        Assert.Equal(new[] { "AUTH", "siguser", "s3cr!et" }, RedisRateLimitStore.BuildAuthCommand(aclUri));
+
+        var passOnlyUri = RedisEndpointConfig.Parse("redis://:onlypass@redis.local:6379");
+        Assert.Null(passOnlyUri.Username);
+        Assert.Equal("onlypass", passOnlyUri.Password);
+        Assert.Equal(new[] { "AUTH", "onlypass" }, RedisRateLimitStore.BuildAuthCommand(passOnlyUri));
+
+        var kvAcl = RedisEndpointConfig.Parse("redis.local:6379,user=svc,password=p@ss");
+        Assert.Equal("svc", kvAcl.Username);
+        Assert.Equal("p@ss", kvAcl.Password);
+        Assert.Equal(new[] { "AUTH", "svc", "p@ss" }, RedisRateLimitStore.BuildAuthCommand(kvAcl));
+    }
+
+    [Fact]
+    public async Task AuthController_ForgotPassword_PublishesNotificationThroughDistributedBus()
+    {
+        var userRepo = new InMemoryUserRepo();
+        var admin = User.Create("Admin Alerta", "admin.alerta@ufma.br", "", null, null, null, UserRole.Admin);
+        var student = User.Create("Aluno Esquecido", "esquecido@ufma.br", "", null, null, null, UserRole.Student);
+        await userRepo.AddAsync(admin);
+        await userRepo.AddAsync(student);
+
+        using var db = TestHelpers.CreateInMemoryDb();
+        var notifRepo = new NotificationRepository(db);
+        var bus = new CapturingDistributedBus();
+        DentalClinic.Api.Hubs.ClinicHub.ConfigureDistributedBus(bus);
+        try
+        {
+            var authService = new AuthService(
+                userRepo,
+                new TrackingUserSessionRepo(),
+                new StubTokenService(),
+                new StubHasher(),
+                NullLogger<AuthService>.Instance);
+
+            var ctrl = new AuthController(
+                authService,
+                userRepo,
+                NullLogger<AuthController>.Instance,
+                notificationRepository: notifRepo,
+                hubContext: null,
+                rateLimitStore: new InMemoryRateLimitStore())
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+
+            var res = await ctrl.ForgotPassword(new ForgotPasswordRequest(student.EmailAddress.Value));
+            Assert.IsType<OkObjectResult>(res);
+            Assert.Contains(bus.Events, e =>
+                e.Group == DentalClinic.Api.Hubs.ClinicHub.UserGroup(admin.Id) &&
+                e.Method == "ReceiveNotification");
+        }
+        finally
+        {
+            DentalClinic.Api.Hubs.ClinicHub.ConfigureDistributedBus(null);
+        }
+    }
+
+    [Fact]
+    public async Task S3CompatibleStorageService_OpenReadAsync_SupportsByteArrayReadAsyncAndCopyToAsync()
+    {
+        var content = Encoding.UTF8.GetBytes("conteudo-exame-clinico-s3");
+        var handler = new CapturingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(content)
+        });
+        var s3Cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Storage:S3:Bucket"] = "sigodonto-test",
+            ["Storage:S3:Endpoint"] = "https://minio.local:9000",
+            ["Storage:S3:Region"] = "us-east-1",
+            ["Storage:S3:AccessKey"] = "AKIAIOSFODNN7EXAMPLE",
+            ["Storage:S3:SecretKey"] = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        }).Build();
+        using var http = new HttpClient(handler);
+        var s3 = new S3CompatibleStorageService(s3Cfg, http);
+
+        await using var stream1 = await s3.OpenReadAsync("s3://sigodonto-test/anexos/exame.pdf");
+        Assert.NotNull(stream1);
+        var buf = new byte[content.Length];
+        var read = await stream1!.ReadAsync(buf, 0, buf.Length, CancellationToken.None);
+        Assert.Equal(content.Length, read);
+        Assert.Equal(content, buf);
+
+        await using var stream2 = await s3.OpenReadAsync("s3://sigodonto-test/anexos/exame.pdf");
+        Assert.NotNull(stream2);
+        await using var dest = new MemoryStream();
+        await stream2!.CopyToAsync(dest, 1024, CancellationToken.None);
+        Assert.Equal(content, dest.ToArray());
+    }
 }

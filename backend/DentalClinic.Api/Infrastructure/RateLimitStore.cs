@@ -193,6 +193,14 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     private const string AtomicIncrExpireLua =
         "local c = redis.call('INCR', KEYS[1]); if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; return c";
 
+    public static string[]? BuildAuthCommand(RedisEndpointConfig config)
+    {
+        if (string.IsNullOrEmpty(config.Password)) return null;
+        return !string.IsNullOrEmpty(config.Username)
+            ? new[] { "AUTH", config.Username, config.Password }
+            : new[] { "AUTH", config.Password };
+    }
+
     private async Task<long> ExecuteIncrWithTtlAsync(string redisKey, long windowMs, CancellationToken cancellationToken)
     {
         using var client = new TcpClient();
@@ -201,9 +209,10 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
 
         await using var stream = client.GetStream();
-        if (!string.IsNullOrEmpty(_config.Password))
+        var authCmd = BuildAuthCommand(_config);
+        if (authCmd != null)
         {
-            await WriteRespCommandAsync(stream, new[] { "AUTH", _config.Password }, timeoutCts.Token);
+            await WriteRespCommandAsync(stream, authCmd, timeoutCts.Token);
             _ = await ReadRespLineAsync(stream, timeoutCts.Token);
         }
 
@@ -226,9 +235,10 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
 
         await using var stream = client.GetStream();
-        if (!string.IsNullOrEmpty(_config.Password))
+        var authCmd = BuildAuthCommand(_config);
+        if (authCmd != null)
         {
-            await WriteRespCommandAsync(stream, new[] { "AUTH", _config.Password }, timeoutCts.Token);
+            await WriteRespCommandAsync(stream, authCmd, timeoutCts.Token);
             _ = await ReadRespLineAsync(stream, timeoutCts.Token);
         }
 
@@ -301,7 +311,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     }
 }
 
-public sealed record RedisEndpointConfig(string Host, int Port, string? Password)
+public sealed record RedisEndpointConfig(string Host, int Port, string? Password, string? Username = null)
 {
     public static RedisEndpointConfig Parse(string connectionString)
     {
@@ -309,30 +319,46 @@ public sealed record RedisEndpointConfig(string Host, int Port, string? Password
         if (trimmed.StartsWith("redis://", StringComparison.OrdinalIgnoreCase) &&
             Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
         {
+            string? user = null;
             string? pass = null;
             if (!string.IsNullOrEmpty(uri.UserInfo))
             {
                 var idx = uri.UserInfo.IndexOf(':');
-                pass = idx >= 0 ? Uri.UnescapeDataString(uri.UserInfo[(idx + 1)..]) : Uri.UnescapeDataString(uri.UserInfo);
+                if (idx >= 0)
+                {
+                    var rawUser = uri.UserInfo[..idx];
+                    if (!string.IsNullOrEmpty(rawUser))
+                        user = Uri.UnescapeDataString(rawUser);
+                    pass = Uri.UnescapeDataString(uri.UserInfo[(idx + 1)..]);
+                }
+                else
+                {
+                    pass = Uri.UnescapeDataString(uri.UserInfo);
+                }
             }
-            return new RedisEndpointConfig(uri.Host, uri.Port > 0 ? uri.Port : 6379, pass);
+            return new RedisEndpointConfig(uri.Host, uri.Port > 0 ? uri.Port : 6379, pass, user);
         }
 
         var parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var hostPort = parts[0];
+        string? username = null;
         string? password = null;
         for (var i = 1; i < parts.Length; i++)
         {
             if (parts[i].StartsWith("password=", StringComparison.OrdinalIgnoreCase))
                 password = parts[i]["password=".Length..];
+            else if (parts[i].StartsWith("user=", StringComparison.OrdinalIgnoreCase))
+                username = parts[i]["user=".Length..];
+            else if (parts[i].StartsWith("username=", StringComparison.OrdinalIgnoreCase))
+                username = parts[i]["username=".Length..];
         }
 
         var colonIdx = hostPort.LastIndexOf(':');
         if (colonIdx > 0 && int.TryParse(hostPort[(colonIdx + 1)..], out var parsedPort))
         {
-            return new RedisEndpointConfig(hostPort[..colonIdx], parsedPort, password);
+            return new RedisEndpointConfig(hostPort[..colonIdx], parsedPort, password, username);
         }
-        return new RedisEndpointConfig(hostPort, 6379, password);
+        return new RedisEndpointConfig(hostPort, 6379, password, username);
     }
 }
 
@@ -379,9 +405,10 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
             await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
             await using var stream = client.GetStream();
-            if (!string.IsNullOrEmpty(_config.Password))
+            var authCmd = RedisRateLimitStore.BuildAuthCommand(_config);
+            if (authCmd != null)
             {
-                await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "AUTH", _config.Password }, timeoutCts.Token);
+                await RedisRateLimitStore.WriteRespCommandAsync(stream, authCmd, timeoutCts.Token);
                 _ = await RedisRateLimitStore.ReadRespLineAsync(stream, timeoutCts.Token);
             }
             await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "PUBLISH", ChannelName, envelope }, timeoutCts.Token);
@@ -402,9 +429,10 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                 using var client = new TcpClient();
                 await client.ConnectAsync(_config.Host, _config.Port, stoppingToken);
                 await using var stream = client.GetStream();
-                if (!string.IsNullOrEmpty(_config.Password))
+                var authCmd = RedisRateLimitStore.BuildAuthCommand(_config);
+                if (authCmd != null)
                 {
-                    await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "AUTH", _config.Password }, stoppingToken);
+                    await RedisRateLimitStore.WriteRespCommandAsync(stream, authCmd, stoppingToken);
                     _ = await RedisRateLimitStore.ReadRespLineAsync(stream, stoppingToken);
                 }
 
@@ -422,7 +450,17 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                     if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("{", StringComparison.Ordinal))
                         continue;
 
-                    var msg = JsonSerializer.Deserialize<BackplaneMessage>(line);
+                    BackplaneMessage? msg;
+                    try
+                    {
+                        msg = JsonSerializer.Deserialize<BackplaneMessage>(line);
+                    }
+                    catch (JsonException ex)
+                    {
+                        _logger.LogWarning(ex, "Mensagem JSON inválida ignorada no canal Redis Pub/Sub {Channel}.", ChannelName);
+                        continue;
+                    }
+
                     if (msg == null || msg.InstanceId == _instanceId || string.IsNullOrWhiteSpace(msg.GroupName))
                         continue;
 

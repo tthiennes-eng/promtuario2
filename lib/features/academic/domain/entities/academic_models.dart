@@ -1,4 +1,4 @@
-/// Entidades de domínio da Gestão Acadêmica (Semestres Letivos, Duplas/Turmas e Metas de Produção).
+// Entidades de domínio da Gestão Acadêmica (Semestres Letivos, Duplas/Turmas e Metas de Produção).
 
 class AcademicSemester {
   final String id;

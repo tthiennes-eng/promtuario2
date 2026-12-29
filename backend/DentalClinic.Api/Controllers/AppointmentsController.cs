@@ -984,13 +984,40 @@ public class AppointmentsController : ControllerBase
         if (studentId == Guid.Empty || patientId == Guid.Empty) return;
         try
         {
-            var remainingAppts = await _appointmentRepository.GetByPatientIdAsync(patientId);
-            var stillLinked = remainingAppts.Any(a =>
-                a.StudentId == studentId &&
-                DentalClinic.Api.Infrastructure.PatientAccessGuard.IsGrantingAppointmentStatus(a.Status));
-            if (!stillLinked)
+            var candidates = new HashSet<Guid> { studentId };
+            if (_academicRepository != null)
             {
-                await ClinicHub.RevokePatientGroupForUserAsync(_hubContext, studentId, patientId);
+                var partners = await _academicRepository.GetActivePartnerStudentIdsAsync(studentId);
+                foreach (var partnerId in partners)
+                {
+                    if (partnerId != Guid.Empty) candidates.Add(partnerId);
+                }
+            }
+
+            var remainingAppts = (await _appointmentRepository.GetByPatientIdAsync(patientId)).ToList();
+            var evolutions = _prontuarioRepository != null
+                ? (await _prontuarioRepository.GetEvolutionHistoryAsync(patientId)).ToList()
+                : null;
+            var plans = _treatmentPlanRepository != null
+                ? (await _treatmentPlanRepository.GetAllByPatientIdAsync(patientId)).ToList()
+                : null;
+
+            foreach (var candidateId in candidates)
+            {
+                var eligibleIds = await GetEligibleStudentIdsAsync(candidateId);
+                var stillLinkedByAppt = remainingAppts.Any(a =>
+                    a.StudentId.HasValue &&
+                    eligibleIds.Contains(a.StudentId.Value) &&
+                    DentalClinic.Api.Infrastructure.PatientAccessGuard.IsGrantingAppointmentStatus(a.Status));
+                if (stillLinkedByAppt) continue;
+
+                var stillLinkedByEvo = evolutions != null && evolutions.Any(e => eligibleIds.Contains(e.StudentId));
+                if (stillLinkedByEvo) continue;
+
+                var stillLinkedByPlan = plans != null && plans.Any(p => eligibleIds.Contains(p.CreatedByUserId));
+                if (stillLinkedByPlan) continue;
+
+                await ClinicHub.RevokePatientGroupForUserAsync(_hubContext, candidateId, patientId);
             }
         }
         catch (Exception ex)
