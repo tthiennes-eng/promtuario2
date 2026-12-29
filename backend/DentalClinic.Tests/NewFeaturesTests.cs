@@ -1397,4 +1397,158 @@ public class NewFeaturesTests
         var plain = RedisEndpointConfig.Parse("redis://localhost:6379");
         Assert.False(plain.UseTls);
     }
+
+    // ==================== 11. REGRESSÃO CLINICHUB BACKPLANE & MUSTCHANGEPASSWORD ====================
+
+    private sealed class MiniHubCallerContext : Microsoft.AspNetCore.SignalR.HubCallerContext
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Dictionary<object, object?> _items = new();
+        private readonly Microsoft.AspNetCore.Http.Features.IFeatureCollection _features =
+            new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+
+        public MiniHubCallerContext(string connectionId, ClaimsPrincipal user)
+        {
+            ConnectionId = connectionId;
+            User = user;
+        }
+
+        public bool Aborted { get; private set; }
+        public override string ConnectionId { get; }
+        public override string? UserIdentifier => User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        public override ClaimsPrincipal? User { get; }
+        public override IDictionary<object, object?> Items => _items;
+        public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features => _features;
+        public override CancellationToken ConnectionAborted => _cts.Token;
+
+        public override void Abort()
+        {
+            Aborted = true;
+            if (!_cts.IsCancellationRequested) _cts.Cancel();
+        }
+    }
+
+    private sealed class MiniGroupManager : Microsoft.AspNetCore.SignalR.IGroupManager
+    {
+        public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ClinicHub_Revocations_PropagateThroughDistributedBus_AndDispatchRevokesRemoteReplica()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var prof = User.Create("Prof Backplane", "bp.prof@ufma.br", "", null, null, null, UserRole.Professor);
+        var session = UserSession.Create(prof.Id, "bp-refresh-token", 7, "127.0.0.1");
+        db.Users.Add(prof);
+        db.UserSessions.Add(session);
+        await db.SaveChangesAsync();
+
+        var bus = new CapturingDistributedBus();
+        DentalClinic.Api.Hubs.ClinicHub.ConfigureDistributedBus(bus);
+        try
+        {
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, prof.Id.ToString()),
+                new Claim(ClaimTypes.Role, "Professor"),
+                new Claim("sid", session.Id.ToString())
+            }, "TestAuth"));
+
+            // 1) RevokeUserConnectionsAsync publica evento de controle no backplane e aborta conexão local
+            var ctxLocal = new MiniHubCallerContext($"conn-bp-local-{Guid.NewGuid():N}", principal);
+            var hubLocal = new DentalClinic.Api.Hubs.ClinicHub(
+                new AppointmentRepository(db),
+                new ProntuarioRepository(db),
+                new TreatmentPlanRepository(db),
+                new UserRepository(db),
+                new UserSessionRepository(db))
+            {
+                Context = ctxLocal,
+                Groups = new MiniGroupManager()
+            };
+            await hubLocal.OnConnectedAsync();
+            Assert.False(ctxLocal.Aborted);
+
+            await DentalClinic.Api.Hubs.ClinicHub.RevokeUserConnectionsAsync(null, prof.Id);
+            Assert.True(ctxLocal.Aborted);
+            Assert.Contains(bus.Events, e => e.Group == "__control__" && e.Method == "__revoke_user");
+
+            // 2) Réplica remota recebendo mensagem de controle via Redis Pub/Sub aborta sua própria conexão
+            var ctxRemote = new MiniHubCallerContext($"conn-bp-remote-{Guid.NewGuid():N}", principal);
+            var hubRemote = new DentalClinic.Api.Hubs.ClinicHub(
+                new AppointmentRepository(db),
+                new ProntuarioRepository(db),
+                new TreatmentPlanRepository(db),
+                new UserRepository(db),
+                new UserSessionRepository(db))
+            {
+                Context = ctxRemote,
+                Groups = new MiniGroupManager()
+            };
+            await hubRemote.OnConnectedAsync();
+            Assert.False(ctxRemote.Aborted);
+
+            var payload = JsonSerializer.SerializeToElement(new { userId = prof.Id });
+            await RedisSignalRBackplaneService.DispatchBackplaneMessageAsync(null, "__control__", "__revoke_user", payload);
+            Assert.True(ctxRemote.Aborted);
+
+            // 3) Revogações de grupo de paciente também propagam pelo backplane
+            var patientId = Guid.NewGuid();
+            await DentalClinic.Api.Hubs.ClinicHub.RevokePatientGroupForUserAsync(null, prof.Id, patientId);
+            await DentalClinic.Api.Hubs.ClinicHub.RevokePatientGroupAllAsync(null, patientId);
+            Assert.Contains(bus.Events, e => e.Group == "__control__" && e.Method == "__revoke_patient_user");
+            Assert.Contains(bus.Events, e => e.Group == "__control__" && e.Method == "__revoke_patient_all");
+        }
+        finally
+        {
+            DentalClinic.Api.Hubs.ClinicHub.ConfigureDistributedBus(null);
+        }
+    }
+
+    [Fact]
+    public async Task ClinicHub_ValidateActiveConnection_BlocksUserWithMustChangePassword()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var user = User.Create("Prof Temp Pass", "temp.hub@ufma.br", "", null, null, null, UserRole.Professor);
+        user.RequirePasswordChange("hashed-temp");
+        var session = UserSession.Create(user.Id, "hub-temp-refresh", 7, "127.0.0.1");
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Hub",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Users.Add(user);
+        db.UserSessions.Add(session);
+        db.Patients.Add(patient);
+        await db.SaveChangesAsync();
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Role, "Professor"),
+            new Claim("sid", session.Id.ToString())
+        }, "TestAuth"));
+        var ctx = new MiniHubCallerContext($"conn-mustpw-{Guid.NewGuid():N}", principal);
+        var hub = new DentalClinic.Api.Hubs.ClinicHub(
+            new AppointmentRepository(db),
+            new ProntuarioRepository(db),
+            new TreatmentPlanRepository(db),
+            new UserRepository(db),
+            new UserSessionRepository(db),
+            patientRepository: new PatientRepository(db))
+        {
+            Context = ctx,
+            Groups = new MiniGroupManager()
+        };
+
+        await Assert.ThrowsAsync<Microsoft.AspNetCore.SignalR.HubException>(
+            () => hub.JoinPatientGroup(patient.Id.ToString()));
+        Assert.True(ctx.Aborted);
+    }
 }

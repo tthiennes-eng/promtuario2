@@ -139,11 +139,23 @@ public class ClinicHub : Hub
         }
     }
 
+    internal const string ControlGroup = "__control__";
+    internal const string ControlRevokeUserMethod = "__revoke_user";
+    internal const string ControlRevokePatientUserMethod = "__revoke_patient_user";
+    internal const string ControlRevokePatientAllMethod = "__revoke_patient_all";
+
     /// <summary>
     /// Remove imediatamente todas as conexões SignalR ativas de um usuário de todos os grupos
-    /// e encerra suas conexões WebSocket/SSE (usado em logout, desativação, replay de token ou alteração de papel).
+    /// e encerra suas conexões WebSocket/SSE nesta instância e nas demais réplicas via backplane Redis.
     /// </summary>
     public static async Task RevokeUserConnectionsAsync(IHubContext<ClinicHub>? hubContext, Guid userId)
+    {
+        if (userId == Guid.Empty) return;
+        await RevokeUserConnectionsLocalAsync(hubContext, userId);
+        await _distributedBus.PublishGroupEventAsync(ControlGroup, ControlRevokeUserMethod, new { userId });
+    }
+
+    internal static async Task RevokeUserConnectionsLocalAsync(IHubContext<ClinicHub>? hubContext, Guid userId)
     {
         if (userId == Guid.Empty) return;
         var userConnections = TakeUserConnections(userId);
@@ -179,9 +191,16 @@ public class ClinicHub : Hub
 
     /// <summary>
     /// Remove imediatamente todas as conexões ativas de um usuário específico do grupo `patient_{patientId}`
-    /// (usado quando um aluno perde vínculo com o paciente por cancelamento ou reatribuição de agendamento).
+    /// nesta instância e nas demais réplicas via backplane Redis.
     /// </summary>
     public static async Task RevokePatientGroupForUserAsync(IHubContext<ClinicHub>? hubContext, Guid userId, Guid patientId)
+    {
+        if (userId == Guid.Empty || patientId == Guid.Empty) return;
+        await RevokePatientGroupForUserLocalAsync(hubContext, userId, patientId);
+        await _distributedBus.PublishGroupEventAsync(ControlGroup, ControlRevokePatientUserMethod, new { userId, patientId });
+    }
+
+    internal static async Task RevokePatientGroupForUserLocalAsync(IHubContext<ClinicHub>? hubContext, Guid userId, Guid patientId)
     {
         if (userId == Guid.Empty || patientId == Guid.Empty) return;
         var groupName = PatientGroup(patientId);
@@ -217,9 +236,16 @@ public class ClinicHub : Hub
 
     /// <summary>
     /// Remove todas as conexões ativas de qualquer usuário do grupo `patient_{patientId}`
-    /// (usado na anonimização LGPD do paciente).
+    /// nesta instância e nas demais réplicas via backplane Redis (usado na anonimização LGPD do paciente).
     /// </summary>
     public static async Task RevokePatientGroupAllAsync(IHubContext<ClinicHub>? hubContext, Guid patientId)
+    {
+        if (patientId == Guid.Empty) return;
+        await RevokePatientGroupAllLocalAsync(hubContext, patientId);
+        await _distributedBus.PublishGroupEventAsync(ControlGroup, ControlRevokePatientAllMethod, new { patientId });
+    }
+
+    internal static async Task RevokePatientGroupAllLocalAsync(IHubContext<ClinicHub>? hubContext, Guid patientId)
     {
         if (patientId == Guid.Empty) return;
         var groupName = PatientGroup(patientId);
@@ -357,6 +383,11 @@ public class ClinicHub : Hub
             {
                 Context.Abort();
                 throw new HubException("Usuário inativo ou inexistente.");
+            }
+            if (user.MustChangePassword)
+            {
+                Context.Abort();
+                throw new HubException("É obrigatório alterar sua senha temporária antes de acessar o sistema.");
             }
 
             if (requireClinicalRole)

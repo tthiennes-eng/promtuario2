@@ -495,7 +495,7 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                     if (msg == null || msg.InstanceId == _instanceId || string.IsNullOrWhiteSpace(msg.GroupName))
                         continue;
 
-                    await _hubContext.Clients.Group(msg.GroupName).SendAsync(msg.Method, msg.Payload, stoppingToken);
+                    await DispatchBackplaneMessageAsync(_hubContext, msg.GroupName, msg.Method, msg.Payload, stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -507,6 +507,55 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                 _logger.LogWarning(ex, "Conexão com backplane Redis SignalR interrompida; reconectando em 5s.");
                 try { await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken); } catch { break; }
             }
+        }
+    }
+
+    public static async Task DispatchBackplaneMessageAsync(
+        IHubContext<ClinicHub>? hubContext,
+        string groupName,
+        string method,
+        JsonElement payload,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.Equals(groupName, ClinicHub.ControlGroup, StringComparison.Ordinal))
+        {
+            switch (method)
+            {
+                case ClinicHub.ControlRevokeUserMethod:
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("userId", out var uidProp) &&
+                        uidProp.TryGetGuid(out var revokeUserId))
+                    {
+                        await ClinicHub.RevokeUserConnectionsLocalAsync(hubContext, revokeUserId);
+                    }
+                    return;
+
+                case ClinicHub.ControlRevokePatientUserMethod:
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("userId", out var pUidProp) &&
+                        payload.TryGetProperty("patientId", out var pPidProp) &&
+                        pUidProp.TryGetGuid(out var targetUserId) &&
+                        pPidProp.TryGetGuid(out var targetPatientId))
+                    {
+                        await ClinicHub.RevokePatientGroupForUserLocalAsync(hubContext, targetUserId, targetPatientId);
+                    }
+                    return;
+
+                case ClinicHub.ControlRevokePatientAllMethod:
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("patientId", out var allPidProp) &&
+                        allPidProp.TryGetGuid(out var allPatientId))
+                    {
+                        await ClinicHub.RevokePatientGroupAllLocalAsync(hubContext, allPatientId);
+                    }
+                    return;
+            }
+            return;
+        }
+
+        if (hubContext != null)
+        {
+            await hubContext.Clients.Group(groupName).SendAsync(method, payload, cancellationToken);
         }
     }
 
