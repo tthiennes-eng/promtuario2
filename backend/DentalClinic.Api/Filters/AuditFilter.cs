@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using System.Security.Claims;
+using DentalClinic.Api.Infrastructure;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Infrastructure.Persistence;
 using System.Text.Json;
@@ -15,11 +16,16 @@ public class AuditFilter : IAsyncActionFilter
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<AuditFilter> _logger;
+    private readonly IAuditPersistenceService? _auditPersistence;
 
-    public AuditFilter(IServiceScopeFactory scopeFactory, ILogger<AuditFilter> logger)
+    public AuditFilter(
+        IServiceScopeFactory scopeFactory,
+        ILogger<AuditFilter> logger,
+        IAuditPersistenceService? auditPersistence = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
+        _auditPersistence = auditPersistence;
     }
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
@@ -53,52 +59,63 @@ public class AuditFilter : IAsyncActionFilter
         // Registra ações de escrita, autenticação e leituras de dados clínicos/LGPD (HIGH-11)
         if (method != "GET" || isSensitiveRead)
         {
-            try
-            {
-                var statusCode = resultContext.Exception != null && !resultContext.ExceptionHandled
-                    ? 500
-                    : resultContext.Result switch
-                    {
-                        ForbidResult => StatusCodes.Status403Forbidden,
-                        ChallengeResult => StatusCodes.Status401Unauthorized,
-                        IStatusCodeActionResult s when s.StatusCode.HasValue => s.StatusCode.Value,
-                        _ => context.HttpContext.Response.StatusCode
-                    };
-
-                var rawAcao = $"{method} {path}";
-                var acao = rawAcao.Length > 100 ? rawAcao[..100] : rawAcao;
-
-                var rawRecurso = path.Split('/').Skip(2).FirstOrDefault() ?? "API";
-                var recurso = rawRecurso.Length > 100 ? rawRecurso[..100] : rawRecurso;
-                var userAgent = context.HttpContext.Request.Headers.UserAgent.ToString();
-                var rawIp = context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
-                var safeIp = rawIp.Length > 45 ? rawIp[..45] : rawIp;
-
-                var sanitizedQuery = SanitizeQueryString(context.HttpContext.Request.Query);
-                var auditLog = new LogAuditoria
+            var statusCode = resultContext.Exception != null && !resultContext.ExceptionHandled
+                ? 500
+                : resultContext.Result switch
                 {
-                    UsuarioId = userId,
-                    Acao = acao,
-                    Recurso = recurso,
-                    IpAddress = safeIp,
-                    UserAgent = string.IsNullOrWhiteSpace(userAgent) ? null : (userAgent.Length > 500 ? userAgent[..500] : userAgent),
-                    DataHora = DateTime.UtcNow,
-                    Detalhes = JsonSerializer.Serialize(new
-                    {
-                        StatusCode = statusCode,
-                        Path = path,
-                        Query = sanitizedQuery
-                    })
+                    ForbidResult => StatusCodes.Status403Forbidden,
+                    ChallengeResult => StatusCodes.Status401Unauthorized,
+                    IStatusCodeActionResult s when s.StatusCode.HasValue => s.StatusCode.Value,
+                    _ => context.HttpContext.Response.StatusCode
                 };
 
-                using var scope = _scopeFactory.CreateScope();
-                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                db.LogsAuditoria.Add(auditLog);
-                await db.SaveChangesAsync();
-            }
-            catch (Exception ex)
+            var rawAcao = $"{method} {path}";
+            var acao = rawAcao.Length > 100 ? rawAcao[..100] : rawAcao;
+
+            var rawRecurso = path.Split('/').Skip(2).FirstOrDefault() ?? "API";
+            var recurso = rawRecurso.Length > 100 ? rawRecurso[..100] : rawRecurso;
+            var userAgent = context.HttpContext.Request.Headers.UserAgent.ToString();
+            var rawIp = context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+            var safeIp = rawIp.Length > 45 ? rawIp[..45] : rawIp;
+
+            var sanitizedQuery = SanitizeQueryString(context.HttpContext.Request.Query);
+            var auditId = Guid.NewGuid();
+            var auditLog = new LogAuditoria
             {
-                _logger.LogWarning("Falha silenciosa na auditoria: {Message}", ex.Message);
+                Id = auditId,
+                UsuarioId = userId,
+                Acao = acao,
+                Recurso = recurso,
+                IpAddress = safeIp,
+                UserAgent = string.IsNullOrWhiteSpace(userAgent) ? null : (userAgent.Length > 500 ? userAgent[..500] : userAgent),
+                DataHora = DateTime.UtcNow,
+                Detalhes = JsonSerializer.Serialize(new
+                {
+                    AuditEventId = auditId,
+                    RequestId = context.HttpContext.TraceIdentifier,
+                    StatusCode = statusCode,
+                    Path = path,
+                    Query = sanitizedQuery
+                })
+            };
+
+            if (_auditPersistence != null)
+            {
+                await _auditPersistence.PersistAsync(auditLog, CancellationToken.None);
+            }
+            else
+            {
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                    db.LogsAuditoria.Add(auditLog);
+                    await db.SaveChangesAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Falha ao gravar auditoria sem IAuditPersistenceService configurado ({AuditId}).", auditId);
+                }
             }
         }
     }

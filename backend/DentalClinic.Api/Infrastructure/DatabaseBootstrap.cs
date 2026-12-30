@@ -517,6 +517,71 @@ public static class DatabaseBootstrap
             ("idx_user_sessions_user_id", EnsureIndexSql("UserSessions", "ix_user_sessions_user_id", "IX_UserSessions_UserId", @"CREATE INDEX ix_user_sessions_user_id ON public.""UserSessions"" (""UserId"");")),
             ("idx_logs_auditoria_data_hora", EnsureIndexSql("logs_auditoria", "ix_logs_auditoria_data_hora", "IX_logs_auditoria_data_hora", "CREATE INDEX ix_logs_auditoria_data_hora ON public.logs_auditoria (data_hora DESC);")),
             ("idx_lista_espera_resolvido", EnsureIndexSql("lista_espera", "ix_lista_espera_resolvido", "IX_lista_espera_resolvido", "CREATE INDEX ix_lista_espera_resolvido ON public.lista_espera (resolvido);")),
+            ("idx_agendamentos_clinic_range", EnsureIndexSql("agendamentos", "ix_agendamentos_clinic_start_end", "IX_agendamentos_ClinicId_StartTime_EndTime", @"CREATE INDEX ix_agendamentos_clinic_start_end ON public.agendamentos (""ClinicId"", ""StartTime"", ""EndTime"");")),
+            ("idx_agendamentos_patient_start", EnsureIndexSql("agendamentos", "ix_agendamentos_patient_start", "IX_agendamentos_PatientId_StartTime", @"CREATE INDEX ix_agendamentos_patient_start ON public.agendamentos (""PatientId"", ""StartTime"");")),
+            ("idx_agendamentos_student_start", EnsureIndexSql("agendamentos", "ix_agendamentos_student_start", "IX_agendamentos_StudentId_StartTime", @"CREATE INDEX ix_agendamentos_student_start ON public.agendamentos (""StudentId"", ""StartTime"");")),
+            ("ext_btree_gist", @"CREATE EXTENSION IF NOT EXISTS btree_gist;"),
+            ("excl_agendamentos_patient_active_overlap", @"
+                DO $$
+                DECLARE
+                    v_start_type text;
+                    v_has_conflicts boolean;
+                BEGIN
+                    IF to_regclass('public.agendamentos') IS NULL THEN
+                        RETURN;
+                    END IF;
+                    IF EXISTS (
+                        SELECT 1 FROM pg_constraint
+                         WHERE conname = 'uq_agendamentos_patient_active_overlap'
+                           AND conrelid = 'public.agendamentos'::regclass
+                    ) THEN
+                        RETURN;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'btree_gist') THEN
+                        RETURN;
+                    END IF;
+
+                    SELECT EXISTS (
+                        SELECT 1
+                          FROM public.agendamentos a1
+                          JOIN public.agendamentos a2
+                            ON a1.""PatientId"" = a2.""PatientId""
+                           AND a1.""Id"" < a2.""Id""
+                           AND a1.""Status"" IN (1, 2, 3, 4, 5)
+                           AND a2.""Status"" IN (1, 2, 3, 4, 5)
+                           AND a1.""EndTime"" > a1.""StartTime""
+                           AND a2.""EndTime"" > a2.""StartTime""
+                           AND a1.""StartTime"" < a2.""EndTime""
+                           AND a2.""StartTime"" < a1.""EndTime""
+                    ) INTO v_has_conflicts;
+
+                    IF v_has_conflicts THEN
+                        RAISE NOTICE 'Conflitos legados encontrados em public.agendamentos; constraint uq_agendamentos_patient_active_overlap adiada sem remover dados.';
+                        RETURN;
+                    END IF;
+
+                    SELECT data_type INTO v_start_type
+                      FROM information_schema.columns
+                     WHERE table_schema = 'public' AND table_name = 'agendamentos' AND column_name = 'StartTime';
+
+                    IF v_start_type = 'timestamp with time zone' THEN
+                        ALTER TABLE public.agendamentos
+                            ADD CONSTRAINT uq_agendamentos_patient_active_overlap
+                            EXCLUDE USING gist (
+                                ""PatientId"" WITH =,
+                                tstzrange(""StartTime"", ""EndTime"", '[)') WITH &&
+                            )
+                            WHERE (""Status"" IN (1, 2, 3, 4, 5) AND ""EndTime"" > ""StartTime"");
+                    ELSIF v_start_type = 'timestamp without time zone' THEN
+                        ALTER TABLE public.agendamentos
+                            ADD CONSTRAINT uq_agendamentos_patient_active_overlap
+                            EXCLUDE USING gist (
+                                ""PatientId"" WITH =,
+                                tsrange(""StartTime"", ""EndTime"", '[)') WITH &&
+                            )
+                            WHERE (""Status"" IN (1, 2, 3, 4, 5) AND ""EndTime"" > ""StartTime"");
+                    END IF;
+                END $$;"),
         })
         {
             ExecRawDdl(ddl, stepName);

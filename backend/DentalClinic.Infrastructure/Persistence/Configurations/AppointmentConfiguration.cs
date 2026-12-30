@@ -38,8 +38,11 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
             .HasForeignKey(a => a.DoctorId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // Índice para otimização de busca na agenda por período
+        // Índices compostos para otimização de busca na agenda, paginação determinística e verificação de conflitos
         builder.HasIndex(a => new { a.StartTime, a.EndTime });
         builder.HasIndex(a => a.ClinicId);
+        builder.HasIndex(a => new { a.ClinicId, a.StartTime, a.EndTime });
+        builder.HasIndex(a => new { a.PatientId, a.StartTime });
+        builder.HasIndex(a => new { a.StudentId, a.StartTime });
     }
 }

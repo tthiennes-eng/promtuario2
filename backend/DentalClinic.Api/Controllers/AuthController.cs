@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
 using DentalClinic.Api.Hubs;
+using DentalClinic.Api.Infrastructure;
 using DentalClinic.Core.Application.DTOs;
 using DentalClinic.Core.Application.Services;
 using DentalClinic.Core.Domain.Entities;
@@ -142,13 +143,15 @@ public class AuthController : ControllerBase
 
     private async Task TryWriteAuthAuditAsync(Guid? userId, string action, string detailsJson)
     {
-        if (_auditRepository == null) return;
+        var auditPersistence = HttpContext?.RequestServices?.GetService<IAuditPersistenceService>();
+        if (auditPersistence == null && _auditRepository == null) return;
         try
         {
             var ua = HttpContext?.Request?.Headers.UserAgent.ToString();
             var ip = ResolveClientIp() ?? "127.0.0.1";
-            await _auditRepository.CreateAsync(new LogAuditoria
+            var entry = new LogAuditoria
             {
+                Id = Guid.NewGuid(),
                 UsuarioId = userId,
                 Acao = action,
                 Recurso = "Auth",
@@ -156,13 +159,22 @@ public class AuthController : ControllerBase
                 UserAgent = string.IsNullOrWhiteSpace(ua) ? null : (ua.Length > 500 ? ua[..500] : ua),
                 DataHora = DateTime.UtcNow,
                 Detalhes = detailsJson
-            });
-            await _auditRepository.SaveChangesAsync();
+            };
+
+            if (auditPersistence != null)
+            {
+                await auditPersistence.PersistAsync(entry, CancellationToken.None);
+            }
+            else
+            {
+                await _auditRepository!.CreateAsync(entry);
+                await _auditRepository.SaveChangesAsync();
+            }
             if (HttpContext != null) HttpContext.Items["AuditLogged"] = true;
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Falha não crítica ao gravar log de auditoria de autenticação.");
+            _logger.LogWarning(ex, "Falha ao gravar log de auditoria de autenticação ({Action}).", action);
         }
     }
 

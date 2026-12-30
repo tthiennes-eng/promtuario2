@@ -118,10 +118,15 @@ else
     builder.Services.AddSingleton<IDistributedRealtimeBus, NoOpDistributedRealtimeBus>();
 }
 
+// Auditoria resiliente com retry controlado + Outbox durável em disco (2.3)
+builder.Services.AddSingleton<IAuditPersistenceService, ResilientAuditService>();
+builder.Services.AddHostedService<AuditOutboxBackgroundService>();
+
 // Health Checks (/health/live e /health/ready)
 var healthChecksBuilder = builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("postgresql", tags: new[] { "ready" })
-    .AddCheck<StorageHealthCheck>("storage", tags: new[] { "ready" });
+    .AddCheck<StorageHealthCheck>("storage", tags: new[] { "ready" })
+    .AddCheck<AuditPipelineHealthCheck>("audit", tags: new[] { "ready" });
 if (!string.IsNullOrWhiteSpace(redisConnStr))
 {
     healthChecksBuilder.AddCheck<RedisHealthCheck>("redis", tags: new[] { "ready" });
@@ -333,6 +338,9 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 var app = builder.Build();
+AppointmentBookingLocks.ConfigurePostgreSqlDataSource(
+    dataSource,
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("AppointmentBookingLocks"));
 ClinicHub.ConfigureDistributedBus(app.Services.GetRequiredService<IDistributedRealtimeBus>());
 
 app.UseForwardedHeaders();

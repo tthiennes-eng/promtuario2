@@ -9,6 +9,8 @@ using DentalClinic.Core.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace DentalClinic.Api.Controllers;
 
@@ -20,10 +22,6 @@ namespace DentalClinic.Api.Controllers;
 [Route("api/[controller]")]
 public class AppointmentsController : ControllerBase
 {
-    private const int BookingLockStripeCount = 64;
-    private static readonly SemaphoreSlim[] BookingLocks =
-        Enumerable.Range(0, BookingLockStripeCount).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-
     private readonly IAppointmentRepository _appointmentRepository;
     private readonly IUserRepository _userRepository;
     private readonly IPatientRepository _patientRepository;
@@ -76,63 +74,25 @@ public class AppointmentsController : ControllerBase
         return ids;
     }
 
-    private sealed class CompositeLockReleaser : IDisposable
-    {
-        private readonly List<SemaphoreSlim> _acquired;
-        private bool _disposed;
-
-        public CompositeLockReleaser(List<SemaphoreSlim> acquired) => _acquired = acquired;
-
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            for (var i = _acquired.Count - 1; i >= 0; i--)
-            {
-                _acquired[i].Release();
-            }
-        }
-    }
-
     internal static Task<IDisposable> AcquireBookingLockAsync(DateTime startTimeUtc, DateTime endTimeUtc) =>
-        AcquireBookingLockAsync(new[] { (startTimeUtc, endTimeUtc) });
+        DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquireDateLocksAsync(startTimeUtc, endTimeUtc);
 
-    internal static async Task<IDisposable> AcquireBookingLockAsync(IEnumerable<(DateTime StartUtc, DateTime EndUtc)> ranges)
+    internal static Task<IDisposable> AcquireBookingLockAsync(IEnumerable<(DateTime StartUtc, DateTime EndUtc)> ranges) =>
+        DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquireDateLocksAsync(ranges);
+
+    public static bool IsSchedulingConflictDbException(Exception ex)
     {
-        // Trava por data global (cross-clinic) pois paciente, dupla e professor são verificados entre todas as clínicas (HIGH-09)
-        var stripeIndices = new SortedSet<int>();
-        foreach (var (startTimeUtc, endTimeUtc) in ranges)
+        for (var current = ex; current != null; current = current.InnerException)
         {
-            var startDate = startTimeUtc.Date;
-            var endDate = endTimeUtc > startTimeUtc ? endTimeUtc.AddTicks(-1).Date : startDate;
-            stripeIndices.Add((int)((uint)HashCode.Combine(startDate) % (uint)BookingLockStripeCount));
-            stripeIndices.Add((int)((uint)HashCode.Combine(endDate) % (uint)BookingLockStripeCount));
-
-            for (var d = startDate.AddDays(1); d < endDate && (d - startDate).Days <= 7; d = d.AddDays(1))
+            if (current is PostgresException pg &&
+                (pg.SqlState == PostgresErrorCodes.ExclusionViolation ||
+                 pg.SqlState == PostgresErrorCodes.SerializationFailure ||
+                 pg.SqlState == PostgresErrorCodes.DeadlockDetected))
             {
-                stripeIndices.Add((int)((uint)HashCode.Combine(d) % (uint)BookingLockStripeCount));
+                return true;
             }
         }
-
-        var acquired = new List<SemaphoreSlim>(stripeIndices.Count);
-        try
-        {
-            foreach (var index in stripeIndices)
-            {
-                var gate = BookingLocks[index];
-                await gate.WaitAsync();
-                acquired.Add(gate);
-            }
-            return new CompositeLockReleaser(acquired);
-        }
-        catch
-        {
-            for (var i = acquired.Count - 1; i >= 0; i--)
-            {
-                acquired[i].Release();
-            }
-            throw;
-        }
+        return false;
     }
 
     private Guid? GetCurrentUserId()
@@ -752,7 +712,15 @@ public class AppointmentsController : ControllerBase
                 effectiveProfessorId,
                 resolvedProfessorName);
 
-            await _appointmentRepository.AddAsync(appointment);
+            try
+            {
+                await _appointmentRepository.AddAsync(appointment);
+            }
+            catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+            {
+                _logger.LogWarning(ex, "Conflito concorrente interceptado pelo banco ao criar agendamento para o paciente {PatientId}.", request.PatientId);
+                return Conflict("Este paciente já possui outro agendamento conflitante neste mesmo horário.");
+            }
         }
 
         var created = await _appointmentRepository.GetByIdAsync(appointment.Id);
@@ -974,7 +942,15 @@ public class AppointmentsController : ControllerBase
                 {
                     return Conflict(new { message = ex.Message });
                 }
-                await _appointmentRepository.UpdateAsync(appointment);
+                try
+                {
+                    await _appointmentRepository.UpdateAsync(appointment);
+                }
+                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                {
+                    _logger.LogWarning(ex, "Conflito concorrente interceptado pelo banco ao atualizar status do agendamento {AppointmentId}.", id);
+                    return Conflict("Conflito de horário detectado ao reativar ou atualizar o agendamento.");
+                }
                 break;
             }
         }
@@ -1326,7 +1302,15 @@ public class AppointmentsController : ControllerBase
                     return Conflict(conflict);
 
                 appointment.Reschedule(startTime, endTime);
-                await _appointmentRepository.UpdateAsync(appointment);
+                try
+                {
+                    await _appointmentRepository.UpdateAsync(appointment);
+                }
+                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                {
+                    _logger.LogWarning(ex, "Conflito concorrente interceptado pelo banco ao reagendar {AppointmentId}.", id);
+                    return Conflict("Este paciente já possui outro agendamento conflitante no novo horário informado.");
+                }
                 break;
             }
         }

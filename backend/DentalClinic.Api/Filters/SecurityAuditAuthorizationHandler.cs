@@ -110,8 +110,12 @@ public sealed class SecurityAuditAuthorizationHandler : IAuthorizationMiddleware
                 Detalhes = details
             };
 
-            var scopeFactory = context.RequestServices.GetService<IServiceScopeFactory>();
-            if (scopeFactory != null)
+            var auditPersistence = context.RequestServices.GetService<DentalClinic.Api.Infrastructure.IAuditPersistenceService>();
+            if (auditPersistence != null)
+            {
+                await auditPersistence.PersistAsync(logEntry, CancellationToken.None);
+            }
+            else if (context.RequestServices.GetService<IServiceScopeFactory>() is { } scopeFactory)
             {
                 using var scope = scopeFactory.CreateScope();
                 var auditRepo = scope.ServiceProvider.GetService<ILogAuditoriaRepository>();

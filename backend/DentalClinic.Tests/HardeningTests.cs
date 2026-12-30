@@ -1,0 +1,256 @@
+using DentalClinic.Api.Controllers;
+using DentalClinic.Api.Hubs;
+using DentalClinic.Api.Infrastructure;
+using DentalClinic.Core.Domain.Entities;
+using DentalClinic.Core.Domain.ValueObjects;
+using DentalClinic.Infrastructure.Persistence.Repositories;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using Xunit;
+
+namespace DentalClinic.Tests;
+
+public class HardeningTests
+{
+    [Fact]
+    public void AppointmentBookingLocks_AdvisoryKeys_AreDeterministicAndDisjointBetweenNamespaces()
+    {
+        var patientId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var key1 = AppointmentBookingLocks.ComputePatientAdvisoryKey(patientId);
+        var key2 = AppointmentBookingLocks.ComputePatientAdvisoryKey(patientId);
+
+        Assert.Equal(key1, key2);
+        Assert.True(key1 > 0);
+        Assert.True(key1 < 0x4000_0000_0000_0000L);
+
+        var d1 = AppointmentBookingLocks.ComputeDateAdvisoryKey(new DateOnly(2026, 12, 29));
+        var d2 = AppointmentBookingLocks.ComputeDateAdvisoryKey(new DateOnly(2026, 12, 30));
+        Assert.True(d1 >= 0x4000_0000_0000_0000L);
+        Assert.True(d2 > d1);
+        Assert.NotEqual(key1, d1);
+    }
+
+    [Fact]
+    public void AppointmentBookingLocks_ExpandSortedLockDates_ReturnsStrictlyAscendingUniqueDates()
+    {
+        var ranges = new[]
+        {
+            (new DateTime(2026, 12, 31, 10, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 31, 11, 0, 0, DateTimeKind.Utc)),
+            (new DateTime(2026, 12, 28, 22, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 30, 2, 0, 0, DateTimeKind.Utc)),
+        };
+
+        var dates = AppointmentBookingLocks.ExpandSortedLockDates(ranges);
+        Assert.Equal(
+            new[]
+            {
+                new DateOnly(2026, 12, 28),
+                new DateOnly(2026, 12, 29),
+                new DateOnly(2026, 12, 30),
+                new DateOnly(2026, 12, 31),
+            },
+            dates);
+    }
+
+    [Fact]
+    public void AppointmentsController_IsSchedulingConflictDbException_DetectsExclusionAndSerializationFailures()
+    {
+        var exclusionEx = new DbUpdateException(
+            "Exclusion failed",
+            new PostgresException("conflict", "ERROR", "ERROR", PostgresErrorCodes.ExclusionViolation));
+        var serializationEx = new DbUpdateException(
+            "Serialization failed",
+            new PostgresException("retry", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure));
+        var deadlockEx = new DbUpdateException(
+            "Deadlock",
+            new PostgresException("deadlock", "ERROR", "ERROR", PostgresErrorCodes.DeadlockDetected));
+        var unrelatedEx = new DbUpdateException(
+            "Undefined table",
+            new PostgresException("missing", "ERROR", "ERROR", PostgresErrorCodes.UndefinedTable));
+
+        Assert.True(AppointmentsController.IsSchedulingConflictDbException(exclusionEx));
+        Assert.True(AppointmentsController.IsSchedulingConflictDbException(serializationEx));
+        Assert.True(AppointmentsController.IsSchedulingConflictDbException(deadlockEx));
+        Assert.False(AppointmentsController.IsSchedulingConflictDbException(unrelatedEx));
+    }
+
+    [Fact]
+    public async Task AppointmentsController_ConcurrentBookings_AllowsOnlyOneAndReturnsConflictForOthers()
+    {
+        var dbName = $"hardening_conc_{Guid.NewGuid():N}";
+        Guid patientId;
+        Guid clinicId;
+        Guid doctorId;
+
+        using (var seedDb = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var doctor = User.Create("Dr. Concorrência", "dr.conc@ufma.br", "", null, null, null, UserRole.Professor);
+            doctor.Activate();
+            var patient = new Patient
+            {
+                FullName = "Paciente Concorrência",
+                CPF = "52998224725",
+                BirthDate = new DateTime(1990, 5, 10, 0, 0, 0, DateTimeKind.Utc),
+                IsActive = true
+            };
+            var clinic = Clinic.CreateBasic("Clínica I", "Sala 1", 1, 8, 18);
+            seedDb.Users.Add(doctor);
+            seedDb.Patients.Add(patient);
+            seedDb.Clinics.Add(clinic);
+            await seedDb.SaveChangesAsync();
+            patientId = patient.Id;
+            clinicId = clinic.Id;
+            doctorId = doctor.Id;
+        }
+
+        var start = new DateTime(2027, 2, 10, 14, 0, 0, DateTimeKind.Utc);
+        var end = start.AddHours(1);
+
+        var tasks = Enumerable.Range(0, 6).Select(_ => Task.Run(async () =>
+        {
+            using var db = TestHelpers.CreateInMemoryDb(dbName);
+            var controller = new AppointmentsController(
+                new AppointmentRepository(db),
+                new UserRepository(db),
+                new PatientRepository(db),
+                new ClinicRepository(db),
+                NullLogger<AppointmentsController>.Instance,
+                hubContext: null!).WithUser("Admin", doctorId);
+
+            return await controller.Create(new CreateAppointmentRequest(
+                PatientId: patientId,
+                DoctorId: doctorId,
+                ClinicId: clinicId,
+                StartTime: start,
+                EndTime: end,
+                ProcedureName: "Restauração",
+                Notes: null,
+                StudentId: null,
+                StudentName: null,
+                ProfessorId: null,
+                ProfessorName: null,
+                ClinicName: null));
+        })).ToArray();
+
+        var results = await Task.WhenAll(tasks);
+
+        var createdCount = results.Count(r => r is ObjectResult o && o.StatusCode == 201);
+        var conflictCount = results.Count(r => r is ConflictObjectResult);
+
+        Assert.Equal(1, createdCount);
+        Assert.Equal(5, conflictCount);
+    }
+
+    private sealed class SwitchableScopeFactory : IServiceScopeFactory
+    {
+        private readonly Func<IServiceProvider> _providerFactory;
+        public SwitchableScopeFactory(Func<IServiceProvider> providerFactory) => _providerFactory = providerFactory;
+        public IServiceScope CreateScope() => new SimpleScope(_providerFactory());
+
+        private sealed class SimpleScope : IServiceScope
+        {
+            public IServiceProvider ServiceProvider { get; }
+            public SimpleScope(IServiceProvider sp) => ServiceProvider = sp;
+            public void Dispose() { if (ServiceProvider is IDisposable d) d.Dispose(); }
+        }
+    }
+
+    [Fact]
+    public async Task ResilientAuditService_OutageQueuesToDiskOutbox_ReplaysIdempotentlyOnRecovery_AndUpdatesHealthCheck()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sigodonto_audit_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var outboxPath = Path.Combine(tempDir, "audit_outbox.jsonl");
+        var dbName = $"audit_outbox_{Guid.NewGuid():N}";
+        var dbAvailable = false;
+
+        try
+        {
+            var scopeFactory = new SwitchableScopeFactory(() =>
+            {
+                var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+                if (dbAvailable)
+                {
+                    services.AddDbContext<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>(opt =>
+                        opt.UseInMemoryDatabase(dbName));
+                }
+                else
+                {
+                    // Simula indisponibilidade do ApplicationDbContext / PostgreSQL
+                    services.AddScoped<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>(_ =>
+                        throw new InvalidOperationException("Simulated PostgreSQL outage"));
+                }
+                return services.BuildServiceProvider();
+            });
+
+            var auditService = new ResilientAuditService(
+                scopeFactory,
+                outboxPath,
+                NullLogger<ResilientAuditService>.Instance,
+                retryDelays: new[] { TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero });
+            var healthCheck = new AuditPipelineHealthCheck(auditService);
+
+            var eventId = Guid.NewGuid();
+            var entry = new LogAuditoria
+            {
+                Id = eventId,
+                UsuarioId = Guid.NewGuid(),
+                Acao = "POST /api/prontuario/evolutions",
+                Recurso = "prontuario",
+                IpAddress = "127.0.0.1",
+                DataHora = DateTime.UtcNow,
+                Detalhes = "{\"statusCode\":201}"
+            };
+
+            // 1) Durante queda do banco, realiza retries e persiste no Outbox em disco sem perder o evento
+            await auditService.PersistAsync(entry);
+            var degradedMetrics = auditService.GetMetrics();
+            Assert.Equal(1, degradedMetrics.PendingOutboxCount);
+            Assert.Equal(1, degradedMetrics.TotalQueuedToOutbox);
+            Assert.True(degradedMetrics.TotalRetried >= 2);
+            Assert.True(File.Exists(outboxPath));
+
+            var degradedHealth = await healthCheck.CheckHealthAsync(new Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext());
+            Assert.Equal(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, degradedHealth.Status);
+
+            // 2) Banco volta online -> FlushOutboxAsync reenvia exatamente 1 registro e limpa o outbox
+            dbAvailable = true;
+            var replayed = await auditService.FlushOutboxAsync();
+            Assert.Equal(1, replayed);
+            Assert.False(File.Exists(outboxPath));
+
+            var healthyMetrics = auditService.GetMetrics();
+            Assert.Equal(0, healthyMetrics.PendingOutboxCount);
+            Assert.Equal(1, healthyMetrics.TotalReplayedFromOutbox);
+
+            var healthyCheck = await healthCheck.CheckHealthAsync(new Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext());
+            Assert.Equal(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy, healthyCheck.Status);
+
+            // 3) Re-persistir o mesmo EventId após flush é idempotente (não gera duplicata na tabela)
+            await File.WriteAllTextAsync(outboxPath, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                id = eventId,
+                usuarioId = entry.UsuarioId,
+                acao = entry.Acao,
+                recurso = entry.Recurso,
+                detalhes = entry.Detalhes,
+                ipAddress = entry.IpAddress,
+                userAgent = entry.UserAgent,
+                dataHora = entry.DataHora
+            }) + Environment.NewLine);
+            await auditService.FlushOutboxAsync();
+
+            using var verifyDb = TestHelpers.CreateInMemoryDb(dbName);
+            var persistedCount = await verifyDb.LogsAuditoria.CountAsync(l => l.Id == eventId);
+            Assert.Equal(1, persistedCount);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+}

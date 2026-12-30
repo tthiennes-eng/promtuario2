@@ -276,9 +276,13 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasIndex("DoctorId");
 
-                    b.HasIndex("PatientId");
+                    b.HasIndex("PatientId", "StartTime");
 
                     b.HasIndex("StartTime", "EndTime");
+
+                    b.HasIndex("StudentId", "StartTime");
+
+                    b.HasIndex("ClinicId", "StartTime", "EndTime");
 
                     b.ToTable("agendamentos", (string)null);
                 });
