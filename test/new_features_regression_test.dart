@@ -587,11 +587,11 @@ void main() {
       OfflinePolicy.debugOverrideOfflineEnabled = false;
       addTearDown(() => OfflinePolicy.debugOverrideOfflineEnabled = null);
 
-      const profUser = User(
-        id: 'u-prof',
-        name: 'Prof. Teste',
-        email: 'prof@ufma.br',
-        role: UserRole.professor,
+      const coordUser = User(
+        id: 'u-coord',
+        name: 'Coord. Teste',
+        email: 'coord@ufma.br',
+        role: UserRole.coordenador,
       );
       final patient = Patient(
         id: 'pat-pdf-1',
@@ -606,7 +606,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, profUser)),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, coordUser)),
             patientViewModelProvider.overrideWith((ref) => _NoopPatientViewModel(ref)),
             proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
             allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
@@ -633,6 +633,77 @@ void main() {
         find.text('A exportação local de arquivos PDF está disponível apenas nos computadores da clínica.'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('Only Coordenador and Admin see Prontuario PDF export buttons (hidden for Professor and Aluno)', (tester) async {
+      expect(UserRole.admin.canExportProntuario, isTrue);
+      expect(UserRole.coordenador.canExportProntuario, isTrue);
+      expect(UserRole.professor.canExportProntuario, isFalse);
+      expect(UserRole.aluno.canExportProntuario, isFalse);
+      expect(UserRole.recepcionista.canExportProntuario, isFalse);
+      expect(UserRole.secretaria.canExportProntuario, isFalse);
+
+      final patient = Patient(
+        id: 'pat-pdf-rbac',
+        fullName: 'Paciente RBAC Export',
+        cpf: '52998224725',
+        birthDate: DateTime(1990, 5, 10),
+        createdAt: DateTime(2026, 1, 1),
+      );
+
+      for (final role in [UserRole.professor, UserRole.aluno]) {
+        final user = User(
+          id: 'u-${role.name}',
+          name: 'Usuário ${role.name}',
+          email: '${role.name}@ufma.br',
+          role: role,
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey(role),
+            overrides: [
+              authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, user)),
+              patientViewModelProvider.overrideWith((ref) => _NoopPatientViewModel(ref)),
+              proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+              allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+              prontuarioSummaryProvider.overrideWith((ref, id) async => const <String, dynamic>{}),
+              endodontiaViewModelProvider.overrideWith((ref, key) => _NoopEndodontiaViewModel(ref, key)),
+            ],
+            child: MaterialApp(home: ProntuarioScreen(patient: patient)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byTooltip('Exportar Prontuário Completo (PDF)'), findsNothing);
+        expect(find.text('Exportar PDF'), findsNothing);
+      }
+
+      for (final role in [UserRole.coordenador, UserRole.admin]) {
+        final user = User(
+          id: 'u-${role.name}',
+          name: 'Usuário ${role.name}',
+          email: '${role.name}@ufma.br',
+          role: role,
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey(role),
+            overrides: [
+              authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, user)),
+              patientViewModelProvider.overrideWith((ref) => _NoopPatientViewModel(ref)),
+              proceduresRepositoryProvider.overrideWithValue(_TestProceduresRepo()),
+              allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+              prontuarioSummaryProvider.overrideWith((ref, id) async => const <String, dynamic>{}),
+              endodontiaViewModelProvider.overrideWith((ref, key) => _NoopEndodontiaViewModel(ref, key)),
+            ],
+            child: MaterialApp(home: ProntuarioScreen(patient: patient)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byTooltip('Exportar Prontuário Completo (PDF)'), findsOneWidget);
+        expect(find.text('Exportar PDF'), findsOneWidget);
+      }
     });
   });
 

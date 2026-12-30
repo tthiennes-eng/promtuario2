@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../../data/services/prontuario_pdf_service.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
 import '../viewmodels/prontuario_summary_provider.dart';
@@ -339,6 +340,7 @@ class _PprScreenState extends ConsumerState<PprScreen> {
   @override
   Widget build(BuildContext context) {
     final pprAsync = ref.watch(endodontiaViewModelProvider(_storageKey));
+    final canExportProntuario = ref.watch(authViewModelProvider).user?.role.canExportProntuario ?? false;
     if (!_initialized && pprAsync.hasValue) {
       final saved = pprAsync.value;
       if (saved != null) {
@@ -375,33 +377,37 @@ class _PprScreenState extends ConsumerState<PprScreen> {
               sheetTitle: 'PPR',
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            tooltip: 'Exportar Ficha PPR em PDF',
-            onPressed: !_initialized
-                ? null
-                : () async {
-                    try {
-                      final file = await ProntuarioPdfService.generatePprPdf(
-                        patientName: widget.patientName,
-                        pprData: _model.toMap(),
-                      );
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('PDF da ficha PPR salvo em: ${file.path}'),
-                          backgroundColor: Colors.green,
-                          duration: const Duration(seconds: 5),
-                        ),
-                      );
-                    } catch (e) {
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Erro ao gerar PDF: $e'), backgroundColor: Colors.red),
-                      );
-                    }
-                  },
-          ),
+          if (canExportProntuario)
+            IconButton(
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              tooltip: 'Exportar Ficha PPR em PDF',
+              onPressed: !_initialized
+                  ? null
+                  : () async {
+                      if (!(ref.read(authViewModelProvider).user?.role.canExportProntuario ?? false)) {
+                        return;
+                      }
+                      try {
+                        final file = await ProntuarioPdfService.generatePprPdf(
+                          patientName: widget.patientName,
+                          pprData: _model.toMap(),
+                        );
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('PDF da ficha PPR salvo em: ${file.path}'),
+                            backgroundColor: Colors.green,
+                            duration: const Duration(seconds: 5),
+                          ),
+                        );
+                      } catch (e) {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Erro ao gerar PDF: $e'), backgroundColor: Colors.red),
+                        );
+                      }
+                    },
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(

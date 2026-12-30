@@ -135,4 +135,9 @@ enum UserRole {
       this == UserRole.admin ||
       this == UserRole.coordenador ||
       this == UserRole.professor;
+
+  /// Exportação em PDF do prontuário completo e fichas clínicas (restrita à Coordenação e Administração).
+  bool get canExportProntuario =>
+      this == UserRole.admin ||
+      this == UserRole.coordenador;
 }

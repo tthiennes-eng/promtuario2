@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../../data/services/prontuario_pdf_service.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
 import '../viewmodels/prontuario_summary_provider.dart';
@@ -306,6 +307,18 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
   }
 
   Future<void> _exportPdf() async {
+    final canExport = ref.read(authViewModelProvider).user?.role.canExportProntuario ?? false;
+    if (!canExport) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Apenas a Coordenação ou Administração pode exportar fichas do prontuário em PDF.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
     _syncModelFromControllers();
     try {
       final file = await ProntuarioPdfService.generateDtmPdf(
@@ -342,6 +355,7 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
   @override
   Widget build(BuildContext context) {
     final asyncData = ref.watch(endodontiaViewModelProvider(_storageKey));
+    final canExportProntuario = ref.watch(authViewModelProvider).user?.role.canExportProntuario ?? false;
     if (!_initialized && asyncData.hasValue) {
       _hydrate(asyncData.value);
     }
@@ -367,11 +381,12 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
               sheetTitle: 'DTM',
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            tooltip: 'Exportar Ficha DTM em PDF',
-            onPressed: _initialized ? _exportPdf : null,
-          ),
+          if (canExportProntuario)
+            IconButton(
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              tooltip: 'Exportar Ficha DTM em PDF',
+              onPressed: _initialized ? _exportPdf : null,
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(

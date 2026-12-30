@@ -56,6 +56,18 @@ class ProntuarioScreen extends ConsumerWidget {
   }
 
   Future<void> _exportFullRecord(BuildContext context, WidgetRef ref, Patient activePatient) async {
+    final canExport = ref.read(authViewModelProvider).user?.role.canExportProntuario ?? false;
+    if (!canExport) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Apenas a Coordenação ou Administração pode exportar o prontuário em PDF.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
     if (kIsWeb || !OfflinePolicy.isOfflineModeEnabled) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -147,6 +159,7 @@ class ProntuarioScreen extends ConsumerWidget {
         currentRole != null && !currentRole.canEditClinicalSheets;
     final canManageDocs = currentRole?.canManageProntuarioDocuments ?? false;
     final canIssueClinicalDocs = currentRole?.canIssueClinicalDocuments ?? false;
+    final canExportProntuario = currentRole?.canExportProntuario ?? false;
     final isDocsReadOnly = !canManageDocs;
     final isClinicalDocsReadOnly = !canIssueClinicalDocs;
     final canManagePatients = currentRole?.canManagePatients ?? false;
@@ -231,7 +244,7 @@ class ProntuarioScreen extends ConsumerWidget {
               patient: activePatient,
             ),
           ),
-          if (!isAdministrativeOnlyRole)
+          if (canExportProntuario)
             IconButton(
               icon: const Icon(Icons.picture_as_pdf_outlined),
               tooltip: 'Exportar Prontuário Completo (PDF)',
@@ -266,6 +279,7 @@ class ProntuarioScreen extends ConsumerWidget {
                   allAppointments,
                   clinics,
                   canManagePatients: canManagePatients,
+                  canExportProntuario: canExportProntuario,
                   isAdministrativeOnlyRole: isAdministrativeOnlyRole,
                   registrationOrder: registrationOrder,
                 ),
@@ -601,6 +615,7 @@ class ProntuarioScreen extends ConsumerWidget {
     List<Appointment> allAppointments,
     List<Clinic> clinics, {
     bool canManagePatients = true,
+    bool canExportProntuario = false,
     bool isAdministrativeOnlyRole = false,
     int? registrationOrder,
   }) {
@@ -853,7 +868,7 @@ class ProntuarioScreen extends ConsumerWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (!isAdministrativeOnlyRole)
+                  if (canExportProntuario)
                     OutlinedButton.icon(
                       onPressed: () => _exportFullRecord(context, ref, activePatient),
                       icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),

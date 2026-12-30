@@ -423,6 +423,18 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
   }
 
   Future<void> _exportPdf(List<TreatmentPlan> plans) async {
+    final canExport = ref.read(authViewModelProvider).user?.role.canExportProntuario ?? false;
+    if (!canExport) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Apenas a Coordenação ou Administração pode exportar o prontuário em PDF.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
     if (kIsWeb || !OfflinePolicy.isOfflineModeEnabled) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -464,6 +476,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
     final evolutionsAsync = ref.watch(evolutionViewModelProvider(widget.patientId));
     final currentUser = ref.watch(authViewModelProvider).user;
     final canEdit = _canEditPlan(currentUser);
+    final canExportProntuario = currentUser?.role.canExportProntuario ?? false;
 
     final evolutions = evolutionsAsync.valueOrNull ?? const <Evolution>[];
 
@@ -480,7 +493,7 @@ class _TreatmentPlanScreenState extends ConsumerState<TreatmentPlanScreen> {
           ],
         ),
         actions: [
-          if (planAsync.valueOrNull != null && planAsync.valueOrNull!.isNotEmpty)
+          if (canExportProntuario && planAsync.valueOrNull != null && planAsync.valueOrNull!.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.picture_as_pdf_outlined),
               tooltip: 'Exportar Plano(s) em PDF',

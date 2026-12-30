@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../../data/services/prontuario_pdf_service.dart';
 import '../../domain/entities/odontopediatria_data.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
@@ -190,6 +191,18 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
   }
 
   Future<void> _exportPdf() async {
+    final canExport = ref.read(authViewModelProvider).user?.role.canExportProntuario ?? false;
+    if (!canExport) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Apenas a Coordenação ou Administração pode exportar fichas do prontuário em PDF.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
     try {
       _flushControllersToModel();
       final file = await ProntuarioPdfService.generateOdontopediatriaPdf(
@@ -219,6 +232,7 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
   @override
   Widget build(BuildContext context) {
     final asyncData = ref.watch(endodontiaViewModelProvider(_storageKey));
+    final canExportProntuario = ref.watch(authViewModelProvider).user?.role.canExportProntuario ?? false;
 
     if (!_initialized && asyncData is AsyncData<Map<String, dynamic>?>) {
       _syncModelToControllers(asyncData.value);
@@ -253,11 +267,12 @@ class _OdontopediatriaScreenState extends ConsumerState<OdontopediatriaScreen> {
               sheetTitle: 'Odontopediatria',
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            tooltip: 'Exportar Ficha de Odontopediatria (PDF)',
-            onPressed: _initialized ? _exportPdf : null,
-          ),
+          if (canExportProntuario)
+            IconButton(
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              tooltip: 'Exportar Ficha de Odontopediatria (PDF)',
+              onPressed: _initialized ? _exportPdf : null,
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
