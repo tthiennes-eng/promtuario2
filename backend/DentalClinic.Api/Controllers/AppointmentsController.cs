@@ -252,10 +252,16 @@ public class AppointmentsController : ControllerBase
     private const int MaxGetByRangeDays = 730;
 
     /// <summary>
-    /// Recupera agendamentos em um intervalo de tempo.
+    /// Recupera agendamentos em um intervalo de tempo (com suporte opcional a paginação via page/pageSize
+    /// e cabeçalhos X-Total-Count, X-Page e X-Page-Size, mantendo compatibilidade total com clientes existentes).
     /// </summary>
     [HttpGet]
-    public async Task<IActionResult> GetByRange([FromQuery] DateTime start, [FromQuery] DateTime end, [FromQuery] Guid? clinicId = null)
+    public async Task<IActionResult> GetByRange(
+        [FromQuery] DateTime start,
+        [FromQuery] DateTime end,
+        [FromQuery] Guid? clinicId = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
     {
         start = NormalizeUtc(start);
         end = NormalizeUtc(end);
@@ -267,13 +273,32 @@ public class AppointmentsController : ControllerBase
 
         var clinics = (await _clinicRepository.GetAllAsync(includeInactive: true)).ToList();
         var effectiveClinicId = await ResolveClinicFilterAsync(clinicId, clinics);
-
-        var appointments = await _appointmentRepository.GetByRangeAsync(start, end, effectiveClinicId);
         var clinicNamesById = clinics.ToDictionary(c => c.Id, c => c.Name);
 
         var isStudentOnly = User?.Identity?.IsAuthenticated == true &&
                             User.IsInRole("Student") &&
                             !CanManageSchedule();
+        var isPaginated = page.HasValue || pageSize.HasValue;
+        var safePage = Math.Max(1, page ?? 1);
+        var safePageSize = Math.Clamp(pageSize ?? 200, 1, 500);
+
+        if (!isStudentOnly && isPaginated)
+        {
+            var (pagedItems, totalCount) = await _appointmentRepository.GetByRangePagedAsync(
+                start, end, effectiveClinicId, safePage, safePageSize);
+            if (Response != null)
+            {
+                Response.Headers["X-Total-Count"] = totalCount.ToString(CultureInfo.InvariantCulture);
+                Response.Headers["X-Page"] = safePage.ToString(CultureInfo.InvariantCulture);
+                Response.Headers["X-Page-Size"] = safePageSize.ToString(CultureInfo.InvariantCulture);
+            }
+            var pagedResponses = pagedItems
+                .Select(a => new AppointmentResponse(a, clinicNamesById.TryGetValue(a.ClinicId, out var name) ? name : null))
+                .ToList();
+            return Ok(pagedResponses);
+        }
+
+        var appointments = await _appointmentRepository.GetByRangeAsync(start, end, effectiveClinicId);
         var currentUserId = GetCurrentUserId();
         var eligibleStudentIds = isStudentOnly
             ? await GetEligibleStudentIdsAsync(currentUserId)
@@ -305,6 +330,22 @@ public class AppointmentsController : ControllerBase
                 responses.Add(new AppointmentResponse(a, cName) { Notes = null });
             }
         }
+
+        if (Response != null)
+        {
+            Response.Headers["X-Total-Count"] = responses.Count.ToString(CultureInfo.InvariantCulture);
+            if (isPaginated)
+            {
+                Response.Headers["X-Page"] = safePage.ToString(CultureInfo.InvariantCulture);
+                Response.Headers["X-Page-Size"] = safePageSize.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
+        if (isPaginated)
+        {
+            return Ok(responses.Skip((safePage - 1) * safePageSize).Take(safePageSize).ToList());
+        }
+
         return Ok(responses);
     }
 

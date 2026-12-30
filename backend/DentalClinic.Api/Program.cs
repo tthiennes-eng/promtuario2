@@ -315,7 +315,7 @@ builder.Services.AddCors(options =>
             policy.WithOrigins(allowedOrigins)
                 .AllowAnyMethod()
                 .AllowAnyHeader()
-                .WithExposedHeaders("X-Total-Count", RequestCorrelationMiddleware.HeaderName)
+                .WithExposedHeaders("X-Total-Count", "X-Page", "X-Page-Size", RequestCorrelationMiddleware.HeaderName)
                 .AllowCredentials();
         }
         else if (builder.Environment.IsDevelopment())
@@ -323,7 +323,7 @@ builder.Services.AddCors(options =>
             policy.SetIsOriginAllowed(origin => IsSafeDevOrigin(origin, allowLanInDev))
                 .AllowAnyMethod()
                 .AllowAnyHeader()
-                .WithExposedHeaders("X-Total-Count", RequestCorrelationMiddleware.HeaderName)
+                .WithExposedHeaders("X-Total-Count", "X-Page", "X-Page-Size", RequestCorrelationMiddleware.HeaderName)
                 .AllowCredentials();
         }
         else
@@ -331,7 +331,7 @@ builder.Services.AddCors(options =>
             policy.WithOrigins("https://localhost")
                 .AllowAnyMethod()
                 .AllowAnyHeader()
-                .WithExposedHeaders("X-Total-Count", RequestCorrelationMiddleware.HeaderName);
+                .WithExposedHeaders("X-Total-Count", "X-Page", "X-Page-Size", RequestCorrelationMiddleware.HeaderName);
         }
     });
 });

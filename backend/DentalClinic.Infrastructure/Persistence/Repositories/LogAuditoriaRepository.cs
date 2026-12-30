@@ -92,6 +92,7 @@ public class LogAuditoriaRepository : ILogAuditoriaRepository
         var total = await query.CountAsync();
         var items = await query
             .OrderByDescending(x => x.DataHora)
+            .ThenByDescending(x => x.Id)
             .Skip((safePage - 1) * safePageSize)
             .Take(safePageSize)
             .ToListAsync();

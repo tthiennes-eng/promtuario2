@@ -99,23 +99,60 @@ public class AppointmentRepository : IAppointmentRepository
                 ? value.ToUniversalTime()
                 : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
-    public async Task<IEnumerable<Appointment>> GetByRangeAsync(DateTime start, DateTime end, Guid? clinicId)
+    private IQueryable<Appointment> BuildRangeBaseQuery(DateTime start, DateTime end, Guid? clinicId)
     {
-        start = NormalizeUtc(start);
-        end = NormalizeUtc(end);
+        var startUtc = NormalizeUtc(start);
+        var endUtc = NormalizeUtc(end);
 
         var query = _context.Appointments
             .AsNoTracking()
-            .Include(a => a.Patient)
-            .Include(a => a.Doctor)
-            .Where(a => a.StartTime < end && a.EndTime > start);
+            .Where(a => a.StartTime < endUtc && a.EndTime > startUtc);
 
         if (clinicId.HasValue)
         {
             query = query.Where(a => a.ClinicId == clinicId.Value);
         }
 
-        return await query.OrderBy(a => a.StartTime).Take(5000).ToListAsync();
+        return query;
+    }
+
+    public async Task<IEnumerable<Appointment>> GetByRangeAsync(DateTime start, DateTime end, Guid? clinicId)
+    {
+        return await BuildRangeBaseQuery(start, end, clinicId)
+            .Include(a => a.Patient)
+            .Include(a => a.Doctor)
+            .OrderBy(a => a.StartTime)
+            .ThenBy(a => a.Id)
+            .ToListAsync();
+    }
+
+    public async Task<(IReadOnlyList<Appointment> Items, int TotalCount)> GetByRangePagedAsync(
+        DateTime start,
+        DateTime end,
+        Guid? clinicId,
+        int page,
+        int pageSize)
+    {
+        var safePage = Math.Max(1, page);
+        var safePageSize = Math.Clamp(pageSize, 1, 500);
+
+        var baseQuery = BuildRangeBaseQuery(start, end, clinicId);
+        var totalCount = await baseQuery.CountAsync();
+        if (totalCount == 0)
+        {
+            return (Array.Empty<Appointment>(), 0);
+        }
+
+        var items = await baseQuery
+            .Include(a => a.Patient)
+            .Include(a => a.Doctor)
+            .OrderBy(a => a.StartTime)
+            .ThenBy(a => a.Id)
+            .Skip((safePage - 1) * safePageSize)
+            .Take(safePageSize)
+            .ToListAsync();
+
+        return (items, totalCount);
     }
 
     public async Task<IEnumerable<Appointment>> GetByPatientIdAsync(Guid patientId)
@@ -126,6 +163,7 @@ public class AppointmentRepository : IAppointmentRepository
             .Include(a => a.Doctor)
             .Where(a => a.PatientId == patientId)
             .OrderByDescending(a => a.StartTime)
+            .ThenByDescending(a => a.Id)
             .ToListAsync();
     }
 
@@ -138,6 +176,7 @@ public class AppointmentRepository : IAppointmentRepository
             .AsNoTracking()
             .Where(a => patientIds.Contains(a.PatientId))
             .OrderBy(a => a.StartTime)
+            .ThenBy(a => a.Id)
             .ToListAsync();
     }
 

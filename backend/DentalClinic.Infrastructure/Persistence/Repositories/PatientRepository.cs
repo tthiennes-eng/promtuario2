@@ -72,6 +72,7 @@ public class PatientRepository : IPatientRepository
 
         return await query
             .OrderByDescending(p => p.CreatedAt) // Mostra os mais recentes primeiro
+            .ThenByDescending(p => p.Id)
             .Skip((safePage - 1) * safePageSize)
             .Take(safePageSize)
             .ToListAsync();
@@ -747,6 +748,7 @@ public class PatientRepository : IPatientRepository
             .AsNoTracking()
             .Where(p => p.LastModifiedAt > sinceUtc)
             .OrderByDescending(p => p.LastModifiedAt)
+            .ThenByDescending(p => p.Id)
             .Skip((safePage - 1) * safePageSize)
             .Take(safePageSize)
             .ToListAsync();

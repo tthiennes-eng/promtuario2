@@ -415,4 +415,72 @@ public class HardeningTests
         await devMiddleware.InvokeAsync(devHttpCtx);
         Assert.True(nextCalled);
     }
+
+    [Fact]
+    public async Task AppointmentsController_GetByRange_PaginatesDeterministicallyWithoutSilentTruncation()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var doctor = User.Create("Prof. Paginação", "prof.pag@ufma.br", "", null, null, null, UserRole.Professor);
+        doctor.Activate();
+        var clinic = Clinic.CreateBasic("Clínica Paginação", "", 20, 8, 18);
+        db.Users.Add(doctor);
+        db.Clinics.Add(clinic);
+
+        var baseStart = new DateTime(2027, 3, 1, 10, 0, 0, DateTimeKind.Utc);
+        var createdIds = new List<Guid>();
+        for (var i = 0; i < 7; i++)
+        {
+            var p = new Patient
+            {
+                FullName = $"Paciente {i}",
+                CPF = $"{10000000000 + i}",
+                BirthDate = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                IsActive = true
+            };
+            db.Patients.Add(p);
+            // Mesmo StartTime para os 3 primeiros -> valida desempate determinístico por Id
+            var slotStart = i < 3 ? baseStart : baseStart.AddHours(i);
+            var appt = Appointment.Create(p.Id, doctor.Id, slotStart, slotStart.AddMinutes(30), clinic.Id);
+            db.Appointments.Add(appt);
+            createdIds.Add(appt.Id);
+        }
+        await db.SaveChangesAsync();
+
+        var repo = new AppointmentRepository(db);
+        var controller = new AppointmentsController(
+            repo,
+            new UserRepository(db),
+            new PatientRepository(db),
+            new ClinicRepository(db),
+            NullLogger<AppointmentsController>.Instance,
+            hubContext: null!).WithUser("Admin", doctor.Id);
+
+        // 1) Sem paginação -> retorna todos os 7 registros ordenados deterministicamente por (StartTime, Id)
+        var allResult = Assert.IsType<OkObjectResult>(
+            await controller.GetByRange(baseStart.AddHours(-1), baseStart.AddDays(2), clinic.Id));
+        var allItems = Assert.IsAssignableFrom<IEnumerable<AppointmentResponse>>(allResult.Value).ToList();
+        Assert.Equal(7, allItems.Count);
+        Assert.Equal("7", controller.Response.Headers["X-Total-Count"].ToString());
+
+        // 2) Paginado (pageSize=3) -> páginas 1, 2 e 3 particionam exatamente os 7 registros na mesma ordem determinística
+        var p1Res = Assert.IsType<OkObjectResult>(await controller.GetByRange(baseStart.AddHours(-1), baseStart.AddDays(2), clinic.Id, page: 1, pageSize: 3));
+        var p1 = Assert.IsAssignableFrom<IEnumerable<AppointmentResponse>>(p1Res.Value).ToList();
+        Assert.Equal("7", controller.Response.Headers["X-Total-Count"].ToString());
+        Assert.Equal("1", controller.Response.Headers["X-Page"].ToString());
+        Assert.Equal("3", controller.Response.Headers["X-Page-Size"].ToString());
+
+        var p2Res = Assert.IsType<OkObjectResult>(await controller.GetByRange(baseStart.AddHours(-1), baseStart.AddDays(2), clinic.Id, page: 2, pageSize: 3));
+        var p2 = Assert.IsAssignableFrom<IEnumerable<AppointmentResponse>>(p2Res.Value).ToList();
+
+        var p3Res = Assert.IsType<OkObjectResult>(await controller.GetByRange(baseStart.AddHours(-1), baseStart.AddDays(2), clinic.Id, page: 3, pageSize: 3));
+        var p3 = Assert.IsAssignableFrom<IEnumerable<AppointmentResponse>>(p3Res.Value).ToList();
+
+        Assert.Equal(3, p1.Count);
+        Assert.Equal(3, p2.Count);
+        Assert.Single(p3);
+
+        var combinedIds = p1.Concat(p2).Concat(p3).Select(x => x.Id).ToList();
+        Assert.Equal(allItems.Select(x => x.Id).ToList(), combinedIds);
+        Assert.Equal(7, combinedIds.Distinct().Count());
+    }
 }
