@@ -48,6 +48,7 @@ const rampStages =
       ];
 
 export const options = {
+  summaryTrendStats: ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
   scenarios: {
     // 1) Carga crescente simulando vários usuários abrindo agenda, pacientes e clínicas
     navegacao_simultanea: {
@@ -129,8 +130,9 @@ export function setup() {
       headers: authHeaders,
     });
     if (clinicsRes.status === 200) {
-      const list = clinicsRes.json();
-      if (Array.isArray(list) && list.length > 0 && list[0].id) {
+      const body = clinicsRes.json();
+      const list = Array.isArray(body) ? body : (body && body.items) || [];
+      if (list.length > 0 && list[0].id) {
         clinicId = list[0].id;
       }
     }
@@ -142,8 +144,9 @@ export function setup() {
       headers: authHeaders,
     });
     if (patientsRes.status === 200) {
-      const list = patientsRes.json();
-      if (Array.isArray(list) && list.length > 0 && list[0].id) {
+      const body = patientsRes.json();
+      const list = Array.isArray(body) ? body : (body && body.items) || [];
+      if (list.length > 0 && list[0].id) {
         patientId = list[0].id;
       }
     }
