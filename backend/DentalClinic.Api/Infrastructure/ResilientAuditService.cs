@@ -17,7 +17,8 @@ public sealed record AuditPipelineMetrics(
     long TotalFailedOutboxReplays,
     int PendingOutboxCount,
     DateTime? LastFailureUtc,
-    string? LastFailureMessage);
+    string? LastFailureMessage,
+    long TotalDeadLettered = 0);
 
 public interface IAuditPersistenceService
 {
@@ -32,6 +33,9 @@ public interface IAuditPersistenceService
 /// - Garante idempotência (evita registros duplicados por Id primário em retries/replays).
 /// - Em caso de indisponibilidade transitória do PostgreSQL, grava o evento em um Outbox
 ///   durável em disco (JSONL com permissão 0600 em POSIX) para reenvio automático em background.
+/// - Em violação de FK de usuário removido (23503), preserva o evento com UsuarioId = null (espelhando ON DELETE SET NULL).
+/// - Em erros permanentes não transitórios (22001/22P02/23502/23514), isola a linha em dead-letter (.deadletter.jsonl)
+///   para evitar bloqueio infinito do outbox (poison pill).
 /// - Expõe métricas e HealthCheck (/health/ready -> "audit") para monitoramento operacional.
 /// </summary>
 public sealed class ResilientAuditService : IAuditPersistenceService
@@ -39,8 +43,7 @@ public sealed class ResilientAuditService : IAuditPersistenceService
     private static readonly TimeSpan[] DefaultRetryDelays =
     {
         TimeSpan.FromMilliseconds(50),
-        TimeSpan.FromMilliseconds(150),
-        TimeSpan.FromMilliseconds(350)
+        TimeSpan.FromMilliseconds(150)
     };
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -51,6 +54,7 @@ public sealed class ResilientAuditService : IAuditPersistenceService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<ResilientAuditService> _logger;
     private readonly string _outboxFilePath;
+    private readonly string _deadLetterFilePath;
     private readonly TimeSpan[] _retryDelays;
     private readonly SemaphoreSlim _outboxLock = new(1, 1);
 
@@ -59,6 +63,7 @@ public sealed class ResilientAuditService : IAuditPersistenceService
     private long _totalQueuedToOutbox;
     private long _totalReplayedFromOutbox;
     private long _totalFailedOutboxReplays;
+    private long _totalDeadLettered;
     private int _pendingOutboxCount;
     private DateTime? _lastFailureUtc;
     private string? _lastFailureMessage;
@@ -94,6 +99,7 @@ public sealed class ResilientAuditService : IAuditPersistenceService
     {
         _scopeFactory = scopeFactory;
         _outboxFilePath = outboxFilePath;
+        _deadLetterFilePath = outboxFilePath + ".deadletter.jsonl";
         _logger = logger;
         _retryDelays = retryDelays ?? DefaultRetryDelays;
         _pendingOutboxCount = CountOutboxLinesSafe();
@@ -117,23 +123,32 @@ public sealed class ResilientAuditService : IAuditPersistenceService
             entry.DataHora = DateTime.UtcNow;
 
         Exception? lastException = null;
-        var maxAttempts = Math.Max(1, _retryDelays.Length);
+        var totalAttempts = _retryDelays.Length + 1;
 
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        for (var attempt = 0; attempt < totalAttempts; attempt++)
         {
             try
             {
-                await SaveEntryIdempotentAsync(entry, checkExistingFirst: attempt > 1, cancellationToken);
+                await SaveEntryIdempotentAsync(entry, checkExistingFirst: attempt > 0, cancellationToken);
                 Interlocked.Increment(ref _totalPersisted);
                 return;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                if (IsPermanentDataException(ex))
+                {
+                    _lastFailureUtc = DateTime.UtcNow;
+                    _lastFailureMessage = ex.Message;
+                    _logger.LogError(ex, "Erro permanente ao persistir auditoria {AuditId} ({Action}); enviando para dead-letter.", entry.Id, entry.Acao);
+                    await QuarantineToDeadLetterAsync(JsonSerializer.Serialize(ToOutboxRecord(entry), JsonOptions), ex.Message, cancellationToken);
+                    return;
+                }
+
                 lastException = ex;
-                if (attempt < maxAttempts)
+                if (attempt < _retryDelays.Length)
                 {
                     Interlocked.Increment(ref _totalRetried);
-                    var delay = _retryDelays[attempt - 1];
+                    var delay = _retryDelays[attempt];
                     if (delay > TimeSpan.Zero)
                     {
                         try { await Task.Delay(delay, cancellationToken); } catch (OperationCanceledException) { break; }
@@ -150,7 +165,7 @@ public sealed class ResilientAuditService : IAuditPersistenceService
             "Falha ao persistir auditoria {AuditId} ({Action}) após {Attempts} tentativa(s); gravando no Outbox durável em disco.",
             entry.Id,
             entry.Acao,
-            maxAttempts);
+            totalAttempts);
 
         await EnqueueToOutboxAsync(entry, cancellationToken);
     }
@@ -187,7 +202,8 @@ public sealed class ResilientAuditService : IAuditPersistenceService
                 }
                 catch (Exception parseEx)
                 {
-                    _logger.LogWarning(parseEx, "Linha corrompida ignorada no audit outbox.");
+                    _logger.LogWarning(parseEx, "Linha corrompida movida para dead-letter no audit outbox.");
+                    await QuarantineToDeadLetterUnlockedAsync(line, $"JSON inválido: {parseEx.Message}", cancellationToken);
                     continue;
                 }
 
@@ -211,6 +227,16 @@ public sealed class ResilientAuditService : IAuditPersistenceService
                     replayed++;
                     Interlocked.Increment(ref _totalReplayedFromOutbox);
                     Interlocked.Increment(ref _totalPersisted);
+                }
+                catch (Exception ex) when (IsPermanentDataException(ex))
+                {
+                    _lastFailureUtc = DateTime.UtcNow;
+                    _lastFailureMessage = ex.Message;
+                    _logger.LogError(
+                        ex,
+                        "Registro poison-pill detectado no audit outbox ({AuditId}); isolando em dead-letter para preservar o fluxo.",
+                        entry.Id);
+                    await QuarantineToDeadLetterUnlockedAsync(line, ex.Message, cancellationToken);
                 }
                 catch (Exception ex)
                 {
@@ -258,9 +284,48 @@ public sealed class ResilientAuditService : IAuditPersistenceService
         TotalFailedOutboxReplays: Interlocked.Read(ref _totalFailedOutboxReplays),
         PendingOutboxCount: Volatile.Read(ref _pendingOutboxCount),
         LastFailureUtc: _lastFailureUtc,
-        LastFailureMessage: _lastFailureMessage);
+        LastFailureMessage: _lastFailureMessage,
+        TotalDeadLettered: Interlocked.Read(ref _totalDeadLettered));
+
+    private static OutboxAuditRecord ToOutboxRecord(LogAuditoria entry) => new(
+        entry.Id,
+        entry.UsuarioId,
+        entry.Acao,
+        entry.Recurso,
+        entry.Detalhes,
+        entry.IpAddress,
+        entry.UserAgent,
+        entry.DataHora);
 
     private async Task SaveEntryIdempotentAsync(
+        LogAuditoria entry,
+        bool checkExistingFirst,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await SaveEntryCoreAsync(entry, checkExistingFirst, cancellationToken);
+        }
+        catch (DbUpdateException ex) when (entry.UsuarioId.HasValue && IsForeignKeyViolation(ex))
+        {
+            // Espelha ON DELETE SET NULL quando o usuário foi excluído antes do replay do outbox,
+            // preservando a trilha de auditoria sem perder o evento nem travar o outbox.
+            var detached = new LogAuditoria
+            {
+                Id = entry.Id,
+                UsuarioId = null,
+                Acao = entry.Acao,
+                Recurso = entry.Recurso,
+                Detalhes = entry.Detalhes,
+                IpAddress = entry.IpAddress,
+                UserAgent = entry.UserAgent,
+                DataHora = entry.DataHora
+            };
+            await SaveEntryCoreAsync(detached, checkExistingFirst: true, cancellationToken);
+        }
+    }
+
+    private async Task SaveEntryCoreAsync(
         LogAuditoria entry,
         bool checkExistingFirst,
         CancellationToken cancellationToken)
@@ -296,6 +361,71 @@ public sealed class ResilientAuditService : IAuditPersistenceService
         catch (DbUpdateException ex) when (IsUniqueKeyViolation(ex))
         {
             // Já persistido em tentativa anterior (idempotente)
+        }
+    }
+
+    public static bool IsForeignKeyViolation(Exception ex)
+    {
+        for (var cur = (Exception?)ex; cur != null; cur = cur.InnerException)
+        {
+            if (cur is PostgresException pg && pg.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+                return true;
+        }
+        return false;
+    }
+
+    public static bool IsPermanentDataException(Exception ex)
+    {
+        for (var cur = (Exception?)ex; cur != null; cur = cur.InnerException)
+        {
+            if (cur is PostgresException pg &&
+                (pg.SqlState == PostgresErrorCodes.StringDataRightTruncation ||
+                 pg.SqlState == PostgresErrorCodes.InvalidTextRepresentation ||
+                 pg.SqlState == PostgresErrorCodes.NotNullViolation ||
+                 pg.SqlState == PostgresErrorCodes.CheckViolation ||
+                 pg.SqlState == PostgresErrorCodes.ForeignKeyViolation))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private async Task QuarantineToDeadLetterAsync(string rawPayload, string reason, CancellationToken cancellationToken)
+    {
+        await _outboxLock.WaitAsync(cancellationToken);
+        try
+        {
+            await QuarantineToDeadLetterUnlockedAsync(rawPayload, reason, cancellationToken);
+        }
+        finally
+        {
+            _outboxLock.Release();
+        }
+    }
+
+    private async Task QuarantineToDeadLetterUnlockedAsync(string rawPayload, string reason, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(_deadLetterFilePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            var dlLine = JsonSerializer.Serialize(new
+            {
+                quarantinedAtUtc = DateTime.UtcNow,
+                reason,
+                payload = rawPayload
+            }, JsonOptions) + Environment.NewLine;
+            await File.AppendAllTextAsync(_deadLetterFilePath, dlLine, Encoding.UTF8, cancellationToken);
+            RestrictPosixFileMode(_deadLetterFilePath);
+            Interlocked.Increment(ref _totalDeadLettered);
+        }
+        catch (Exception dlEx)
+        {
+            _logger.LogCritical(dlEx, "Falha ao gravar registro poison-pill em dead-letter.");
         }
     }
 

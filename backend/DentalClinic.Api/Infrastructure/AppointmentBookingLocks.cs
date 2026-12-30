@@ -137,7 +137,8 @@ public static class AppointmentBookingLocks
                     }
                     catch (Exception ex)
                     {
-                        _logger?.LogDebug(ex, "Falha não crítica ao liberar pg_advisory_lock; o fechamento da conexão liberará automaticamente.");
+                        _logger?.LogWarning(ex, "Falha ao liberar pg_advisory_lock; invalidando pool da conexão para evitar retenção de lock.");
+                        try { NpgsqlConnection.ClearPool(_pgConnection); } catch { }
                     }
                     finally
                     {
@@ -168,12 +169,13 @@ public static class AppointmentBookingLocks
                             await using var cmd = _pgConnection.CreateCommand();
                             cmd.CommandText = "SELECT pg_advisory_unlock_all();";
                             cmd.CommandTimeout = 5;
-                            await cmd.ExecuteNonQueryAsync();
+                            await cmd.ExecuteNonQueryAsync(CancellationToken.None);
                         }
                     }
                     catch (Exception ex)
                     {
-                        _logger?.LogDebug(ex, "Falha não crítica ao liberar pg_advisory_lock assincronamente.");
+                        _logger?.LogWarning(ex, "Falha ao liberar pg_advisory_lock assincronamente; invalidando pool da conexão.");
+                        try { NpgsqlConnection.ClearPool(_pgConnection); } catch { }
                     }
                     finally
                     {
@@ -200,6 +202,7 @@ public static class AppointmentBookingLocks
             return null;
 
         NpgsqlConnection? conn = null;
+        var acquiredAny = false;
         try
         {
             conn = await ds.OpenConnectionAsync(cancellationToken);
@@ -210,6 +213,7 @@ public static class AppointmentBookingLocks
                 cmd.Parameters.AddWithValue("k", key);
                 cmd.CommandTimeout = AdvisoryLockTimeoutSeconds;
                 await cmd.ExecuteNonQueryAsync(cancellationToken);
+                acquiredAny = true;
             }
             return conn;
         }
@@ -217,6 +221,20 @@ public static class AppointmentBookingLocks
         {
             if (conn != null)
             {
+                if (acquiredAny && conn.State == ConnectionState.Open)
+                {
+                    try
+                    {
+                        await using var unlockCmd = conn.CreateCommand();
+                        unlockCmd.CommandText = "SELECT pg_advisory_unlock_all();";
+                        unlockCmd.CommandTimeout = 3;
+                        await unlockCmd.ExecuteNonQueryAsync(CancellationToken.None);
+                    }
+                    catch
+                    {
+                        try { NpgsqlConnection.ClearPool(conn); } catch { }
+                    }
+                }
                 try { await conn.DisposeAsync(); } catch { }
             }
             _logger?.LogError(ex, "Falha ao adquirir pg_advisory_lock distribuído para {Count} chave(s).", sortedKeys.Count);

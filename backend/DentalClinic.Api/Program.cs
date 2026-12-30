@@ -367,8 +367,8 @@ AppointmentBookingLocks.ConfigurePostgreSqlDataSource(
 ClinicHub.ConfigureDistributedBus(app.Services.GetRequiredService<IDistributedRealtimeBus>());
 
 app.UseForwardedHeaders();
-app.UseMiddleware<ProductionHttpsAndSecurityHeadersMiddleware>();
 app.UseMiddleware<RequestCorrelationMiddleware>();
+app.UseMiddleware<ProductionHttpsAndSecurityHeadersMiddleware>();
 app.UseMiddleware<ExceptionMiddleware>();
 
 if (app.Environment.IsDevelopment())

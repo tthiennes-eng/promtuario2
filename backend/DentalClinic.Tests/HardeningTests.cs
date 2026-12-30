@@ -483,4 +483,132 @@ public class HardeningTests
         Assert.Equal(allItems.Select(x => x.Id).ToList(), combinedIds);
         Assert.Equal(7, combinedIds.Distinct().Count());
     }
+
+    [Fact]
+    public async Task ResilientAuditService_QuarantinesCorruptedAndPermanentPoisonPillsToDeadLetter()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sigodonto_audit_dl_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var outboxPath = Path.Combine(tempDir, "audit_outbox.jsonl");
+        var deadLetterPath = outboxPath + ".deadletter.jsonl";
+
+        try
+        {
+            var scopeFactory = new SwitchableScopeFactory(() =>
+            {
+                var services = new ServiceCollection();
+                services.AddScoped<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>(_ =>
+                    throw new DbUpdateException(
+                        "value too long",
+                        new PostgresException("too long", "ERROR", "ERROR", PostgresErrorCodes.StringDataRightTruncation)));
+                return services.BuildServiceProvider();
+            });
+
+            var auditService = new ResilientAuditService(
+                scopeFactory,
+                outboxPath,
+                NullLogger<ResilientAuditService>.Instance,
+                retryDelays: new[] { TimeSpan.Zero, TimeSpan.Zero });
+            var healthCheck = new AuditPipelineHealthCheck(auditService);
+
+            // Escreve uma linha JSON corrompida + uma linha válida que dispara 22001 permanente
+            var validJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                id = Guid.NewGuid(),
+                usuarioId = (Guid?)null,
+                acao = "POST /api/test",
+                recurso = "test",
+                detalhes = "{}",
+                ipAddress = "127.0.0.1",
+                userAgent = "test",
+                dataHora = DateTime.UtcNow
+            });
+            await File.WriteAllLinesAsync(outboxPath, new[] { "{CORRUPTED_JSON", validJson });
+
+            await auditService.FlushOutboxAsync();
+
+            var metrics = auditService.GetMetrics();
+            Assert.Equal(0, metrics.PendingOutboxCount);
+            Assert.Equal(2, metrics.TotalDeadLettered);
+            Assert.False(File.Exists(outboxPath));
+            Assert.True(File.Exists(deadLetterPath));
+
+            var health = await healthCheck.CheckHealthAsync(new Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext());
+            Assert.Equal(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy, health.Status);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ProductionHttpsMiddleware_BlocksHostHeaderOpenRedirect_UsesCanonicalHost_AndBracketsIpv6()
+    {
+        // 1) Sem CanonicalHttpsHost e AllowedHosts="*" -> não confia em Host: evil.com, retorna 426 em vez de Open Redirect 308
+        var wildcardMiddleware = new DentalClinic.Api.Middlewares.ProductionHttpsAndSecurityHeadersMiddleware(
+            _ => Task.CompletedTask,
+            enforceHttps: true,
+            enableHsts: true,
+            redirectGetToHttps: true,
+            canonicalHttpsHost: null,
+            hasExplicitAllowedHosts: false);
+        var spoofCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        spoofCtx.Request.Scheme = "http";
+        spoofCtx.Request.Method = "GET";
+        spoofCtx.Request.Host = new Microsoft.AspNetCore.Http.HostString("evil.com");
+        spoofCtx.Request.Path = "/api/clinics";
+        spoofCtx.Response.Body = new MemoryStream();
+        await wildcardMiddleware.InvokeAsync(spoofCtx);
+        Assert.Equal(Microsoft.AspNetCore.Http.StatusCodes.Status426UpgradeRequired, spoofCtx.Response.StatusCode);
+
+        // 2) Com CanonicalHttpsHost configurado -> redireciona sempre para o host canônico ignorando Host forjado
+        var canonicalMiddleware = new DentalClinic.Api.Middlewares.ProductionHttpsAndSecurityHeadersMiddleware(
+            _ => Task.CompletedTask,
+            enforceHttps: true,
+            enableHsts: true,
+            redirectGetToHttps: true,
+            canonicalHttpsHost: "sigodonto.ufma.br");
+        var canonCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        canonCtx.Request.Scheme = "http";
+        canonCtx.Request.Method = "GET";
+        canonCtx.Request.Host = new Microsoft.AspNetCore.Http.HostString("evil.com");
+        canonCtx.Request.Path = "/api/clinics";
+        await canonicalMiddleware.InvokeAsync(canonCtx);
+        Assert.Equal(Microsoft.AspNetCore.Http.StatusCodes.Status308PermanentRedirect, canonCtx.Response.StatusCode);
+        Assert.Equal("https://sigodonto.ufma.br/api/clinics", canonCtx.Response.Headers.Location.ToString());
+
+        // 3) Host IPv6 literal com AllowedHosts explícito -> colchetes preservados na URI
+        var ipv6Middleware = new DentalClinic.Api.Middlewares.ProductionHttpsAndSecurityHeadersMiddleware(
+            _ => Task.CompletedTask,
+            enforceHttps: true,
+            enableHsts: true,
+            redirectGetToHttps: true,
+            httpsRedirectPort: 8443,
+            canonicalHttpsHost: "::1");
+        var ipv6Ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        ipv6Ctx.Request.Scheme = "http";
+        ipv6Ctx.Request.Method = "GET";
+        ipv6Ctx.Request.Path = "/api/clinics";
+        await ipv6Middleware.InvokeAsync(ipv6Ctx);
+        Assert.Equal(Microsoft.AspNetCore.Http.StatusCodes.Status308PermanentRedirect, ipv6Ctx.Response.StatusCode);
+        Assert.Equal("https://[::1]:8443/api/clinics", ipv6Ctx.Response.Headers.Location.ToString());
+    }
+
+    [Fact]
+    public async Task RedisSignalRBackplaneService_OpensPublishCircuitAfterConsecutiveFailures()
+    {
+        var backplane = new RedisSignalRBackplaneService(
+            "127.0.0.1:1",
+            hubContext: null!,
+            NullLogger<RedisSignalRBackplaneService>.Instance);
+
+        Assert.False(backplane.IsPublishCircuitOpen);
+        for (var i = 0; i < 3; i++)
+        {
+            await backplane.PublishGroupEventAsync("schedule", "AppointmentUpdated", new { id = Guid.NewGuid() });
+        }
+        Assert.True(backplane.IsPublishCircuitOpen);
+    }
 }

@@ -151,6 +151,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
 
     private int _consecutiveFailures;
     private long _circuitOpenUntilUtcTicks;
+    private int _halfOpenProbeInFlight;
 
     public RedisRateLimitStore(
         string connectionString,
@@ -171,6 +172,31 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     public bool IsDegraded => IsCircuitOpen || Volatile.Read(ref _consecutiveFailures) > 0;
 
     public int ConsecutiveFailures => Volatile.Read(ref _consecutiveFailures);
+
+    private bool TryBeginRedisAttempt(out bool isHalfOpenProbe)
+    {
+        isHalfOpenProbe = false;
+        if (IsCircuitOpen)
+            return false;
+
+        // Quando o disjuntor acaba de expirar (falhas >= threshold), permite apenas 1 sonda concorrente
+        // (half-open) para evitar thundering herd de timeouts TCP caso o Redis continue indisponível.
+        if (Volatile.Read(ref _consecutiveFailures) >= _options.EffectiveFailureThreshold)
+        {
+            if (Interlocked.CompareExchange(ref _halfOpenProbeInFlight, 1, 0) != 0)
+                return false;
+            isHalfOpenProbe = true;
+        }
+        return true;
+    }
+
+    private void EndRedisAttempt(bool isHalfOpenProbe)
+    {
+        if (isHalfOpenProbe)
+        {
+            Volatile.Write(ref _halfOpenProbeInFlight, 0);
+        }
+    }
 
     public static bool IsSensitiveAuthKey(string key) =>
         !string.IsNullOrEmpty(key) && (
@@ -259,7 +285,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
 
     public async Task<RateLimitDecision> IncrementWindowAsync(string key, int maxRequests, TimeSpan window, CancellationToken cancellationToken = default)
     {
-        if (IsCircuitOpen)
+        if (!TryBeginRedisAttempt(out var isHalfOpenProbe))
         {
             return await ApplyDegradedWindowFallbackAsync(key, maxRequests, window, cancellationToken);
         }
@@ -277,11 +303,15 @@ public sealed class RedisRateLimitStore : IRateLimitStore
             RecordRedisFailure(ex, "IncrementWindow", key);
             return await ApplyDegradedWindowFallbackAsync(key, maxRequests, window, cancellationToken);
         }
+        finally
+        {
+            EndRedisAttempt(isHalfOpenProbe);
+        }
     }
 
     public async Task<RateLimitDecision> TryConsumeCooldownAsync(string key, TimeSpan cooldown, CancellationToken cancellationToken = default)
     {
-        if (IsCircuitOpen)
+        if (!TryBeginRedisAttempt(out var isHalfOpenProbe))
         {
             return await ApplyDegradedCooldownFallbackAsync(key, cooldown, cancellationToken);
         }
@@ -301,12 +331,16 @@ public sealed class RedisRateLimitStore : IRateLimitStore
             RecordRedisFailure(ex, "TryConsumeCooldown", key);
             return await ApplyDegradedCooldownFallbackAsync(key, cooldown, cancellationToken);
         }
+        finally
+        {
+            EndRedisAttempt(isHalfOpenProbe);
+        }
     }
 
     public async Task ResetAsync(string key, CancellationToken cancellationToken = default)
     {
         await _fallback.ResetAsync(key, cancellationToken);
-        if (IsCircuitOpen) return;
+        if (!TryBeginRedisAttempt(out var isHalfOpenProbe)) return;
         try
         {
             await SendRedisCommandAsync(new[] { "DEL", _prefix + key, _prefix + "cd:" + key }, cancellationToken);
@@ -315,6 +349,10 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         catch (Exception ex)
         {
             _logger?.LogDebug(ex, "Falha não crítica ao limpar chave Redis {Key}.", key);
+        }
+        finally
+        {
+            EndRedisAttempt(isHalfOpenProbe);
         }
     }
 
@@ -553,10 +591,18 @@ public sealed class NoOpDistributedRealtimeBus : IDistributedRealtimeBus
 public sealed class RedisSignalRBackplaneService : BackgroundService, IDistributedRealtimeBus
 {
     private const string ChannelName = "sigodonto:signalr:events";
+    private const int PublishFailureThreshold = 3;
+    private static readonly TimeSpan PublishCircuitBreakDuration = TimeSpan.FromSeconds(30);
+
     private readonly string _instanceId = Guid.NewGuid().ToString("N");
     private readonly RedisEndpointConfig _config;
     private readonly IHubContext<ClinicHub> _hubContext;
     private readonly ILogger<RedisSignalRBackplaneService> _logger;
+    private int _consecutivePublishFailures;
+    private long _publishCircuitOpenUntilTicks;
+    private int _publishHalfOpenInFlight;
+
+    public bool IsPublishCircuitOpen => DateTime.UtcNow.Ticks < Interlocked.Read(ref _publishCircuitOpenUntilTicks);
 
     public RedisSignalRBackplaneService(
         string connectionString,
@@ -570,12 +616,22 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
 
     public async Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default)
     {
+        if (IsPublishCircuitOpen) return;
+
+        var isHalfOpenProbe = false;
+        if (Volatile.Read(ref _consecutivePublishFailures) >= PublishFailureThreshold)
+        {
+            if (Interlocked.CompareExchange(ref _publishHalfOpenInFlight, 1, 0) != 0)
+                return;
+            isHalfOpenProbe = true;
+        }
+
         try
         {
             var envelope = JsonSerializer.Serialize(new BackplaneMessage(_instanceId, groupName, method, JsonSerializer.SerializeToElement(payload)));
             using var client = new TcpClient();
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
+            timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(1500));
             await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
             await using var stream = await RedisRateLimitStore.OpenStreamAsync(client, _config, timeoutCts.Token);
             var authCmd = RedisRateLimitStore.BuildAuthCommand(_config);
@@ -586,10 +642,26 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
             }
             await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "PUBLISH", ChannelName, envelope }, timeoutCts.Token);
             _ = await RedisRateLimitStore.ReadRespLineAsync(stream, timeoutCts.Token);
+            Interlocked.Exchange(ref _consecutivePublishFailures, 0);
+            Interlocked.Exchange(ref _publishCircuitOpenUntilTicks, 0);
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Falha não crítica ao publicar evento SignalR no backplane Redis.");
+            var failures = Interlocked.Increment(ref _consecutivePublishFailures);
+            if (failures >= PublishFailureThreshold)
+            {
+                Interlocked.Exchange(ref _publishCircuitOpenUntilTicks, DateTime.UtcNow.Add(PublishCircuitBreakDuration).Ticks);
+                _logger.LogWarning(ex, "Disjuntor do backplane Redis SignalR aberto por {Seconds}s após {Failures} falhas de publicação.", PublishCircuitBreakDuration.TotalSeconds, failures);
+            }
+            else
+            {
+                _logger.LogDebug(ex, "Falha não crítica ao publicar evento SignalR no backplane Redis.");
+            }
+        }
+        finally
+        {
+            if (isHalfOpenProbe)
+                Volatile.Write(ref _publishHalfOpenInFlight, 0);
         }
     }
 

@@ -257,7 +257,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           SizedBox(
             width: 240,
             child: DropdownButtonFormField<String>(
-              value: safeSemesterId,
+              key: ValueKey('acad_sem_$safeSemesterId'),
+              initialValue: safeSemesterId,
               isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Semestre Letivo',
@@ -278,7 +279,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           SizedBox(
             width: 260,
             child: DropdownButtonFormField<String?>(
-              value: safeClinicId,
+              key: ValueKey('acad_cli_${safeClinicId ?? 'all'}'),
+              initialValue: safeClinicId,
               isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Disciplina / Clínica',
@@ -1561,7 +1563,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     DropdownButtonFormField<String>(
-                      value: clinicId,
+                      key: ValueKey('pair_cli_${clinicId ?? 'none'}'),
+                      initialValue: clinicId,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
                       items: activeClinics
@@ -1576,7 +1579,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
-                      value: studentAId,
+                      key: ValueKey('pair_stuA_${studentAId ?? 'none'}'),
+                      initialValue: studentAId,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Aluno A (obrigatório)'),
                       items: sortedStudents
@@ -1589,7 +1593,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String?>(
-                      value: studentBId,
+                      key: ValueKey('pair_stuB_${studentBId ?? 'none'}_${studentAId ?? 'none'}'),
+                      initialValue: studentBId,
                       isExpanded: true,
                       decoration: InputDecoration(
                         labelText: requireSecondStudent
@@ -1700,6 +1705,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
       return ids;
     }
 
+    final messenger = ScaffoldMessenger.of(context);
     await showDialog<void>(
       context: context,
       builder: (ctx) => _DialogControllerOwner(
@@ -1721,7 +1727,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     DropdownButtonFormField<String>(
-                      value: clinicId,
+                      key: ValueKey('enroll_cli_${clinicId ?? 'none'}'),
+                      initialValue: clinicId,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
                       items: activeClinics
@@ -1811,13 +1818,13 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                               final msg = res.skippedCount > 0
                                   ? '${res.enrolledCount} aluno(s) vinculado(s) (${res.skippedCount} já cadastrado(s)).'
                                   : '${res.enrolledCount} aluno(s) vinculado(s) à clínica com sucesso.';
-                              ScaffoldMessenger.of(context).showSnackBar(
+                              messenger.showSnackBar(
                                 SnackBar(content: Text(msg), backgroundColor: Colors.green),
                               );
                             }
                           } catch (e) {
                             if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
+                              messenger.showSnackBar(
                                 SnackBar(
                                   content: Text(_extractErrorMessage(e)),
                                   backgroundColor: Colors.red,

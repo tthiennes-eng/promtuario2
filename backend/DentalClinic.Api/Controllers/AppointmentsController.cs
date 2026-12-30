@@ -1139,7 +1139,15 @@ public class AppointmentsController : ControllerBase
                 if (inactiveErr != null) return inactiveErr;
 
                 appointment.RegisterArrival();
-                await _appointmentRepository.UpdateAsync(appointment);
+                try
+                {
+                    await _appointmentRepository.UpdateAsync(appointment);
+                }
+                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                {
+                    _logger.LogWarning(ex, "Conflito concorrente ao registrar chegada do agendamento {AppointmentId}.", id);
+                    return Conflict(new { message = "Conflito concorrente detectado ao registrar chegada. Tente novamente." });
+                }
                 break;
             }
         }
@@ -1209,7 +1217,15 @@ public class AppointmentsController : ControllerBase
                 if (inactiveErr != null) return inactiveErr;
 
                 appointment.RegisterStart();
-                await _appointmentRepository.UpdateAsync(appointment);
+                try
+                {
+                    await _appointmentRepository.UpdateAsync(appointment);
+                }
+                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                {
+                    _logger.LogWarning(ex, "Conflito concorrente ao iniciar o agendamento {AppointmentId}.", id);
+                    return Conflict(new { message = "Conflito concorrente detectado ao iniciar o atendimento. Tente novamente." });
+                }
                 break;
             }
         }
@@ -1258,7 +1274,15 @@ public class AppointmentsController : ControllerBase
                 if (inactiveErr != null) return inactiveErr;
 
                 appointment.RegisterFinish();
-                await _appointmentRepository.UpdateAsync(appointment);
+                try
+                {
+                    await _appointmentRepository.UpdateAsync(appointment);
+                }
+                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                {
+                    _logger.LogWarning(ex, "Conflito concorrente ao finalizar o agendamento {AppointmentId}.", id);
+                    return Conflict(new { message = "Conflito concorrente detectado ao finalizar o atendimento. Tente novamente." });
+                }
                 break;
             }
         }
@@ -1476,7 +1500,15 @@ public class AppointmentsController : ControllerBase
                     if (request?.StartImmediately == true && appointment.Status == AppointmentStatus.Arrived)
                     {
                         appointment.RegisterStart();
-                        await _appointmentRepository.UpdateAsync(appointment);
+                        try
+                        {
+                            await _appointmentRepository.UpdateAsync(appointment);
+                        }
+                        catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                        {
+                            _logger.LogWarning(ex, "Conflito concorrente ao iniciar atendimento assumido {AppointmentId}.", id);
+                            return Conflict(new { message = "Conflito concorrente detectado ao iniciar o atendimento. Tente novamente." });
+                        }
                     }
                 }
                 else
@@ -1573,7 +1605,15 @@ public class AppointmentsController : ControllerBase
 
                 previousStudentId = appointment.StudentId;
                 appointment.AssignStudent(request.StudentId, resolvedStudentName);
-                await _appointmentRepository.UpdateAsync(appointment);
+                try
+                {
+                    await _appointmentRepository.UpdateAsync(appointment);
+                }
+                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                {
+                    _logger.LogWarning(ex, "Conflito concorrente ao atribuir aluno ao agendamento {AppointmentId}.", id);
+                    return Conflict(new { message = "Conflito concorrente detectado ao atribuir aluno. Tente novamente." });
+                }
                 break;
             }
         }

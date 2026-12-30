@@ -1,8 +1,13 @@
 import 'dart:io';
+import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:promt/core/database/local_database.dart';
+import 'package:promt/core/network/api_client.dart';
+import 'package:promt/core/security/storage_service.dart';
+import 'package:promt/features/agenda/data/repositories/appointment_repository.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
@@ -241,4 +246,63 @@ void main() {
       expect(patients.first.fullName, 'TesteCadastro Paciente');
     });
   });
+
+  group('Fix #6 — Offline reschedule + terminal status synchronization', () {
+    test('syncAppointments replays PUT /reschedule before PATCH /finish even when local status is completed', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final calls = <String>[];
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:5000/api'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls.add('${options.method} ${options.path}');
+            handler.resolve(Response(requestOptions: options, statusCode: 204));
+          },
+        ),
+      );
+
+      final api = _StubApiClient(dio);
+      final repo = AppointmentRepository(api, db);
+
+      final rescheduledStart = DateTime.utc(2026, 12, 20, 15, 0);
+      final rescheduledEnd = DateTime.utc(2026, 12, 20, 16, 0);
+
+      await db.into(db.appointmentsLocal).insert(
+            AppointmentsLocalCompanion.insert(
+              id: 'appt-resched-finish-1',
+              patientId: const Value('pat-synced-1'),
+              patientName: 'Paciente Sync',
+              doctorId: const Value('doc-1'),
+              doctorName: const Value('Prof'),
+              clinicId: const Value('cli-1'),
+              startTime: rescheduledStart,
+              endTime: rescheduledEnd,
+              status: 'completed',
+              isSynced: const Value(false),
+            ),
+          );
+
+      await repo.syncAppointments();
+
+      final rescheduleIdx = calls.indexOf('PUT /appointments/appt-resched-finish-1/reschedule');
+      final finishIdx = calls.indexOf('PATCH /appointments/appt-resched-finish-1/finish');
+      expect(rescheduleIdx, greaterThanOrEqualTo(0));
+      expect(finishIdx, greaterThan(rescheduleIdx));
+
+      final row = await (db.select(db.appointmentsLocal)
+            ..where((t) => t.id.equals('appt-resched-finish-1')))
+          .getSingle();
+      expect(row.isSynced, isTrue);
+    });
+  });
+}
+
+class _StubApiClient extends ApiClient {
+  final Dio _customDio;
+  _StubApiClient(this._customDio) : super(StorageService(), '127.0.0.1');
+
+  @override
+  Dio get instance => _customDio;
 }
