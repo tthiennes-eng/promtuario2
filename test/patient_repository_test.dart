@@ -74,7 +74,10 @@ void main() {
 
     final repo = PatientRepository(_OfflineApiClient(), db);
     final patients = await repo.getPatients();
-    expect(patients, isEmpty);
+    // Migração incremental (2.2) preserva registros legados em vez de descartar a tabela
+    expect(patients.length, 1);
+    expect(patients.first.id, 'old-1');
+    expect(patients.first.fullName, 'Paciente Legado');
 
     await db.into(db.patientsLocal).insert(
           PatientsLocalCompanion.insert(
@@ -87,7 +90,7 @@ void main() {
         );
 
     final reloaded = await repo.getLocalPatients();
-    expect(reloaded.length, 1);
-    expect(reloaded.first.fullName, 'João Pereira');
+    expect(reloaded.length, 2);
+    expect(reloaded.map((p) => p.fullName), containsAll(['Paciente Legado', 'João Pereira']));
   });
 }

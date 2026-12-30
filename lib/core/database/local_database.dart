@@ -181,6 +181,18 @@ class TreatmentItemsLocal extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+class DatabaseIntegrityReport {
+  final bool isHealthy;
+  final String quickCheckResult;
+  final Map<String, int> tableRowCounts;
+
+  const DatabaseIntegrityReport({
+    required this.isHealthy,
+    required this.quickCheckResult,
+    required this.tableRowCounts,
+  });
+}
+
 @DriftDatabase(tables: [
   ClinicsLocal,
   PatientsLocal,
@@ -195,87 +207,207 @@ class TreatmentItemsLocal extends Table {
   TreatmentItemsLocal,
 ])
 class AppDatabase extends _$AppDatabase {
+  static const int currentSchemaVersion = 11;
+
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
+  bool _lastIntegrityCheckPassed = true;
+  bool get lastIntegrityCheckPassed => _lastIntegrityCheckPassed;
+
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => currentSchemaVersion;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) => migrator.createAll(),
     onUpgrade: (migrator, from, to) async {
-      if (from < 6) {
-        // Limpeza única do cache local de pacientes, agendamentos e registros vinculados.
-        final tablesToClear = <TableInfo<Table, dynamic>>[
-          patientsLocal,
-          appointmentsLocal,
-          waitListLocal,
-          odontogramLocal,
-          anamneseLocal,
-          evolutionsLocal,
-          attachmentsLocal,
-          treatmentItemsLocal,
-        ];
-        for (final table in tablesToClear) {
-          await migrator.deleteTable(table.actualTableName);
+      // HARDENING (2.2): Migrações estritamente incrementais e não destrutivas.
+      // Nunca descarta tabelas clínicas existentes nem remove registros offline
+      // pendentes de sincronização (pacientes, agendamentos, odontogramas, anamneses,
+      // evoluções, itens de tratamento ou anexos).
+      _dbLogger.info('Iniciando migração incremental não destrutiva SQLite v$from -> v$to.');
+      final preReport = await verifyIntegrity(stage: 'pre_upgrade_v${from}_to_v$to');
+      if (!preReport.isHealthy) {
+        _dbLogger.severe(
+          'Verificação de integridade pré-migração detectou anomalias (${preReport.quickCheckResult}); prosseguindo sem operações destrutivas.',
+        );
+      }
+
+      await _reconcileSchemaPreservingData(migrator);
+
+      final postReport = await verifyIntegrity(stage: 'post_upgrade_v${from}_to_v$to');
+      for (final entry in preReport.tableRowCounts.entries) {
+        final afterCount = postReport.tableRowCounts[entry.key] ?? 0;
+        if (afterCount < entry.value) {
+          _dbLogger.severe(
+            'ALERTA DE INTEGRIDADE: tabela "${entry.key}" tinha ${entry.value} registro(s) antes da migração e $afterCount após.',
+          );
         }
       }
-      await migrator.createAll();
-      if (from < 8) {
-        await customStatement(
-          "DELETE FROM appointments_local WHERE patient_id IN (SELECT id FROM patients_local WHERE REPLACE(LOWER(full_name), ' ', '') LIKE '%testecadastro%') OR REPLACE(LOWER(patient_name), ' ', '') LIKE '%testecadastro%'",
-        );
-        await customStatement(
-          "DELETE FROM wait_list_local WHERE patient_id IN (SELECT id FROM patients_local WHERE REPLACE(LOWER(full_name), ' ', '') LIKE '%testecadastro%') OR REPLACE(LOWER(patient_name), ' ', '') LIKE '%testecadastro%'",
-        );
-        await customStatement(
-          "DELETE FROM patients_local WHERE REPLACE(LOWER(full_name), ' ', '') LIKE '%testecadastro%'",
-        );
-      }
+      _dbLogger.info('Migração incremental SQLite v$from -> v$to concluída preservando dados locais.');
     },
     beforeOpen: (details) async {
       final migrator = createMigrator();
-      for (final table in allTables) {
-        final rows = await customSelect(
-          'PRAGMA table_info("${table.actualTableName}")',
-        ).get();
-        if (rows.isEmpty) {
-          await migrator.createTable(table);
-          continue;
-        }
-        final existingColumns = rows
-            .map((row) => row.read<String>('name'))
-            .toSet();
-        final missingColumns = table.$columns
-            .where((c) => !existingColumns.contains(c.$name))
-            .toList();
-        if (missingColumns.isNotEmpty) {
-          var needsRebuild = false;
-          for (final column in missingColumns) {
-            try {
-              await migrator.addColumn(table, column);
-              existingColumns.add(column.$name);
-            } catch (e) {
-              _dbLogger.warning(
-                'Falha ao executar ALTER TABLE ADD COLUMN "${column.$name}" em "${table.actualTableName}": $e',
-              );
-              needsRebuild = true;
-            }
-          }
-
-          if (needsRebuild) {
-            await _rebuildTablePreservingData(
-              migrator: migrator,
-              table: table,
-              existingColumns: existingColumns,
-            );
-          }
-        }
+      if (!details.wasCreated) {
+        await _reconcileSchemaPreservingData(migrator);
       }
+      final report = await verifyIntegrity(stage: 'before_open');
+      _lastIntegrityCheckPassed = report.isHealthy;
     },
   );
 
   static final Logger _dbLogger = Logger('AppDatabase');
+
+  /// Executa verificação de integridade (`PRAGMA quick_check`) e coleta contagem de registros
+  /// por tabela existente para auditoria de preservação de dados em migrações.
+  Future<DatabaseIntegrityReport> verifyIntegrity({String stage = 'manual'}) async {
+    String checkMsg = 'ok';
+    bool healthy = true;
+    try {
+      final checkRows = await customSelect('PRAGMA quick_check').get();
+      final results = checkRows
+          .map((r) => r.data.values.isNotEmpty ? r.data.values.first?.toString() ?? '' : '')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      checkMsg = results.isEmpty ? 'ok' : results.join('; ');
+      healthy = results.isEmpty ||
+          (results.length == 1 && results.first.trim().toLowerCase() == 'ok');
+    } catch (e) {
+      checkMsg = 'error: $e';
+      healthy = false;
+      _dbLogger.warning('Falha ao executar PRAGMA quick_check ($stage): $e');
+    }
+
+    final counts = <String, int>{};
+    for (final table in allTables) {
+      final name = table.actualTableName;
+      try {
+        final info = await customSelect('PRAGMA table_info("$name")').get();
+        if (info.isEmpty) continue;
+        final row = await customSelect('SELECT COUNT(*) AS cnt FROM "$name"').getSingleOrNull();
+        counts[name] = row?.read<int>('cnt') ?? 0;
+      } catch (e) {
+        _dbLogger.warning('Falha ao contar registros da tabela "$name" ($stage): $e');
+      }
+    }
+
+    return DatabaseIntegrityReport(
+      isHealthy: healthy,
+      quickCheckResult: checkMsg,
+      tableRowCounts: counts,
+    );
+  }
+
+  static String _safeFallbackSqlLiteral(GeneratedColumn column) {
+    final sqlType = column.type;
+    if (sqlType == DriftSqlType.string) return "''";
+    if (sqlType == DriftSqlType.bool) return '0';
+    if (sqlType == DriftSqlType.int || sqlType == DriftSqlType.bigInt) return '0';
+    if (sqlType == DriftSqlType.double) return '0.0';
+    if (sqlType == DriftSqlType.dateTime) {
+      return "CAST(strftime('%s', 'now') AS INTEGER)";
+    }
+    if (sqlType == DriftSqlType.blob) return "X''";
+    return "''";
+  }
+
+  static String? _legacyColumnAlias(String tableName, String columnName) {
+    if (tableName == 'attachments_local') {
+      if (columnName == 'type') return 'category';
+      if (columnName == 'local_path') return 'file_path';
+      if (columnName == 'description') return 'file_name';
+    }
+    return null;
+  }
+
+  /// Garante de forma idempotente que todas as tabelas e colunas do schema atual existam
+  /// sem jamais executar DROP destrutivo de registros existentes.
+  Future<void> _reconcileSchemaPreservingData(Migrator migrator) async {
+    for (final table in allTables) {
+      final tableName = table.actualTableName;
+      final rows = await customSelect(
+        'PRAGMA table_info("$tableName")',
+      ).get();
+      if (rows.isEmpty) {
+        await migrator.createTable(table);
+        continue;
+      }
+      final existingColumns = rows
+          .map((row) => row.read<String>('name'))
+          .toSet();
+      final missingColumns = table.$columns
+          .where((c) => !existingColumns.contains(c.$name))
+          .toList();
+      if (missingColumns.isNotEmpty) {
+        var needsRebuild = false;
+        for (final column in missingColumns) {
+          try {
+            await migrator.addColumn(table, column);
+            existingColumns.add(column.$name);
+            final alias = _legacyColumnAlias(tableName, column.$name);
+            if (alias != null && existingColumns.contains(alias)) {
+              await customStatement(
+                'UPDATE "$tableName" SET "${column.$name}" = "$alias" '
+                'WHERE "${column.$name}" IS NULL AND "$alias" IS NOT NULL',
+              );
+            }
+          } catch (e) {
+            _dbLogger.warning(
+              'Falha ao executar ALTER TABLE ADD COLUMN "${column.$name}" em "$tableName": $e',
+            );
+            needsRebuild = true;
+          }
+        }
+
+        if (needsRebuild) {
+          await _rebuildTablePreservingData(
+            migrator: migrator,
+            table: table,
+            existingColumns: existingColumns,
+          );
+        }
+      }
+
+      // Garante que colunas não-nulas adicionadas por ALTER TABLE em registros legados
+      // nunca fiquem com NULL (evitando TypeError / Null check ao hidratar entidades Drift).
+      await _backfillNullsInNonNullableColumns(table, existingColumns);
+    }
+  }
+
+  Future<void> _backfillNullsInNonNullableColumns(
+    TableInfo<Table, dynamic> table,
+    Set<String> existingColumns,
+  ) async {
+    final tableName = table.actualTableName;
+    for (final column in table.$columns) {
+      if (column.$nullable) continue;
+      if (!existingColumns.contains(column.$name)) continue;
+      try {
+        final hasNull = await customSelect(
+          'SELECT 1 FROM "$tableName" WHERE "${column.$name}" IS NULL LIMIT 1',
+        ).getSingleOrNull();
+        if (hasNull == null) continue;
+
+        final fallback = _safeFallbackSqlLiteral(column);
+        final alias = _legacyColumnAlias(tableName, column.$name);
+        if (alias != null && existingColumns.contains(alias)) {
+          await customStatement(
+            'UPDATE "$tableName" SET "${column.$name}" = COALESCE("$alias", $fallback) '
+            'WHERE "${column.$name}" IS NULL',
+          );
+        } else {
+          await customStatement(
+            'UPDATE "$tableName" SET "${column.$name}" = $fallback '
+            'WHERE "${column.$name}" IS NULL',
+          );
+        }
+      } catch (e) {
+        _dbLogger.warning(
+          'Falha ao normalizar valores NULL em "$tableName"."${column.$name}": $e',
+        );
+      }
+    }
+  }
 
   Future<void> _rebuildTablePreservingData({
     required Migrator migrator,
@@ -288,19 +420,39 @@ class AppDatabase extends _$AppDatabase {
     ).getSingleOrNull();
     final rowCount = countRow?.read<int>('cnt') ?? 0;
 
-    if (rowCount == 0) {
-      await migrator.deleteTable(tableName);
-      await migrator.createTable(table);
-      return;
+    final backupName = '${tableName}__migrate_backup';
+    final targetCols = <String>[];
+    final selectExprs = <String>[];
+    var matchedCount = 0;
+
+    for (final column in table.$columns) {
+      final colName = column.$name;
+      final fallback = _safeFallbackSqlLiteral(column);
+      final alias = _legacyColumnAlias(tableName, colName);
+
+      if (existingColumns.contains(colName)) {
+        matchedCount++;
+        targetCols.add('"$colName"');
+        if (column.$nullable) {
+          selectExprs.add('"$colName"');
+        } else if (alias != null && existingColumns.contains(alias)) {
+          selectExprs.add('COALESCE("$colName", "$alias", $fallback)');
+        } else {
+          selectExprs.add('COALESCE("$colName", $fallback)');
+        }
+      } else if (alias != null && existingColumns.contains(alias)) {
+        matchedCount++;
+        targetCols.add('"$colName"');
+        selectExprs.add(
+          column.$nullable ? '"$alias"' : 'COALESCE("$alias", $fallback)',
+        );
+      } else if (!column.$nullable && column.defaultValue == null) {
+        targetCols.add('"$colName"');
+        selectExprs.add(fallback);
+      }
     }
 
-    final backupName = '${tableName}__migrate_backup';
-    final commonColumns = table.$columns
-        .map((c) => c.$name)
-        .where(existingColumns.contains)
-        .toList();
-
-    if (commonColumns.isEmpty) {
+    if (rowCount > 0 && matchedCount == 0) {
       _dbLogger.severe(
         'Tabela "$tableName" possui $rowCount registro(s) e nenhuma coluna compatível; migração destrutiva abortada para preservar dados offline.',
       );
@@ -312,22 +464,33 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('DROP TABLE IF EXISTS "$backupName"');
         await customStatement('ALTER TABLE "$tableName" RENAME TO "$backupName"');
         await migrator.createTable(table);
-        final colsCsv = commonColumns.map((c) => '"$c"').join(', ');
-        await customStatement(
-          'INSERT INTO "$tableName" ($colsCsv) SELECT $colsCsv FROM "$backupName"',
-        );
+        if (rowCount > 0) {
+          await customStatement(
+            'INSERT INTO "$tableName" (${targetCols.join(', ')}) '
+            'SELECT ${selectExprs.join(', ')} FROM "$backupName"',
+          );
+          final migratedRow = await customSelect(
+            'SELECT COUNT(*) AS cnt FROM "$tableName"',
+          ).getSingleOrNull();
+          final migratedCount = migratedRow?.read<int>('cnt') ?? 0;
+          if (migratedCount < rowCount) {
+            throw StateError(
+              'Verificação pós-cópia falhou em "$tableName": esperado $rowCount, copiado $migratedCount.',
+            );
+          }
+        }
         await customStatement('DROP TABLE "$backupName"');
       });
       _dbLogger.info(
-        'Tabela "$tableName" reconstruída preservando $rowCount registro(s) existentes.',
+        'Tabela "$tableName" reconstruída transacionalmente preservando $rowCount registro(s) existentes.',
       );
     } catch (e, stack) {
       _dbLogger.severe(
-        'Erro ao reconstruir tabela "$tableName" com $rowCount registro(s); mantendo tabela original para não perder dados offline: $e',
+        'Erro ao reconstruir tabela "$tableName" com $rowCount registro(s); transação revertida para preservar dados offline: $e',
         e,
         stack,
       );
-      // Transaction rollback already restores the original table name on SQLite.
+      // Rollback da transação SQLite restaura automaticamente a tabela original.
     }
   }
 
@@ -447,6 +610,92 @@ class AppDatabase extends _$AppDatabase {
   }
 }
 
+/// Lê o `PRAGMA user_version` diretamente do cabeçalho binário SQLite (bytes 60..63 big-endian)
+/// antes de abrir a conexão, permitindo backup físico preventivo pré-migração.
+int readSqliteUserVersionFromHeader(File dbFile) {
+  try {
+    if (!dbFile.existsSync()) return 0;
+    final raf = dbFile.openSync(mode: FileMode.read);
+    try {
+      if (raf.lengthSync() < 64) return 0;
+      raf.setPositionSync(0);
+      final header = raf.readSync(64);
+      // Valida assinatura "SQLite format 3\0"
+      const magic = 'SQLite format 3';
+      for (var i = 0; i < magic.length; i++) {
+        if (header[i] != magic.codeUnitAt(i)) return 0;
+      }
+      return (header[60] << 24) |
+          (header[61] << 16) |
+          (header[62] << 8) |
+          header[63];
+    } finally {
+      raf.closeSync();
+    }
+  } catch (_) {
+    return 0;
+  }
+}
+
+/// Cria backup físico com permissão restrita (0600 em POSIX) antes de upgrades de schema,
+/// mantendo no máximo [maxBackupsToKeep] snapshots mais recentes.
+Future<File?> createPreMigrationBackupIfNeeded(
+  File dbFile, {
+  int targetVersion = AppDatabase.currentSchemaVersion,
+  int maxBackupsToKeep = 3,
+}) async {
+  try {
+    if (!await dbFile.exists()) return null;
+    final existingVersion = readSqliteUserVersionFromHeader(dbFile);
+    if (existingVersion <= 0 || existingVersion >= targetVersion) {
+      return null;
+    }
+
+    final timestamp = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final backupPath = '${dbFile.path}.pre_mig_v${existingVersion}_to_v${targetVersion}_$timestamp.bak';
+    final backupFile = await dbFile.copy(backupPath);
+    await _restrictPosixFilePermissions(backupFile);
+
+    // Copia também eventual arquivo WAL pendente para permitir recuperação completa
+    final walFile = File('${dbFile.path}-wal');
+    if (await walFile.exists()) {
+      final walBackup = await walFile.copy('$backupPath-wal');
+      await _restrictPosixFilePermissions(walBackup);
+    }
+
+    // Retém somente os backups mais recentes para evitar acúmulo ilimitado em disco
+    final parent = dbFile.parent;
+    final baseName = p.basename(dbFile.path);
+    final existingBackups = parent
+        .listSync()
+        .whereType<File>()
+        .where((f) {
+          final name = p.basename(f.path);
+          return name.startsWith('$baseName.pre_mig_') && name.endsWith('.bak');
+        })
+        .toList()
+      ..sort((a, b) => b.path.compareTo(a.path));
+
+    if (existingBackups.length > maxBackupsToKeep) {
+      for (final old in existingBackups.skip(maxBackupsToKeep)) {
+        try {
+          await old.delete();
+          final oldWal = File('${old.path}-wal');
+          if (await oldWal.exists()) await oldWal.delete();
+        } catch (_) {}
+      }
+    }
+
+    AppDatabase._dbLogger.info(
+      'Backup físico pré-migração (v$existingVersion -> v$targetVersion) salvo em: ${backupFile.path}',
+    );
+    return backupFile;
+  } catch (e) {
+    AppDatabase._dbLogger.warning('Não foi possível criar backup físico pré-migração: $e');
+    return null;
+  }
+}
+
 Future<void> _restrictPosixFilePermissions(File file) async {
   if (!(Platform.isLinux || Platform.isMacOS)) return;
   try {
@@ -475,10 +724,16 @@ LazyDatabase _openConnection() {
     }
     final dbFolder = await getApplicationDocumentsDirectory();
     final file = File(p.join(dbFolder.path, 'db.sqlite'));
+    await createPreMigrationBackupIfNeeded(file);
     await _restrictPosixFilePermissions(file);
     return NativeDatabase(
       file,
       setup: (rawDb) {
+        try {
+          rawDb.execute('PRAGMA journal_mode = WAL;');
+          rawDb.execute('PRAGMA synchronous = NORMAL;');
+          rawDb.execute('PRAGMA busy_timeout = 5000;');
+        } catch (_) {}
         // Best-effort re-harden permissions once SQLite initializes journal/WAL files.
         _restrictPosixFilePermissions(file);
       },
