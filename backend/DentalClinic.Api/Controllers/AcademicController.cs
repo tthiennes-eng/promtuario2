@@ -751,6 +751,19 @@ public class AcademicController : ControllerBase
         return (string.Empty, planDesc);
     }
 
+    private static int CountDistinctPatientDayAttendances(List<ValidatedProcedureRecord> records)
+    {
+        if (records.Count == 0) return 0;
+        var seen = new HashSet<(Guid PatientId, DateTime BrazilDate)>();
+        foreach (var r in records)
+        {
+            var ts = r.PerformedAt != default ? r.PerformedAt : (r.SignedAt ?? DateTime.UtcNow);
+            var brazilDate = BrazilTimeHelper.ToBrazilTime(ts).Date;
+            seen.Add((r.PatientId, brazilDate));
+        }
+        return seen.Count;
+    }
+
     private static List<ValidatedProcedureRecord> CollectValidatedCompletedItems(
         Guid clinicId,
         HashSet<Guid> directStudentIds,
@@ -758,6 +771,7 @@ public class AcademicController : ControllerBase
         List<TreatmentPlan> allPlans,
         Dictionary<Guid, List<Evolution>> signedEvolutionsByPatient,
         Dictionary<Guid, Dictionary<Guid, HashSet<Guid>>> taggedClinicsByPatientItem,
+        Dictionary<Guid, Dictionary<Guid, HashSet<Guid>>> taggedStudentsByPatientItem,
         Dictionary<Guid, HashSet<Guid>> appointmentClinicsByPatient,
         Dictionary<Guid, string> userNamesById,
         bool isSingleClinicEnrollment,
@@ -777,7 +791,8 @@ public class AcademicController : ControllerBase
                     || (!plan.ApprovedAt.HasValue && (plan.UpdatedAt ?? plan.CreatedAt) >= semesterStart && (plan.UpdatedAt ?? plan.CreatedAt) <= semesterEndInclusive));
 
             var isPlanOwned = directStudentIds.Contains(plan.CreatedByUserId) ||
-                (!string.IsNullOrWhiteSpace(plan.ResponsiblePair) &&
+                (pairDisplayNames.Count > 0 &&
+                 !string.IsNullOrWhiteSpace(plan.ResponsiblePair) &&
                  pairDisplayNames.Contains(plan.ResponsiblePair.Trim()));
 
             signedEvolutionsByPatient.TryGetValue(plan.PatientId, out var patientSignedEvos);
@@ -786,9 +801,10 @@ public class AcademicController : ControllerBase
                 : patientSignedEvos
                     .Where(e => e.ClinicId == clinicId &&
                                 (directStudentIds.Contains(e.StudentId) ||
-                                 (!string.IsNullOrWhiteSpace(e.ResponsiblePair) &&
+                                 (pairDisplayNames.Count > 0 &&
+                                  !string.IsNullOrWhiteSpace(e.ResponsiblePair) &&
                                   pairDisplayNames.Contains(e.ResponsiblePair.Trim())) ||
-                                 isPlanOwned))
+                                 (e.StudentId == Guid.Empty && isPlanOwned)))
                     .ToList();
 
             var canUseApprovedPlanWithoutEvo = planApprovedInWindow && isPlanOwned &&
@@ -826,6 +842,7 @@ public class AcademicController : ControllerBase
 
             var hasUntaggedEvoInClinic = latestUntaggedEvo != null;
             taggedClinicsByPatientItem.TryGetValue(plan.PatientId, out var patientTaggedMap);
+            taggedStudentsByPatientItem.TryGetValue(plan.PatientId, out var patientTaggedStudentsMap);
 
             foreach (var item in plan.Items)
             {
@@ -833,7 +850,7 @@ public class AcademicController : ControllerBase
 
                 // 1) Correspondência explícita por [item:<id>] em evolução assinada por professor nesta clínica
                 // (a evolução assinada já está filtrada dentro da janela do semestre):
-                // a assinatura do professor é o único requisito para contabilizar na produção do aluno/dupla.
+                // a assinatura do professor é o único requisito para contabilizar na produção do responsável.
                 var isDirectlyTagged = taggedEvoByItemId.TryGetValue(item.Id, out var directEvo);
 
                 var itemTimestamp = item.UpdatedAt ?? item.CreatedAt;
@@ -849,15 +866,25 @@ public class AcademicController : ControllerBase
                     clinicsForItem.Count > 0 &&
                     !clinicsForItem.Contains(clinicId);
 
-                // 2) Fallback para evoluções manuais sem tag [item:<id>]: quando o plano pertence ao aluno/dupla
+                // Evita vazamento entre alunos/parceiros se o item já possui evolução assinada atribuída a outro responsável
+                var taggedOnlyToOtherStudent = !isDirectlyTagged &&
+                    patientTaggedStudentsMap != null &&
+                    patientTaggedStudentsMap.TryGetValue(item.Id, out var studentsForItem) &&
+                    studentsForItem.Count > 0 &&
+                    !studentsForItem.Any(sid => directStudentIds.Contains(sid));
+
+                // 2) Fallback para evoluções manuais sem tag [item:<id>]: quando o plano pertence ao responsável
                 // e o item foi concluído ou o plano foi aprovado pelo professor.
                 var isFallbackValidated = !taggedOnlyInOtherClinic &&
+                    !taggedOnlyToOtherStudent &&
                     isPlanOwned &&
                     hasUntaggedEvoInClinic &&
                     (item.Status == TreatmentItemStatus.Completed || isPlanApproved);
 
                 // 3) Plano de tratamento assinado/aprovado diretamente pelo professor sem evolução vinculada
-                var isApprovedPlanValidated = !taggedOnlyInOtherClinic && canUseApprovedPlanWithoutEvo;
+                var isApprovedPlanValidated = !taggedOnlyInOtherClinic &&
+                    !taggedOnlyToOtherStudent &&
+                    canUseApprovedPlanWithoutEvo;
 
                 if ((isDirectlyTagged || isFallbackValidated || isApprovedPlanValidated) && seenItemIds.Add(item.Id))
                 {
@@ -1261,6 +1288,7 @@ public class AcademicController : ControllerBase
         // para detectar tags [item:<id>] pertencentes a outra clínica)
         var signedEvolutionsByPatient = new Dictionary<Guid, List<Evolution>>();
         var taggedClinicsByPatientItem = new Dictionary<Guid, Dictionary<Guid, HashSet<Guid>>>();
+        var taggedStudentsByPatientItem = new Dictionary<Guid, Dictionary<Guid, HashSet<Guid>>>();
         foreach (var pid in relevantPatientIds)
         {
             var evos = (await _prontuarioRepository.GetEvolutionHistoryAsync(pid))
@@ -1272,6 +1300,7 @@ public class AcademicController : ControllerBase
             {
                 signedEvolutionsByPatient[pid] = evos;
                 var itemMap = new Dictionary<Guid, HashSet<Guid>>();
+                var itemStudentsMap = new Dictionary<Guid, HashSet<Guid>>();
                 foreach (var evo in evos)
                 {
                     TrackUserName(evo.StudentId, evo.Student?.Name);
@@ -1286,25 +1315,31 @@ public class AcademicController : ControllerBase
                                 itemMap[taggedId] = clinicsForItem;
                             }
                             clinicsForItem.Add(evo.ClinicId);
+
+                            if (evo.StudentId != Guid.Empty)
+                            {
+                                if (!itemStudentsMap.TryGetValue(taggedId, out var studentsForItem))
+                                {
+                                    studentsForItem = new HashSet<Guid>();
+                                    itemStudentsMap[taggedId] = studentsForItem;
+                                }
+                                studentsForItem.Add(evo.StudentId);
+                            }
                         }
                     }
                 }
                 taggedClinicsByPatientItem[pid] = itemMap;
+                taggedStudentsByPatientItem[pid] = itemStudentsMap;
             }
         }
 
         static object MapCompletedProcedure(
             ValidatedProcedureRecord v,
-            Guid? viewingStudentId,
             string? defaultPairDisplayName)
         {
             var effectivePair = !string.IsNullOrWhiteSpace(v.ResponsiblePair)
                 ? v.ResponsiblePair
                 : defaultPairDisplayName;
-            var isSharedFromPair = !string.IsNullOrWhiteSpace(defaultPairDisplayName) ||
-                (viewingStudentId.HasValue &&
-                 v.PerformedByStudentId.HasValue &&
-                 v.PerformedByStudentId.Value != viewingStudentId.Value);
 
             return new
             {
@@ -1319,10 +1354,64 @@ public class AcademicController : ControllerBase
                 performedByStudentId = v.PerformedByStudentId,
                 performedByStudentName = v.PerformedByStudentName,
                 responsiblePair = effectivePair,
-                isSharedFromPair,
+                isSharedFromPair = false,
                 signedAt = v.SignedAt,
                 performedAt = v.PerformedAt
             };
+        }
+
+        // Produção estritamente individual por responsável (sem compartilhamento entre integrantes de dupla):
+        // cada paciente atendido pelo responsável em um dia civil (horário de Brasília) conta como 1 atendimento.
+        var studentProgressRows = new List<object>();
+        var studentAttendancesByKey = new Dictionary<(Guid StudentId, Guid ClinicId), int>();
+        var emptyPairNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var studentEntry in studentEntries)
+        {
+            var applicableGoals = ResolveGoalsForStudent(goals, studentEntry.ClinicId, studentEntry.StudentId);
+            var memberIds = new HashSet<Guid> { studentEntry.StudentId };
+            var isSingleClinicStudent = !clinicsByStudent.TryGetValue(studentEntry.StudentId, out var sClinics)
+                || sClinics.Count <= 1;
+
+            var validatedCompletedItems = CollectValidatedCompletedItems(
+                studentEntry.ClinicId,
+                memberIds,
+                emptyPairNames,
+                allPlans,
+                signedEvolutionsByPatient,
+                taggedClinicsByPatientItem,
+                taggedStudentsByPatientItem,
+                appointmentClinicsByPatient,
+                userNamesById,
+                isSingleClinicStudent,
+                semester.StartDate,
+                semesterEndInclusive);
+
+            var attendancesTotal = CountDistinctPatientDayAttendances(validatedCompletedItems);
+            studentAttendancesByKey[(studentEntry.StudentId, studentEntry.ClinicId)] = attendancesTotal;
+
+            var (goalItems, goalsMet, overallPercent) = EvaluateGoalsProgress(applicableGoals, validatedCompletedItems);
+
+            studentProgressRows.Add(new
+            {
+                studentId = studentEntry.StudentId,
+                studentName = studentEntry.StudentName,
+                clinicId = studentEntry.ClinicId,
+                clinicName = studentEntry.ClinicName,
+                classGroup = studentEntry.ClassGroup,
+                pairDisplayName = studentEntry.PairDisplayName,
+                partnerName = studentEntry.PartnerName,
+                overallPercent,
+                goalsMet,
+                totalGoals = applicableGoals.Count,
+                attendancesTotal,
+                validatedProceduresTotal = validatedCompletedItems.Count,
+                items = goalItems,
+                completedProcedures = validatedCompletedItems
+                    .OrderByDescending(v => v.SignedAt ?? v.PerformedAt)
+                    .Select(v => MapCompletedProcedure(v, studentEntry.PairDisplayName))
+                    .ToList()
+            });
         }
 
         var progressRows = new List<object>();
@@ -1332,10 +1421,6 @@ public class AcademicController : ControllerBase
             var isFormalPair = pair.StudentBId.HasValue && pair.StudentBId.Value != Guid.Empty;
             if (isFormalPair)
                 memberIds.Add(pair.StudentBId!.Value);
-
-            var pairNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (!string.IsNullOrWhiteSpace(pair.DisplayName))
-                pairNames.Add(pair.DisplayName.Trim());
 
             var pairClinics = new HashSet<Guid>();
             foreach (var mid in memberIds)
@@ -1355,10 +1440,11 @@ public class AcademicController : ControllerBase
             var validatedCompletedItems = CollectValidatedCompletedItems(
                 pair.ClinicId,
                 memberIds,
-                pairNames,
+                emptyPairNames,
                 allPlans,
                 signedEvolutionsByPatient,
                 taggedClinicsByPatientItem,
+                taggedStudentsByPatientItem,
                 appointmentClinicsByPatient,
                 userNamesById,
                 isSingleClinicPair,
@@ -1366,6 +1452,13 @@ public class AcademicController : ControllerBase
                 semesterEndInclusive);
 
             var (goalItems, goalsMet, overallPercent) = EvaluateGoalsProgress(clinicGoals, validatedCompletedItems);
+            studentAttendancesByKey.TryGetValue((pair.StudentAId, pair.ClinicId), out var studentAAttendances);
+            int? studentBAttendances = null;
+            if (isFormalPair)
+            {
+                studentAttendancesByKey.TryGetValue((pair.StudentBId!.Value, pair.ClinicId), out var bCount);
+                studentBAttendances = bCount;
+            }
 
             progressRows.Add(new
             {
@@ -1376,70 +1469,19 @@ public class AcademicController : ControllerBase
                 clinicName = pair.Clinic?.Name ?? string.Empty,
                 studentAId = pair.StudentAId,
                 studentAName = pair.StudentA?.Name ?? string.Empty,
+                studentAAttendancesTotal = studentAAttendances,
                 studentBId = pair.StudentBId,
                 studentBName = pair.StudentB?.Name,
+                studentBAttendancesTotal = studentBAttendances,
                 overallPercent,
                 goalsMet,
                 totalGoals = clinicGoals.Count,
+                attendancesTotal = CountDistinctPatientDayAttendances(validatedCompletedItems),
                 validatedProceduresTotal = validatedCompletedItems.Count,
                 items = goalItems,
                 completedProcedures = validatedCompletedItems
                     .OrderByDescending(v => v.SignedAt ?? v.PerformedAt)
-                    .Select(v => MapCompletedProcedure(v, null, isFormalPair ? pair.DisplayName : null))
-                    .ToList()
-            });
-        }
-
-        var studentProgressRows = new List<object>();
-        foreach (var studentEntry in studentEntries)
-        {
-            var applicableGoals = ResolveGoalsForStudent(goals, studentEntry.ClinicId, studentEntry.StudentId);
-            var memberIds = studentEntry.SharedMemberIds.Count > 0
-                ? studentEntry.SharedMemberIds
-                : new HashSet<Guid> { studentEntry.StudentId };
-
-            var combinedClinics = new HashSet<Guid>();
-            foreach (var mid in memberIds)
-            {
-                if (clinicsByStudent.TryGetValue(mid, out var sClinics))
-                {
-                    foreach (var cid in sClinics) combinedClinics.Add(cid);
-                }
-            }
-            var isSingleClinicStudent = combinedClinics.Count <= 1;
-
-            var validatedCompletedItems = CollectValidatedCompletedItems(
-                studentEntry.ClinicId,
-                memberIds,
-                studentEntry.PairDisplayNames,
-                allPlans,
-                signedEvolutionsByPatient,
-                taggedClinicsByPatientItem,
-                appointmentClinicsByPatient,
-                userNamesById,
-                isSingleClinicStudent,
-                semester.StartDate,
-                semesterEndInclusive);
-
-            var (goalItems, goalsMet, overallPercent) = EvaluateGoalsProgress(applicableGoals, validatedCompletedItems);
-
-            studentProgressRows.Add(new
-            {
-                studentId = studentEntry.StudentId,
-                studentName = studentEntry.StudentName,
-                clinicId = studentEntry.ClinicId,
-                clinicName = studentEntry.ClinicName,
-                classGroup = studentEntry.ClassGroup,
-                pairDisplayName = studentEntry.PairDisplayName,
-                partnerName = studentEntry.PartnerName,
-                overallPercent,
-                goalsMet,
-                totalGoals = applicableGoals.Count,
-                validatedProceduresTotal = validatedCompletedItems.Count,
-                items = goalItems,
-                completedProcedures = validatedCompletedItems
-                    .OrderByDescending(v => v.SignedAt ?? v.PerformedAt)
-                    .Select(v => MapCompletedProcedure(v, studentEntry.StudentId, studentEntry.PairDisplayName))
+                    .Select(v => MapCompletedProcedure(v, isFormalPair ? pair.DisplayName : null))
                     .ToList()
             });
         }

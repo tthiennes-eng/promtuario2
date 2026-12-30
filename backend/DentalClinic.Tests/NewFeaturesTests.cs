@@ -1965,7 +1965,7 @@ public class NewFeaturesTests
     }
 
     [Fact]
-    public async Task AcademicController_PairsMergeIndividuals_SplitPreservesBoth_AndSharedProductionIncludesObservationAcrossAnyPatient()
+    public async Task AcademicController_PairsMergeIndividuals_SplitPreservesBoth_AndNonSharedProductionCountsPerPatientDay()
     {
         using var db = TestHelpers.CreateInMemoryDb();
         var academicRepo = new AcademicRepository(db);
@@ -1979,7 +1979,7 @@ public class NewFeaturesTests
         var prof = User.Create("Prof. Beatriz", "beatriz.pair@ufma.br", "", null, null, null, UserRole.Professor);
         var ana = User.Create("Ana Silva", "ana.shared@ufma.br", "", null, null, null, UserRole.Student);
         var bruno = User.Create("Bruno Lima", "bruno.shared@ufma.br", "", null, null, null, UserRole.Student);
-        var patient = new Patient
+        var patient1 = new Patient
         {
             Id = Guid.NewGuid(),
             FullName = "Paciente Qualquer",
@@ -1987,12 +1987,20 @@ public class NewFeaturesTests
             BirthDate = new DateTime(1988, 4, 10, 0, 0, 0, DateTimeKind.Utc),
             IsActive = true
         };
+        var patient2 = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Dois",
+            CPF = "39053344705",
+            BirthDate = new DateTime(1992, 6, 12, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
         db.Clinics.Add(clinic);
         db.Users.AddRange(prof, ana, bruno);
-        db.Patients.Add(patient);
+        db.Patients.AddRange(patient1, patient2);
         await db.SaveChangesAsync();
 
-        var semester = AcademicSemester.Create("2028.1", DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(120), isActive: true);
+        var semester = AcademicSemester.Create("2028.1", DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(120), isActive: true);
         await academicRepo.AddSemesterAsync(semester);
 
         var academicCtrl = new AcademicController(
@@ -2018,57 +2026,80 @@ public class NewFeaturesTests
         Assert.Equal(bruno.Id, mergedPair.StudentBId);
         Assert.Equal("Ana Silva / Bruno Lima", mergedPair.DisplayName);
 
-        // 3) Ana registra procedimento com observação no plano de tratamento de QUALQUER paciente
+        // 3) Ana registra 2 procedimentos no MESMO paciente no MESMO dia (conta como 1 atendimento)
+        //    e 1 procedimento no MESMO paciente em OUTRO dia (passa a contar 2 atendimentos).
+        //    Bruno registra 1 procedimento no Paciente Dois (conta como 1 atendimento só para Bruno).
         const string expectedObs = "Restauração classe II em resina composta A2 com polimento final";
-        var plan = TreatmentPlan.Create(patient.Id, ana.Id, "Plano Clínico", mergedPair.DisplayName);
-        var item = TreatmentItem.Create(plan.Id, Guid.NewGuid(), "Restauração de Resina", 0m, 16, expectedObs);
-        plan.Items.Add(item);
-        db.TreatmentPlans.Add(plan);
+        var plan1 = TreatmentPlan.Create(patient1.Id, ana.Id, "Plano Clínico", mergedPair.DisplayName);
+        var item1 = TreatmentItem.Create(plan1.Id, Guid.NewGuid(), "Restauração de Resina", 0m, 16, expectedObs);
+        var item2 = TreatmentItem.Create(plan1.Id, Guid.NewGuid(), "Profilaxia (Limpeza)", 0m, null, "Polimento coronário");
+        var item3 = TreatmentItem.Create(plan1.Id, Guid.NewGuid(), "Aplicação de Flúor", 0m, null, "Retorno no dia seguinte");
+        plan1.Items.Add(item1);
+        plan1.Items.Add(item2);
+        plan1.Items.Add(item3);
+
+        var plan2 = TreatmentPlan.Create(patient2.Id, bruno.Id, "Plano Clínico 2", mergedPair.DisplayName);
+        var itemBruno = TreatmentItem.Create(plan2.Id, Guid.NewGuid(), "Raspagem", 0m, 21, "Raspagem supragengival");
+        plan2.Items.Add(itemBruno);
+
+        db.TreatmentPlans.AddRange(plan1, plan2);
         await db.SaveChangesAsync();
 
-        var evoCtrl = new EvolutionsController(
-            prontuarioRepo,
-            NullLogger<EvolutionsController>.Instance,
-            null!,
-            appointmentRepository: apptRepo,
-            userRepository: userRepo,
-            treatmentPlanRepository: planRepo,
-            patientRepository: new PatientRepository(db),
-            academicRepository: academicRepo).WithUser("Professor", prof.Id, prof.Name);
+        var day1 = DateTime.UtcNow.AddDays(-2).Date.AddHours(14);
+        var day2 = DateTime.UtcNow.AddDays(-1).Date.AddHours(14);
 
-        var createEvoRes = Assert.IsType<OkObjectResult>(await evoCtrl.Create(new CreateEvolutionRequest(
-            PatientId: patient.Id,
-            Description: $"Restauração de Resina • Dente 16 — {expectedObs} [item:{item.Id}]",
-            ProfessorId: prof.Id,
-            ClinicId: clinic.Id,
-            StudentId: ana.Id)));
-        using var evoDoc = JsonDocument.Parse(JsonSerializer.Serialize(createEvoRes.Value));
-        var evoId = evoDoc.RootElement.GetProperty("id").GetGuid();
-        Assert.IsType<OkObjectResult>(await evoCtrl.Sign(evoId));
+        var evo1 = Evolution.Create(patient1.Id, ana.Id, prof.Id, clinic.Id,
+            $"Restauração de Resina • Dente 16 — {expectedObs} [item:{item1.Id}]", mergedPair.DisplayName);
+        evo1.CreatedAt = day1;
+        evo1.Sign(prof.Id);
 
-        // 4) Produção compartilhada: TANTO Ana QUANTO Bruno recebem o procedimento com observação limpa
+        var evo2 = Evolution.Create(patient1.Id, ana.Id, prof.Id, clinic.Id,
+            $"Profilaxia (Limpeza) — Polimento coronário [item:{item2.Id}]", mergedPair.DisplayName);
+        evo2.CreatedAt = day1.AddMinutes(30);
+        evo2.Sign(prof.Id);
+
+        var evo3 = Evolution.Create(patient1.Id, ana.Id, prof.Id, clinic.Id,
+            $"Aplicação de Flúor — Retorno no dia seguinte [item:{item3.Id}]", mergedPair.DisplayName);
+        evo3.CreatedAt = day2;
+        evo3.Sign(prof.Id);
+
+        var evoBruno = Evolution.Create(patient2.Id, bruno.Id, prof.Id, clinic.Id,
+            $"Raspagem • Dente 21 — Raspagem supragengival [item:{itemBruno.Id}]", mergedPair.DisplayName);
+        evoBruno.CreatedAt = day1;
+        evoBruno.Sign(prof.Id);
+
+        db.Evolutions.AddRange(evo1, evo2, evo3, evoBruno);
+        await db.SaveChangesAsync();
+
+        // 4) Produção NÃO compartilhada: Ana tem 2 atendimentos (3 procedimentos em 2 dias) e Bruno tem 1 atendimento (1 procedimento)
         var progOk = Assert.IsType<OkObjectResult>(await academicCtrl.GetGoalsProgress(semester.Id, clinic.Id));
         using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(progOk.Value)))
         {
             var students = doc.RootElement.GetProperty("studentProgress").EnumerateArray().ToList();
             Assert.Equal(2, students.Count);
 
-            foreach (var studentName in new[] { "Ana Silva", "Bruno Lima" })
-            {
-                var row = Assert.Single(students, s => s.GetProperty("studentName").GetString() == studentName);
-                Assert.Equal("Ana Silva / Bruno Lima", row.GetProperty("pairDisplayName").GetString());
-                var procs = row.GetProperty("completedProcedures");
-                Assert.Equal(1, procs.GetArrayLength());
-                var proc = procs[0];
-                Assert.Equal("Restauração de Resina", proc.GetProperty("procedureName").GetString());
-                Assert.Equal(16, proc.GetProperty("toothNumber").GetInt32());
-                Assert.Equal(expectedObs, proc.GetProperty("observation").GetString());
-                Assert.Equal("Paciente Qualquer", proc.GetProperty("patientName").GetString());
-                Assert.Equal("Prof. Beatriz", proc.GetProperty("signedByProfessorName").GetString());
-                Assert.Equal("Ana Silva", proc.GetProperty("performedByStudentName").GetString());
-                Assert.Equal("Ana Silva / Bruno Lima", proc.GetProperty("responsiblePair").GetString());
-                Assert.True(proc.GetProperty("isSharedFromPair").GetBoolean());
-            }
+            var anaRow = Assert.Single(students, s => s.GetProperty("studentName").GetString() == "Ana Silva");
+            Assert.Equal("Ana Silva / Bruno Lima", anaRow.GetProperty("pairDisplayName").GetString());
+            Assert.Equal(2, anaRow.GetProperty("attendancesTotal").GetInt32());
+            Assert.Equal(3, anaRow.GetProperty("validatedProceduresTotal").GetInt32());
+            var anaProcs = anaRow.GetProperty("completedProcedures").EnumerateArray().ToList();
+            Assert.Equal(3, anaProcs.Count);
+            Assert.All(anaProcs, p => Assert.False(p.GetProperty("isSharedFromPair").GetBoolean()));
+            var restProc = Assert.Single(anaProcs, p => p.GetProperty("procedureName").GetString() == "Restauração de Resina");
+            Assert.Equal(16, restProc.GetProperty("toothNumber").GetInt32());
+            Assert.Equal(expectedObs, restProc.GetProperty("observation").GetString());
+            Assert.Equal("Paciente Qualquer", restProc.GetProperty("patientName").GetString());
+
+            var brunoRow = Assert.Single(students, s => s.GetProperty("studentName").GetString() == "Bruno Lima");
+            Assert.Equal(1, brunoRow.GetProperty("attendancesTotal").GetInt32());
+            Assert.Equal(1, brunoRow.GetProperty("validatedProceduresTotal").GetInt32());
+            var brunoProc = Assert.Single(brunoRow.GetProperty("completedProcedures").EnumerateArray());
+            Assert.Equal("Raspagem", brunoProc.GetProperty("procedureName").GetString());
+            Assert.False(brunoProc.GetProperty("isSharedFromPair").GetBoolean());
+
+            var pairRow = Assert.Single(doc.RootElement.GetProperty("pairProgress").EnumerateArray());
+            Assert.Equal(2, pairRow.GetProperty("studentAAttendancesTotal").GetInt32());
+            Assert.Equal(1, pairRow.GetProperty("studentBAttendancesTotal").GetInt32());
         }
 
         // 5) Separar dupla preserva ambos os alunos como vínculos individuais na clínica

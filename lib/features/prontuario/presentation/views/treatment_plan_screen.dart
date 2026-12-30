@@ -1537,7 +1537,7 @@ class _AddProcedureDialogState extends ConsumerState<_AddProcedureDialog> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'Dupla: ${myPair.displayName} (produção compartilhada)',
+                                      'Dupla: ${myPair.displayName}',
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,

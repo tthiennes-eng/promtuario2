@@ -349,29 +349,124 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     if (fromApi.isNotEmpty) return fromApi;
 
     // Fallback seguro caso o payload parcial contenha apenas studentProgress
-    final grouped = <String, StudentPairProgress>{};
+    final grouped = <String, List<StudentGoalProgress>>{};
     for (final row in allStudentRows) {
       if (!row.isInPair) continue;
       final display = row.pairDisplayName!.trim();
       final key = '${row.clinicId}|${display.toLowerCase()}';
-      grouped.putIfAbsent(
-        key,
-        () => StudentPairProgress(
-          pairId: key,
-          displayName: display,
-          classGroup: row.classGroup,
-          clinicId: row.clinicId,
-          clinicName: row.clinicName,
-          overallPercent: row.overallPercent,
-          goalsMet: row.goalsMet,
-          totalGoals: row.totalGoals,
-          validatedProceduresTotal: row.validatedProceduresTotal,
-          items: row.items,
-          completedProcedures: row.completedProcedures,
-        ),
+      grouped.putIfAbsent(key, () => []).add(row);
+    }
+    return grouped.entries.map((entry) {
+      final members = entry.value;
+      final first = members.first;
+      final second = members.length > 1 ? members[1] : null;
+      return StudentPairProgress(
+        pairId: entry.key,
+        displayName: first.pairDisplayName!.trim(),
+        classGroup: first.classGroup,
+        clinicId: first.clinicId,
+        clinicName: first.clinicName,
+        studentAId: first.studentId,
+        studentAName: first.studentName,
+        studentAAttendancesTotal: first.effectiveAttendancesTotal,
+        studentBId: second?.studentId,
+        studentBName: second?.studentName ?? first.partnerName,
+        studentBAttendancesTotal: second?.effectiveAttendancesTotal,
+        overallPercent: 0,
+        goalsMet: 0,
+        totalGoals: 0,
+        validatedProceduresTotal: 0,
+        items: const [],
+      );
+    }).toList();
+  }
+
+  List<StudentGoalProgress> _resolvePairMembers(
+    StudentPairProgress pair,
+    List<StudentGoalProgress> individualRows,
+  ) {
+    final members = <StudentGoalProgress>[];
+    StudentGoalProgress? findById(String? id) {
+      if (id == null || id.trim().isEmpty) return null;
+      return individualRows
+          .where((r) => r.studentId == id && r.clinicId == pair.clinicId)
+          .firstOrNull;
+    }
+
+    final aRow = findById(pair.studentAId);
+    if (aRow != null) {
+      members.add(aRow);
+    } else if (pair.studentAName.trim().isNotEmpty) {
+      members.add(StudentGoalProgress(
+        studentId: pair.studentAId,
+        studentName: pair.studentAName.trim(),
+        clinicId: pair.clinicId,
+        clinicName: pair.clinicName,
+        classGroup: pair.classGroup,
+        pairDisplayName: pair.displayName,
+        partnerName: pair.studentBName,
+        overallPercent: 0,
+        goalsMet: 0,
+        totalGoals: 0,
+        attendancesTotal: pair.studentAAttendancesTotal ?? 0,
+        validatedProceduresTotal: 0,
+        items: const [],
+      ));
+    }
+
+    final bRow = findById(pair.studentBId);
+    if (bRow != null && !members.any((m) => m.studentId == bRow.studentId)) {
+      members.add(bRow);
+    } else if (pair.studentBName != null &&
+        pair.studentBName!.trim().isNotEmpty &&
+        !members.any((m) => m.studentName.toLowerCase() == pair.studentBName!.trim().toLowerCase())) {
+      members.add(StudentGoalProgress(
+        studentId: pair.studentBId ?? '',
+        studentName: pair.studentBName!.trim(),
+        clinicId: pair.clinicId,
+        clinicName: pair.clinicName,
+        classGroup: pair.classGroup,
+        pairDisplayName: pair.displayName,
+        partnerName: pair.studentAName,
+        overallPercent: 0,
+        goalsMet: 0,
+        totalGoals: 0,
+        attendancesTotal: pair.studentBAttendancesTotal ?? 0,
+        validatedProceduresTotal: 0,
+        items: const [],
+      ));
+    }
+
+    if (members.isEmpty) {
+      final normDisplay = pair.displayName.trim().toLowerCase();
+      members.addAll(
+        individualRows.where((r) =>
+            r.clinicId == pair.clinicId &&
+            (r.pairDisplayName?.trim().toLowerCase() ?? '') == normDisplay),
       );
     }
-    return grouped.values.toList();
+    return members;
+  }
+
+  Widget _buildAttendanceBadge(BuildContext context, int attendanceCount) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: attendanceCount > 0
+            ? Colors.green.withValues(alpha: 0.14)
+            : cs.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        '$attendanceCount atendimento(s)',
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: attendanceCount > 0 ? Colors.green.shade800 : cs.onSurfaceVariant,
+        ),
+      ),
+    );
   }
 
   Widget _buildStudentsProductionTab(
@@ -405,11 +500,11 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
-              width: 440,
+              width: 480,
               child: Text(
                 isPairMode
-                    ? 'Duplas vinculadas às clínicas — clique em uma dupla para ver a produção compartilhada.'
-                    : 'Alunos vinculados às clínicas — clique em um aluno para ver sua produção do plano de tratamento.',
+                    ? 'Duplas vinculadas às clínicas — contagem individual separada por integrante (sem produção compartilhada).'
+                    : 'Alunos vinculados às clínicas — cada paciente atendido pelo responsável em um dia conta como 1 atendimento.',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
@@ -465,85 +560,85 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             )
           else
             ...formalPairRows.map((pair) {
-              final procCount = pair.completedProcedures.isNotEmpty
-                  ? pair.completedProcedures.length
-                  : pair.validatedProceduresTotal;
+              final members = _resolvePairMembers(pair, individualRows);
               return Card(
-                margin: const EdgeInsets.only(bottom: 10),
+                margin: const EdgeInsets.only(bottom: 12),
                 clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => _showPairProductionPopup(context, pair),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: cs.secondaryContainer,
-                          child: Icon(
-                            Icons.groups_outlined,
-                            color: cs.onSecondaryContainer,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            backgroundColor: cs.secondaryContainer,
+                            child: Icon(
+                              Icons.groups_outlined,
+                              color: cs.onSecondaryContainer,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  pair.displayName,
+                                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${pair.clinicName} • ${pair.classGroup}',
+                                  style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: cs.secondaryContainer.withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Dupla',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSecondaryContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    for (var i = 0; i < members.length; i++) ...[
+                      if (i > 0) Divider(height: 1, indent: 14, endIndent: 14, color: cs.outlineVariant.withValues(alpha: 0.5)),
+                      InkWell(
+                        onTap: () => _showStudentProductionPopup(context, members[i]),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          child: Row(
                             children: [
-                              Text(
-                                pair.displayName,
-                                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                              Icon(Icons.person_outline, size: 19, color: cs.primary),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  members[i].studentName,
+                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                                ),
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${pair.clinicName} • ${pair.classGroup}',
-                                style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
-                              ),
-                              const SizedBox(height: 4),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: cs.secondaryContainer.withValues(alpha: 0.65),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      'Dupla • Produção compartilhada',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: cs.onSecondaryContainer,
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: procCount > 0
-                                          ? Colors.green.withValues(alpha: 0.14)
-                                          : cs.surfaceContainerHighest,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      '$procCount procedimento(s)',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: procCount > 0 ? Colors.green.shade800 : cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                              _buildAttendanceBadge(context, members[i].effectiveAttendancesTotal),
+                              const SizedBox(width: 4),
+                              Icon(Icons.chevron_right_rounded, size: 20, color: cs.onSurfaceVariant),
                             ],
                           ),
                         ),
-                        Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
-                      ],
-                    ),
-                  ),
+                      ),
+                    ],
+                  ],
                 ),
               );
             }),
@@ -561,9 +656,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             )
           else
             ...individualRows.map((row) {
-              final procCount = row.completedProcedures.isNotEmpty
-                  ? row.completedProcedures.length
-                  : row.validatedProceduresTotal;
+              final attendanceCount = row.effectiveAttendancesTotal;
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
                 clipBehavior: Clip.antiAlias,
@@ -624,23 +717,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                                       ),
                                     ),
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: procCount > 0
-                                          ? Colors.green.withValues(alpha: 0.14)
-                                          : cs.surfaceContainerHighest,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      '$procCount procedimento(s)',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: procCount > 0 ? Colors.green.shade800 : cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ),
+                                  _buildAttendanceBadge(context, attendanceCount),
                                 ],
                               ),
                             ],
@@ -658,44 +735,44 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     );
   }
 
-  Future<void> _showStudentProductionPopup(BuildContext context, StudentGoalProgress row) {
-    return _showProductionDetailsPopup(
-      context,
-      title: row.studentName,
-      subtitle: '${row.clinicName} • ${row.classGroup}',
-      pairBannerText: row.isInPair ? 'Dupla: ${row.pairDisplayName} (produção compartilhada)' : null,
-      isPairAvatar: row.isInPair,
-      procedures: row.completedProcedures,
-      emptyMessage: 'Nenhum procedimento assinado pelo professor registrado neste semestre para este aluno.',
-      currentStudentId: row.studentId,
-    );
+  List<({String patientName, String dateLabel, List<StudentCompletedProcedure> procedures})>
+      _groupProceduresByAttendance(List<StudentCompletedProcedure> procedures) {
+    final dateOnlyFormat = DateFormat('dd/MM/yyyy');
+    final groups = <String, ({String patientName, String dateLabel, List<StudentCompletedProcedure> procedures})>{};
+    for (final proc in procedures) {
+      final patientName = (proc.patientName != null && proc.patientName!.trim().isNotEmpty)
+          ? proc.patientName!.trim()
+          : 'Paciente não informado';
+      final patientKey = (proc.patientId != null && proc.patientId!.trim().isNotEmpty)
+          ? proc.patientId!.trim().toLowerCase()
+          : patientName.toLowerCase();
+      final dt = proc.performedAt ?? proc.signedAt;
+      final dayKey = dt != null
+          ? '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}'
+          : 'sem-data';
+      final dateLabel = dt != null ? dateOnlyFormat.format(dt) : 'Sem data';
+      final groupKey = '$patientKey|$dayKey';
+      final existing = groups[groupKey];
+      if (existing != null) {
+        existing.procedures.add(proc);
+      } else {
+        groups[groupKey] = (
+          patientName: patientName,
+          dateLabel: dateLabel,
+          procedures: [proc],
+        );
+      }
+    }
+    return groups.values.toList();
   }
 
-  Future<void> _showPairProductionPopup(BuildContext context, StudentPairProgress pair) {
-    return _showProductionDetailsPopup(
-      context,
-      title: pair.displayName,
-      subtitle: '${pair.clinicName} • ${pair.classGroup}',
-      pairBannerText: 'Produção compartilhada da dupla',
-      isPairAvatar: true,
-      procedures: pair.completedProcedures,
-      emptyMessage: 'Nenhum procedimento assinado pelo professor registrado neste semestre para esta dupla.',
-      currentStudentId: null,
-    );
-  }
-
-  Future<void> _showProductionDetailsPopup(
-    BuildContext context, {
-    required String title,
-    required String subtitle,
-    required String? pairBannerText,
-    required bool isPairAvatar,
-    required List<StudentCompletedProcedure> procedures,
-    required String emptyMessage,
-    required String? currentStudentId,
-  }) async {
+  Future<void> _showStudentProductionPopup(BuildContext context, StudentGoalProgress row) async {
     final cs = Theme.of(context).colorScheme;
     final dateTimeFormat = DateFormat('dd/MM/yyyy HH:mm');
+    final attendanceGroups = _groupProceduresByAttendance(row.completedProcedures);
+    final totalAttendances = attendanceGroups.isNotEmpty
+        ? attendanceGroups.length
+        : row.effectiveAttendancesTotal;
 
     await showDialog<void>(
       context: context,
@@ -703,10 +780,10 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
         title: Row(
           children: [
             CircleAvatar(
-              backgroundColor: isPairAvatar ? cs.secondaryContainer : cs.primaryContainer,
+              backgroundColor: row.isInPair ? cs.secondaryContainer : cs.primaryContainer,
               child: Icon(
-                isPairAvatar ? Icons.groups_outlined : Icons.person_outline,
-                color: isPairAvatar ? cs.onSecondaryContainer : cs.onPrimaryContainer,
+                row.isInPair ? Icons.groups_outlined : Icons.person_outline,
+                color: row.isInPair ? cs.onSecondaryContainer : cs.onPrimaryContainer,
               ),
             ),
             const SizedBox(width: 12),
@@ -715,16 +792,16 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                  Text(row.studentName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                   Text(
-                    subtitle,
+                    '${row.clinicName} • ${row.classGroup}',
                     style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                   ),
-                  if (pairBannerText != null)
+                  if (row.isInPair)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
-                        pairBannerText,
+                        'Dupla: ${row.pairDisplayName}',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -745,37 +822,30 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Produção Clínica — Procedimentos Realizados (${procedures.length})',
+                  'Produção Individual — Atendimentos Realizados ($totalAttendances)',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: cs.primary),
                 ),
+                if (row.completedProcedures.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      '${row.completedProcedures.length} procedimento(s) assinado(s) • 1 atendimento por paciente/dia',
+                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                    ),
+                  ),
                 const SizedBox(height: 10),
-                if (procedures.isEmpty)
+                if (attendanceGroups.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 18),
                     child: Text(
-                      emptyMessage,
+                      'Nenhum atendimento assinado pelo professor registrado neste semestre para este aluno.',
                       style: TextStyle(color: cs.onSurfaceVariant),
                     ),
                   )
                 else
-                  ...procedures.map((proc) {
-                    final date = proc.signedAt ?? proc.performedAt;
-                    final obsText = proc.effectiveObservation;
-                    final metaParts = <String>[
-                      if (proc.patientName != null && proc.patientName!.isNotEmpty) 'Paciente: ${proc.patientName}',
-                      if (proc.signedByProfessorName != null && proc.signedByProfessorName!.isNotEmpty)
-                        'Assinado por: ${proc.signedByProfessorName}',
-                      if (date != null) dateTimeFormat.format(date),
-                    ];
-                    final showPerformedBy = proc.performedByStudentName != null &&
-                        proc.performedByStudentName!.isNotEmpty &&
-                        (currentStudentId == null ||
-                            (proc.performedByStudentId != null &&
-                                proc.performedByStudentId!.isNotEmpty &&
-                                proc.performedByStudentId != currentStudentId));
-
+                  ...attendanceGroups.map((group) {
                     return Card(
-                      margin: const EdgeInsets.only(bottom: 10),
+                      margin: const EdgeInsets.only(bottom: 12),
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
@@ -788,99 +858,115 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                           children: [
                             Row(
                               children: [
-                                const Icon(Icons.verified_outlined, size: 17, color: Colors.green),
+                                Icon(Icons.person_pin_outlined, size: 18, color: cs.primary),
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
-                                    proc.procedureName,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
+                                    'Paciente: ${group.patientName}',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                                   ),
                                 ),
-                                if (proc.toothNumber != null)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: cs.primaryContainer,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      'Dente ${proc.toothNumber}',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: cs.onPrimaryContainer,
-                                      ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.green.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    group.dateLabel,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.green.shade800,
                                     ),
                                   ),
+                                ),
                               ],
                             ),
                             const SizedBox(height: 8),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(9),
-                              decoration: BoxDecoration(
-                                color: cs.surfaceContainerLow,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Observação do procedimento',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: cs.onSurfaceVariant,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    obsText.isNotEmpty
-                                        ? obsText
-                                        : 'Sem observação clínica adicional.',
-                                    style: TextStyle(fontSize: 13, color: cs.onSurface, height: 1.35),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (proc.isSharedFromPair || showPerformedBy) ...[
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  if (proc.isSharedFromPair)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: cs.secondaryContainer.withValues(alpha: 0.65),
-                                        borderRadius: BorderRadius.circular(6),
+                            for (var i = 0; i < group.procedures.length; i++) ...[
+                              if (i > 0) const Divider(height: 14),
+                              Builder(
+                                builder: (_) {
+                                  final proc = group.procedures[i];
+                                  final signedDate = proc.signedAt ?? proc.performedAt;
+                                  final obsText = proc.effectiveObservation;
+                                  final metaParts = <String>[
+                                    if (proc.signedByProfessorName != null &&
+                                        proc.signedByProfessorName!.isNotEmpty)
+                                      'Assinado por: ${proc.signedByProfessorName}',
+                                    if (signedDate != null) dateTimeFormat.format(signedDate),
+                                  ];
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          const Icon(Icons.verified_outlined, size: 16, color: Colors.green),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              proc.procedureName,
+                                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                            ),
+                                          ),
+                                          if (proc.toothNumber != null)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: cs.primaryContainer,
+                                                borderRadius: BorderRadius.circular(8),
+                                              ),
+                                              child: Text(
+                                                'Dente ${proc.toothNumber}',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: cs.onPrimaryContainer,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
                                       ),
-                                      child: Text(
-                                        proc.responsiblePair != null && proc.responsiblePair!.isNotEmpty
-                                            ? 'Em dupla: ${proc.responsiblePair}'
-                                            : 'Produção compartilhada da dupla',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: cs.onSecondaryContainer,
+                                      const SizedBox(height: 6),
+                                      Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.all(9),
+                                        decoration: BoxDecoration(
+                                          color: cs.surfaceContainerLow,
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Observação do procedimento',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: cs.onSurfaceVariant,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              obsText.isNotEmpty
+                                                  ? obsText
+                                                  : 'Sem observação clínica adicional.',
+                                              style: TextStyle(fontSize: 13, color: cs.onSurface, height: 1.35),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                    ),
-                                  if (showPerformedBy)
-                                    Text(
-                                      'Registrado por: ${proc.performedByStudentName}',
-                                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                                    ),
-                                ],
-                              ),
-                            ],
-                            if (metaParts.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                metaParts.join(' • '),
-                                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                      if (metaParts.isNotEmpty) ...[
+                                        const SizedBox(height: 5),
+                                        Text(
+                                          metaParts.join(' • '),
+                                          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                        ),
+                                      ],
+                                    ],
+                                  );
+                                },
                               ),
                             ],
                           ],
@@ -934,7 +1020,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
             const SizedBox(
               width: 420,
               child: Text(
-                'Vincule alunos às clínicas individualmente ou forme duplas (2 alunos) com produção compartilhada.',
+                'Vincule alunos às clínicas individualmente ou forme duplas (2 alunos). A produção é contabilizada individualmente por responsável.',
                 style: TextStyle(fontSize: 13),
               ),
             ),
@@ -1019,7 +1105,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                               children: [
                                 Text(p.displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                                 Text(
-                                  '${p.clinicName} • ${p.classGroup} • Produção compartilhada',
+                                  '${p.clinicName} • ${p.classGroup}',
                                   style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                                 ),
                               ],
@@ -1500,7 +1586,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Se algum dos alunos já estiver vinculado individualmente nesta clínica, o sistema unirá automaticamente os dois na mesma dupla com produção compartilhada.',
+                      'Se algum dos alunos já estiver vinculado individualmente nesta clínica, o sistema unirá automaticamente os dois na mesma dupla (mantendo a contagem de atendimentos individual por responsável).',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -1537,7 +1623,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                                 studentAId: studentAId!,
                                 studentBId: studentBId,
                               ),
-                              successMessage: 'Dupla cadastrada com produção compartilhada!',
+                              successMessage: 'Dupla cadastrada com sucesso!',
                             );
                           }
                         }

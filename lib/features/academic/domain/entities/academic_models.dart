@@ -170,11 +170,14 @@ class StudentPairProgress {
   final String clinicName;
   final String studentAId;
   final String studentAName;
+  final int? studentAAttendancesTotal;
   final String? studentBId;
   final String? studentBName;
+  final int? studentBAttendancesTotal;
   final double overallPercent;
   final int goalsMet;
   final int totalGoals;
+  final int? attendancesTotal;
   final int validatedProceduresTotal;
   final List<AcademicGoalItemProgress> items;
   final List<StudentCompletedProcedure> completedProcedures;
@@ -187,11 +190,14 @@ class StudentPairProgress {
     required this.clinicName,
     this.studentAId = '',
     this.studentAName = '',
+    this.studentAAttendancesTotal,
     this.studentBId,
     this.studentBName,
+    this.studentBAttendancesTotal,
     required this.overallPercent,
     required this.goalsMet,
     required this.totalGoals,
+    this.attendancesTotal,
     required this.validatedProceduresTotal,
     required this.items,
     this.completedProcedures = const [],
@@ -215,11 +221,14 @@ class StudentPairProgress {
       clinicName: (json['clinicName'] ?? '').toString(),
       studentAId: (json['studentAId'] ?? json['StudentAId'] ?? '').toString(),
       studentAName: (json['studentAName'] ?? json['StudentAName'] ?? '').toString(),
+      studentAAttendancesTotal: (json['studentAAttendancesTotal'] as num?)?.toInt(),
       studentBId: (rawBId != null && rawBId.isNotEmpty) ? rawBId : null,
       studentBName: (rawBName != null && rawBName.isNotEmpty) ? rawBName : null,
+      studentBAttendancesTotal: (json['studentBAttendancesTotal'] as num?)?.toInt(),
       overallPercent: rawPct is num ? rawPct.toDouble() : double.tryParse(rawPct.toString()) ?? 0.0,
       goalsMet: (json['goalsMet'] as num?)?.toInt() ?? 0,
       totalGoals: (json['totalGoals'] as num?)?.toInt() ?? 0,
+      attendancesTotal: (json['attendancesTotal'] as num?)?.toInt(),
       validatedProceduresTotal: (json['validatedProceduresTotal'] as num?)?.toInt() ?? 0,
       items: rawItems
           .whereType<Map>()
@@ -315,6 +324,7 @@ class StudentGoalProgress {
   final double overallPercent;
   final int goalsMet;
   final int totalGoals;
+  final int? attendancesTotal;
   final int validatedProceduresTotal;
   final List<AcademicGoalItemProgress> items;
   final List<StudentCompletedProcedure> completedProcedures;
@@ -330,12 +340,33 @@ class StudentGoalProgress {
     required this.overallPercent,
     required this.goalsMet,
     required this.totalGoals,
+    this.attendancesTotal,
     required this.validatedProceduresTotal,
     required this.items,
     this.completedProcedures = const [],
   });
 
   bool get isInPair => pairDisplayName != null && pairDisplayName!.trim().isNotEmpty;
+
+  /// Conta 1 atendimento por paciente por dia de atendimento (horário local).
+  int get effectiveAttendancesTotal {
+    if (attendancesTotal != null) return attendancesTotal!;
+    if (completedProcedures.isEmpty) return validatedProceduresTotal;
+    final seen = <String>{};
+    for (final proc in completedProcedures) {
+      final patientKey = (proc.patientId != null && proc.patientId!.trim().isNotEmpty)
+          ? proc.patientId!.trim().toLowerCase()
+          : (proc.patientName != null && proc.patientName!.trim().isNotEmpty)
+              ? proc.patientName!.trim().toLowerCase()
+              : proc.itemId;
+      final dt = proc.performedAt ?? proc.signedAt;
+      final dayKey = dt != null
+          ? '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}'
+          : 'sem-data';
+      seen.add('$patientKey|$dayKey');
+    }
+    return seen.length;
+  }
 
   factory StudentGoalProgress.fromJson(Map<String, dynamic> json) {
     final rawItems = json['items'] is List ? json['items'] as List : const [];
@@ -354,6 +385,7 @@ class StudentGoalProgress {
       overallPercent: rawPct is num ? rawPct.toDouble() : double.tryParse(rawPct.toString()) ?? 0.0,
       goalsMet: (json['goalsMet'] as num?)?.toInt() ?? 0,
       totalGoals: (json['totalGoals'] as num?)?.toInt() ?? 0,
+      attendancesTotal: (json['attendancesTotal'] as num?)?.toInt(),
       validatedProceduresTotal: (json['validatedProceduresTotal'] as num?)?.toInt() ?? 0,
       items: rawItems
           .whereType<Map>()

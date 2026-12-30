@@ -115,9 +115,16 @@ class _TestAcademicRepository implements IAcademicRepository {
           classGroup: 'Turma A',
           clinicId: 'cli-1',
           clinicName: 'Dentística',
+          studentAId: 'stu-1',
+          studentAName: 'Ana Silva',
+          studentAAttendancesTotal: 2,
+          studentBId: 'stu-2',
+          studentBName: 'Bruno Costa',
+          studentBAttendancesTotal: 0,
           overallPercent: 50.0,
           goalsMet: 0,
           totalGoals: 1,
+          attendancesTotal: 2,
           validatedProceduresTotal: 2,
           items: [
             AcademicGoalItemProgress(
@@ -143,6 +150,7 @@ class _TestAcademicRepository implements IAcademicRepository {
           overallPercent: 50.0,
           goalsMet: 0,
           totalGoals: 0,
+          attendancesTotal: 2,
           validatedProceduresTotal: 2,
           items: [],
         ),
@@ -154,10 +162,11 @@ class _TestAcademicRepository implements IAcademicRepository {
           classGroup: 'Turma A',
           pairDisplayName: 'Ana Silva / Bruno Costa',
           partnerName: 'Ana Silva',
-          overallPercent: 50.0,
+          overallPercent: 0.0,
           goalsMet: 0,
           totalGoals: 0,
-          validatedProceduresTotal: 2,
+          attendancesTotal: 0,
+          validatedProceduresTotal: 0,
           items: [],
         ),
       ],
@@ -301,22 +310,26 @@ void main() {
       expect(find.textContaining('Todos'), findsNothing);
       expect(find.text('Ana Silva'), findsOneWidget);
       expect(find.text('Bruno Costa'), findsOneWidget);
+      expect(find.text('2 atendimento(s)'), findsOneWidget);
+      expect(find.text('0 atendimento(s)'), findsOneWidget);
       expect(find.text('Dupla: Ana Silva / Bruno Costa'), findsNWidgets(2));
       expect(find.text('Nova Meta'), findsNothing);
       expect(find.text('+ Meta'), findsNothing);
       expect(find.textContaining('%'), findsNothing);
 
-      // Alternar para Dupla agrupa em 1 card por dupla e alternar de volta para Individual lista cada aluno
+      // Alternar para Dupla mostra 1 card da dupla listando os 2 integrantes com contagens individuais separadas
       await tester.tap(find.text('Dupla (1)'));
       await tester.pumpAndSettle();
       expect(find.text('Ana Silva / Bruno Costa'), findsOneWidget);
-      expect(find.text('Dupla • Produção compartilhada'), findsOneWidget);
-      expect(find.text('Ana Silva'), findsNothing);
-      expect(find.text('Bruno Costa'), findsNothing);
+      expect(find.text('Dupla'), findsOneWidget);
+      expect(find.text('Ana Silva'), findsOneWidget);
+      expect(find.text('Bruno Costa'), findsOneWidget);
+      expect(find.text('2 atendimento(s)'), findsOneWidget);
+      expect(find.text('0 atendimento(s)'), findsOneWidget);
 
-      await tester.tap(find.text('Ana Silva / Bruno Costa'));
+      await tester.tap(find.text('Ana Silva'));
       await tester.pumpAndSettle();
-      expect(find.text('Produção compartilhada da dupla'), findsOneWidget);
+      expect(find.text('Produção Individual — Atendimentos Realizados (2)'), findsOneWidget);
       await tester.tap(find.text('Fechar'));
       await tester.pumpAndSettle();
 
@@ -944,7 +957,7 @@ void main() {
       expect(repo.deletedSemesterIds, ['sem-1']);
     });
 
-    testWidgets('AcademicManagementScreen opens student production popup with procedure, observation, and shared pair badge', (tester) async {
+    testWidgets('AcademicManagementScreen opens student production popup grouped by patient-day attendance without shared production', (tester) async {
       const profUser = User(
         id: 'u-prof',
         name: 'Prof. Carlos',
@@ -966,23 +979,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // 2 procedimentos no mesmo paciente no mesmo dia -> 1 atendimento
+      expect(find.text('1 atendimento(s)'), findsOneWidget);
+
       await tester.tap(find.text('Ana Silva'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Produção Clínica — Procedimentos Realizados (1)'), findsOneWidget);
+      expect(find.text('Produção Individual — Atendimentos Realizados (1)'), findsOneWidget);
+      expect(find.text('2 procedimento(s) assinado(s) • 1 atendimento por paciente/dia'), findsOneWidget);
       expect(find.text('Restauração de Resina'), findsOneWidget);
+      expect(find.text('Profilaxia (Limpeza)'), findsOneWidget);
       expect(find.text('Dente 16'), findsOneWidget);
-      expect(find.text('Observação do procedimento'), findsOneWidget);
+      expect(find.text('Observação do procedimento'), findsNWidgets(2));
       expect(find.text('Restauração classe I em resina composta'), findsOneWidget);
-      expect(find.text('Em dupla: Ana Silva / Bruno Costa'), findsOneWidget);
       expect(find.textContaining('Paciente: Paciente Demo'), findsOneWidget);
-      expect(find.textContaining('Assinado por: Prof. Carlos'), findsOneWidget);
+      expect(find.textContaining('Assinado por: Prof. Carlos'), findsNWidgets(2));
+      expect(find.textContaining('Produção compartilhada'), findsNothing);
       expect(find.text('Resumo das Metas'), findsNothing);
       expect(find.textContaining('%'), findsNothing);
 
       await tester.tap(find.text('Fechar'));
       await tester.pumpAndSettle();
-      expect(find.text('Produção Clínica — Procedimentos Realizados (1)'), findsNothing);
+      expect(find.text('Produção Individual — Atendimentos Realizados (1)'), findsNothing);
     });
 
     testWidgets('AcademicManagementScreen grants write controls to Professor and read-only view to Student', (tester) async {
@@ -1260,11 +1278,12 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
           overallPercent: 0.0,
           goalsMet: 0,
           totalGoals: 0,
-          validatedProceduresTotal: 1,
+          validatedProceduresTotal: 2,
           items: const [],
           completedProcedures: [
             StudentCompletedProcedure(
               itemId: 'item-rest-1',
+              patientId: 'pat-demo-1',
               procedureName: 'Restauração de Resina',
               toothNumber: 16,
               observation: 'Restauração classe I em resina composta',
@@ -1274,9 +1293,24 @@ class _RecordingAcademicRepository extends _TestAcademicRepository {
               performedByStudentId: 'stu-1',
               performedByStudentName: 'Ana Silva',
               responsiblePair: 'Ana Silva / Bruno Costa',
-              isSharedFromPair: true,
+              isSharedFromPair: false,
               signedAt: DateTime(2026, 9, 10, 14, 30),
               performedAt: DateTime(2026, 9, 10, 14, 0),
+            ),
+            StudentCompletedProcedure(
+              itemId: 'item-prof-2',
+              patientId: 'pat-demo-1',
+              procedureName: 'Profilaxia (Limpeza)',
+              observation: 'Polimento coronário completo',
+              description: 'Polimento coronário completo',
+              patientName: 'Paciente Demo',
+              signedByProfessorName: 'Prof. Carlos',
+              performedByStudentId: 'stu-1',
+              performedByStudentName: 'Ana Silva',
+              responsiblePair: 'Ana Silva / Bruno Costa',
+              isSharedFromPair: false,
+              signedAt: DateTime(2026, 9, 10, 15, 0),
+              performedAt: DateTime(2026, 9, 10, 14, 45),
             ),
           ],
         ),
