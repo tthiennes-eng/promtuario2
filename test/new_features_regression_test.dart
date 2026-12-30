@@ -317,11 +317,12 @@ void main() {
       expect(find.text('+ Meta'), findsNothing);
       expect(find.textContaining('%'), findsNothing);
 
-      // Alternar para Dupla mostra 1 card da dupla listando os 2 integrantes com contagens individuais separadas
+      // Alternar para Dupla mostra 1 card da dupla com somatório total e os 2 integrantes com contagens individuais separadas
       await tester.tap(find.text('Dupla (1)'));
       await tester.pumpAndSettle();
       expect(find.text('Ana Silva / Bruno Costa'), findsOneWidget);
       expect(find.text('Dupla'), findsOneWidget);
+      expect(find.text('Total: 2 atendimento(s)'), findsOneWidget);
       expect(find.text('Ana Silva'), findsOneWidget);
       expect(find.text('Bruno Costa'), findsOneWidget);
       expect(find.text('2 atendimento(s)'), findsOneWidget);

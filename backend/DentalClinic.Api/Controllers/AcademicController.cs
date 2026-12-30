@@ -1476,7 +1476,7 @@ public class AcademicController : ControllerBase
                 overallPercent,
                 goalsMet,
                 totalGoals = clinicGoals.Count,
-                attendancesTotal = CountDistinctPatientDayAttendances(validatedCompletedItems),
+                attendancesTotal = studentAAttendances + (studentBAttendances ?? 0),
                 validatedProceduresTotal = validatedCompletedItems.Count,
                 items = goalItems,
                 completedProcedures = validatedCompletedItems

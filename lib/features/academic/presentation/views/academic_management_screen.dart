@@ -503,7 +503,7 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
               width: 480,
               child: Text(
                 isPairMode
-                    ? 'Duplas vinculadas às clínicas — contagem individual separada por integrante (sem produção compartilhada).'
+                    ? 'Duplas vinculadas às clínicas — somatório dos atendimentos da dupla e contagem individual por integrante.'
                     : 'Alunos vinculados às clínicas — cada paciente atendido pelo responsável em um dia conta como 1 atendimento.',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
               ),
@@ -561,6 +561,10 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           else
             ...formalPairRows.map((pair) {
               final members = _resolvePairMembers(pair, individualRows);
+              final pairTotalAttendances = members.isNotEmpty
+                  ? members.fold<int>(0, (sum, m) => sum + m.effectiveAttendancesTotal)
+                  : (pair.attendancesTotal ??
+                      ((pair.studentAAttendancesTotal ?? 0) + (pair.studentBAttendancesTotal ?? 0)));
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
                 clipBehavior: Clip.antiAlias,
@@ -592,22 +596,48 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                                   '${pair.clinicName} • ${pair.classGroup}',
                                   style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                                 ),
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: cs.secondaryContainer.withValues(alpha: 0.65),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        'Dupla',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: cs.onSecondaryContainer,
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: pairTotalAttendances > 0
+                                            ? Colors.green.withValues(alpha: 0.14)
+                                            : cs.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        'Total: $pairTotalAttendances atendimento(s)',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: pairTotalAttendances > 0
+                                              ? Colors.green.shade800
+                                              : cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ],
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: cs.secondaryContainer.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              'Dupla',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: cs.onSecondaryContainer,
-                              ),
                             ),
                           ),
                         ],

@@ -2100,6 +2100,7 @@ public class NewFeaturesTests
             var pairRow = Assert.Single(doc.RootElement.GetProperty("pairProgress").EnumerateArray());
             Assert.Equal(2, pairRow.GetProperty("studentAAttendancesTotal").GetInt32());
             Assert.Equal(1, pairRow.GetProperty("studentBAttendancesTotal").GetInt32());
+            Assert.Equal(3, pairRow.GetProperty("attendancesTotal").GetInt32());
         }
 
         // 5) Separar dupla preserva ambos os alunos como vínculos individuais na clínica
