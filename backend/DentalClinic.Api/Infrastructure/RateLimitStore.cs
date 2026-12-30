@@ -109,7 +109,36 @@ public sealed class InMemoryRateLimitStore : IRateLimitStore
 }
 
 /// <summary>
-/// Cliente Redis RESP2 leve (sem dependências externas) para Rate Limiting distribuído com fallback seguro para memória.
+/// Opções de resiliência do rate limiting distribuído em Redis para ambientes multi-instância (2.4).
+/// </summary>
+public sealed class RedisRateLimitOptions
+{
+    /// <summary>Número estimado de réplicas da API usadas para dividir conservadoramente a cota em fallback local.</summary>
+    public int EstimatedReplicas { get; init; } = 2;
+
+    /// <summary>Duração em segundos de abertura do disjuntor (circuit breaker) após falhas consecutivas do Redis.</summary>
+    public int CircuitBreakSeconds { get; init; } = 30;
+
+    /// <summary>Número de falhas consecutivas necessárias para abrir o disjuntor e evitar tempestade de timeouts TCP.</summary>
+    public int FailureThreshold { get; init; } = 3;
+
+    /// <summary>Quando true, bloqueia chaves sensíveis de autenticação (login/refresh/forgot/changepwd) se o Redis estiver fora do ar.</summary>
+    public bool FailClosedOnSensitiveAuth { get; init; } = false;
+
+    /// <summary>Timeout de conexão/comando TCP com o Redis em milissegundos.</summary>
+    public int ConnectTimeoutMs { get; init; } = 1500;
+
+    internal int EffectiveReplicas => Math.Clamp(EstimatedReplicas, 1, 64);
+    internal TimeSpan EffectiveCircuitBreak => TimeSpan.FromSeconds(Math.Clamp(CircuitBreakSeconds, 1, 300));
+    internal int EffectiveFailureThreshold => Math.Clamp(FailureThreshold, 1, 20);
+    internal TimeSpan EffectiveConnectTimeout => TimeSpan.FromMilliseconds(Math.Clamp(ConnectTimeoutMs, 100, 5000));
+}
+
+/// <summary>
+/// Cliente Redis RESP2 leve (sem dependências externas) para Rate Limiting distribuído com:
+/// - Disjuntor (circuit breaker) para evitar latência em cascata quando o Redis cai;
+/// - Fallback local com cota dividida conservadoramente pelo número estimado de réplicas;
+/// - Política opcional fail-closed para endpoints sensíveis de autenticação.
 /// Aceita strings no formato "host:port", "host:port,password=secret" ou "redis://[:password@]host:port".
 /// </summary>
 public sealed class RedisRateLimitStore : IRateLimitStore
@@ -118,59 +147,170 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     private readonly InMemoryRateLimitStore _fallback;
     private readonly ILogger<RedisRateLimitStore>? _logger;
     private readonly string _prefix;
+    private readonly RedisRateLimitOptions _options;
+
+    private int _consecutiveFailures;
+    private long _circuitOpenUntilUtcTicks;
 
     public RedisRateLimitStore(
         string connectionString,
         InMemoryRateLimitStore fallback,
         ILogger<RedisRateLimitStore>? logger = null,
-        string keyPrefix = "sigodonto:rl:")
+        string keyPrefix = "sigodonto:rl:",
+        RedisRateLimitOptions? options = null)
     {
         _config = RedisEndpointConfig.Parse(connectionString);
         _fallback = fallback;
         _logger = logger;
         _prefix = keyPrefix;
+        _options = options ?? new RedisRateLimitOptions();
+    }
+
+    public bool IsCircuitOpen => DateTime.UtcNow.Ticks < Interlocked.Read(ref _circuitOpenUntilUtcTicks);
+
+    public bool IsDegraded => IsCircuitOpen || Volatile.Read(ref _consecutiveFailures) > 0;
+
+    public int ConsecutiveFailures => Volatile.Read(ref _consecutiveFailures);
+
+    public static bool IsSensitiveAuthKey(string key) =>
+        !string.IsNullOrEmpty(key) && (
+            key.StartsWith("login:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("refresh:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("forgot:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("changepwd:", StringComparison.OrdinalIgnoreCase));
+
+    public static int ComputeDegradedMaxRequests(int maxRequests, int estimatedReplicas)
+    {
+        var safeMax = Math.Max(1, maxRequests);
+        var safeReplicas = Math.Clamp(estimatedReplicas, 1, 64);
+        return Math.Max(1, (int)Math.Ceiling((double)safeMax / safeReplicas));
+    }
+
+    private void RecordRedisSuccess()
+    {
+        var prevFailures = Interlocked.Exchange(ref _consecutiveFailures, 0);
+        var prevOpenUntil = Interlocked.Exchange(ref _circuitOpenUntilUtcTicks, 0);
+        if (prevFailures > 0 || prevOpenUntil > 0)
+        {
+            _logger?.LogInformation("Conexão com Redis restabelecida; rate limiting distribuído voltou ao modo normal.");
+        }
+    }
+
+    private void RecordRedisFailure(Exception ex, string operation, string key)
+    {
+        var failures = Interlocked.Increment(ref _consecutiveFailures);
+        if (failures >= _options.EffectiveFailureThreshold)
+        {
+            var openUntil = DateTime.UtcNow.Add(_options.EffectiveCircuitBreak).Ticks;
+            Interlocked.Exchange(ref _circuitOpenUntilUtcTicks, openUntil);
+            _logger?.LogError(
+                ex,
+                "Disjuntor Redis ABERTO por {Seconds}s após {Failures} falhas consecutivas ({Operation} em {Key}); operando em fallback conservador ({Replicas} réplicas estimadas, failClosedAuth={FailClosed}).",
+                _options.EffectiveCircuitBreak.TotalSeconds,
+                failures,
+                operation,
+                key,
+                _options.EffectiveReplicas,
+                _options.FailClosedOnSensitiveAuth);
+        }
+        else
+        {
+            _logger?.LogWarning(
+                ex,
+                "Redis indisponível ({Failures}/{Threshold}) ao executar {Operation} ({Key}); aplicando fallback conservador.",
+                failures,
+                _options.EffectiveFailureThreshold,
+                operation,
+                key);
+        }
+    }
+
+    private Task<RateLimitDecision> ApplyDegradedWindowFallbackAsync(
+        string key,
+        int maxRequests,
+        TimeSpan window,
+        CancellationToken cancellationToken)
+    {
+        if (_options.FailClosedOnSensitiveAuth && IsSensitiveAuthKey(key))
+        {
+            _logger?.LogWarning("Fail-closed ativo: bloqueando operação sensível de autenticação ({Key}) enquanto Redis está indisponível.", key);
+            return Task.FromResult(new RateLimitDecision(Allowed: false, FirstThrottleHit: true, CurrentCount: maxRequests + 1));
+        }
+
+        var conservativeMax = ComputeDegradedMaxRequests(maxRequests, _options.EffectiveReplicas);
+        return _fallback.IncrementWindowAsync(key, conservativeMax, window, cancellationToken);
+    }
+
+    private Task<RateLimitDecision> ApplyDegradedCooldownFallbackAsync(
+        string key,
+        TimeSpan cooldown,
+        CancellationToken cancellationToken)
+    {
+        if (_options.FailClosedOnSensitiveAuth && IsSensitiveAuthKey(key))
+        {
+            _logger?.LogWarning("Fail-closed ativo: bloqueando cooldown sensível ({Key}) enquanto Redis está indisponível.", key);
+            return Task.FromResult(new RateLimitDecision(Allowed: false, FirstThrottleHit: true, CurrentCount: 2));
+        }
+
+        var conservativeCooldown = TimeSpan.FromMilliseconds(
+            cooldown.TotalMilliseconds * Math.Min(4, _options.EffectiveReplicas));
+        return _fallback.TryConsumeCooldownAsync(key, conservativeCooldown, cancellationToken);
     }
 
     public async Task<RateLimitDecision> IncrementWindowAsync(string key, int maxRequests, TimeSpan window, CancellationToken cancellationToken = default)
     {
+        if (IsCircuitOpen)
+        {
+            return await ApplyDegradedWindowFallbackAsync(key, maxRequests, window, cancellationToken);
+        }
+
         try
         {
             var redisKey = _prefix + key;
             var windowMs = Math.Max(1000L, (long)window.TotalMilliseconds);
             var count = await ExecuteIncrWithTtlAsync(redisKey, windowMs, cancellationToken);
+            RecordRedisSuccess();
             return new RateLimitDecision(count <= maxRequests, count == maxRequests + 1, count);
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Redis indisponível ao aplicar rate-limit ({Key}); usando fallback em memória.", key);
-            return await _fallback.IncrementWindowAsync(key, maxRequests, window, cancellationToken);
+            RecordRedisFailure(ex, "IncrementWindow", key);
+            return await ApplyDegradedWindowFallbackAsync(key, maxRequests, window, cancellationToken);
         }
     }
 
     public async Task<RateLimitDecision> TryConsumeCooldownAsync(string key, TimeSpan cooldown, CancellationToken cancellationToken = default)
     {
+        if (IsCircuitOpen)
+        {
+            return await ApplyDegradedCooldownFallbackAsync(key, cooldown, cancellationToken);
+        }
+
         try
         {
             var redisKey = _prefix + "cd:" + key;
             var windowMs = Math.Max(1000L, (long)cooldown.TotalMilliseconds);
             var count = await ExecuteIncrWithTtlAsync(redisKey, windowMs, cancellationToken);
+            RecordRedisSuccess();
             if (count == 1)
                 return new RateLimitDecision(true, false, 1);
             return new RateLimitDecision(false, count == 2, count);
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Redis indisponível ao aplicar cooldown ({Key}); usando fallback em memória.", key);
-            return await _fallback.TryConsumeCooldownAsync(key, cooldown, cancellationToken);
+            RecordRedisFailure(ex, "TryConsumeCooldown", key);
+            return await ApplyDegradedCooldownFallbackAsync(key, cooldown, cancellationToken);
         }
     }
 
     public async Task ResetAsync(string key, CancellationToken cancellationToken = default)
     {
         await _fallback.ResetAsync(key, cancellationToken);
+        if (IsCircuitOpen) return;
         try
         {
             await SendRedisCommandAsync(new[] { "DEL", _prefix + key, _prefix + "cd:" + key }, cancellationToken);
+            RecordRedisSuccess();
         }
         catch (Exception ex)
         {
@@ -183,7 +323,9 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         try
         {
             var resp = await SendRedisCommandAsync(new[] { "PING" }, cancellationToken);
-            return string.Equals(resp, "PONG", StringComparison.OrdinalIgnoreCase);
+            var ok = string.Equals(resp, "PONG", StringComparison.OrdinalIgnoreCase);
+            if (ok) RecordRedisSuccess();
+            return ok;
         }
         catch
         {
@@ -227,7 +369,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     {
         using var client = new TcpClient();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
+        timeoutCts.CancelAfter(_options.EffectiveConnectTimeout);
         await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
 
         await using var stream = await OpenStreamAsync(client, _config, timeoutCts.Token);
@@ -253,7 +395,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     {
         using var client = new TcpClient();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
+        timeoutCts.CancelAfter(_options.EffectiveConnectTimeout);
         await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
 
         await using var stream = await OpenStreamAsync(client, _config, timeoutCts.Token);

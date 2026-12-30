@@ -99,11 +99,20 @@ var inMemoryRateLimiter = new InMemoryRateLimitStore();
 builder.Services.AddSingleton(inMemoryRateLimiter);
 if (!string.IsNullOrWhiteSpace(redisConnStr))
 {
+    var redisRateOptions = new RedisRateLimitOptions
+    {
+        EstimatedReplicas = builder.Configuration.GetValue<int>("Redis:EstimatedReplicas", 2),
+        CircuitBreakSeconds = builder.Configuration.GetValue<int>("Redis:CircuitBreakSeconds", 30),
+        FailureThreshold = builder.Configuration.GetValue<int>("Redis:FailureThreshold", 3),
+        FailClosedOnSensitiveAuth = builder.Configuration.GetValue<bool>("Redis:FailClosedOnSensitiveAuth", false),
+        ConnectTimeoutMs = builder.Configuration.GetValue<int>("Redis:ConnectTimeoutMs", 1500),
+    };
     builder.Services.AddSingleton<IRateLimitStore>(sp =>
         new RedisRateLimitStore(
             redisConnStr,
             sp.GetRequiredService<InMemoryRateLimitStore>(),
-            sp.GetService<ILogger<RedisRateLimitStore>>()));
+            sp.GetService<ILogger<RedisRateLimitStore>>(),
+            options: redisRateOptions));
     builder.Services.AddSingleton(sp =>
         new RedisSignalRBackplaneService(
             redisConnStr,

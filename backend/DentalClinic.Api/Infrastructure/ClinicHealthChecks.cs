@@ -75,13 +75,19 @@ public sealed class RedisHealthCheck : IHealthCheck
         try
         {
             var ok = await _rateLimitStore.CheckHealthAsync(cancellationToken);
-            return ok
-                ? HealthCheckResult.Healthy("RateLimit/Redis operacional.")
-                : HealthCheckResult.Degraded("Redis indisponível; operando em fallback local em memória.");
+            if (ok)
+                return HealthCheckResult.Healthy("RateLimit/Redis operacional.");
+
+            if (_rateLimitStore is RedisRateLimitStore redisStore)
+            {
+                return HealthCheckResult.Degraded(
+                    $"Redis indisponível (circuitOpen={redisStore.IsCircuitOpen}, consecutiveFailures={redisStore.ConsecutiveFailures}); operando em fallback local com cota conservadora por réplica.");
+            }
+            return HealthCheckResult.Degraded("Redis indisponível; operando em fallback local em memória.");
         }
         catch (Exception ex)
         {
-            return HealthCheckResult.Degraded("Erro ao consultar Redis; fallback local ativo.", ex);
+            return HealthCheckResult.Degraded("Erro ao consultar Redis; fallback local conservador ativo.", ex);
         }
     }
 }

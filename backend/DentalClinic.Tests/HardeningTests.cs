@@ -253,4 +253,59 @@ public class HardeningTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task RedisRateLimitStore_OpensCircuitOnOutage_ScalesFallbackConservatively_AndSupportsFailClosedSensitiveAuth()
+    {
+        // Porta local fechada (connection refused rápido)
+        var deadEndpoint = "127.0.0.1:1";
+        var fallback = new InMemoryRateLimitStore();
+        var store = new RedisRateLimitStore(
+            deadEndpoint,
+            fallback,
+            options: new RedisRateLimitOptions
+            {
+                EstimatedReplicas = 2,
+                FailureThreshold = 2,
+                CircuitBreakSeconds = 30,
+                FailClosedOnSensitiveAuth = false,
+                ConnectTimeoutMs = 200
+            });
+
+        // maxRequests=6 dividido por 2 réplicas -> fallback local permite 3 e bloqueia a 4ª
+        var d1 = await store.IncrementWindowAsync("login:ip:1.2.3.4", 6, TimeSpan.FromMinutes(1));
+        var d2 = await store.IncrementWindowAsync("login:ip:1.2.3.4", 6, TimeSpan.FromMinutes(1));
+        Assert.True(d1.Allowed);
+        Assert.True(d2.Allowed);
+        Assert.True(store.IsCircuitOpen);
+        Assert.True(store.IsDegraded);
+
+        var d3 = await store.IncrementWindowAsync("login:ip:1.2.3.4", 6, TimeSpan.FromMinutes(1));
+        var d4 = await store.IncrementWindowAsync("login:ip:1.2.3.4", 6, TimeSpan.FromMinutes(1));
+        Assert.True(d3.Allowed);
+        Assert.False(d4.Allowed);
+        Assert.True(d4.FirstThrottleHit);
+
+        // Modo FailClosedOnSensitiveAuth=true bloqueia imediatamente chaves sensíveis quando Redis está indisponível,
+        // mas continua degradando graciosamente para chaves não-sensíveis
+        var strictStore = new RedisRateLimitStore(
+            deadEndpoint,
+            new InMemoryRateLimitStore(),
+            options: new RedisRateLimitOptions
+            {
+                EstimatedReplicas = 2,
+                FailureThreshold = 1,
+                CircuitBreakSeconds = 30,
+                FailClosedOnSensitiveAuth = true,
+                ConnectTimeoutMs = 200
+            });
+
+        var authBlocked = await strictStore.IncrementWindowAsync("login:acct:1.2.3.4|user@ufma.br", 10, TimeSpan.FromMinutes(1));
+        var refreshBlocked = await strictStore.IncrementWindowAsync("refresh:ip:1.2.3.4", 10, TimeSpan.FromMinutes(1));
+        var nonAuthAllowed = await strictStore.IncrementWindowAsync("reports:export:1.2.3.4", 10, TimeSpan.FromMinutes(1));
+
+        Assert.False(authBlocked.Allowed);
+        Assert.False(refreshBlocked.Allowed);
+        Assert.True(nonAuthAllowed.Allowed);
+    }
 }
