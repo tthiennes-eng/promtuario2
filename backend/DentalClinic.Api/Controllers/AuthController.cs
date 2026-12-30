@@ -100,7 +100,7 @@ public class AuthController : ControllerBase
     }
 
     private static string BuildLoginAccountKey(string clientIp, string normalizedEmail) =>
-        $"login:acct:{(string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp)}|{normalizedEmail}";
+        $"login:acct:{(string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp)}|{DentalClinic.Core.Common.PiiMasker.EmailFingerprint(normalizedEmail)}";
 
     private async Task<(bool Allowed, bool FirstThrottleHit)> TryConsumeLoginQuotaAsync(string normalizedEmail, string clientIp)
     {
@@ -137,7 +137,9 @@ public class AuthController : ControllerBase
                 return (false, ipDecision.FirstThrottleHit);
         }
 
-        var emailDecision = await _rateLimitStore.TryConsumeCooldownAsync($"forgot:email:{normalizedEmail}", ForgotEmailCooldownWindow);
+        var emailDecision = await _rateLimitStore.TryConsumeCooldownAsync(
+            $"forgot:email:{DentalClinic.Core.Common.PiiMasker.EmailFingerprint(normalizedEmail)}",
+            ForgotEmailCooldownWindow);
         return (emailDecision.Allowed, emailDecision.FirstThrottleHit);
     }
 
@@ -196,24 +198,26 @@ public class AuthController : ControllerBase
         var normalizedEmail = rawEmail.ToLowerInvariant();
         var clientIp = ResolveClientIp() ?? string.Empty;
 
+        var maskedEmail = DentalClinic.Core.Common.PiiMasker.MaskEmail(normalizedEmail);
+        var emailHash = DentalClinic.Core.Common.PiiMasker.EmailFingerprint(normalizedEmail);
         var (loginAllowed, firstLoginThrottle) = await TryConsumeLoginQuotaAsync(normalizedEmail, clientIp);
         if (!loginAllowed)
         {
-            _logger.LogWarning("Login throttled para {Email} (IP: {Ip}).", normalizedEmail, clientIp);
+            _logger.LogWarning("Login throttled para {EmailMasked} ({EmailHash}, IP: {Ip}).", maskedEmail, emailHash, clientIp);
             if (firstLoginThrottle)
             {
-                await TryWriteAuthAuditAsync(null, "LOGIN_THROTTLED", JsonSerializer.Serialize(new { email = normalizedEmail }));
+                await TryWriteAuthAuditAsync(null, "LOGIN_THROTTLED", JsonSerializer.Serialize(new { emailMasked = maskedEmail, emailHash }));
             }
             return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "Muitas tentativas de login. Aguarde alguns minutos e tente novamente." });
         }
 
-        _logger.LogInformation("Tentativa de login para: {Email}", normalizedEmail);
+        _logger.LogInformation("Tentativa de login para: {EmailMasked} ({EmailHash})", maskedEmail, emailHash);
 
         var result = await _authService.AuthenticateAsync(loginDto, clientIp);
 
         if (!result.Success)
         {
-            await TryWriteAuthAuditAsync(null, "LOGIN_FAILED", JsonSerializer.Serialize(new { email = normalizedEmail }));
+            await TryWriteAuthAuditAsync(null, "LOGIN_FAILED", JsonSerializer.Serialize(new { emailMasked = maskedEmail, emailHash }));
             return Unauthorized(new { message = result.Message });
         }
 
@@ -222,7 +226,7 @@ public class AuthController : ControllerBase
             await _rateLimitStore.ResetAsync(BuildLoginAccountKey(clientIp, normalizedEmail));
         }
 
-        await TryWriteAuthAuditAsync(result.Data?.User?.Id, "LOGIN_SUCCESS", JsonSerializer.Serialize(new { email = normalizedEmail }));
+        await TryWriteAuthAuditAsync(result.Data?.User?.Id, "LOGIN_SUCCESS", JsonSerializer.Serialize(new { emailMasked = maskedEmail, emailHash }));
         return Ok(result.Data);
     }
 
@@ -345,6 +349,8 @@ public class AuthController : ControllerBase
         }
 
         var normalizedEmail = rawEmail.ToLowerInvariant();
+        var maskedEmail = DentalClinic.Core.Common.PiiMasker.MaskEmail(normalizedEmail);
+        var emailHash = DentalClinic.Core.Common.PiiMasker.EmailFingerprint(normalizedEmail);
         var clientIp = ResolveClientIp() ?? string.Empty;
         var (allowed, firstForgotThrottle) = await TryConsumeForgotPasswordQuotaAsync(normalizedEmail, clientIp);
 
@@ -352,14 +358,15 @@ public class AuthController : ControllerBase
         {
             var user = await _userRepository.GetByEmailAsync(normalizedEmail);
             _logger.LogInformation(
-                "Solicitação de recuperação de senha registrada para {Email} (usuário encontrado: {Found}).",
-                normalizedEmail,
+                "Solicitação de recuperação de senha registrada para {EmailMasked} ({EmailHash}, usuário encontrado: {Found}).",
+                maskedEmail,
+                emailHash,
                 user != null);
 
             await TryWriteAuthAuditAsync(
                 user?.Id,
                 "FORGOT_PASSWORD_REQUESTED",
-                JsonSerializer.Serialize(new { email = normalizedEmail, userFound = user != null }));
+                JsonSerializer.Serialize(new { emailMasked = maskedEmail, emailHash, userFound = user != null }));
 
             if (_notificationRepository != null)
             {
@@ -401,10 +408,10 @@ public class AuthController : ControllerBase
         }
         else
         {
-            _logger.LogWarning("Solicitação de recuperação de senha throttled para {Email} (IP: {Ip}).", normalizedEmail, clientIp);
+            _logger.LogWarning("Solicitação de recuperação de senha throttled para {EmailMasked} ({EmailHash}, IP: {Ip}).", maskedEmail, emailHash, clientIp);
             if (firstForgotThrottle)
             {
-                await TryWriteAuthAuditAsync(null, "FORGOT_PASSWORD_THROTTLED", JsonSerializer.Serialize(new { email = normalizedEmail }));
+                await TryWriteAuthAuditAsync(null, "FORGOT_PASSWORD_THROTTLED", JsonSerializer.Serialize(new { emailMasked = maskedEmail, emailHash }));
             }
         }
 

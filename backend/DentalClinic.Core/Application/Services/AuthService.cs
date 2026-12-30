@@ -48,7 +48,10 @@ public class AuthService : IAuthService
     public async Task<Result<TokenDto>> AuthenticateAsync(LoginDto loginDto, string? ipAddress = null)
     {
         var normalizedEmail = (loginDto.Email ?? string.Empty).Trim().ToLowerInvariant();
-        _logger.LogInformation("Tentativa de login registrada para: {Email}", normalizedEmail);
+        _logger.LogInformation(
+            "Tentativa de login registrada para: {EmailMasked} ({EmailHash})",
+            PiiMasker.MaskEmail(normalizedEmail),
+            PiiMasker.EmailFingerprint(normalizedEmail));
 
         if (string.IsNullOrWhiteSpace(normalizedEmail) || string.IsNullOrEmpty(loginDto.Password))
         {

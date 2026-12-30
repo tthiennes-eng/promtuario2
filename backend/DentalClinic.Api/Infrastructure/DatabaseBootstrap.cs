@@ -1170,7 +1170,7 @@ public static class DatabaseBootstrap
                     user.Activate();
                     context.Users.Add(user);
                     await context.SaveChangesAsync();
-                    logger.LogInformation("Usuário administrador inicial criado: {Email}", adminEmail);
+                    logger.LogInformation("Usuário administrador inicial criado: {EmailMasked}", DentalClinic.Core.Common.PiiMasker.FormatEmailForLog(adminEmail));
                 }
                 else if (resetPassword)
                 {
@@ -1184,7 +1184,7 @@ public static class DatabaseBootstrap
                         s.Revoke();
                     }
                     await context.SaveChangesAsync();
-                    logger.LogInformation("Senha do administrador redefinida e sessões anteriores revogadas via configuração: {Email}", adminEmail);
+                    logger.LogInformation("Senha do administrador redefinida e sessões anteriores revogadas via configuração: {EmailMasked}", DentalClinic.Core.Common.PiiMasker.FormatEmailForLog(adminEmail));
                 }
             }
         }
@@ -1221,7 +1221,7 @@ public static class DatabaseBootstrap
                     student.Activate();
                     context.Users.Add(student);
                     await context.SaveChangesAsync();
-                    logger.LogInformation("Usuário aluno inicial criado: {Email}", studentEmail);
+                    logger.LogInformation("Usuário aluno inicial criado: {EmailMasked}", DentalClinic.Core.Common.PiiMasker.FormatEmailForLog(studentEmail));
                 }
                 else if (resetStudentPassword)
                 {
@@ -1235,7 +1235,7 @@ public static class DatabaseBootstrap
                         s.Revoke();
                     }
                     await context.SaveChangesAsync();
-                    logger.LogInformation("Senha do aluno padrão redefinida e sessões anteriores revogadas via configuração: {Email}", studentEmail);
+                    logger.LogInformation("Senha do aluno padrão redefinida e sessões anteriores revogadas via configuração: {EmailMasked}", DentalClinic.Core.Common.PiiMasker.FormatEmailForLog(studentEmail));
                 }
             }
         }

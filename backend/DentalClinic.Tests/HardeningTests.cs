@@ -7,6 +7,7 @@ using DentalClinic.Infrastructure.Persistence.Repositories;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -307,5 +308,111 @@ public class HardeningTests
         Assert.False(authBlocked.Allowed);
         Assert.False(refreshBlocked.Allowed);
         Assert.True(nonAuthAllowed.Allowed);
+    }
+
+    private sealed class CapturingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Messages { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Messages.Add(formatter(state, exception));
+        }
+    }
+
+    [Fact]
+    public async Task PiiMasker_And_AuthService_NeverLogRawEmailAddresses()
+    {
+        var rawEmail = "joao.silva@odontoclinica.edu.br";
+        var masked = DentalClinic.Core.Common.PiiMasker.MaskEmail(rawEmail);
+        var fp1 = DentalClinic.Core.Common.PiiMasker.EmailFingerprint(rawEmail);
+        var fp2 = DentalClinic.Core.Common.PiiMasker.EmailFingerprint("  JOAO.SILVA@ODONTOCLINICA.EDU.BR ");
+
+        Assert.Equal("jo***@odontoclinica.edu.br", masked);
+        Assert.Equal(fp1, fp2);
+        Assert.StartsWith("fp:", fp1);
+        Assert.DoesNotContain("joao.silva", masked);
+
+        using var db = TestHelpers.CreateInMemoryDb();
+        var cfg = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Key"] = "TestSecretKeyWithMoreThan32Characters123456!",
+                ["Jwt:Issuer"] = "DentalClinic.Api",
+                ["Jwt:Audience"] = "DentalClinic.App"
+            })
+            .Build();
+        var logger = new CapturingLogger<DentalClinic.Core.Application.Services.AuthService>();
+        var authService = new DentalClinic.Core.Application.Services.AuthService(
+            new UserRepository(db),
+            new UserSessionRepository(db),
+            new DentalClinic.Infrastructure.Security.TokenService(cfg),
+            new DentalClinic.Infrastructure.Security.PasswordHasher(),
+            logger,
+            cfg);
+
+        await authService.AuthenticateAsync(new DentalClinic.Core.Application.DTOs.LoginDto(rawEmail, "WrongPass123!"), "127.0.0.1");
+
+        Assert.NotEmpty(logger.Messages);
+        Assert.All(logger.Messages, msg => Assert.DoesNotContain(rawEmail, msg, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(logger.Messages, msg => msg.Contains(masked) && msg.Contains(fp1));
+    }
+
+    [Fact]
+    public async Task ProductionHttpsMiddleware_BlocksPlainHttpInProduction_AllowsHealthProbesAndHttps_AndPreservesDev()
+    {
+        var nextCalled = false;
+        var prodMiddleware = new DentalClinic.Api.Middlewares.ProductionHttpsAndSecurityHeadersMiddleware(
+            _ => { nextCalled = true; return Task.CompletedTask; },
+            enforceHttps: true,
+            enableHsts: true,
+            redirectGetToHttps: false);
+
+        // 1) HTTP simples em produção em endpoint da API -> 426 Upgrade Required
+        var plainApiCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        plainApiCtx.Request.Scheme = "http";
+        plainApiCtx.Request.Method = "POST";
+        plainApiCtx.Request.Path = "/api/auth/login";
+        plainApiCtx.Response.Body = new MemoryStream();
+        await prodMiddleware.InvokeAsync(plainApiCtx);
+        Assert.False(nextCalled);
+        Assert.Equal(Microsoft.AspNetCore.Http.StatusCodes.Status426UpgradeRequired, plainApiCtx.Response.StatusCode);
+
+        // 2) Health probes continuam acessíveis internamente por HTTP
+        nextCalled = false;
+        var healthCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        healthCtx.Request.Scheme = "http";
+        healthCtx.Request.Method = "GET";
+        healthCtx.Request.Path = "/health/live";
+        await prodMiddleware.InvokeAsync(healthCtx);
+        Assert.True(nextCalled);
+
+        // 3) HTTPS em produção passa normalmente
+        nextCalled = false;
+        var httpsCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        httpsCtx.Request.Scheme = "https";
+        httpsCtx.Request.Method = "POST";
+        httpsCtx.Request.Path = "/api/auth/login";
+        await prodMiddleware.InvokeAsync(httpsCtx);
+        Assert.True(nextCalled);
+
+        // 4) Ambiente Development (enforceHttps=false) preserva HTTP local na porta 5000
+        nextCalled = false;
+        var devMiddleware = new DentalClinic.Api.Middlewares.ProductionHttpsAndSecurityHeadersMiddleware(
+            _ => { nextCalled = true; return Task.CompletedTask; },
+            enforceHttps: false,
+            enableHsts: false);
+        var devHttpCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        devHttpCtx.Request.Scheme = "http";
+        devHttpCtx.Request.Method = "POST";
+        devHttpCtx.Request.Path = "/api/auth/login";
+        await devMiddleware.InvokeAsync(devHttpCtx);
+        Assert.True(nextCalled);
     }
 }

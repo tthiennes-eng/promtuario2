@@ -141,7 +141,7 @@ if (!string.IsNullOrWhiteSpace(redisConnStr))
     healthChecksBuilder.AddCheck<RedisHealthCheck>("redis", tags: new[] { "ready" });
 }
 
-// Forwarded Headers confiáveis (somente proxies explicitamente configurados - HIGH-06, HIGH-11)
+// Forwarded Headers confiáveis (somente proxies/redes CIDR explicitamente configurados - HIGH-06, HIGH-11, 2.5)
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -152,6 +152,20 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
         if (IPAddress.TryParse(proxy?.Trim(), out var ip))
         {
             options.KnownProxies.Add(ip);
+        }
+    }
+
+    var knownNetworks = builder.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? Array.Empty<string>();
+    foreach (var cidr in knownNetworks)
+    {
+        var parts = cidr?.Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts is { Length: 2 } &&
+            IPAddress.TryParse(parts[0].Trim(), out var prefixIp) &&
+            int.TryParse(parts[1].Trim(), out var prefixLen) &&
+            prefixLen >= 0 &&
+            prefixLen <= (prefixIp.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128))
+        {
+            options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(prefixIp, prefixLen));
         }
     }
 });
@@ -353,6 +367,7 @@ AppointmentBookingLocks.ConfigurePostgreSqlDataSource(
 ClinicHub.ConfigureDistributedBus(app.Services.GetRequiredService<IDistributedRealtimeBus>());
 
 app.UseForwardedHeaders();
+app.UseMiddleware<ProductionHttpsAndSecurityHeadersMiddleware>();
 app.UseMiddleware<RequestCorrelationMiddleware>();
 app.UseMiddleware<ExceptionMiddleware>();
 

@@ -2059,10 +2059,12 @@ public class SecurityAndRegressionTests
         }
 
         Assert.True(throttledResponses >= 4);
+        var loginFingerprint = DentalClinic.Core.Common.PiiMasker.EmailFingerprint(targetEmail);
         Assert.Equal(1, db.LogsAuditoria.Count(l =>
             l.Acao == "LOGIN_THROTTLED" &&
             l.Detalhes != null &&
-            l.Detalhes.Contains(targetEmail)));
+            l.Detalhes.Contains(loginFingerprint) &&
+            !l.Detalhes.Contains(targetEmail)));
     }
 
     [Fact]
@@ -2104,14 +2106,17 @@ public class SecurityAndRegressionTests
             Assert.IsType<OkObjectResult>(await controller.ForgotPassword(new ForgotPasswordRequest(targetEmail)));
         }
 
+        var forgotFingerprint = DentalClinic.Core.Common.PiiMasker.EmailFingerprint(targetEmail);
         Assert.Equal(1, db.LogsAuditoria.Count(l =>
             l.Acao == "FORGOT_PASSWORD_REQUESTED" &&
             l.Detalhes != null &&
-            l.Detalhes.Contains(targetEmail)));
+            l.Detalhes.Contains(forgotFingerprint) &&
+            !l.Detalhes.Contains(targetEmail)));
         Assert.Equal(1, db.LogsAuditoria.Count(l =>
             l.Acao == "FORGOT_PASSWORD_THROTTLED" &&
             l.Detalhes != null &&
-            l.Detalhes.Contains(targetEmail)));
+            l.Detalhes.Contains(forgotFingerprint) &&
+            !l.Detalhes.Contains(targetEmail)));
     }
 
     [Fact]
