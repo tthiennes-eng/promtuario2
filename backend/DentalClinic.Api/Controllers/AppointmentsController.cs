@@ -32,6 +32,7 @@ public class AppointmentsController : ControllerBase
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
     private readonly IProntuarioRepository? _prontuarioRepository;
     private readonly IAcademicRepository? _academicRepository;
+    private readonly DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider _bookingLockProvider;
 
     public AppointmentsController(
         IAppointmentRepository appointmentRepository,
@@ -43,7 +44,8 @@ public class AppointmentsController : ControllerBase
         IWaitListRepository? waitListRepository = null,
         ITreatmentPlanRepository? treatmentPlanRepository = null,
         IProntuarioRepository? prontuarioRepository = null,
-        IAcademicRepository? academicRepository = null)
+        IAcademicRepository? academicRepository = null,
+        DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider? bookingLockProvider = null)
     {
         _appointmentRepository = appointmentRepository;
         _userRepository = userRepository;
@@ -55,6 +57,7 @@ public class AppointmentsController : ControllerBase
         _treatmentPlanRepository = treatmentPlanRepository;
         _prontuarioRepository = prontuarioRepository;
         _academicRepository = academicRepository;
+        _bookingLockProvider = bookingLockProvider ?? DentalClinic.Api.Infrastructure.AppointmentBookingLocks.DefaultProvider;
     }
 
     private async Task<HashSet<Guid>> GetEligibleStudentIdsAsync(Guid? currentUserId)
@@ -93,6 +96,23 @@ public class AppointmentsController : ControllerBase
             }
         }
         return false;
+    }
+
+    public static string ResolveSchedulingConflictMessage(Exception ex, string defaultMessage)
+    {
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            if (current is PostgresException pg && pg.SqlState == PostgresErrorCodes.ExclusionViolation)
+            {
+                if (string.Equals(pg.ConstraintName, "uq_agendamentos_student_active_overlap", StringComparison.OrdinalIgnoreCase))
+                    return "A dupla/aluno selecionada já possui atendimento agendado neste horário.";
+                if (string.Equals(pg.ConstraintName, "uq_agendamentos_professor_cross_clinic_overlap", StringComparison.OrdinalIgnoreCase))
+                    return "O professor selecionado já está alocado em outra clínica neste horário.";
+                if (string.Equals(pg.ConstraintName, "uq_agendamentos_patient_active_overlap", StringComparison.OrdinalIgnoreCase))
+                    return "Este paciente já possui outro agendamento conflitante neste mesmo horário.";
+            }
+        }
+        return defaultMessage;
     }
 
     private Guid? GetCurrentUserId()
@@ -715,9 +735,8 @@ public class AppointmentsController : ControllerBase
 
         var effectiveClinicId = clinic.Id;
         Appointment appointment;
-        // Adquire lock de paciente SEMPRE antes dos locks de data para evitar corrida com anonimização LGPD sem deadlock
-        using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(request.PatientId))
-        using (await AcquireBookingLockAsync(startTime, endTime))
+        // Adquire lock de paciente + datas em conexão única (paciente SEMPRE antes de datas) evitando pool starvation e deadlock
+        using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(request.PatientId, startTime, endTime))
         {
             var freshPatient = await _patientRepository.GetByIdNoTrackingAsync(request.PatientId);
             if (freshPatient == null || !freshPatient.IsActive)
@@ -757,10 +776,10 @@ public class AppointmentsController : ControllerBase
             {
                 await _appointmentRepository.AddAsync(appointment);
             }
-            catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+            catch (Exception ex) when (IsSchedulingConflictDbException(ex))
             {
                 _logger.LogWarning(ex, "Conflito concorrente interceptado pelo banco ao criar agendamento para o paciente {PatientId}.", request.PatientId);
-                return Conflict("Este paciente já possui outro agendamento conflitante neste mesmo horário.");
+                return Conflict(ResolveSchedulingConflictMessage(ex, "Este paciente já possui outro agendamento conflitante neste mesmo horário."));
             }
         }
 
@@ -925,10 +944,9 @@ public class AppointmentsController : ControllerBase
             var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
-            // Adquire lock do paciente SEMPRE antes do lock de data (mesma ordem de Create e PatientsController.Delete)
-            // para evitar corrida com anonimização LGPD sem risco de deadlock
-            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
-            using (await AcquireBookingLockAsync(lockStart, lockEnd))
+            // Adquire lock do paciente + datas em conexão única (paciente SEMPRE antes de datas)
+            // para evitar corrida com anonimização LGPD sem deadlock ou pool starvation
+            using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(lockPatientId, lockStart, lockEnd))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound();
@@ -987,10 +1005,10 @@ public class AppointmentsController : ControllerBase
                 {
                     await _appointmentRepository.UpdateAsync(appointment);
                 }
-                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                catch (Exception ex) when (IsSchedulingConflictDbException(ex))
                 {
                     _logger.LogWarning(ex, "Conflito concorrente interceptado pelo banco ao atualizar status do agendamento {AppointmentId}.", id);
-                    return Conflict("Conflito de horário detectado ao reativar ou atualizar o agendamento.");
+                    return Conflict(ResolveSchedulingConflictMessage(ex, "Conflito de horário detectado ao reativar ou atualizar o agendamento."));
                 }
                 break;
             }
@@ -1116,8 +1134,7 @@ public class AppointmentsController : ControllerBase
             var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
-            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
-            using (await AcquireBookingLockAsync(lockStart, lockEnd))
+            using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(lockPatientId, lockStart, lockEnd))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound();
@@ -1143,7 +1160,7 @@ public class AppointmentsController : ControllerBase
                 {
                     await _appointmentRepository.UpdateAsync(appointment);
                 }
-                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                catch (Exception ex) when (IsSchedulingConflictDbException(ex))
                 {
                     _logger.LogWarning(ex, "Conflito concorrente ao registrar chegada do agendamento {AppointmentId}.", id);
                     return Conflict(new { message = "Conflito concorrente detectado ao registrar chegada. Tente novamente." });
@@ -1192,8 +1209,7 @@ public class AppointmentsController : ControllerBase
             var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
-            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
-            using (await AcquireBookingLockAsync(lockStart, lockEnd))
+            using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(lockPatientId, lockStart, lockEnd))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound();
@@ -1221,7 +1237,7 @@ public class AppointmentsController : ControllerBase
                 {
                     await _appointmentRepository.UpdateAsync(appointment);
                 }
-                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                catch (Exception ex) when (IsSchedulingConflictDbException(ex))
                 {
                     _logger.LogWarning(ex, "Conflito concorrente ao iniciar o agendamento {AppointmentId}.", id);
                     return Conflict(new { message = "Conflito concorrente detectado ao iniciar o atendimento. Tente novamente." });
@@ -1249,8 +1265,7 @@ public class AppointmentsController : ControllerBase
             var lockPatientId = probe.PatientId;
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
-            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
-            using (await AcquireBookingLockAsync(lockStart, lockEnd))
+            using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(lockPatientId, lockStart, lockEnd))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound();
@@ -1278,7 +1293,7 @@ public class AppointmentsController : ControllerBase
                 {
                     await _appointmentRepository.UpdateAsync(appointment);
                 }
-                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                catch (Exception ex) when (IsSchedulingConflictDbException(ex))
                 {
                     _logger.LogWarning(ex, "Conflito concorrente ao finalizar o agendamento {AppointmentId}.", id);
                     return Conflict(new { message = "Conflito concorrente detectado ao finalizar o atendimento. Tente novamente." });
@@ -1326,9 +1341,8 @@ public class AppointmentsController : ControllerBase
             var lockStart = probe.StartTime;
             var lockEnd = probe.EndTime;
 
-            // Adquire lock do paciente ANTES dos locks de data (antiga e nova janela) para evitar corrida com anonimização LGPD sem deadlock
-            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(lockPatientId))
-            using (await AcquireBookingLockAsync(new[] { (lockStart, lockEnd), (startTime, endTime) }))
+            // Adquire lock do paciente + datas (antiga e nova janela) em conexão única (paciente SEMPRE antes de datas)
+            using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(lockPatientId, new[] { (lockStart, lockEnd), (startTime, endTime) }))
             {
                 var appointment = await _appointmentRepository.ReloadByIdAsync(id);
                 if (appointment == null) return NotFound();
@@ -1371,10 +1385,10 @@ public class AppointmentsController : ControllerBase
                 {
                     await _appointmentRepository.UpdateAsync(appointment);
                 }
-                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                catch (Exception ex) when (IsSchedulingConflictDbException(ex))
                 {
                     _logger.LogWarning(ex, "Conflito concorrente interceptado pelo banco ao reagendar {AppointmentId}.", id);
-                    return Conflict("Este paciente já possui outro agendamento conflitante no novo horário informado.");
+                    return Conflict(ResolveSchedulingConflictMessage(ex, "Este paciente já possui outro agendamento conflitante no novo horário informado."));
                 }
                 break;
             }
@@ -1449,8 +1463,7 @@ public class AppointmentsController : ControllerBase
             var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
             if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
 
-            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(probe.PatientId))
-            using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+            using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(probe.PatientId, probe.StartTime, probe.EndTime))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
@@ -1504,21 +1517,30 @@ public class AppointmentsController : ControllerBase
                         {
                             await _appointmentRepository.UpdateAsync(appointment);
                         }
-                        catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                        catch (Exception ex) when (IsSchedulingConflictDbException(ex))
                         {
                             _logger.LogWarning(ex, "Conflito concorrente ao iniciar atendimento assumido {AppointmentId}.", id);
-                            return Conflict(new { message = "Conflito concorrente detectado ao iniciar o atendimento. Tente novamente." });
+                            return Conflict(new { message = ResolveSchedulingConflictMessage(ex, "Conflito concorrente detectado ao iniciar o atendimento. Tente novamente.") });
                         }
                     }
                 }
                 else
                 {
-                    var claimedAtomically = await _appointmentRepository.TryClaimAtomicAsync(
-                        id,
-                        currentUserId.Value,
-                        resolvedStudentName,
-                        request?.StartImmediately == true,
-                        DateTime.UtcNow);
+                    bool claimedAtomically;
+                    try
+                    {
+                        claimedAtomically = await _appointmentRepository.TryClaimAtomicAsync(
+                            id,
+                            currentUserId.Value,
+                            resolvedStudentName,
+                            request?.StartImmediately == true,
+                            DateTime.UtcNow);
+                    }
+                    catch (Exception ex) when (IsSchedulingConflictDbException(ex))
+                    {
+                        _logger.LogWarning(ex, "Conflito concorrente interceptado pelo banco ao assumir atendimento {AppointmentId}.", id);
+                        return Conflict(new { message = ResolveSchedulingConflictMessage(ex, "Você ou sua dupla já possui outro atendimento ativo neste mesmo horário.") });
+                    }
                     if (!claimedAtomically)
                         return Conflict(new { message = "Este atendimento já foi assumido por outro aluno ou não está mais aguardando." });
 
@@ -1573,8 +1595,7 @@ public class AppointmentsController : ControllerBase
             var probe = await _appointmentRepository.GetByIdNoTrackingAsync(id);
             if (probe == null) return NotFound(new { message = "Agendamento não encontrado." });
 
-            using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(probe.PatientId))
-            using (await AcquireBookingLockAsync(probe.StartTime, probe.EndTime))
+            using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(probe.PatientId, probe.StartTime, probe.EndTime))
             {
                 var locked = await _appointmentRepository.ReloadByIdAsync(id);
                 if (locked == null) return NotFound(new { message = "Agendamento não encontrado." });
@@ -1609,10 +1630,10 @@ public class AppointmentsController : ControllerBase
                 {
                     await _appointmentRepository.UpdateAsync(appointment);
                 }
-                catch (DbUpdateException ex) when (IsSchedulingConflictDbException(ex))
+                catch (Exception ex) when (IsSchedulingConflictDbException(ex))
                 {
                     _logger.LogWarning(ex, "Conflito concorrente ao atribuir aluno ao agendamento {AppointmentId}.", id);
-                    return Conflict(new { message = "Conflito concorrente detectado ao atribuir aluno. Tente novamente." });
+                    return Conflict(new { message = ResolveSchedulingConflictMessage(ex, "Conflito concorrente detectado ao atribuir aluno. Tente novamente.") });
                 }
                 break;
             }

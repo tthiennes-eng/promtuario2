@@ -5,7 +5,9 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using DentalClinic.Api.Hubs;
+using DentalClinic.Core.Application.Interfaces;
 using Microsoft.AspNetCore.SignalR;
+using StackExchange.Redis;
 
 namespace DentalClinic.Api.Infrastructure;
 
@@ -122,7 +124,7 @@ public sealed class RedisRateLimitOptions
     /// <summary>Número de falhas consecutivas necessárias para abrir o disjuntor e evitar tempestade de timeouts TCP.</summary>
     public int FailureThreshold { get; init; } = 3;
 
-    /// <summary>Quando true, bloqueia chaves sensíveis de autenticação (login/refresh/forgot/changepwd) se o Redis estiver fora do ar.</summary>
+    /// <summary>Quando true, bloqueia chaves sensíveis de autenticação (login/refresh/forgot/changepw) se o Redis estiver fora do ar.</summary>
     public bool FailClosedOnSensitiveAuth { get; init; } = false;
 
     /// <summary>Timeout de conexão/comando TCP com o Redis em milissegundos.</summary>
@@ -135,19 +137,127 @@ public sealed class RedisRateLimitOptions
 }
 
 /// <summary>
-/// Cliente Redis RESP2 leve (sem dependências externas) para Rate Limiting distribuído com:
-/// - Disjuntor (circuit breaker) para evitar latência em cascata quando o Redis cai;
-/// - Fallback local com cota dividida conservadoramente pelo número estimado de réplicas;
-/// - Política opcional fail-closed para endpoints sensíveis de autenticação.
-/// Aceita strings no formato "host:port", "host:port,password=secret" ou "redis://[:password@]host:port".
+/// Gerenciador thread-safe de conexão persistente e multiplexada (<see cref="IConnectionMultiplexer"/>)
+/// compartilhável entre <see cref="RedisRateLimitStore"/> e <see cref="RedisSignalRBackplaneService"/>,
+/// eliminando abertura de conexões TCP/TLS/AUTH a cada requisição.
 /// </summary>
-public sealed class RedisRateLimitStore : IRateLimitStore
+public sealed class SharedRedisMultiplexerProvider : IDisposable
+{
+    private readonly RedisEndpointConfig _config;
+    private readonly int _connectTimeoutMs;
+    private readonly SemaphoreSlim _connectLock = new(1, 1);
+    private volatile IConnectionMultiplexer? _multiplexer;
+    private int _disposed;
+
+    public SharedRedisMultiplexerProvider(RedisEndpointConfig config, int connectTimeoutMs = 1500)
+    {
+        _config = config;
+        _connectTimeoutMs = Math.Clamp(connectTimeoutMs, 100, 5000);
+    }
+
+    public bool IsConnected => _multiplexer is { IsConnected: true };
+
+    public ConfigurationOptions BuildConfigurationOptions()
+    {
+        var opts = new ConfigurationOptions
+        {
+            AbortOnConnectFail = true,
+            ConnectTimeout = _connectTimeoutMs,
+            SyncTimeout = _connectTimeoutMs,
+            AsyncTimeout = _connectTimeoutMs,
+            ConnectRetry = 1,
+            KeepAlive = 30,
+            Ssl = _config.UseTls,
+            SslHost = _config.UseTls ? _config.Host : null
+        };
+        opts.EndPoints.Add(_config.Host, _config.Port);
+        if (!string.IsNullOrEmpty(_config.Username))
+            opts.User = _config.Username;
+        if (!string.IsNullOrEmpty(_config.Password))
+            opts.Password = _config.Password;
+        return opts;
+    }
+
+    public async Task<IConnectionMultiplexer> GetMultiplexerAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        var current = _multiplexer;
+        if (current != null && current.IsConnected)
+            return current;
+
+        await _connectLock.WaitAsync(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+            current = _multiplexer;
+            if (current != null && current.IsConnected)
+                return current;
+
+            if (current != null)
+            {
+                try { current.Dispose(); } catch { }
+                _multiplexer = null;
+            }
+
+            var options = BuildConfigurationOptions();
+            var connectTask = ConnectionMultiplexer.ConnectAsync(options);
+            var completed = await Task.WhenAny(
+                connectTask,
+                Task.Delay(TimeSpan.FromMilliseconds(_connectTimeoutMs + 250), cancellationToken));
+
+            if (completed != connectTask)
+            {
+                _ = connectTask.ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully)
+                    {
+                        try { t.Result.Dispose(); } catch { }
+                    }
+                }, TaskScheduler.Default);
+                throw new TimeoutException($"Timeout ({_connectTimeoutMs}ms) ao conectar ao Redis em {_config.Host}:{_config.Port}.");
+            }
+
+            var mux = await connectTask;
+            _multiplexer = mux;
+            return mux;
+        }
+        finally
+        {
+            _connectLock.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        var current = Interlocked.Exchange(ref _multiplexer, null);
+        if (current != null)
+        {
+            try { current.Dispose(); } catch { }
+        }
+        _connectLock.Dispose();
+    }
+}
+
+/// <summary>
+/// Cliente Redis persistente e multiplexado (via StackExchange.Redis) para Rate Limiting distribuído com:
+/// - Conexão TCP/TLS persistente multiplexada (elimina handshakes por requisição);
+/// - Disjuntor (circuit breaker) com sonda half-open única para evitar latência em cascata quando o Redis cai;
+/// - Fallback local com cota dividida conservadoramente pelo número estimado de réplicas;
+/// - Política opcional fail-closed para endpoints sensíveis de autenticação (login/refresh/forgot/changepw).
+/// Aceita strings no formato "host:port", "host:port,password=secret" ou "redis[s]://[[user]:password@]host:port".
+/// </summary>
+public sealed class RedisRateLimitStore : IRateLimitStore, IDisposable
 {
     private readonly RedisEndpointConfig _config;
     private readonly InMemoryRateLimitStore _fallback;
     private readonly ILogger<RedisRateLimitStore>? _logger;
     private readonly string _prefix;
     private readonly RedisRateLimitOptions _options;
+    private readonly SharedRedisMultiplexerProvider _connectionProvider;
+    private readonly bool _ownsConnectionProvider;
 
     private int _consecutiveFailures;
     private long _circuitOpenUntilUtcTicks;
@@ -158,13 +268,24 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         InMemoryRateLimitStore fallback,
         ILogger<RedisRateLimitStore>? logger = null,
         string keyPrefix = "sigodonto:rl:",
-        RedisRateLimitOptions? options = null)
+        RedisRateLimitOptions? options = null,
+        SharedRedisMultiplexerProvider? sharedConnectionProvider = null)
     {
         _config = RedisEndpointConfig.Parse(connectionString);
         _fallback = fallback;
         _logger = logger;
         _prefix = keyPrefix;
         _options = options ?? new RedisRateLimitOptions();
+        if (sharedConnectionProvider != null)
+        {
+            _connectionProvider = sharedConnectionProvider;
+            _ownsConnectionProvider = false;
+        }
+        else
+        {
+            _connectionProvider = new SharedRedisMultiplexerProvider(_config, (int)_options.EffectiveConnectTimeout.TotalMilliseconds);
+            _ownsConnectionProvider = true;
+        }
     }
 
     public bool IsCircuitOpen => DateTime.UtcNow.Ticks < Interlocked.Read(ref _circuitOpenUntilUtcTicks);
@@ -172,6 +293,8 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     public bool IsDegraded => IsCircuitOpen || Volatile.Read(ref _consecutiveFailures) > 0;
 
     public int ConsecutiveFailures => Volatile.Read(ref _consecutiveFailures);
+
+    public bool IsConnectionMultiplexedAndConnected => _connectionProvider.IsConnected;
 
     private bool TryBeginRedisAttempt(out bool isHalfOpenProbe)
     {
@@ -203,6 +326,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
             key.StartsWith("login:", StringComparison.OrdinalIgnoreCase) ||
             key.StartsWith("refresh:", StringComparison.OrdinalIgnoreCase) ||
             key.StartsWith("forgot:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("changepw:", StringComparison.OrdinalIgnoreCase) ||
             key.StartsWith("changepwd:", StringComparison.OrdinalIgnoreCase));
 
     public static int ComputeDegradedMaxRequests(int maxRequests, int estimatedReplicas)
@@ -218,7 +342,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         var prevOpenUntil = Interlocked.Exchange(ref _circuitOpenUntilUtcTicks, 0);
         if (prevFailures > 0 || prevOpenUntil > 0)
         {
-            _logger?.LogInformation("Conexão com Redis restabelecida; rate limiting distribuído voltou ao modo normal.");
+            _logger?.LogInformation("Conexão multiplexada com Redis restabelecida; rate limiting distribuído voltou ao modo normal.");
         }
     }
 
@@ -343,7 +467,9 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         if (!TryBeginRedisAttempt(out var isHalfOpenProbe)) return;
         try
         {
-            await SendRedisCommandAsync(new[] { "DEL", _prefix + key, _prefix + "cd:" + key }, cancellationToken);
+            var mux = await _connectionProvider.GetMultiplexerAsync(cancellationToken);
+            var db = mux.GetDatabase();
+            await db.KeyDeleteAsync(new RedisKey[] { _prefix + key, _prefix + "cd:" + key });
             RecordRedisSuccess();
         }
         catch (Exception ex)
@@ -360,8 +486,9 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     {
         try
         {
-            var resp = await SendRedisCommandAsync(new[] { "PING" }, cancellationToken);
-            var ok = string.Equals(resp, "PONG", StringComparison.OrdinalIgnoreCase);
+            var mux = await _connectionProvider.GetMultiplexerAsync(cancellationToken);
+            var latency = await mux.GetDatabase().PingAsync();
+            var ok = latency >= TimeSpan.Zero;
             if (ok) RecordRedisSuccess();
             return ok;
         }
@@ -374,6 +501,26 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     private const string AtomicIncrExpireLua =
         "local c = redis.call('INCR', KEYS[1]); if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; return c";
 
+    private async Task<long> ExecuteIncrWithTtlAsync(string redisKey, long windowMs, CancellationToken cancellationToken)
+    {
+        var mux = await _connectionProvider.GetMultiplexerAsync(cancellationToken);
+        var db = mux.GetDatabase();
+        var result = await db.ScriptEvaluateAsync(
+            AtomicIncrExpireLua,
+            new RedisKey[] { redisKey },
+            new RedisValue[] { windowMs });
+        return (long)result;
+    }
+
+    public void Dispose()
+    {
+        if (_ownsConnectionProvider)
+        {
+            _connectionProvider.Dispose();
+        }
+    }
+
+    // Helpers RESP2 preservados para compatibilidade com testes unitários existentes
     public static string[]? BuildAuthCommand(RedisEndpointConfig config)
     {
         if (string.IsNullOrEmpty(config.Password)) return null;
@@ -401,51 +548,6 @@ public sealed class RedisRateLimitStore : IRateLimitStore
             await sslStream.DisposeAsync();
             throw;
         }
-    }
-
-    private async Task<long> ExecuteIncrWithTtlAsync(string redisKey, long windowMs, CancellationToken cancellationToken)
-    {
-        using var client = new TcpClient();
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(_options.EffectiveConnectTimeout);
-        await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
-
-        await using var stream = await OpenStreamAsync(client, _config, timeoutCts.Token);
-        var authCmd = BuildAuthCommand(_config);
-        if (authCmd != null)
-        {
-            await WriteRespCommandAsync(stream, authCmd, timeoutCts.Token);
-            _ = await ReadRespLineAsync(stream, timeoutCts.Token);
-        }
-
-        await WriteRespCommandAsync(
-            stream,
-            new[] { "EVAL", AtomicIncrExpireLua, "1", redisKey, windowMs.ToString(CultureInfo.InvariantCulture) },
-            timeoutCts.Token);
-        var incrReply = await ReadRespLineAsync(stream, timeoutCts.Token);
-        if (incrReply == null || !long.TryParse(incrReply, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
-            throw new InvalidOperationException($"Resposta Redis inesperada para EVAL/INCR: {incrReply ?? "<EOF>"}");
-
-        return count;
-    }
-
-    private async Task<string?> SendRedisCommandAsync(string[] args, CancellationToken cancellationToken)
-    {
-        using var client = new TcpClient();
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(_options.EffectiveConnectTimeout);
-        await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
-
-        await using var stream = await OpenStreamAsync(client, _config, timeoutCts.Token);
-        var authCmd = BuildAuthCommand(_config);
-        if (authCmd != null)
-        {
-            await WriteRespCommandAsync(stream, authCmd, timeoutCts.Token);
-            _ = await ReadRespLineAsync(stream, timeoutCts.Token);
-        }
-
-        await WriteRespCommandAsync(stream, args, timeoutCts.Token);
-        return await ReadRespLineAsync(stream, timeoutCts.Token);
     }
 
     internal static async Task WriteRespCommandAsync(Stream stream, string[] args, CancellationToken ct)
@@ -574,16 +676,19 @@ public sealed record RedisEndpointConfig(string Host, int Port, string? Password
 }
 
 /// <summary>
-/// Backplane leve via Redis Pub/Sub para replicar eventos SignalR entre múltiplas instâncias da API
-/// quando Redis:ConnectionString estiver configurado.
+/// Backplane via Redis Pub/Sub (multiplexado) para replicar eventos SignalR e invalidações de segurança
+/// entre múltiplas instâncias da API quando Redis:ConnectionString estiver configurado.
 /// </summary>
 public interface IDistributedRealtimeBus
 {
+    bool IsDistributedHealthy => true;
     Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default);
 }
 
 public sealed class NoOpDistributedRealtimeBus : IDistributedRealtimeBus
 {
+    public bool IsDistributedHealthy => true;
+
     public Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 }
@@ -594,24 +699,45 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
     private const int PublishFailureThreshold = 3;
     private static readonly TimeSpan PublishCircuitBreakDuration = TimeSpan.FromSeconds(30);
 
+    public const string ControlInvalidateAuthUserMethod = "__invalidate_auth_user";
+    public const string ControlInvalidateAuthSessionMethod = "__invalidate_auth_session";
+
     private readonly string _instanceId = Guid.NewGuid().ToString("N");
     private readonly RedisEndpointConfig _config;
     private readonly IHubContext<ClinicHub> _hubContext;
     private readonly ILogger<RedisSignalRBackplaneService> _logger;
+    private readonly SharedRedisMultiplexerProvider _connectionProvider;
+    private readonly bool _ownsConnectionProvider;
+    private readonly IAuthValidationCacheInvalidator? _authCacheInvalidator;
     private int _consecutivePublishFailures;
     private long _publishCircuitOpenUntilTicks;
     private int _publishHalfOpenInFlight;
 
     public bool IsPublishCircuitOpen => DateTime.UtcNow.Ticks < Interlocked.Read(ref _publishCircuitOpenUntilTicks);
 
+    public bool IsDistributedHealthy => !IsPublishCircuitOpen && _connectionProvider.IsConnected;
+
     public RedisSignalRBackplaneService(
         string connectionString,
         IHubContext<ClinicHub> hubContext,
-        ILogger<RedisSignalRBackplaneService> logger)
+        ILogger<RedisSignalRBackplaneService> logger,
+        SharedRedisMultiplexerProvider? sharedConnectionProvider = null,
+        IAuthValidationCacheInvalidator? authCacheInvalidator = null)
     {
         _config = RedisEndpointConfig.Parse(connectionString);
         _hubContext = hubContext;
         _logger = logger;
+        _authCacheInvalidator = authCacheInvalidator;
+        if (sharedConnectionProvider != null)
+        {
+            _connectionProvider = sharedConnectionProvider;
+            _ownsConnectionProvider = false;
+        }
+        else
+        {
+            _connectionProvider = new SharedRedisMultiplexerProvider(_config, connectTimeoutMs: 1500);
+            _ownsConnectionProvider = true;
+        }
     }
 
     public async Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default)
@@ -629,19 +755,9 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
         try
         {
             var envelope = JsonSerializer.Serialize(new BackplaneMessage(_instanceId, groupName, method, JsonSerializer.SerializeToElement(payload)));
-            using var client = new TcpClient();
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(1500));
-            await client.ConnectAsync(_config.Host, _config.Port, timeoutCts.Token);
-            await using var stream = await RedisRateLimitStore.OpenStreamAsync(client, _config, timeoutCts.Token);
-            var authCmd = RedisRateLimitStore.BuildAuthCommand(_config);
-            if (authCmd != null)
-            {
-                await RedisRateLimitStore.WriteRespCommandAsync(stream, authCmd, timeoutCts.Token);
-                _ = await RedisRateLimitStore.ReadRespLineAsync(stream, timeoutCts.Token);
-            }
-            await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "PUBLISH", ChannelName, envelope }, timeoutCts.Token);
-            _ = await RedisRateLimitStore.ReadRespLineAsync(stream, timeoutCts.Token);
+            var mux = await _connectionProvider.GetMultiplexerAsync(cancellationToken);
+            var subscriber = mux.GetSubscriber();
+            await subscriber.PublishAsync(RedisChannel.Literal(ChannelName), envelope);
             Interlocked.Exchange(ref _consecutivePublishFailures, 0);
             Interlocked.Exchange(ref _publishCircuitOpenUntilTicks, 0);
         }
@@ -669,29 +785,17 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
     {
         while (!stoppingToken.IsCancellationRequested)
         {
+            ChannelMessageQueue? queue = null;
             try
             {
-                using var client = new TcpClient();
-                await client.ConnectAsync(_config.Host, _config.Port, stoppingToken);
-                await using var stream = await RedisRateLimitStore.OpenStreamAsync(client, _config, stoppingToken);
-                var authCmd = RedisRateLimitStore.BuildAuthCommand(_config);
-                if (authCmd != null)
-                {
-                    await RedisRateLimitStore.WriteRespCommandAsync(stream, authCmd, stoppingToken);
-                    _ = await RedisRateLimitStore.ReadRespLineAsync(stream, stoppingToken);
-                }
+                var mux = await _connectionProvider.GetMultiplexerAsync(stoppingToken);
+                var subscriber = mux.GetSubscriber();
+                queue = await subscriber.SubscribeAsync(RedisChannel.Literal(ChannelName));
+                _logger.LogInformation("Backplane SignalR multiplexado via Redis inscrito no canal {Channel}.", ChannelName);
 
-                await RedisRateLimitStore.WriteRespCommandAsync(stream, new[] { "SUBSCRIBE", ChannelName }, stoppingToken);
-                _logger.LogInformation("Backplane SignalR via Redis inscrito no canal {Channel}.", ChannelName);
-
-                while (!stoppingToken.IsCancellationRequested && client.Connected)
+                await foreach (var item in queue.WithCancellation(stoppingToken))
                 {
-                    var line = await RedisRateLimitStore.ReadRespLineAsync(stream, stoppingToken);
-                    if (line == null)
-                    {
-                        // Conexão TCP encerrada pelo servidor Redis: força reconexão limpa em vez de busy-loop
-                        throw new IOException("Conexão Redis Pub/Sub encerrada pelo servidor (EOF).");
-                    }
+                    var line = item.Message.ToString();
                     if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("{", StringComparison.Ordinal))
                         continue;
 
@@ -709,7 +813,7 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                     if (msg == null || msg.InstanceId == _instanceId || string.IsNullOrWhiteSpace(msg.GroupName))
                         continue;
 
-                    await DispatchBackplaneMessageAsync(_hubContext, msg.GroupName, msg.Method, msg.Payload, stoppingToken);
+                    await DispatchBackplaneMessageAsync(_hubContext, msg.GroupName, msg.Method, msg.Payload, stoppingToken, _authCacheInvalidator);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -721,6 +825,22 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                 _logger.LogWarning(ex, "Conexão com backplane Redis SignalR interrompida; reconectando em 5s.");
                 try { await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken); } catch { break; }
             }
+            finally
+            {
+                if (queue != null)
+                {
+                    try { await queue.UnsubscribeAsync(); } catch { }
+                }
+            }
+        }
+    }
+
+    public override void Dispose()
+    {
+        base.Dispose();
+        if (_ownsConnectionProvider)
+        {
+            _connectionProvider.Dispose();
         }
     }
 
@@ -729,7 +849,8 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
         string groupName,
         string method,
         JsonElement payload,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IAuthValidationCacheInvalidator? authCacheInvalidator = null)
     {
         if (string.Equals(groupName, ClinicHub.ControlGroup, StringComparison.Ordinal))
         {
@@ -740,6 +861,7 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                         payload.TryGetProperty("userId", out var uidProp) &&
                         uidProp.TryGetGuid(out var revokeUserId))
                     {
+                        authCacheInvalidator?.InvalidateUserLocal(revokeUserId);
                         await ClinicHub.RevokeUserConnectionsLocalAsync(hubContext, revokeUserId);
                     }
                     return;
@@ -761,6 +883,26 @@ public sealed class RedisSignalRBackplaneService : BackgroundService, IDistribut
                         allPidProp.TryGetGuid(out var allPatientId))
                     {
                         await ClinicHub.RevokePatientGroupAllLocalAsync(hubContext, allPatientId);
+                    }
+                    return;
+
+                case ControlInvalidateAuthUserMethod:
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("userId", out var invUidProp) &&
+                        invUidProp.TryGetGuid(out var invUserId))
+                    {
+                        authCacheInvalidator?.InvalidateUserLocal(invUserId);
+                    }
+                    return;
+
+                case ControlInvalidateAuthSessionMethod:
+                    if (payload.ValueKind == JsonValueKind.Object &&
+                        payload.TryGetProperty("userId", out var invSUidProp) &&
+                        payload.TryGetProperty("sessionId", out var invSidProp) &&
+                        invSUidProp.TryGetGuid(out var invSUserId) &&
+                        invSidProp.TryGetGuid(out var invSessionId))
+                    {
+                        authCacheInvalidator?.InvalidateSessionLocal(invSUserId, invSessionId);
                     }
                     return;
             }

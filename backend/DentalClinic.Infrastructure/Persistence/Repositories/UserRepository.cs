@@ -1,3 +1,4 @@
+using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -11,10 +12,14 @@ namespace DentalClinic.Infrastructure.Persistence.Repositories;
 public class UserRepository : IUserRepository
 {
     private readonly ApplicationDbContext _context;
+    private readonly IAuthValidationCacheInvalidator? _authCacheInvalidator;
 
-    public UserRepository(ApplicationDbContext context)
+    public UserRepository(
+        ApplicationDbContext context,
+        IAuthValidationCacheInvalidator? authCacheInvalidator = null)
     {
         _context = context;
+        _authCacheInvalidator = authCacheInvalidator;
     }
 
     public async Task<User?> GetByEmailAsync(string email)
@@ -89,6 +94,10 @@ public class UserRepository : IUserRepository
             entry.State = EntityState.Modified;
         }
         await _context.SaveChangesAsync();
+        if (_authCacheInvalidator != null)
+        {
+            await _authCacheInvalidator.InvalidateUserAsync(user.Id);
+        }
     }
 
     public async Task<bool> HasClinicalOrAcademicReferencesAsync(Guid userId)
@@ -157,5 +166,9 @@ public class UserRepository : IUserRepository
 
         _context.Users.Remove(user);
         await _context.SaveChangesAsync();
+        if (_authCacheInvalidator != null)
+        {
+            await _authCacheInvalidator.InvalidateUserAsync(user.Id);
+        }
     }
 }

@@ -72,6 +72,11 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasIndex("StudentId");
 
+                    b.HasIndex("SemesterId", "ClinicId", "ProcedureName")
+                        .IsUnique()
+                        .HasDatabaseName("IX_metas_academicas_semestre_clinica_proc_global")
+                        .HasFilter("aluno_id IS NULL");
+
                     b.HasIndex("SemesterId", "ClinicId", "ProcedureName", "StudentId")
                         .IsUnique();
 
@@ -113,6 +118,11 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnName("atualizado_em");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("IsActive")
+                        .IsUnique()
+                        .HasDatabaseName("IX_semestres_letivos_ativo_unico")
+                        .HasFilter("ativo = true");
 
                     b.HasIndex("Name")
                         .IsUnique();
@@ -253,7 +263,8 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("ProfessorName")
-                        .HasColumnType("text");
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
 
                     b.Property<DateTime>("StartTime")
                         .HasColumnType("timestamp with time zone");
@@ -265,7 +276,8 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("StudentName")
-                        .HasColumnType("text");
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -277,6 +289,8 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.HasIndex("DoctorId");
 
                     b.HasIndex("PatientId", "StartTime");
+
+                    b.HasIndex("ProfessorId", "StartTime");
 
                     b.HasIndex("StartTime", "EndTime");
 
@@ -328,7 +342,7 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasIndex("PatientId");
 
-                    b.ToTable("Attachments");
+                    b.ToTable("Attachments", (string)null);
                 });
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Clinic", b =>
@@ -618,6 +632,8 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ClinicId");
+
                     b.HasIndex("DoctorId");
 
                     b.HasIndex("PatientId");
@@ -646,7 +662,7 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasIndex("PatientId");
 
-                    b.ToTable("MedicalRecords");
+                    b.ToTable("MedicalRecords", (string)null);
                 });
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Notification", b =>
@@ -925,6 +941,8 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ClinicId");
 
                     b.HasIndex("CreatedAt");
 
@@ -1289,9 +1307,12 @@ namespace DentalClinic.Infrastructure.Migrations
 
                     b.HasIndex("IsResolved");
 
-                    b.HasIndex("PatientId");
-
                     b.HasIndex("ClinicId", "IsResolved");
+
+                    b.HasIndex("PatientId", "ClinicId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_lista_espera_paciente_clinica_ativo")
+                        .HasFilter("resolvido = false");
 
                     b.ToTable("lista_espera", (string)null);
                 });
@@ -1361,6 +1382,12 @@ namespace DentalClinic.Infrastructure.Migrations
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Appointment", b =>
                 {
+                    b.HasOne("DentalClinic.Core.Domain.Entities.Clinic", null)
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("DentalClinic.Core.Domain.Entities.User", "Doctor")
                         .WithMany()
                         .HasForeignKey("DoctorId")
@@ -1373,6 +1400,16 @@ namespace DentalClinic.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("DentalClinic.Core.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("ProfessorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DentalClinic.Core.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Doctor");
 
                     b.Navigation("Patient");
@@ -1383,7 +1420,7 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Patient");
@@ -1445,6 +1482,12 @@ namespace DentalClinic.Infrastructure.Migrations
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.MedicalCertificate", b =>
                 {
+                    b.HasOne("DentalClinic.Core.Domain.Entities.Clinic", null)
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("DentalClinic.Core.Domain.Entities.User", "Doctor")
                         .WithMany()
                         .HasForeignKey("DoctorId")
@@ -1467,7 +1510,7 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.HasOne("DentalClinic.Core.Domain.Entities.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Patient");
@@ -1560,6 +1603,12 @@ namespace DentalClinic.Infrastructure.Migrations
 
             modelBuilder.Entity("DentalClinic.Core.Domain.Entities.Prescription", b =>
                 {
+                    b.HasOne("DentalClinic.Core.Domain.Entities.Clinic", null)
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("DentalClinic.Core.Domain.Entities.User", "Doctor")
                         .WithMany()
                         .HasForeignKey("DoctorId")

@@ -28,6 +28,12 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
         builder.Property(a => a.Notes)
             .HasMaxLength(1000);
 
+        builder.Property(a => a.StudentName)
+            .HasMaxLength(255);
+
+        builder.Property(a => a.ProfessorName)
+            .HasMaxLength(255);
+
         builder.HasOne(a => a.Patient)
             .WithMany(p => p.Appointments)
             .HasForeignKey(a => a.PatientId)
@@ -38,11 +44,27 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
             .HasForeignKey(a => a.DoctorId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne<Clinic>()
+            .WithMany()
+            .HasForeignKey(a => a.ClinicId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<User>()
+            .WithMany()
+            .HasForeignKey(a => a.StudentId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<User>()
+            .WithMany()
+            .HasForeignKey(a => a.ProfessorId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         // Índices compostos para otimização de busca na agenda, paginação determinística e verificação de conflitos
         builder.HasIndex(a => new { a.StartTime, a.EndTime });
         builder.HasIndex(a => a.ClinicId);
         builder.HasIndex(a => new { a.ClinicId, a.StartTime, a.EndTime });
         builder.HasIndex(a => new { a.PatientId, a.StartTime });
         builder.HasIndex(a => new { a.StudentId, a.StartTime });
+        builder.HasIndex(a => new { a.ProfessorId, a.StartTime });
     }
 }

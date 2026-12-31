@@ -72,6 +72,27 @@ fi
 if [[ -f "${WORK_DIR}/manifest.json" ]]; then
   echo "Manifesto do backup:"
   cat "${WORK_DIR}/manifest.json"
+
+  EXPECTED_DB_SHA="$(sed -n 's/.*"databaseSha256"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F]\{64\}\)".*/\1/p' "${WORK_DIR}/manifest.json" | head -n 1)"
+  EXPECTED_UPLOADS_SHA="$(sed -n 's/.*"uploadsSha256"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F]\{64\}\)".*/\1/p' "${WORK_DIR}/manifest.json" | head -n 1)"
+
+  if [[ -n "${EXPECTED_DB_SHA}" ]]; then
+    ACTUAL_DB_SHA="$(compute_sha256 "${WORK_DIR}/database.dump")"
+    if [[ "${EXPECTED_DB_SHA}" != "${ACTUAL_DB_SHA}" ]]; then
+      echo "[ERRO] Divergência de SHA-256 em database.dump! Esperado: ${EXPECTED_DB_SHA}, obtido: ${ACTUAL_DB_SHA}" >&2
+      exit 1
+    fi
+    echo "[OK] SHA-256 de database.dump validado (${ACTUAL_DB_SHA})."
+  fi
+
+  if [[ -n "${EXPECTED_UPLOADS_SHA}" ]]; then
+    ACTUAL_UPLOADS_SHA="$(compute_sha256 "${WORK_DIR}/uploads.tar.gz")"
+    if [[ "${EXPECTED_UPLOADS_SHA}" != "${ACTUAL_UPLOADS_SHA}" ]]; then
+      echo "[ERRO] Divergência de SHA-256 em uploads.tar.gz! Esperado: ${EXPECTED_UPLOADS_SHA}, obtido: ${ACTUAL_UPLOADS_SHA}" >&2
+      exit 1
+    fi
+    echo "[OK] SHA-256 de uploads.tar.gz validado (${ACTUAL_UPLOADS_SHA})."
+  fi
 fi
 
 if [[ "${VERIFY_ONLY:-0}" == "1" ]]; then

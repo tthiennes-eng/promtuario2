@@ -611,4 +611,227 @@ public class HardeningTests
         }
         Assert.True(backplane.IsPublishCircuitOpen);
     }
+
+    [Fact]
+    public void RedisRateLimitStore_IsSensitiveAuthKey_MatchesChangePwAndChangePwdPrefixes()
+    {
+        Assert.True(RedisRateLimitStore.IsSensitiveAuthKey("changepw:user:11111111-1111-1111-1111-111111111111"));
+        Assert.True(RedisRateLimitStore.IsSensitiveAuthKey("changepwd:user:11111111-1111-1111-1111-111111111111"));
+        Assert.True(RedisRateLimitStore.IsSensitiveAuthKey("login:ip:1.2.3.4"));
+        Assert.True(RedisRateLimitStore.IsSensitiveAuthKey("refresh:ip:1.2.3.4"));
+        Assert.True(RedisRateLimitStore.IsSensitiveAuthKey("forgot:ip:1.2.3.4"));
+        Assert.False(RedisRateLimitStore.IsSensitiveAuthKey("reports:export:1.2.3.4"));
+    }
+
+    [Fact]
+    public async Task ResilientAuditService_DiskWriteFailure_ReportsUnhealthy_BuffersInMemory_AndRecoversOnDbRestore()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sigodonto_audit_diskfail_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        // Cria um arquivo comum no lugar do diretório pai do outbox para provocar IOException determinística
+        // em qualquer SO/usuário (inclusive root) sem depender de chmod.
+        var blockingFile = Path.Combine(tempDir, "not_a_directory");
+        await File.WriteAllTextAsync(blockingFile, "block");
+        var unwritableOutboxPath = Path.Combine(blockingFile, "audit_outbox.jsonl");
+        var dbName = $"audit_diskfail_{Guid.NewGuid():N}";
+        var dbAvailable = false;
+
+        try
+        {
+            var scopeFactory = new SwitchableScopeFactory(() =>
+            {
+                var services = new ServiceCollection();
+                if (dbAvailable)
+                {
+                    services.AddDbContext<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>(opt =>
+                        opt.UseInMemoryDatabase(dbName));
+                }
+                else
+                {
+                    services.AddScoped<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>(_ =>
+                        throw new InvalidOperationException("Simulated DB outage"));
+                }
+                return services.BuildServiceProvider();
+            });
+
+            var auditService = new ResilientAuditService(
+                scopeFactory,
+                unwritableOutboxPath,
+                NullLogger<ResilientAuditService>.Instance,
+                retryDelays: new[] { TimeSpan.Zero });
+            var healthCheck = new AuditPipelineHealthCheck(auditService);
+
+            var entry = new LogAuditoria
+            {
+                Id = Guid.NewGuid(),
+                Acao = "POST /api/patients",
+                Recurso = "patients",
+                IpAddress = "127.0.0.1",
+                DataHora = DateTime.UtcNow,
+                Detalhes = "{}"
+            };
+
+            var outcome = await auditService.PersistWithResultAsync(entry);
+            Assert.Equal(AuditPersistenceOutcome.BufferedInMemoryAfterDiskFailure, outcome);
+
+            var metrics = auditService.GetMetrics();
+            Assert.True(metrics.TotalDiskWriteFailures >= 1);
+            Assert.Equal(1, metrics.EmergencyBufferCount);
+            Assert.True(metrics.HasActiveDiskWriteFailure);
+
+            var health = await healthCheck.CheckHealthAsync(new Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext());
+            Assert.Equal(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Unhealthy, health.Status);
+
+            // Modo estrito (ThrowOnPersistenceFailure = true) nunca silencia falha dupla
+            var strictAudit = new ResilientAuditService(
+                scopeFactory,
+                unwritableOutboxPath,
+                NullLogger<ResilientAuditService>.Instance,
+                retryDelays: new[] { TimeSpan.Zero },
+                throwOnPersistenceFailure: true);
+            await Assert.ThrowsAsync<AuditPersistenceException>(() => strictAudit.PersistAsync(new LogAuditoria
+            {
+                Id = Guid.NewGuid(),
+                Acao = "DELETE /api/patients/1",
+                Recurso = "patients"
+            }));
+
+            // Quando o banco retorna, FlushOutboxAsync drena o buffer emergencial e restaura saúde
+            dbAvailable = true;
+            var replayed = await auditService.FlushOutboxAsync();
+            Assert.Equal(1, replayed);
+
+            var recoveredMetrics = auditService.GetMetrics();
+            Assert.Equal(0, recoveredMetrics.EmergencyBufferCount);
+            Assert.False(recoveredMetrics.HasActiveDiskWriteFailure);
+
+            var recoveredHealth = await healthCheck.CheckHealthAsync(new Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext());
+            Assert.Equal(Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Healthy, recoveredHealth.Status);
+
+            using var verifyDb = TestHelpers.CreateInMemoryDb(dbName);
+            Assert.Equal(1, await verifyDb.LogsAuditoria.CountAsync(l => l.Id == entry.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class ToggleDistributedBus : IDistributedRealtimeBus
+    {
+        public bool IsDistributedHealthy { get; set; } = true;
+        public List<(string Group, string Method)> Published { get; } = new();
+        public Task PublishGroupEventAsync(string groupName, string method, object payload, CancellationToken cancellationToken = default)
+        {
+            Published.Add((groupName, method));
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task AuthTokenValidationService_CachesValidToken_InvalidatesImmediatelyOnRevocation_AndBypassesWhenBusDegraded()
+    {
+        var dbName = $"auth_cache_{Guid.NewGuid():N}";
+        var bus = new ToggleDistributedBus { IsDistributedHealthy = true };
+        var validator = new AuthTokenValidationService(
+            TimeSpan.FromSeconds(30),
+            busResolver: () => bus);
+
+        Guid userId;
+        Guid sessionId;
+        using (var db = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var user = User.Create("Prof. Cache", "prof.cache@ufma.br", "", null, null, null, UserRole.Professor);
+            user.Activate();
+            var session = UserSession.Create(user.Id, "refresh-token-1234567890", 7, "127.0.0.1");
+            db.Users.Add(user);
+            db.UserSessions.Add(session);
+            await db.SaveChangesAsync();
+            userId = user.Id;
+            sessionId = session.Id;
+        }
+
+        var principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(new[]
+        {
+            new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, userId.ToString("D")),
+            new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, UserRole.Professor.ToString()),
+            new System.Security.Claims.Claim(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sid, sessionId.ToString("D"))
+        }, "Bearer"));
+
+        var sp = new ServiceCollection()
+            .AddDbContext<DentalClinic.Infrastructure.Persistence.ApplicationDbContext>(opt => opt.UseInMemoryDatabase(dbName))
+            .BuildServiceProvider();
+
+        // 1) Primeira validação -> miss (consulta banco)
+        using (var scope = sp.CreateScope())
+        {
+            var r1 = await validator.ValidateAsync(principal, scope.ServiceProvider);
+            Assert.True(r1.IsValid);
+            Assert.False(r1.FromCache);
+        }
+
+        // 2) Segunda validação -> hit em cache (sem consultar banco)
+        using (var scope = sp.CreateScope())
+        {
+            var r2 = await validator.ValidateAsync(principal, scope.ServiceProvider);
+            Assert.True(r2.IsValid);
+            Assert.True(r2.FromCache);
+        }
+
+        // 3) Revogação via UserSessionRepository com invalidator -> invalida imediatamente e falha na próxima chamada
+        using (var revokeDb = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var sessionRepo = new UserSessionRepository(revokeDb, validator);
+            await sessionRepo.RevokeAllUserSessionsAsync(userId);
+        }
+
+        using (var scope = sp.CreateScope())
+        {
+            var r3 = await validator.ValidateAsync(principal, scope.ServiceProvider);
+            Assert.False(r3.IsValid);
+            Assert.False(r3.FromCache);
+        }
+
+        Assert.Contains(bus.Published, p => p.Method == RedisSignalRBackplaneService.ControlInvalidateAuthUserMethod);
+
+        // 4) Quando o backplane distribuído fica degradado, faz bypass automático do cache (fail-safe)
+        using (var reactivateDb = TestHelpers.CreateInMemoryDb(dbName))
+        {
+            var newSession = UserSession.Create(userId, "refresh-token-new-123456", 7, "127.0.0.1");
+            reactivateDb.UserSessions.Add(newSession);
+            await reactivateDb.SaveChangesAsync();
+            sessionId = newSession.Id;
+        }
+        var newPrincipal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(new[]
+        {
+            new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, userId.ToString("D")),
+            new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, UserRole.Professor.ToString()),
+            new System.Security.Claims.Claim(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sid, sessionId.ToString("D"))
+        }, "Bearer"));
+
+        bus.IsDistributedHealthy = false;
+        using (var scope = sp.CreateScope())
+        {
+            var r4 = await validator.ValidateAsync(newPrincipal, scope.ServiceProvider);
+            var r5 = await validator.ValidateAsync(newPrincipal, scope.ServiceProvider);
+            Assert.True(r4.IsValid);
+            Assert.True(r5.IsValid);
+            Assert.False(r4.FromCache);
+            Assert.False(r5.FromCache);
+            Assert.True(validator.GetMetrics().DistributedBypassCount >= 2);
+        }
+    }
+
+    [Fact]
+    public void AppointmentsController_ResolveSchedulingConflictMessage_DistinguishesStudentProfessorAndPatientConstraints()
+    {
+        var studentEx = new PostgresException("conflict", "ERROR", "ERROR", PostgresErrorCodes.ExclusionViolation, constraintName: "uq_agendamentos_student_active_overlap");
+        var profEx = new PostgresException("conflict", "ERROR", "ERROR", PostgresErrorCodes.ExclusionViolation, constraintName: "uq_agendamentos_professor_cross_clinic_overlap");
+        var patEx = new PostgresException("conflict", "ERROR", "ERROR", PostgresErrorCodes.ExclusionViolation, constraintName: "uq_agendamentos_patient_active_overlap");
+
+        Assert.Contains("dupla/aluno", AppointmentsController.ResolveSchedulingConflictMessage(studentEx, "default"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("professor", AppointmentsController.ResolveSchedulingConflictMessage(profEx, "default"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("paciente", AppointmentsController.ResolveSchedulingConflictMessage(patEx, "default"), StringComparison.OrdinalIgnoreCase);
+    }
 }

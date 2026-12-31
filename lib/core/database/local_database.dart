@@ -209,10 +209,23 @@ class DatabaseIntegrityReport {
 class AppDatabase extends _$AppDatabase {
   static const int currentSchemaVersion = 11;
 
-  AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
+  final File? _databaseFile;
+
+  AppDatabase([QueryExecutor? executor, File? databaseFile])
+      : _databaseFile = databaseFile,
+        super(executor ?? _openConnection());
 
   bool _lastIntegrityCheckPassed = true;
   bool get lastIntegrityCheckPassed => _lastIntegrityCheckPassed;
+
+  bool _corruptionDetected = false;
+  bool get corruptionDetected => _corruptionDetected;
+
+  bool _migrationAbortedDueToCorruption = false;
+  bool get migrationAbortedDueToCorruption => _migrationAbortedDueToCorruption;
+
+  DatabaseIntegrityReport? _lastIntegrityReport;
+  DatabaseIntegrityReport? get lastIntegrityReport => _lastIntegrityReport;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -221,21 +234,34 @@ class AppDatabase extends _$AppDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) => migrator.createAll(),
     onUpgrade: (migrator, from, to) async {
-      // HARDENING (2.2): Migrações estritamente incrementais e não destrutivas.
+      // HARDENING (2.2 / 3.5): Migrações estritamente incrementais e não destrutivas.
       // Nunca descarta tabelas clínicas existentes nem remove registros offline
       // pendentes de sincronização (pacientes, agendamentos, odontogramas, anamneses,
       // evoluções, itens de tratamento ou anexos).
+      // Se PRAGMA quick_check detectar qualquer indício de corrupção, ABORTA a migração
+      // automaticamente para proteger os dados locais e cria backup forense se houver arquivo físico.
       _dbLogger.info('Iniciando migração incremental não destrutiva SQLite v$from -> v$to.');
       final preReport = await verifyIntegrity(stage: 'pre_upgrade_v${from}_to_v$to');
+      _lastIntegrityReport = preReport;
+      _lastIntegrityCheckPassed = preReport.isHealthy;
       if (!preReport.isHealthy) {
+        _corruptionDetected = true;
+        _migrationAbortedDueToCorruption = true;
         _dbLogger.severe(
-          'Verificação de integridade pré-migração detectou anomalias (${preReport.quickCheckResult}); prosseguindo sem operações destrutivas.',
+          'CORRUPÇÃO DETECTADA pré-migração v$from -> v$to (${preReport.quickCheckResult}); '
+          'migração abortada automaticamente para evitar perda de dados offline.',
         );
+        if (_databaseFile != null) {
+          await createForensicBackupOnCorruption(_databaseFile, reason: 'pre_upgrade_v${from}_to_v$to');
+        }
+        return;
       }
 
       await _reconcileSchemaPreservingData(migrator);
 
       final postReport = await verifyIntegrity(stage: 'post_upgrade_v${from}_to_v$to');
+      _lastIntegrityReport = postReport;
+      _lastIntegrityCheckPassed = postReport.isHealthy;
       for (final entry in preReport.tableRowCounts.entries) {
         final afterCount = postReport.tableRowCounts[entry.key] ?? 0;
         if (afterCount < entry.value) {
@@ -247,12 +273,33 @@ class AppDatabase extends _$AppDatabase {
       _dbLogger.info('Migração incremental SQLite v$from -> v$to concluída preservando dados locais.');
     },
     beforeOpen: (details) async {
+      final preOpenReport = await verifyIntegrity(stage: 'before_open_pre');
+      _lastIntegrityReport = preOpenReport;
+      _lastIntegrityCheckPassed = preOpenReport.isHealthy;
+
+      if (!preOpenReport.isHealthy) {
+        _corruptionDetected = true;
+        _migrationAbortedDueToCorruption = true;
+        _dbLogger.severe(
+          'CORRUPÇÃO DETECTADA em beforeOpen (${preOpenReport.quickCheckResult}); '
+          'reconciliação de schema bloqueada para preservar dados offline.',
+        );
+        if (_databaseFile != null) {
+          await createForensicBackupOnCorruption(_databaseFile, reason: 'before_open');
+        }
+        return;
+      }
+
       final migrator = createMigrator();
       if (!details.wasCreated) {
         await _reconcileSchemaPreservingData(migrator);
       }
       final report = await verifyIntegrity(stage: 'before_open');
+      _lastIntegrityReport = report;
       _lastIntegrityCheckPassed = report.isHealthy;
+      if (!report.isHealthy) {
+        _corruptionDetected = true;
+      }
     },
   );
 
@@ -262,16 +309,15 @@ class AppDatabase extends _$AppDatabase {
   /// por tabela existente para auditoria de preservação de dados em migrações.
   Future<DatabaseIntegrityReport> verifyIntegrity({String stage = 'manual'}) async {
     String checkMsg = 'ok';
-    bool healthy = true;
+    bool healthy = false;
     try {
       final checkRows = await customSelect('PRAGMA quick_check').get();
       final results = checkRows
           .map((r) => r.data.values.isNotEmpty ? r.data.values.first?.toString() ?? '' : '')
           .where((s) => s.isNotEmpty)
           .toList();
-      checkMsg = results.isEmpty ? 'ok' : results.join('; ');
-      healthy = results.isEmpty ||
-          (results.length == 1 && results.first.trim().toLowerCase() == 'ok');
+      checkMsg = results.isEmpty ? 'empty_quick_check_result' : results.join('; ');
+      healthy = results.length == 1 && results.first.trim().toLowerCase() == 'ok';
     } catch (e) {
       checkMsg = 'error: $e';
       healthy = false;
@@ -414,11 +460,27 @@ class AppDatabase extends _$AppDatabase {
     required TableInfo<Table, dynamic> table,
     required Set<String> existingColumns,
   }) async {
+    if (_corruptionDetected || !_lastIntegrityCheckPassed) {
+      _dbLogger.severe(
+        'Reconstrução de tabela "${table.actualTableName}" bloqueada porque o banco apresenta indícios de corrupção.',
+      );
+      return;
+    }
+
     final tableName = table.actualTableName;
     final countRow = await customSelect(
       'SELECT COUNT(*) AS cnt FROM "$tableName"',
     ).getSingleOrNull();
     final rowCount = countRow?.read<int>('cnt') ?? 0;
+
+    final hasIsSyncedCol = existingColumns.contains('is_synced');
+    var unsyncedBefore = 0;
+    if (hasIsSyncedCol && rowCount > 0) {
+      final unsyncedRow = await customSelect(
+        'SELECT COUNT(*) AS cnt FROM "$tableName" WHERE "is_synced" = 0',
+      ).getSingleOrNull();
+      unsyncedBefore = unsyncedRow?.read<int>('cnt') ?? 0;
+    }
 
     final backupName = '${tableName}__migrate_backup';
     final targetCols = <String>[];
@@ -477,6 +539,18 @@ class AppDatabase extends _$AppDatabase {
             throw StateError(
               'Verificação pós-cópia falhou em "$tableName": esperado $rowCount, copiado $migratedCount.',
             );
+          }
+          if (unsyncedBefore > 0 &&
+              table.$columns.any((c) => c.$name == 'is_synced')) {
+            final migratedUnsyncedRow = await customSelect(
+              'SELECT COUNT(*) AS cnt FROM "$tableName" WHERE "is_synced" = 0',
+            ).getSingleOrNull();
+            final unsyncedAfter = migratedUnsyncedRow?.read<int>('cnt') ?? 0;
+            if (unsyncedAfter < unsyncedBefore) {
+              throw StateError(
+                'Verificação de dados offline pendentes falhou em "$tableName": esperado $unsyncedBefore não sincronizado(s), copiado $unsyncedAfter.',
+              );
+            }
           }
         }
         await customStatement('DROP TABLE "$backupName"');
@@ -610,6 +684,28 @@ class AppDatabase extends _$AppDatabase {
   }
 }
 
+/// Valida a assinatura mágica "SQLite format 3\0" nos 16 primeiros bytes do arquivo.
+bool hasValidSqliteHeader(File dbFile) {
+  try {
+    if (!dbFile.existsSync()) return false;
+    final raf = dbFile.openSync(mode: FileMode.read);
+    try {
+      if (raf.lengthSync() < 16) return false;
+      raf.setPositionSync(0);
+      final header = raf.readSync(16);
+      const magic = 'SQLite format 3';
+      for (var i = 0; i < magic.length; i++) {
+        if (header[i] != magic.codeUnitAt(i)) return false;
+      }
+      return header[15] == 0;
+    } finally {
+      raf.closeSync();
+    }
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Lê o `PRAGMA user_version` diretamente do cabeçalho binário SQLite (bytes 60..63 big-endian)
 /// antes de abrir a conexão, permitindo backup físico preventivo pré-migração.
 int readSqliteUserVersionFromHeader(File dbFile) {
@@ -625,6 +721,7 @@ int readSqliteUserVersionFromHeader(File dbFile) {
       for (var i = 0; i < magic.length; i++) {
         if (header[i] != magic.codeUnitAt(i)) return 0;
       }
+      if (header[15] != 0) return 0;
       return (header[60] << 24) |
           (header[61] << 16) |
           (header[62] << 8) |
@@ -637,8 +734,70 @@ int readSqliteUserVersionFromHeader(File dbFile) {
   }
 }
 
+Future<void> _copySqliteAuxiliaryFiles(File dbFile, String backupPath) async {
+  for (final suffix in const ['-wal', '-shm', '-journal']) {
+    final aux = File('${dbFile.path}$suffix');
+    if (await aux.exists()) {
+      final auxBackup = await aux.copy('$backupPath$suffix');
+      await _restrictPosixFilePermissions(auxBackup);
+    }
+  }
+}
+
+/// Cria uma cópia forense imutável (0600 em POSIX) quando há indícios de corrupção no SQLite
+/// (inclusive cabeçalho inválido ou falha no PRAGMA quick_check), preservando arquivos -wal/-shm/-journal
+/// sem jamais apagar ou sobrescrever o banco original.
+Future<File?> createForensicBackupOnCorruption(
+  File dbFile, {
+  String reason = 'corruption_detected',
+  int maxForensicBackups = 5,
+}) async {
+  try {
+    if (!await dbFile.exists()) return null;
+    final safeReason = reason.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
+    final timestamp = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final backupPath = '${dbFile.path}.corrupt_${safeReason}_$timestamp.bak';
+    final backupFile = await dbFile.copy(backupPath);
+    await _restrictPosixFilePermissions(backupFile);
+    await _copySqliteAuxiliaryFiles(dbFile, backupPath);
+
+    final parent = dbFile.parent;
+    final baseName = p.basename(dbFile.path);
+    final existing = parent
+        .listSync()
+        .whereType<File>()
+        .where((f) {
+          final name = p.basename(f.path);
+          return name.startsWith('$baseName.corrupt_') && name.endsWith('.bak');
+        })
+        .toList()
+      ..sort((a, b) => b.path.compareTo(a.path));
+
+    if (existing.length > maxForensicBackups) {
+      for (final old in existing.skip(maxForensicBackups)) {
+        try {
+          await old.delete();
+          for (final suffix in const ['-wal', '-shm', '-journal']) {
+            final aux = File('${old.path}$suffix');
+            if (await aux.exists()) await aux.delete();
+          }
+        } catch (_) {}
+      }
+    }
+
+    AppDatabase._dbLogger.severe(
+      'Backup forense criado após detecção de corrupção ($safeReason): ${backupFile.path}',
+    );
+    return backupFile;
+  } catch (e) {
+    AppDatabase._dbLogger.severe('Falha ao criar backup forense do SQLite corrompido: $e');
+    return null;
+  }
+}
+
 /// Cria backup físico com permissão restrita (0600 em POSIX) antes de upgrades de schema,
 /// mantendo no máximo [maxBackupsToKeep] snapshots mais recentes.
+/// Caso o arquivo existente possua cabeçalho SQLite corrompido, cria backup forense preventivo.
 Future<File?> createPreMigrationBackupIfNeeded(
   File dbFile, {
   int targetVersion = AppDatabase.currentSchemaVersion,
@@ -646,6 +805,11 @@ Future<File?> createPreMigrationBackupIfNeeded(
 }) async {
   try {
     if (!await dbFile.exists()) return null;
+    final length = await dbFile.length();
+    if (length >= 16 && !hasValidSqliteHeader(dbFile)) {
+      return await createForensicBackupOnCorruption(dbFile, reason: 'invalid_header');
+    }
+
     final existingVersion = readSqliteUserVersionFromHeader(dbFile);
     if (existingVersion <= 0 || existingVersion >= targetVersion) {
       return null;
@@ -656,12 +820,8 @@ Future<File?> createPreMigrationBackupIfNeeded(
     final backupFile = await dbFile.copy(backupPath);
     await _restrictPosixFilePermissions(backupFile);
 
-    // Copia também eventual arquivo WAL pendente para permitir recuperação completa
-    final walFile = File('${dbFile.path}-wal');
-    if (await walFile.exists()) {
-      final walBackup = await walFile.copy('$backupPath-wal');
-      await _restrictPosixFilePermissions(walBackup);
-    }
+    // Copia também arquivos auxiliares (-wal, -shm, -journal) para permitir recuperação completa
+    await _copySqliteAuxiliaryFiles(dbFile, backupPath);
 
     // Retém somente os backups mais recentes para evitar acúmulo ilimitado em disco
     final parent = dbFile.parent;
@@ -680,8 +840,10 @@ Future<File?> createPreMigrationBackupIfNeeded(
       for (final old in existingBackups.skip(maxBackupsToKeep)) {
         try {
           await old.delete();
-          final oldWal = File('${old.path}-wal');
-          if (await oldWal.exists()) await oldWal.delete();
+          for (final suffix in const ['-wal', '-shm', '-journal']) {
+            final aux = File('${old.path}$suffix');
+            if (await aux.exists()) await aux.delete();
+          }
         } catch (_) {}
       }
     }
@@ -731,7 +893,7 @@ LazyDatabase _openConnection() {
       setup: (rawDb) {
         try {
           rawDb.execute('PRAGMA journal_mode = WAL;');
-          rawDb.execute('PRAGMA synchronous = NORMAL;');
+          rawDb.execute('PRAGMA synchronous = FULL;');
           rawDb.execute('PRAGMA busy_timeout = 5000;');
         } catch (_) {}
         // Best-effort re-harden permissions once SQLite initializes journal/WAL files.

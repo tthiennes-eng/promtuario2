@@ -89,6 +89,10 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.CreatedAt).HasColumnName("criado_em");
             entity.Property(e => e.UpdatedAt).HasColumnName("atualizado_em");
             entity.HasIndex(e => e.Name).IsUnique();
+            entity.HasIndex(e => e.IsActive)
+                .IsUnique()
+                .HasFilter("ativo = true")
+                .HasDatabaseName("IX_semestres_letivos_ativo_unico");
         });
 
         modelBuilder.Entity<StudentPair>(entity =>
@@ -155,6 +159,10 @@ public class ApplicationDbContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict);
 
             entity.HasIndex(e => new { e.SemesterId, e.ClinicId, e.ProcedureName, e.StudentId }).IsUnique();
+            entity.HasIndex(e => new { e.SemesterId, e.ClinicId, e.ProcedureName })
+                .IsUnique()
+                .HasFilter("aluno_id IS NULL")
+                .HasDatabaseName("IX_metas_academicas_semestre_clinica_proc_global");
             entity.HasIndex(e => e.StudentId);
         });
 

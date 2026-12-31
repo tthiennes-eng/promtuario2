@@ -93,10 +93,12 @@ else
         new LocalStorageService(sp.GetRequiredService<IConfiguration>(), builder.Environment.ContentRootPath));
 }
 
-// Rate Limiting & Backplane SignalR (InMemory em instância única ou Redis distribuído quando configurado)
+// Rate Limiting, Backplane SignalR e Validação JWT segura (InMemory ou Redis multiplexado compartilhado)
 var redisConnStr = builder.Configuration["Redis:ConnectionString"]?.Trim();
 var inMemoryRateLimiter = new InMemoryRateLimitStore();
 builder.Services.AddSingleton(inMemoryRateLimiter);
+builder.Services.AddSingleton<IAppointmentBookingLockProvider>(_ => AppointmentBookingLocks.DefaultProvider);
+
 if (!string.IsNullOrWhiteSpace(redisConnStr))
 {
     var redisRateOptions = new RedisRateLimitOptions
@@ -107,17 +109,31 @@ if (!string.IsNullOrWhiteSpace(redisConnStr))
         FailClosedOnSensitiveAuth = builder.Configuration.GetValue<bool>("Redis:FailClosedOnSensitiveAuth", false),
         ConnectTimeoutMs = builder.Configuration.GetValue<int>("Redis:ConnectTimeoutMs", 1500),
     };
+    var sharedRedisProvider = new SharedRedisMultiplexerProvider(
+        RedisEndpointConfig.Parse(redisConnStr),
+        redisRateOptions.ConnectTimeoutMs);
+    builder.Services.AddSingleton(sharedRedisProvider);
     builder.Services.AddSingleton<IRateLimitStore>(sp =>
         new RedisRateLimitStore(
             redisConnStr,
             sp.GetRequiredService<InMemoryRateLimitStore>(),
             sp.GetService<ILogger<RedisRateLimitStore>>(),
-            options: redisRateOptions));
+            options: redisRateOptions,
+            sharedConnectionProvider: sp.GetRequiredService<SharedRedisMultiplexerProvider>()));
+    builder.Services.AddSingleton<AuthTokenValidationService>(sp =>
+        new AuthTokenValidationService(
+            TimeSpan.FromSeconds(Math.Clamp(sp.GetRequiredService<IConfiguration>().GetValue<int>("Jwt:ValidationCacheSeconds", 15), 0, 60)),
+            busResolver: () => sp.GetService<IDistributedRealtimeBus>(),
+            rateLimitStoreResolver: () => sp.GetService<IRateLimitStore>()));
+    builder.Services.AddSingleton<IAuthTokenValidationService>(sp => sp.GetRequiredService<AuthTokenValidationService>());
+    builder.Services.AddSingleton<IAuthValidationCacheInvalidator>(sp => sp.GetRequiredService<AuthTokenValidationService>());
     builder.Services.AddSingleton(sp =>
         new RedisSignalRBackplaneService(
             redisConnStr,
             sp.GetRequiredService<Microsoft.AspNetCore.SignalR.IHubContext<ClinicHub>>(),
-            sp.GetRequiredService<ILogger<RedisSignalRBackplaneService>>()));
+            sp.GetRequiredService<ILogger<RedisSignalRBackplaneService>>(),
+            sharedConnectionProvider: sp.GetRequiredService<SharedRedisMultiplexerProvider>(),
+            authCacheInvalidator: sp.GetRequiredService<IAuthValidationCacheInvalidator>()));
     builder.Services.AddSingleton<IDistributedRealtimeBus>(sp => sp.GetRequiredService<RedisSignalRBackplaneService>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<RedisSignalRBackplaneService>());
 }
@@ -125,9 +141,16 @@ else
 {
     builder.Services.AddSingleton<IRateLimitStore>(inMemoryRateLimiter);
     builder.Services.AddSingleton<IDistributedRealtimeBus, NoOpDistributedRealtimeBus>();
+    builder.Services.AddSingleton<AuthTokenValidationService>(sp =>
+        new AuthTokenValidationService(
+            TimeSpan.FromSeconds(Math.Clamp(sp.GetRequiredService<IConfiguration>().GetValue<int>("Jwt:ValidationCacheSeconds", 15), 0, 60)),
+            busResolver: () => sp.GetService<IDistributedRealtimeBus>(),
+            rateLimitStoreResolver: () => sp.GetService<IRateLimitStore>()));
+    builder.Services.AddSingleton<IAuthTokenValidationService>(sp => sp.GetRequiredService<AuthTokenValidationService>());
+    builder.Services.AddSingleton<IAuthValidationCacheInvalidator>(sp => sp.GetRequiredService<AuthTokenValidationService>());
 }
 
-// Auditoria resiliente com retry controlado + Outbox durável em disco (2.3)
+// Auditoria resiliente com retry controlado + Outbox durável em disco com trava inter-processo (2.3)
 builder.Services.AddSingleton<IAuditPersistenceService, ResilientAuditService>();
 builder.Services.AddHostedService<AuditOutboxBackgroundService>();
 
@@ -224,7 +247,24 @@ builder.Services.AddAuthentication(x =>
         },
         OnTokenValidated = async context =>
         {
-            // Valida status ativo, bloqueio, revogação de sessão e sincronia de perfis em tempo real (HIGH-03)
+            // Valida status ativo, revogação de sessão e sincronia de perfis com projeção leve
+            // e cache seguro de curta duração invalidado imediatamente em revogação/alteração (HIGH-03 / 3.7)
+            var validator = context.HttpContext.RequestServices.GetService<IAuthTokenValidationService>();
+            if (validator != null && context.Principal != null)
+            {
+                var validation = await validator.ValidateAsync(
+                    context.Principal,
+                    context.HttpContext.RequestServices,
+                    context.HttpContext.RequestAborted);
+                if (!validation.IsValid)
+                {
+                    context.Fail(validation.FailureReason ?? "Sessão inválida.");
+                    return;
+                }
+                context.HttpContext.Items[AuthTokenValidationService.MustChangePasswordItemKey] = validation.MustChangePassword;
+                return;
+            }
+
             var userIdRaw = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             if (!Guid.TryParse(userIdRaw, out var userId) || userId == Guid.Empty)
             {
@@ -281,6 +321,8 @@ builder.Services.AddAuthentication(x =>
                     return;
                 }
             }
+
+            context.HttpContext.Items[AuthTokenValidationService.MustChangePasswordItemKey] = user.MustChangePassword;
         }
     };
 });

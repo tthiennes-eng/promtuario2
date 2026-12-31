@@ -49,7 +49,13 @@ public class PrescriptionConfiguration : IEntityTypeConfiguration<Prescription>
             .HasForeignKey(p => p.DoctorId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne<Clinic>()
+            .WithMany()
+            .HasForeignKey(p => p.ClinicId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         builder.HasIndex(p => p.PatientId);
+        builder.HasIndex(p => p.ClinicId);
         builder.HasIndex(p => p.CreatedAt);
     }
 }

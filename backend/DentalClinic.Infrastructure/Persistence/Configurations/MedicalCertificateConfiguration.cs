@@ -36,6 +36,12 @@ public class MedicalCertificateConfiguration : IEntityTypeConfiguration<MedicalC
             .HasForeignKey(c => c.DoctorId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne<Clinic>()
+            .WithMany()
+            .HasForeignKey(c => c.ClinicId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         builder.HasIndex(c => c.PatientId);
+        builder.HasIndex(c => c.ClinicId);
     }
 }

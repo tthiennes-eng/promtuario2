@@ -655,7 +655,7 @@ public static class DatabaseBootstrap
                 END $$;", $"drop_not_null_{legacyCol}");
         }
 
-        // Bloco isolado: FK de TreatmentItems -> TreatmentPlans
+        // Bloco isolado: FK de TreatmentItems -> TreatmentPlans (não destrutivo: nunca apaga linhas órfãs automaticamente)
         try
         {
             context.Database.ExecuteSqlRaw(@"
@@ -663,10 +663,6 @@ public static class DatabaseBootstrap
                 BEGIN
                     IF to_regclass('public.""TreatmentItems""') IS NOT NULL
                        AND to_regclass('public.""TreatmentPlans""') IS NOT NULL THEN
-                        DELETE FROM public.""TreatmentItems"" ti
-                         WHERE NOT EXISTS (
-                             SELECT 1 FROM public.""TreatmentPlans"" tp WHERE tp.""Id"" = ti.""TreatmentPlanId""
-                         );
                         IF NOT EXISTS (
                             SELECT 1
                             FROM pg_constraint con
@@ -681,7 +677,16 @@ public static class DatabaseBootstrap
                                 ADD CONSTRAINT fk_treatment_items_treatment_plans
                                 FOREIGN KEY (""TreatmentPlanId"")
                                 REFERENCES public.""TreatmentPlans"" (""Id"")
-                                ON DELETE CASCADE;
+                                ON DELETE CASCADE NOT VALID;
+                            IF NOT EXISTS (
+                                SELECT 1 FROM public.""TreatmentItems"" ti
+                                LEFT JOIN public.""TreatmentPlans"" tp ON tp.""Id"" = ti.""TreatmentPlanId""
+                                WHERE tp.""Id"" IS NULL
+                            ) THEN
+                                ALTER TABLE public.""TreatmentItems"" VALIDATE CONSTRAINT fk_treatment_items_treatment_plans;
+                            ELSE
+                                RAISE NOTICE 'Itens órfãos legados encontrados em TreatmentItems; FK criada como NOT VALID sem remover registros.';
+                            END IF;
                         END IF;
                     END IF;
                 END $$;

@@ -37,5 +37,9 @@ public class WaitListConfiguration : IEntityTypeConfiguration<WaitListEntry>
 
         builder.HasIndex(w => w.IsResolved);
         builder.HasIndex(w => new { w.ClinicId, w.IsResolved });
+        builder.HasIndex(w => new { w.PatientId, w.ClinicId })
+            .IsUnique()
+            .HasFilter("resolvido = false")
+            .HasDatabaseName("IX_lista_espera_paciente_clinica_ativo");
     }
 }

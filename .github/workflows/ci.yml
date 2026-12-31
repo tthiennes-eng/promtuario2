@@ -1,8 +1,8 @@
-name: CI - Backend & Flutter
+name: CI - Backend, PostgreSQL Integration & Flutter
 
 on:
   push:
-    branches: [ main, master, develop ]
+    branches: [ main, master, develop, 'audit/**' ]
   pull_request:
     branches: [ main, master, develop ]
   workflow_dispatch:
@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-dotnet:
-    name: Backend (.NET 9 Build & Tests)
+  backend-dotnet-unit:
+    name: Backend (.NET 9 Build, Static Analysis & Unit Tests)
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -26,23 +26,122 @@ jobs:
         with:
           dotnet-version: '9.0.x'
 
-      - name: Restore backend dependencies
-        run: dotnet restore backend/DentalClinic.Tests/DentalClinic.Tests.csproj
+      - name: Restore backend solution
+        run: dotnet restore backend/DentalClinic.sln
 
-      - name: Build backend API & Tests (Release)
+      - name: Build & Static Analysis (Release, Analyzers Enabled)
         run: |
-          dotnet build backend/DentalClinic.Api/DentalClinic.Api.csproj -c Release --no-restore
-          dotnet build backend/DentalClinic.Tests/DentalClinic.Tests.csproj -c Release --no-restore
+          dotnet build backend/DentalClinic.sln -c Release --no-restore \
+            /p:EnableNETAnalyzers=true \
+            /p:AnalysisLevel=latest \
+            /p:TreatWarningsAsErrors=false
 
-      - name: Run backend automated tests
-        run: dotnet test backend/DentalClinic.Tests/DentalClinic.Tests.csproj -c Release --no-build --logger "trx;LogFileName=backend-tests.trx" --verbosity normal
+      - name: Run .NET unit tests
+        run: |
+          dotnet test backend/DentalClinic.Tests/DentalClinic.Tests.csproj \
+            -c Release --no-build \
+            --logger "trx;LogFileName=backend-unit-tests.trx" \
+            --verbosity normal
 
-      - name: Upload backend test results
+      - name: Upload unit test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backend-test-results
-          path: backend/DentalClinic.Tests/TestResults/backend-tests.trx
+          name: backend-unit-test-results
+          path: backend/DentalClinic.Tests/TestResults/backend-unit-tests.trx
+          if-no-files-found: ignore
+          retention-days: 14
+
+  backend-postgresql-integration:
+    name: Backend (Migrations Validation & Real PostgreSQL/Redis Integration Tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+          POSTGRES_DB: sigodonto_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      TEST_POSTGRES_CONNECTION_STRING: Host=127.0.0.1;Port=5432;Database=sigodonto_ci;Username=postgres;Password=ci_postgres_password
+      TEST_REDIS_CONNECTION_STRING: 127.0.0.1:6379
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Install dotnet-ef & PostgreSQL client
+        run: |
+          dotnet tool install --global dotnet-ef --version 9.0.0
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+
+      - name: Restore & Build Integration Tests (Release)
+        run: |
+          dotnet restore backend/DentalClinic.IntegrationTests/DentalClinic.IntegrationTests.csproj
+          dotnet build backend/DentalClinic.IntegrationTests/DentalClinic.IntegrationTests.csproj -c Release --no-restore
+
+      - name: Validate EF Core Migrations (No Pending Model Changes + Idempotent SQL Script)
+        run: |
+          dotnet ef migrations has-pending-model-changes \
+            --project backend/DentalClinic.Infrastructure/DentalClinic.Infrastructure.csproj \
+            --startup-project backend/DentalClinic.Infrastructure/DentalClinic.Infrastructure.csproj
+
+          dotnet ef migrations script --idempotent \
+            --project backend/DentalClinic.Infrastructure/DentalClinic.Infrastructure.csproj \
+            --startup-project backend/DentalClinic.Infrastructure/DentalClinic.Infrastructure.csproj \
+            --output /tmp/sigodonto_migrations_idempotent.sql
+
+          PGPASSWORD=ci_postgres_password psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "DROP DATABASE IF EXISTS sigodonto_ci_script_check;" \
+            -c "CREATE DATABASE sigodonto_ci_script_check;"
+
+          # Aplica o script idempotente duas vezes para comprovar compatibilidade e idempotência
+          PGPASSWORD=ci_postgres_password psql -h 127.0.0.1 -U postgres -d sigodonto_ci_script_check -v ON_ERROR_STOP=1 \
+            -f /tmp/sigodonto_migrations_idempotent.sql
+          PGPASSWORD=ci_postgres_password psql -h 127.0.0.1 -U postgres -d sigodonto_ci_script_check -v ON_ERROR_STOP=1 \
+            -f /tmp/sigodonto_migrations_idempotent.sql
+
+          PGPASSWORD=ci_postgres_password psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "DROP DATABASE IF EXISTS sigodonto_ci_script_check;"
+
+      - name: Run Real PostgreSQL & Redis Integration & Concurrency Tests
+        run: |
+          dotnet test backend/DentalClinic.IntegrationTests/DentalClinic.IntegrationTests.csproj \
+            -c Release --no-build \
+            --logger "trx;LogFileName=backend-pg-integration-tests.trx" \
+            --verbosity normal
+
+      - name: Upload PostgreSQL integration test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-pg-integration-test-results
+          path: backend/DentalClinic.IntegrationTests/TestResults/backend-pg-integration-tests.trx
           if-no-files-found: ignore
           retention-days: 14
 
@@ -71,15 +170,52 @@ jobs:
         run: flutter test --no-pub --reporter expanded
 
   ops-scripts:
-    name: Scripts de Backup & Operações (Syntax Check)
+    name: Scripts de Backup & Infraestrutura (Syntax, Lint & Verification)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_ops_password
+          POSTGRES_DB: sigodonto_ops_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate shell scripts syntax
+      - name: Validate shell scripts syntax & ShellCheck
         run: |
           bash -n scripts/backup_sigodonto.sh
           bash -n scripts/restore_sigodonto.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning scripts/backup_sigodonto.sh scripts/restore_sigodonto.sh
+          fi
+
+      - name: Verify encrypted backup & restore manifest roundtrip (VERIFY_ONLY=1)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          TMP_OPS_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_OPS_DIR"' EXIT
+          mkdir -p "$TMP_OPS_DIR/uploads" "$TMP_OPS_DIR/backups"
+          echo "synthetic-attachment" > "$TMP_OPS_DIR/uploads/test.txt"
+
+          BACKUP_PASSPHRASE="SyntheticCiBackupPassphrase!2026" \
+          DATABASE_URL="postgres://postgres:ci_ops_password@127.0.0.1:5432/sigodonto_ops_test" \
+          BACKUP_DIR="$TMP_OPS_DIR/backups" \
+          UPLOADS_DIR="$TMP_OPS_DIR/uploads" \
+          bash scripts/backup_sigodonto.sh
+
+          ARCHIVE="$(ls -1 "$TMP_OPS_DIR"/backups/sigodonto_backup_*.tar.enc | head -n 1)"
+          BACKUP_PASSPHRASE="SyntheticCiBackupPassphrase!2026" \
+          VERIFY_ONLY=1 \
+          bash scripts/restore_sigodonto.sh "$ARCHIVE"

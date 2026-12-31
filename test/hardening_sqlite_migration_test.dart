@@ -245,6 +245,109 @@ void main() {
       expect(patients.map((e) => e.id), ['pat-v7-1']);
       expect(patients.first.fullName, 'TesteCadastro Paciente');
     });
+
+    test('Corrupted SQLite header triggers forensic backup instead of silent ignore', () async {
+      final tempDir = await Directory.systemTemp.createTemp('sigodonto_sqlite_corrupt_hdr_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final dbFile = File(p.join(tempDir.path, 'db.sqlite'));
+      await dbFile.writeAsBytes(List<int>.filled(128, 0xFF));
+      await File('${dbFile.path}-wal').writeAsString('wal-bytes');
+      await File('${dbFile.path}-shm').writeAsString('shm-bytes');
+
+      expect(hasValidSqliteHeader(dbFile), isFalse);
+      final forensic = await createPreMigrationBackupIfNeeded(dbFile);
+      expect(forensic, isNotNull);
+      expect(p.basename(forensic!.path), contains('.corrupt_invalid_header_'));
+      expect(await forensic.exists(), isTrue);
+      expect(await File('${forensic.path}-wal').exists(), isTrue);
+      expect(await File('${forensic.path}-shm').exists(), isTrue);
+      // Arquivo original preservado intacto
+      expect(await dbFile.exists(), isTrue);
+    });
+
+    test('Corrupted B-tree page detected by PRAGMA quick_check aborts upgrade and creates forensic backup', () async {
+      final tempDir = await Directory.systemTemp.createTemp('sigodonto_sqlite_corrupt_page_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final dbFile = File(p.join(tempDir.path, 'db.sqlite'));
+      final raw = sqlite.sqlite3.open(dbFile.path);
+      try {
+        raw.execute('PRAGMA page_size = 4096;');
+        raw.execute('PRAGMA user_version = 5;');
+        raw.execute('''
+          CREATE TABLE patients_local (
+            id TEXT NOT NULL PRIMARY KEY,
+            full_name TEXT NOT NULL,
+            cpf TEXT NOT NULL,
+            birth_date INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            is_synced INTEGER NOT NULL DEFAULT 0
+          );
+        ''');
+        raw.execute('''
+          CREATE TABLE extra_payload (
+            id INTEGER PRIMARY KEY,
+            body TEXT NOT NULL
+          );
+        ''');
+        final nowSec = DateTime.utc(2026, 12, 1).millisecondsSinceEpoch ~/ 1000;
+        raw.execute(
+          "INSERT INTO patients_local (id, full_name, cpf, birth_date, created_at, is_synced) VALUES "
+          "('pat-corrupt-1', 'Paciente Preservado', '52998224725', $nowSec, $nowSec, 0);",
+        );
+        final bigPayload = 'X' * 3000;
+        for (var i = 1; i <= 10; i++) {
+          raw.execute("INSERT INTO extra_payload (id, body) VALUES ($i, '$bigPayload');");
+        }
+      } finally {
+        raw.close();
+      }
+
+      // Corrompe uma página de dados no final do arquivo (mantendo header SQLite e tabela patients_local legíveis)
+      final bytes = await dbFile.readAsBytes();
+      expect(bytes.length, greaterThan(4096 * 4));
+      final mutated = List<int>.from(bytes);
+      final corruptStart = bytes.length - 4096;
+      for (var i = corruptStart; i < corruptStart + 256; i++) {
+        mutated[i] = 0xAA;
+      }
+      await dbFile.writeAsBytes(mutated, flush: true);
+
+      final db = AppDatabase(NativeDatabase(dbFile), dbFile);
+      addTearDown(() => db.close());
+
+      // Força abertura (aciona onUpgrade + beforeOpen)
+      await db.customSelect('SELECT 1').get();
+
+      expect(db.lastIntegrityCheckPassed, isFalse);
+      expect(db.corruptionDetected, isTrue);
+      expect(db.migrationAbortedDueToCorruption, isTrue);
+
+      // Garante que nenhuma tabela nova foi criada/alterada destrutivamente quando houve corrupção
+      final tables = await db.customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+      ).get();
+      final tableNames = tables.map((r) => r.read<String>('name')).toSet();
+      expect(tableNames, contains('patients_local'));
+      expect(tableNames, isNot(contains('clinics_local')));
+
+      // Garante criação automática do backup forense
+      final forensicBackups = tempDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => p.basename(f.path).contains('.corrupt_') && f.path.endsWith('.bak'))
+          .toList();
+      expect(forensicBackups, isNotEmpty);
+    });
   });
 
   group('Fix #6 — Offline reschedule + terminal status synchronization', () {

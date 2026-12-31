@@ -1,3 +1,4 @@
+using DentalClinic.Core.Application.Interfaces;
 using DentalClinic.Core.Domain.Entities;
 using DentalClinic.Core.Domain.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -7,10 +8,14 @@ namespace DentalClinic.Infrastructure.Persistence.Repositories;
 public class UserSessionRepository : IUserSessionRepository
 {
     private readonly ApplicationDbContext _context;
+    private readonly IAuthValidationCacheInvalidator? _authCacheInvalidator;
 
-    public UserSessionRepository(ApplicationDbContext context)
+    public UserSessionRepository(
+        ApplicationDbContext context,
+        IAuthValidationCacheInvalidator? authCacheInvalidator = null)
     {
         _context = context;
+        _authCacheInvalidator = authCacheInvalidator;
     }
 
     public async Task<UserSession?> GetByTokenAsync(string token)
@@ -58,6 +63,10 @@ public class UserSessionRepository : IUserSessionRepository
             entry.State = EntityState.Modified;
         }
         await _context.SaveChangesAsync();
+        if (session.IsRevoked && _authCacheInvalidator != null)
+        {
+            await _authCacheInvalidator.InvalidateSessionAsync(session.UserId, session.Id);
+        }
     }
 
     public async Task<bool> TryRevokeAsync(Guid sessionId)
@@ -65,11 +74,26 @@ public class UserSessionRepository : IUserSessionRepository
         var now = DateTime.UtcNow;
         if (_context.Database.IsRelational())
         {
+            Guid? ownerUserId = null;
+            if (_authCacheInvalidator != null)
+            {
+                ownerUserId = await _context.UserSessions
+                    .AsNoTracking()
+                    .Where(s => s.Id == sessionId)
+                    .Select(s => (Guid?)s.UserId)
+                    .FirstOrDefaultAsync();
+            }
+
             var affected = await _context.UserSessions
                 .Where(s => s.Id == sessionId && !s.IsRevoked && s.ExpiryDate > now)
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(s => s.IsRevoked, true)
                     .SetProperty(s => s.UpdatedAt, now));
+
+            if (affected == 1 && ownerUserId.HasValue && _authCacheInvalidator != null)
+            {
+                await _authCacheInvalidator.InvalidateSessionAsync(ownerUserId.Value, sessionId);
+            }
             return affected == 1;
         }
 
@@ -78,6 +102,10 @@ public class UserSessionRepository : IUserSessionRepository
         if (session == null) return false;
         session.Revoke();
         await _context.SaveChangesAsync();
+        if (_authCacheInvalidator != null)
+        {
+            await _authCacheInvalidator.InvalidateSessionAsync(session.UserId, session.Id);
+        }
         return true;
     }
 
@@ -91,6 +119,10 @@ public class UserSessionRepository : IUserSessionRepository
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(s => s.IsRevoked, true)
                     .SetProperty(s => s.UpdatedAt, now));
+            if (_authCacheInvalidator != null)
+            {
+                await _authCacheInvalidator.InvalidateUserAsync(userId);
+            }
             return;
         }
 
@@ -104,6 +136,10 @@ public class UserSessionRepository : IUserSessionRepository
         }
 
         await _context.SaveChangesAsync();
+        if (_authCacheInvalidator != null)
+        {
+            await _authCacheInvalidator.InvalidateUserAsync(userId);
+        }
     }
 
     public async Task<int> PruneExpiredSessionsAsync(DateTime utcNow)

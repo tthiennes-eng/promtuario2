@@ -21,26 +21,39 @@ public sealed class PasswordChangeEnforcementMiddleware
     {
         if (context.User?.Identity?.IsAuthenticated == true && !IsExemptPath(context.Request.Path))
         {
-            var userIdRaw = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (Guid.TryParse(userIdRaw, out var userId) && userId != Guid.Empty)
+            bool? mustChangePassword = null;
+            if (context.Items.TryGetValue(
+                    DentalClinic.Api.Infrastructure.AuthTokenValidationService.MustChangePasswordItemKey,
+                    out var cachedFlag) &&
+                cachedFlag is bool validatedFlag)
             {
-                var userRepo = context.RequestServices.GetService<IUserRepository>();
-                if (userRepo != null)
+                mustChangePassword = validatedFlag;
+            }
+            else
+            {
+                var userIdRaw = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (Guid.TryParse(userIdRaw, out var userId) && userId != Guid.Empty)
                 {
-                    var user = await userRepo.GetByIdAsync(userId);
-                    if (user != null && user.MustChangePassword)
+                    var userRepo = context.RequestServices.GetService<IUserRepository>();
+                    if (userRepo != null)
                     {
-                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                        context.Response.ContentType = "application/json";
-                        var payload = JsonSerializer.Serialize(new
-                        {
-                            code = "PASSWORD_CHANGE_REQUIRED",
-                            message = "É obrigatório alterar sua senha temporária antes de acessar o sistema."
-                        });
-                        await context.Response.WriteAsync(payload);
-                        return;
+                        var user = await userRepo.GetByIdAsync(userId);
+                        mustChangePassword = user?.MustChangePassword;
                     }
                 }
+            }
+
+            if (mustChangePassword == true)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json";
+                var payload = JsonSerializer.Serialize(new
+                {
+                    code = "PASSWORD_CHANGE_REQUIRED",
+                    message = "É obrigatório alterar sua senha temporária antes de acessar o sistema."
+                });
+                await context.Response.WriteAsync(payload);
+                return;
             }
         }
 
