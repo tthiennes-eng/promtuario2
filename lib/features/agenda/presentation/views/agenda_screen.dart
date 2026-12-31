@@ -1910,10 +1910,10 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: cs.primary),
                   ),
                 ),
-                Chip(
+                const Chip(
                   label: Text(
-                    entry.formattedTicket ?? 'Lista de Espera',
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                    'Lista de Espera',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                   ),
                 ),
               ],

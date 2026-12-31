@@ -327,7 +327,8 @@ void main() {
       await tester.drag(bannerFinder, const Offset(0, -300));
       await tester.pumpAndSettle();
       expect(scrollable.controller!.offset, greaterThan(100));
-      expect(find.text('Senha #001'), findsOneWidget);
+      expect(find.text('Senha #001'), findsNothing);
+      expect(find.textContaining('Aguardando desde:'), findsWidgets);
       expect(find.text('Posição 1º • Próximo a ser chamado'), findsOneWidget);
     });
   });

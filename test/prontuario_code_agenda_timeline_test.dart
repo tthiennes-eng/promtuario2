@@ -504,8 +504,10 @@ void main() {
 
       expect(find.text('Carlos Primeiro'), findsOneWidget);
       expect(find.text('Daniela Segunda'), findsOneWidget);
-      expect(find.text('Senha #001'), findsOneWidget);
-      expect(find.text('Senha #002'), findsOneWidget);
+      expect(find.text('Senha #001'), findsNothing);
+      expect(find.text('Senha #002'), findsNothing);
+      expect(find.textContaining('de espera'), findsNothing);
+      expect(find.textContaining('Aguardando desde:'), findsNWidgets(2));
       expect(find.text('Posição 1º • Próximo a ser chamado'), findsOneWidget);
       expect(find.text('Posição 2º • 1 paciente na frente'), findsOneWidget);
       expect(find.text('Especialidade: Dentística'), findsOneWidget);
@@ -515,7 +517,7 @@ void main() {
       expect(find.text('Cadastro #1'), findsNothing);
       expect(find.text('Cadastro #2'), findsNothing);
 
-      // Remove o primeiro paciente da fila -> o segundo mantém sua Senha #002 mas sobe para 1º!
+      // Remove o primeiro paciente da fila -> o segundo sobe para 1º sem exibir senha!
       await tester.tap(find.byType(PopupMenuButton<String>).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Marcar como Resolvido'));
@@ -523,7 +525,8 @@ void main() {
 
       expect(find.text('Carlos Primeiro'), findsNothing);
       expect(find.text('Daniela Segunda'), findsOneWidget);
-      expect(find.text('Senha #002'), findsOneWidget);
+      expect(find.text('Senha #002'), findsNothing);
+      expect(find.textContaining('Aguardando desde:'), findsOneWidget);
       expect(find.text('Posição 1º • Próximo a ser chamado'), findsOneWidget);
     });
 

@@ -418,12 +418,14 @@ void main() {
         // Para o paciente pontual, mostra espera (5min de espera) e apenas o atraso de 20min existe (não de João)
         expect(find.textContaining('5min de espera'), findsWidgets);
 
-        // Na aba Lista de Espera: também mostra espera e atraso do paciente vinculado
+        // Na aba Lista de Espera: não exibe senha nem contagem de espera, mantendo apenas "Aguardando desde: dd/MM/yyyy HH:mm"
         await tester.tap(find.text('Lista de Espera'));
         await tester.pumpAndSettle();
 
-        expect(find.text('10min de espera'), findsOneWidget);
-        expect(find.text('20min de atraso'), findsOneWidget);
+        expect(find.textContaining('Senha #'), findsNothing);
+        expect(find.text('10min de espera'), findsNothing);
+        expect(find.text('20min de atraso'), findsNothing);
+        expect(find.textContaining('Aguardando desde:'), findsOneWidget);
       },
     );
   });
