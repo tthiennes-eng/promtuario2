@@ -8,6 +8,7 @@ import 'package:promt/features/agenda/domain/entities/registration_queue_item.da
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
 import 'package:promt/features/agenda/domain/repositories/i_wait_list_repository.dart';
+import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
 import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
 import 'package:promt/features/agenda/presentation/views/wait_list_screen.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
@@ -319,5 +320,183 @@ void main() {
         expect(find.text('Restauração Dente 16'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'displays patient delay marker alongside waiting time in Sala de Espera, appointment card, and Lista de Espera when late, and omits delay when early',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final now = DateTime.now();
+        // Paciente atrasado: agendado 30min atrás, chegou 10min atrás -> 10min de espera + 20min de atraso
+        final lateAppt = Appointment(
+          id: 'appt-late',
+          patientId: patient.id,
+          patientName: patient.fullName,
+          patientProntuarioCode: patient.prontuarioCode,
+          doctorId: 'prof-1',
+          doctorName: 'Prof. Ana',
+          studentId: 'stu-1',
+          studentName: 'Dupla 01',
+          clinicId: clinic.id,
+          clinicName: clinic.name,
+          procedureName: 'Endodontia',
+          startTime: now.subtract(const Duration(minutes: 30)),
+          endTime: now.add(const Duration(minutes: 30)),
+          arrivalTime: now.subtract(const Duration(minutes: 10)),
+          status: AppointmentStatus.arrived,
+        );
+
+        final earlyPatient = Patient(
+          id: 'pat-early',
+          fullName: 'João Pontual',
+          cpf: '999.888.777-66',
+          phone: '11911112222',
+          birthDate: DateTime(1995, 3, 20),
+          prontuarioCode: 'PRONT-0002',
+          createdAt: DateTime(2026, 1, 2),
+        );
+        // Paciente pontual: agendado para daqui 15min, chegou 5min atrás -> 5min de espera, SEM atraso
+        final earlyAppt = Appointment(
+          id: 'appt-early',
+          patientId: earlyPatient.id,
+          patientName: earlyPatient.fullName,
+          patientProntuarioCode: earlyPatient.prontuarioCode,
+          doctorId: 'prof-1',
+          doctorName: 'Prof. Ana',
+          studentId: 'stu-2',
+          studentName: 'Dupla 02',
+          clinicId: clinic.id,
+          clinicName: clinic.name,
+          procedureName: 'Profilaxia',
+          startTime: now.add(const Duration(minutes: 15)),
+          endTime: now.add(const Duration(minutes: 75)),
+          arrivalTime: now.subtract(const Duration(minutes: 5)),
+          status: AppointmentStatus.arrived,
+        );
+
+        final waitListRepo = _FakeWaitListRepository([
+          WaitListEntry(
+            id: 'wl-late',
+            patientId: patient.id,
+            patientName: patient.fullName,
+            clinicId: clinic.id,
+            clinicName: clinic.name,
+            priority: 'Normal',
+            specialty: 'Endodontics',
+            createdAt: now.subtract(const Duration(minutes: 12)),
+            queueNumber: 1,
+          ),
+        ]);
+        final apptRepo = _FakeAppointmentRepository([lateAppt, earlyAppt]);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authViewModelProvider.overrideWith((ref) => _FakeAuthViewModel(ref, adminUser)),
+              patientRepositoryProvider
+                  .overrideWithValue(_FakePatientRepository([patient, earlyPatient])),
+              proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
+              appointmentRepositoryProvider.overrideWithValue(apptRepo),
+              waitListRepositoryProvider.overrideWithValue(waitListRepo),
+              allAppointmentsProvider.overrideWith((ref) async => [lateAppt, earlyAppt]),
+            ],
+            child: const MaterialApp(
+              home: AgendaScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Na tela da Agenda (Sala de Espera + Card): mostra espera E atraso do paciente atrasado
+        expect(find.textContaining('10min de espera'), findsWidgets);
+        expect(find.textContaining('20min de atraso'), findsWidgets);
+        // Para o paciente pontual, mostra espera (5min de espera) e apenas o atraso de 20min existe (não de João)
+        expect(find.textContaining('5min de espera'), findsWidgets);
+
+        // Na aba Lista de Espera: também mostra espera e atraso do paciente vinculado
+        await tester.tap(find.text('Lista de Espera'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('10min de espera'), findsOneWidget);
+        expect(find.text('20min de atraso'), findsOneWidget);
+      },
+    );
+  });
+
+  group('computePatientTimingMetrics', () {
+    final now = DateTime(2026, 12, 31, 10, 25);
+
+    test('computes both waiting and delay when patient arrived late', () {
+      final appt = Appointment(
+        id: 't-1',
+        patientId: 'p-1',
+        patientName: 'Paciente Atrasado',
+        doctorId: 'd-1',
+        doctorName: 'Prof',
+        clinicId: 'c-1',
+        startTime: DateTime(2026, 12, 31, 10, 0),
+        endTime: DateTime(2026, 12, 31, 11, 0),
+        arrivalTime: DateTime(2026, 12, 31, 10, 15),
+        status: AppointmentStatus.arrived,
+      );
+
+      final metrics = computePatientTimingMetrics(appt, now: now);
+      expect(metrics.waitingMinutes, equals(10));
+      expect(metrics.patientDelayMinutes, equals(15));
+      expect(metrics.waitingLabel, equals('10min de espera'));
+      expect(metrics.delayLabel, equals('15min de atraso'));
+    });
+
+    test('omits delay when patient arrived early or on time', () {
+      final appt = Appointment(
+        id: 't-2',
+        patientId: 'p-2',
+        patientName: 'Paciente Pontual',
+        doctorId: 'd-1',
+        doctorName: 'Prof',
+        clinicId: 'c-1',
+        startTime: DateTime(2026, 12, 31, 10, 20),
+        endTime: DateTime(2026, 12, 31, 11, 20),
+        arrivalTime: DateTime(2026, 12, 31, 10, 10),
+        status: AppointmentStatus.arrived,
+      );
+
+      final metrics = computePatientTimingMetrics(appt, now: now);
+      expect(metrics.waitingMinutes, equals(15));
+      expect(metrics.isPatientLate, isFalse);
+      expect(metrics.delayLabel, isNull);
+    });
+
+    test('computes live delay when scheduled/confirmed patient has not arrived yet past startTime', () {
+      final appt = Appointment(
+        id: 't-3',
+        patientId: 'p-3',
+        patientName: 'Paciente Não Chegou',
+        doctorId: 'd-1',
+        doctorName: 'Prof',
+        clinicId: 'c-1',
+        startTime: DateTime(2026, 12, 31, 10, 5),
+        endTime: DateTime(2026, 12, 31, 11, 5),
+        status: AppointmentStatus.confirmed,
+      );
+
+      final metrics = computePatientTimingMetrics(appt, now: now);
+      expect(metrics.waitingMinutes, isNull);
+      expect(metrics.patientDelayMinutes, equals(20));
+      expect(metrics.delayLabel, equals('20min de atraso'));
+    });
+
+    test('formats durations above 60 minutes compactly', () {
+      expect(formatCompactDurationMinutes(0), equals('0min'));
+      expect(formatCompactDurationMinutes(45), equals('45min'));
+      expect(formatCompactDurationMinutes(60), equals('1h'));
+      expect(formatCompactDurationMinutes(75), equals('1h 15min'));
+      expect(formatCompactDurationMinutes(1500), equals('1d 1h'));
+    });
   });
 }

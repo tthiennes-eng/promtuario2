@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
+import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -703,9 +704,26 @@ class WaitListEntryCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
+    final now = DateTime.now();
     final patients = ref.watch(patientViewModelProvider).valueOrNull ?? const <Patient>[];
     final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
+    final allAppts = ref.watch(allAppointmentsProvider).valueOrNull ?? const <Appointment>[];
     final matchedPatient = patients.where((p) => p.id == entry.patientId).firstOrNull;
+    final matchedAppt = findBestAppointmentForWaitListEntry(entry, allAppts, clinics, now: now);
+    final isMatchedApptActive = matchedAppt != null &&
+        matchedAppt.status != AppointmentStatus.completed &&
+        matchedAppt.status != AppointmentStatus.cancelled &&
+        matchedAppt.status != AppointmentStatus.noShow &&
+        matchedAppt.status != AppointmentStatus.missed;
+    final apptTiming =
+        isMatchedApptActive ? computePatientTimingMetrics(matchedAppt, now: now) : null;
+    final waitStart = (isMatchedApptActive &&
+            matchedAppt.status == AppointmentStatus.arrived &&
+            matchedAppt.arrivalTime != null)
+        ? matchedAppt.arrivalTime!.toLocal()
+        : entry.createdAt.toLocal();
+    final waitMins = now.difference(waitStart).inMinutes;
+    final waitDurationLabel = '${formatCompactDurationMinutes(waitMins)} de espera';
     final code = matchedPatient?.displayProntuarioCode;
     final priorityColor = _getPriorityColor(entry.priority);
     final resolvedClinicName = Clinic.resolveDisplayName(
@@ -927,10 +945,70 @@ class WaitListEntryCard extends ConsumerWidget {
                       ),
                     ),
                   Padding(
-                    padding: const EdgeInsets.only(top: 3),
-                    child: Text(
-                      'Aguardando desde: ${DateFormat('dd/MM/yyyy HH:mm').format(entry.createdAt.toLocal())}',
-                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                    padding: const EdgeInsets.only(top: 5),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF818CF8).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.hourglass_top_rounded,
+                                size: 12,
+                                color: Color(0xFF4F46E5),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                waitDurationLabel,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF4F46E5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (apptTiming != null && apptTiming.isPatientLate)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.red.withValues(alpha: 0.13),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.schedule_outlined,
+                                  size: 12,
+                                  color: Colors.red.shade700,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  apptTiming.delayLabel!,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.red.shade700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Text(
+                          'Aguardando desde: ${DateFormat('dd/MM/yyyy HH:mm').format(entry.createdAt.toLocal())}',
+                          style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                        ),
+                      ],
                     ),
                   ),
                 ],

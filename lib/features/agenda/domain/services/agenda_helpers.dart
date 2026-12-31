@@ -268,3 +268,93 @@ List<ScheduleConflict> detectScheduleConflicts({
 
   return conflicts;
 }
+
+/// Formata uma duração em minutos de forma compacta (ex.: `12min`, `1h 15min`, `2d 3h`).
+String formatCompactDurationMinutes(int totalMinutes) {
+  final safe = totalMinutes < 0 ? 0 : totalMinutes;
+  if (safe < 60) return '${safe}min';
+  final hours = safe ~/ 60;
+  final mins = safe % 60;
+  if (hours < 24) {
+    return mins == 0 ? '${hours}h' : '${hours}h ${mins}min';
+  }
+  final days = hours ~/ 24;
+  final remHours = hours % 24;
+  return remHours == 0 ? '${days}d' : '${days}d ${remHours}h';
+}
+
+/// Métricas de tempo de espera e tempo de atraso do paciente em relação ao horário agendado.
+class PatientTimingMetrics {
+  /// Minutos que o paciente está aguardando após a chegada.
+  final int? waitingMinutes;
+
+  /// Minutos de atraso do paciente em relação ao horário agendado (`> 0` somente quando atrasado).
+  final int? patientDelayMinutes;
+
+  const PatientTimingMetrics({
+    this.waitingMinutes,
+    this.patientDelayMinutes,
+  });
+
+  bool get isWaiting => waitingMinutes != null;
+  bool get isPatientLate => patientDelayMinutes != null && patientDelayMinutes! > 0;
+
+  String? get waitingLabel =>
+      waitingMinutes != null ? '${formatCompactDurationMinutes(waitingMinutes!)} de espera' : null;
+
+  String? get delayLabel =>
+      isPatientLate ? '${formatCompactDurationMinutes(patientDelayMinutes!)} de atraso' : null;
+}
+
+/// Calcula o tempo de espera na recepção e o atraso do paciente para um agendamento.
+///
+/// Regras:
+/// - **Tempo de espera**: exibido enquanto o paciente está com status `arrived` (desde `arrivalTime` ou `startTime`).
+/// - **Atraso do paciente**:
+///   - Se o paciente já chegou (`arrivalTime != null`): diferença positiva entre `arrivalTime` e `startTime`.
+///   - Se o paciente ainda não chegou (`scheduled` ou `confirmed`): diferença positiva entre `now` e `startTime`.
+///   - Se `arrived` sem `arrivalTime` (legado): diferença positiva entre `now` e `startTime`.
+///   - Se já iniciado/concluído sem `arrivalTime`: diferença positiva entre `actualStartTime` e `startTime`.
+///   - Em status cancelado/falta/ausente: não calcula atraso ao vivo.
+PatientTimingMetrics computePatientTimingMetrics(
+  Appointment appt, {
+  DateTime? now,
+}) {
+  final refNow = (now ?? DateTime.now()).toLocal();
+  final scheduledStart = appt.startTime.toLocal();
+  final arrival = appt.arrivalTime?.toLocal();
+  final actualStart = appt.actualStartTime?.toLocal();
+
+  int? waitingMinutes;
+  if (appt.status == AppointmentStatus.arrived) {
+    final waitStart = arrival ?? scheduledStart;
+    final diff = refNow.difference(waitStart).inMinutes;
+    waitingMinutes = diff < 0 ? 0 : diff;
+  }
+
+  int? delayMinutes;
+  final isCancelledOrAbsent = appt.status == AppointmentStatus.cancelled ||
+      appt.status == AppointmentStatus.noShow ||
+      appt.status == AppointmentStatus.missed;
+
+  if (!isCancelledOrAbsent) {
+    if (arrival != null) {
+      final diff = arrival.difference(scheduledStart).inMinutes;
+      if (diff > 0) delayMinutes = diff;
+    } else if (appt.status == AppointmentStatus.scheduled ||
+        appt.status == AppointmentStatus.confirmed ||
+        appt.status == AppointmentStatus.arrived) {
+      final diff = refNow.difference(scheduledStart).inMinutes;
+      if (diff > 0) delayMinutes = diff;
+    } else if (actualStart != null) {
+      final diff = actualStart.difference(scheduledStart).inMinutes;
+      if (diff > 0) delayMinutes = diff;
+    }
+  }
+
+  return PatientTimingMetrics(
+    waitingMinutes: waitingMinutes,
+    patientDelayMinutes: delayMinutes,
+  );
+}
+

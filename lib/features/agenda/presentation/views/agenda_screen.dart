@@ -656,8 +656,10 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (itemCtx, idx) {
                 final appt = waiting[idx];
-                final arrivedAt = (appt.arrivalTime ?? appt.startTime).toLocal();
-                final waitMins = now.difference(arrivedAt).inMinutes.clamp(0, 999);
+                final timing = computePatientTimingMetrics(appt, now: now);
+                final dangerColor = AppTheme.dangerColor(context);
+                final waitLabel = timing.waitingLabel ??
+                    '${formatCompactDurationMinutes(now.difference((appt.arrivalTime ?? appt.startTime).toLocal()).inMinutes)} de espera';
                 final clinicLabel = Clinic.resolveDisplayName(
                   clinicId: appt.clinicId,
                   clinicName: appt.clinicName,
@@ -675,7 +677,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   decoration: BoxDecoration(
                     color: cs.surface,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: waitingColor.withValues(alpha: 0.45)),
+                    border: Border.all(
+                      color: timing.isPatientLate
+                          ? dangerColor.withValues(alpha: 0.55)
+                          : waitingColor.withValues(alpha: 0.45),
+                    ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -690,13 +696,27 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: cs.onSurface),
                           ),
-                          Text(
-                            hasAssignedStudent
-                                ? '$clinicLabel • ${waitMins}min de espera'
-                                : '$clinicLabel • ${waitMins}min • Aguardando aluno',
+                          Text.rich(
+                            TextSpan(
+                              style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
+                              children: [
+                                TextSpan(
+                                  text: hasAssignedStudent
+                                      ? '$clinicLabel • $waitLabel'
+                                      : '$clinicLabel • $waitLabel • Aguardando aluno',
+                                ),
+                                if (timing.isPatientLate)
+                                  TextSpan(
+                                    text: ' • ${timing.delayLabel}',
+                                    style: TextStyle(
+                                      color: dangerColor,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                              ],
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
                           ),
                         ],
                       ),
@@ -1183,7 +1203,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final dangerColor = AppTheme.dangerColor(context);
     final notifier = ref.read(appointmentViewModelProvider.notifier);
     final now = DateTime.now();
-    final bool isLate = appt.status == AppointmentStatus.scheduled && appt.startTime.isBefore(now);
+    final timing = computePatientTimingMetrics(appt, now: now);
+    final bool isLate = (appt.status == AppointmentStatus.scheduled ||
+            appt.status == AppointmentStatus.confirmed) &&
+        appt.arrivalTime == null &&
+        appt.startTime.toLocal().isBefore(now);
     final clinics = ref.read(appointmentViewModelProvider).clinics;
     final clinicLabel = Clinic.resolveDisplayName(
       clinicId: appt.clinicId,
@@ -1193,13 +1217,6 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final displayPatient = appt.patientName.trim().isNotEmpty
         ? appt.patientName.toUpperCase()
         : 'PACIENTE NÃO INFORMADO';
-
-    int? delayMinutes;
-    if (appt.actualStartTime != null) {
-      delayMinutes = appt.actualStartTime!.difference(appt.startTime).inMinutes;
-    } else if (appt.arrivalTime != null) {
-      delayMinutes = appt.arrivalTime!.difference(appt.startTime).inMinutes;
-    }
 
     final leadColor = isLate ? dangerColor : cs.primary;
     final currentUser = ref.read(authViewModelProvider).user;
@@ -1304,7 +1321,23 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 ),
               if (absenceSummary != null && absenceSummary.hasAbsences)
                 AbsenceBadge(summary: absenceSummary),
-              if (delayMinutes != null && delayMinutes > 0)
+              if (timing.isWaiting)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF818CF8).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    timing.waitingLabel!,
+                    style: const TextStyle(
+                      color: Color(0xFF4F46E5),
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              if (timing.isPatientLate)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
@@ -1312,7 +1345,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    '+$delayMinutes min',
+                    timing.delayLabel!,
                     style: TextStyle(color: dangerColor, fontSize: 10, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -1495,6 +1528,8 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
         ? appt.patientName.toUpperCase()
         : 'PACIENTE NÃO INFORMADO';
 
+    final timing = computePatientTimingMetrics(appt);
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1517,6 +1552,61 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 _buildStatusChip(appt.status),
               ],
             ),
+            if (timing.isWaiting || timing.isPatientLate) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (timing.isWaiting)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF818CF8).withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.hourglass_top_rounded, size: 14, color: Color(0xFF4F46E5)),
+                          const SizedBox(width: 4),
+                          Text(
+                            timing.waitingLabel!,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF4F46E5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (timing.isPatientLate)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: dangerColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.schedule_outlined, size: 14, color: dangerColor),
+                          const SizedBox(width: 4),
+                          Text(
+                            timing.delayLabel!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: dangerColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
             if (absenceSummary != null && absenceSummary.hasAbsences) ...[
               const SizedBox(height: 12),
               AbsenceBadge(summary: absenceSummary, detailed: true),
