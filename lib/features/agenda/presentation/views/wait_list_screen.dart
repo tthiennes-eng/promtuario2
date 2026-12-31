@@ -133,22 +133,6 @@ class WaitListScreen extends ConsumerStatefulWidget {
 }
 
 class _WaitListScreenState extends ConsumerState<WaitListScreen> {
-  Timer? _waitClockTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _waitClockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _waitClockTimer?.cancel();
-    super.dispose();
-  }
-
   Future<void> _openPatientProntuarioById(String patientId, {Patient? cachedPatient}) async {
     Patient? patient = cachedPatient;
     if (patient == null) {
