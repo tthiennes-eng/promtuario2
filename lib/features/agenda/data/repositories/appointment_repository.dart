@@ -816,6 +816,9 @@ class AppointmentRepository implements IAppointmentRepository {
           isSynced: const Value(true),
         ),
       );
+      if (startImmediately) {
+        await _removeLocalWaitListForAppointment(id);
+      }
       return;
     }
 
@@ -833,8 +836,10 @@ class AppointmentRepository implements IAppointmentRepository {
               ..where((t) => t.id.equals(id)))
             .getSingleOrNull();
         if (canWriteQueue || existing == null || existing.isSynced) {
+          var startedNow = startImmediately;
           if (response.data is Map) {
             final updated = Appointment.fromJson(Map<String, dynamic>.from(response.data as Map));
+            startedNow = startedNow || updated.status == AppointmentStatus.inProgress;
             await _saveLocal(updated, true);
           } else {
             final now = DateTime.now();
@@ -847,6 +852,9 @@ class AppointmentRepository implements IAppointmentRepository {
                 isSynced: const Value(true),
               ),
             );
+          }
+          if (startedNow) {
+            await _removeLocalWaitListForAppointment(id);
           }
         }
       }
@@ -1000,20 +1008,25 @@ class AppointmentRepository implements IAppointmentRepository {
       ),
     );
 
-    if (status == AppointmentStatus.completed) {
-      try {
-        final row = await (_localDb.select(_localDb.appointmentsLocal)
-              ..where((t) => t.id.equals(id)))
-            .getSingleOrNull();
-        if (row != null) {
-          await (_localDb.delete(_localDb.waitListLocal)
-                ..where((t) =>
-                    t.patientId.equals(row.patientId) &
-                    t.clinicId.equals(row.clinicId)))
-              .go();
-        }
-      } catch (_) {}
+    if (status == AppointmentStatus.inProgress || status == AppointmentStatus.completed) {
+      await _removeLocalWaitListForAppointment(id);
     }
+  }
+
+  Future<void> _removeLocalWaitListForAppointment(String appointmentId) async {
+    if (!OfflinePolicy.isOfflineModeEnabled) return;
+    try {
+      final row = await (_localDb.select(_localDb.appointmentsLocal)
+            ..where((t) => t.id.equals(appointmentId)))
+          .getSingleOrNull();
+      if (row != null) {
+        await (_localDb.delete(_localDb.waitListLocal)
+              ..where((t) =>
+                  t.patientId.equals(row.patientId) &
+                  t.clinicId.equals(row.clinicId)))
+            .go();
+      }
+    } catch (_) {}
   }
 
   Future<void> _saveLocal(Appointment app, bool isSynced) async {

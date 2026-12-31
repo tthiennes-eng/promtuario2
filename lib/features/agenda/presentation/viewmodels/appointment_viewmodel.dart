@@ -244,6 +244,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     ref.invalidate(allAppointmentsProvider);
     ref.invalidate(dashboardSummaryProvider);
     ref.invalidate(agendaRegistrationQueueProvider);
+    ref.invalidate(waitListViewModelProvider(''));
     final clinicId = state.selectedClinic?.id;
     if (clinicId != null && clinicId.isNotEmpty) {
       ref.invalidate(waitListViewModelProvider(clinicId));

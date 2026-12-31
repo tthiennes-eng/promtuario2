@@ -399,4 +399,95 @@ public sealed class ReferentialIntegrityAndPersistenceIntegrationTests : IAsyncL
             Assert.Equal(1, remainingA[1].GetProperty("patientsAhead").GetInt32());
         }
     }
+
+    [Fact]
+    public async Task AppointmentStart_ImmediatelyResolvesWaitListAndPromotesNextPatient_RealPostgreSql()
+    {
+        var lockProvider = new DentalClinic.Api.Infrastructure.PostgreSqlAppointmentBookingLockProvider(_fixture.DataSource);
+        Guid clinicId, professorId, studentId, p1Id, p2Id, appt1Id, appt2Id;
+
+        await using (var seed = _fixture.CreateDbContext())
+        {
+            var clinic = Clinic.CreateBasic("Clínica Início Fila", "Sala 1", 4, 8, 18);
+            var professor = IntegrationTestHelpers.CreateSyntheticUser("Prof. Fila", "prof.fila", UserRole.Professor);
+            var student = IntegrationTestHelpers.CreateSyntheticUser("Aluno Fila", "aluno.fila", UserRole.Student);
+            var p1 = IntegrationTestHelpers.CreateSyntheticPatient("Inicio1", 85001);
+            var p2 = IntegrationTestHelpers.CreateSyntheticPatient("Inicio2", 85002);
+
+            seed.Clinics.Add(clinic);
+            seed.Users.AddRange(professor, student);
+            seed.Patients.AddRange(p1, p2);
+            await seed.SaveChangesAsync();
+
+            var waitRepo = new WaitListRepository(seed);
+            await waitRepo.AddAsync(WaitListEntry.Create(p1.Id, clinic.Id, Specialty.IntegratedClinic, "Normal", null));
+            await waitRepo.AddAsync(WaitListEntry.Create(p2.Id, clinic.Id, Specialty.IntegratedClinic, "Normal", null));
+
+            var start = new DateTime(2027, 10, 10, 9, 0, 0, DateTimeKind.Utc);
+            var appt1 = Appointment.Create(p1.Id, professor.Id, start, start.AddHours(1), clinic.Id);
+            var appt2 = Appointment.Create(p2.Id, professor.Id, start.AddHours(1), start.AddHours(2), clinic.Id);
+            appt2.RegisterArrival();
+            seed.Appointments.AddRange(appt1, appt2);
+            await seed.SaveChangesAsync();
+
+            clinicId = clinic.Id;
+            professorId = professor.Id;
+            studentId = student.Id;
+            p1Id = p1.Id;
+            p2Id = p2.Id;
+            appt1Id = appt1.Id;
+            appt2Id = appt2.Id;
+        }
+
+        // 1. RegisterStart no agendamento do p1 remove p1 da fila imediatamente e promove p2 para 1º (mantendo senha #2)
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var apptCtrl = new DentalClinic.Api.Controllers.AppointmentsController(
+                new AppointmentRepository(db),
+                new UserRepository(db),
+                new PatientRepository(db),
+                new ClinicRepository(db),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.AppointmentsController>.Instance,
+                hubContext: null!,
+                waitListRepository: new WaitListRepository(db),
+                bookingLockProvider: lockProvider).WithUser("Professor", professorId);
+
+            Assert.IsType<Microsoft.AspNetCore.Mvc.NoContentResult>(await apptCtrl.RegisterStart(appt1Id));
+
+            var waitCtrl = new DentalClinic.Api.Controllers.WaitListController(
+                new WaitListRepository(db),
+                new PatientRepository(db),
+                new ClinicRepository(db),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.WaitListController>.Instance);
+
+            var ok = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await waitCtrl.GetByClinic(clinicId));
+            using var doc = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(ok.Value));
+            var items = doc.RootElement.EnumerateArray().ToList();
+            Assert.Single(items);
+            Assert.Equal(p2Id, items[0].GetProperty("patientId").GetGuid());
+            Assert.Equal(2, items[0].GetProperty("queueNumber").GetInt32());
+            Assert.Equal(1, items[0].GetProperty("queuePosition").GetInt32());
+            Assert.Equal(0, items[0].GetProperty("patientsAhead").GetInt32());
+        }
+
+        // 2. Claim com StartImmediately=true no agendamento do p2 também remove p2 da fila imediatamente
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var apptCtrl = new DentalClinic.Api.Controllers.AppointmentsController(
+                new AppointmentRepository(db),
+                new UserRepository(db),
+                new PatientRepository(db),
+                new ClinicRepository(db),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.AppointmentsController>.Instance,
+                hubContext: null!,
+                waitListRepository: new WaitListRepository(db),
+                bookingLockProvider: lockProvider).WithUser("Student", studentId);
+
+            var claimRes = await apptCtrl.Claim(appt2Id, new DentalClinic.Api.Controllers.ClaimAppointmentRequest("Aluno Fila", StartImmediately: true));
+            Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(claimRes);
+
+            var activeRemaining = (await new WaitListRepository(db).GetActiveByClinicAsync(clinicId)).ToList();
+            Assert.Empty(activeRemaining);
+        }
+    }
 }

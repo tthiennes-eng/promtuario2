@@ -1016,7 +1016,7 @@ public class AppointmentsController : ControllerBase
 
         if (appointment == null) return Conflict(new { message = "Conflito concorrente ao atualizar o agendamento." });
 
-        if (status == AppointmentStatus.Completed)
+        if (status == AppointmentStatus.InProgress || status == AppointmentStatus.Completed)
         {
             await ResolvePatientWaitListAsync(appointment.PatientId, appointment.ClinicId);
         }
@@ -1248,6 +1248,7 @@ public class AppointmentsController : ControllerBase
 
         if (appointment == null) return Conflict(new { message = "Conflito concorrente ao iniciar atendimento." });
 
+        await ResolvePatientWaitListAsync(appointment.PatientId, appointment.ClinicId);
         await NotifyAppointmentUpdatedAsync(appointment.Id);
         return NoContent();
     }
@@ -1558,6 +1559,11 @@ public class AppointmentsController : ControllerBase
         {
             var clinic = await _clinicRepository.GetByIdAsync(appointment.ClinicId);
             clinicName = clinic?.Name;
+        }
+
+        if (appointment.Status == AppointmentStatus.InProgress)
+        {
+            await ResolvePatientWaitListAsync(appointment.PatientId, appointment.ClinicId);
         }
 
         await NotifyAppointmentUpdatedAsync(appointment.Id);
