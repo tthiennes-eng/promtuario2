@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:promt/core/providers/providers.dart';
+import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -14,12 +15,89 @@ import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
 
+/// Encontra o agendamento mais relevante de um paciente da lista de espera.
+/// Prioriza agendamentos ativos (não terminais) na mesma clínica da fila,
+/// seguidos de agendamentos ativos em outras clínicas e, por fim, o mais recente.
+Appointment? findBestAppointmentForWaitListEntry(
+  WaitListEntry entry,
+  Iterable<Appointment> appointments,
+  List<Clinic> clinics, {
+  DateTime? now,
+}) {
+  final patientAppts = appointments.where((a) => a.patientId == entry.patientId).toList();
+  if (patientAppts.isEmpty) return null;
+
+  final clinicIds = <String>{entry.clinicId};
+  for (final c in clinics) {
+    final detId = Clinic.deterministicId(c.name);
+    if (c.id == entry.clinicId || detId == entry.clinicId) {
+      clinicIds.add(c.id);
+      clinicIds.add(detId);
+    }
+  }
+
+  final refNow = now ?? DateTime.now();
+  final startOfToday = DateTime(refNow.year, refNow.month, refNow.day);
+
+  bool isTerminal(AppointmentStatus s) =>
+      s == AppointmentStatus.completed ||
+      s == AppointmentStatus.cancelled ||
+      s == AppointmentStatus.noShow ||
+      s == AppointmentStatus.missed;
+
+  int statusRank(AppointmentStatus s) => switch (s) {
+        AppointmentStatus.inProgress => 0,
+        AppointmentStatus.arrived => 1,
+        AppointmentStatus.confirmed => 2,
+        AppointmentStatus.scheduled => 3,
+        _ => 4,
+      };
+
+  int bucket(Appointment a) {
+    final sameClinic = clinicIds.contains(a.clinicId);
+    final terminal = isTerminal(a.status);
+    if (!terminal && sameClinic) return 0;
+    if (!terminal) return 1;
+    if (sameClinic) return 2;
+    return 3;
+  }
+
+  patientAppts.sort((a, b) {
+    final bCmp = bucket(a).compareTo(bucket(b));
+    if (bCmp != 0) return bCmp;
+
+    final aTerminal = isTerminal(a.status);
+    if (!aTerminal) {
+      final sCmp = statusRank(a.status).compareTo(statusRank(b.status));
+      if (sCmp != 0) return sCmp;
+
+      final aStart = a.startTime.toLocal();
+      final bStart = b.startTime.toLocal();
+      final aUpcoming = !aStart.isBefore(startOfToday);
+      final bUpcoming = !bStart.isBefore(startOfToday);
+      if (aUpcoming != bUpcoming) return aUpcoming ? -1 : 1;
+      if (aUpcoming) {
+        return aStart.compareTo(bStart);
+      }
+      return bStart.compareTo(aStart);
+    }
+
+    return b.startTime.compareTo(a.startTime);
+  });
+
+  return patientAppts.first;
+}
+
 /// Abre o diálogo de inclusão de paciente na Lista de Espera.
 /// Quando [initialClinicId] for nulo ou vazio, permite escolher a clínica ativa no formulário.
+/// Quando [initialPatientId] for informado, pré-seleciona o paciente automaticamente.
 Future<void> showAddWaitListEntryDialog(
   BuildContext context,
   WidgetRef ref, {
   String? initialClinicId,
+  String? initialPatientId,
+  String? initialPatientName,
+  String? initialObservation,
   String providerClinicScope = '',
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -27,6 +105,9 @@ Future<void> showAddWaitListEntryDialog(
     context: context,
     builder: (_) => _AddWaitListDialog(
       initialClinicId: initialClinicId?.trim().isNotEmpty == true ? initialClinicId!.trim() : null,
+      initialPatientId: initialPatientId?.trim().isNotEmpty == true ? initialPatientId!.trim() : null,
+      initialPatientName: initialPatientName?.trim().isNotEmpty == true ? initialPatientName!.trim() : null,
+      initialObservation: initialObservation?.trim().isNotEmpty == true ? initialObservation!.trim() : null,
       providerClinicScope: providerClinicScope.trim(),
       messenger: messenger,
     ),
@@ -124,11 +205,17 @@ class WaitListScreen extends ConsumerWidget {
 
 class _AddWaitListDialog extends ConsumerStatefulWidget {
   final String? initialClinicId;
+  final String? initialPatientId;
+  final String? initialPatientName;
+  final String? initialObservation;
   final String providerClinicScope;
   final ScaffoldMessengerState? messenger;
 
   const _AddWaitListDialog({
     required this.initialClinicId,
+    this.initialPatientId,
+    this.initialPatientName,
+    this.initialObservation,
     required this.providerClinicScope,
     required this.messenger,
   });
@@ -143,6 +230,8 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   Timer? _searchDebounce;
   String? _selectedClinicId;
   Patient? _selectedPatient;
+  String? _fallbackPatientId;
+  String? _fallbackPatientName;
   String _selectedPriority = 'Normal';
   String _specialty = 'Clínica Integrada';
   bool _isSubmitting = false;
@@ -153,6 +242,38 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   void initState() {
     super.initState();
     _selectedClinicId = widget.initialClinicId;
+    if (widget.initialObservation != null && widget.initialObservation!.isNotEmpty) {
+      _obsController.text = widget.initialObservation!;
+    }
+    final prePatientId = widget.initialPatientId;
+    if (prePatientId != null && prePatientId.isNotEmpty) {
+      final cached = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+      final matched = cached.where((p) => p.id == prePatientId).firstOrNull;
+      if (matched != null) {
+        _selectedPatient = matched;
+        _patientSearchController.text = matched.fullName;
+      } else {
+        _fallbackPatientId = prePatientId;
+        _fallbackPatientName = widget.initialPatientName?.trim().isNotEmpty == true
+            ? widget.initialPatientName!.trim()
+            : 'Paciente';
+        _patientSearchController.text = _fallbackPatientName!;
+        Future.microtask(() async {
+          try {
+            final fetched = await ref.read(patientRepositoryProvider).getPatientById(prePatientId);
+            if (!mounted) return;
+            if (_fallbackPatientId == prePatientId && _selectedPatient == null) {
+              setState(() {
+                _selectedPatient = fetched;
+                _fallbackPatientId = null;
+                _fallbackPatientName = null;
+                _patientSearchController.text = fetched.fullName;
+              });
+            }
+          } catch (_) {}
+        });
+      }
+    }
     Future.microtask(() {
       if (!mounted) return;
       ref.read(patientViewModelProvider.notifier).refresh();
@@ -311,54 +432,68 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
                     ),
                   ],
                 )
-              else if (_selectedPatient != null) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: cs.primary.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.check_circle, color: cs.primary, size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _selectedPatient!.fullName,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                                color: cs.onSurface,
-                              ),
-                            ),
-                            Text(
-                              [
-                                'Prontuário: ${_selectedPatient!.displayProntuarioCode}',
-                                if (_selectedPatient!.cpf.trim().isNotEmpty)
-                                  'CPF: ${_selectedPatient!.cpf}',
-                              ].join(' • '),
-                              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
+              else if (_selectedPatient != null || _fallbackPatientId != null) ...[
+                Builder(
+                  builder: (context) {
+                    final resolved = _selectedPatient ??
+                        combinedById[_fallbackPatientId];
+                    final displayName = resolved?.fullName ??
+                        _fallbackPatientName ??
+                        'Paciente';
+                    final subtitleParts = <String>[
+                      if (resolved != null)
+                        'Prontuário: ${resolved.displayProntuarioCode}',
+                      if (resolved != null && resolved.cpf.trim().isNotEmpty)
+                        'CPF: ${resolved.cpf}',
+                    ];
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: cs.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
                       ),
-                      IconButton(
-                        tooltip: 'Trocar paciente',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: _isSubmitting
-                            ? null
-                            : () => setState(() {
-                                  _selectedPatient = null;
-                                  _patientSearchController.clear();
-                                  _remoteMatches = const [];
-                                }),
+                      child: Row(
+                        children: [
+                          Icon(Icons.check_circle, color: cs.primary, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  displayName,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                                if (subtitleParts.isNotEmpty)
+                                  Text(
+                                    subtitleParts.join(' • '),
+                                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Trocar paciente',
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: _isSubmitting
+                                ? null
+                                : () => setState(() {
+                                      _selectedPatient = null;
+                                      _fallbackPatientId = null;
+                                      _fallbackPatientName = null;
+                                      _patientSearchController.clear();
+                                      _remoteMatches = const [];
+                                    }),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ] else ...[
                 TextField(
@@ -487,16 +622,21 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
           child: const Text('Cancelar'),
         ),
         FilledButton(
-          onPressed: _isSubmitting || _selectedPatient == null || effectiveClinicId == null
+          onPressed: _isSubmitting ||
+                  (_selectedPatient == null && _fallbackPatientId == null) ||
+                  effectiveClinicId == null
               ? null
               : () async {
+                  final resolvedPatient = _selectedPatient ??
+                      (_fallbackPatientId != null ? combinedById[_fallbackPatientId] : null);
+                  final targetPatientId = resolvedPatient?.id ?? _fallbackPatientId!;
+                  final rawName = resolvedPatient?.fullName ?? _fallbackPatientName ?? '';
+                  final targetPatientName = rawName.trim().isNotEmpty ? rawName.trim() : 'Paciente';
                   setState(() => _isSubmitting = true);
                   final entry = WaitListEntry(
                     id: const Uuid().v4(),
-                    patientId: _selectedPatient!.id,
-                    patientName: _selectedPatient!.fullName.trim().isNotEmpty
-                        ? _selectedPatient!.fullName.trim()
-                        : 'Paciente',
+                    patientId: targetPatientId,
+                    patientName: targetPatientName,
                     clinicId: effectiveClinicId,
                     clinicName: effectiveClinicName,
                     specialty: _specialty.trim().isEmpty ? 'Clínica Geral' : _specialty.trim(),
@@ -548,6 +688,7 @@ class WaitListEntryCard extends ConsumerWidget {
   final String providerClinicScope;
   final bool showClinicName;
   final bool canManageAgenda;
+  final VoidCallback? onTap;
 
   const WaitListEntryCard({
     super.key,
@@ -556,6 +697,7 @@ class WaitListEntryCard extends ConsumerWidget {
     required this.providerClinicScope,
     this.showClinicName = false,
     this.canManageAgenda = true,
+    this.onTap,
   });
 
   @override
@@ -582,12 +724,16 @@ class WaitListEntryCard extends ConsumerWidget {
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: cs.outlineVariant),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -830,6 +976,7 @@ class WaitListEntryCard extends ConsumerWidget {
                 ],
               ),
           ],
+        ),
         ),
       ),
     );

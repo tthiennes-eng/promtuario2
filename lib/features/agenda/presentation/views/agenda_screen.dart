@@ -461,6 +461,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                   providerClinicScope: clinicScope,
                   showClinicName: false,
                   canManageAgenda: canManageAgenda,
+                  onTap: () => _openAppointmentForWaitListEntry(entry, state),
                 ),
               );
             }
@@ -475,6 +476,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 providerClinicScope: clinicScope,
                 showClinicName: false,
                 canManageAgenda: canManageAgenda,
+                onTap: () => _openAppointmentForWaitListEntry(entry, state),
               ),
             );
           }
@@ -1694,6 +1696,26 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                     ),
                   ),
                 if (canManageAgenda &&
+                    appt.status != AppointmentStatus.inProgress &&
+                    appt.status != AppointmentStatus.completed)
+                  _ActionBtn(
+                    icon: Icons.hourglass_top_rounded,
+                    label: 'Adicionar à Lista de Espera',
+                    color: const Color(0xFFD97706),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      showAddWaitListEntryDialog(
+                        this.context,
+                        ref,
+                        initialClinicId: appt.clinicId,
+                        initialPatientId: appt.patientId,
+                        initialPatientName: appt.patientName,
+                        providerClinicScope:
+                            ref.read(appointmentViewModelProvider).selectedClinic?.id ?? '',
+                      );
+                    },
+                  ),
+                if (canManageAgenda &&
                     appt.status != AppointmentStatus.cancelled &&
                     appt.status != AppointmentStatus.completed)
                   _ActionBtn(
@@ -1706,6 +1728,174 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                       successMessage: 'Agendamento cancelado.',
                       onSuccess: () => _offerWaitListSuggestions(appt, clinics),
                     ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAppointmentForWaitListEntry(
+    WaitListEntry entry,
+    AppointmentState state,
+  ) async {
+    final byId = <String, Appointment>{};
+    for (final a in state.appointments.valueOrNull ?? const <Appointment>[]) {
+      byId[a.id] = a;
+    }
+    for (final a in state.institutionalAppointments.valueOrNull ?? const <Appointment>[]) {
+      byId[a.id] = a;
+    }
+    final List<Appointment> allAppts;
+    final cachedAll = ref.read(allAppointmentsProvider).valueOrNull;
+    if (cachedAll != null) {
+      allAppts = cachedAll;
+    } else {
+      List<Appointment> loaded;
+      try {
+        loaded = await ref.read(allAppointmentsProvider.future);
+      } catch (_) {
+        loaded = const <Appointment>[];
+      }
+      allAppts = loaded;
+    }
+    if (!mounted) return;
+    for (final a in allAppts) {
+      byId.putIfAbsent(a.id, () => a);
+    }
+
+    final matched = findBestAppointmentForWaitListEntry(
+      entry,
+      byId.values,
+      state.clinics,
+    );
+    if (matched != null) {
+      _showAppointmentDetails(matched);
+      return;
+    }
+
+    _showWaitListEntryFallbackSheet(entry, state);
+  }
+
+  void _showWaitListEntryFallbackSheet(
+    WaitListEntry entry,
+    AppointmentState state,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final canManageAgenda =
+        ref.read(authViewModelProvider).user?.role.canManageAgenda ?? false;
+    final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+    final matchedPatient = patients.where((p) => p.id == entry.patientId).firstOrNull;
+    final clinicLabel = Clinic.resolveDisplayName(
+      clinicId: entry.clinicId,
+      clinicName: entry.clinicName,
+      clinics: state.clinics,
+    );
+    final clinicScope = state.selectedClinic?.id ?? '';
+    final displayPatient = entry.patientName.trim().isNotEmpty
+        ? entry.patientName.toUpperCase()
+        : 'PACIENTE NÃO INFORMADO';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    displayPatient,
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: cs.primary),
+                  ),
+                ),
+                Chip(
+                  label: Text(
+                    entry.formattedTicket ?? 'Lista de Espera',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (matchedPatient != null)
+              _infoRow(Icons.badge_outlined, 'Prontuário', matchedPatient.displayProntuarioCode),
+            _infoRow(Icons.local_hospital_outlined, 'Local (Clínica)', clinicLabel),
+            _infoRow(Icons.medical_services_outlined, 'Especialidade', entry.displaySpecialty),
+            _infoRow(Icons.flag_outlined, 'Prioridade', entry.priority),
+            if (entry.observation != null && entry.observation!.trim().isNotEmpty)
+              _infoRow(Icons.notes, 'Observações', entry.observation!.trim()),
+            const SizedBox(height: 12),
+            Text(
+              'Este paciente ainda não possui agendamento vinculado na agenda.',
+              style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _ActionBtn(
+                  icon: Icons.folder_shared_outlined,
+                  label: 'Abrir Prontuário',
+                  color: cs.primary,
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    _openPatientProntuarioById(entry.patientId, cachedPatient: matchedPatient);
+                  },
+                ),
+                if (canManageAgenda)
+                  _ActionBtn(
+                    icon: Icons.calendar_today_outlined,
+                    label: 'Agendar Agora',
+                    color: AppTheme.successColor(context),
+                    onPressed: () {
+                      Navigator.pop(sheetCtx);
+                      final matchedClinic =
+                          state.clinics.where((c) => c.id == entry.clinicId).firstOrNull;
+                      context.push(
+                        '/dashboard/agenda/add',
+                        extra: {
+                          if (matchedClinic != null) 'clinic': matchedClinic,
+                          'patientId': entry.patientId,
+                          'patientName': entry.patientName,
+                        },
+                      );
+                    },
+                  ),
+                if (canManageAgenda)
+                  _ActionBtn(
+                    icon: Icons.delete_outline,
+                    label: 'Remover da Fila',
+                    color: AppTheme.dangerColor(context),
+                    onPressed: () async {
+                      Navigator.pop(sheetCtx);
+                      try {
+                        await ref
+                            .read(waitListViewModelProvider(clinicScope).notifier)
+                            .resolve(entry.id, entryClinicId: entry.clinicId);
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Erro ao atualizar fila: $e'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                      }
+                    },
                   ),
               ],
             ),

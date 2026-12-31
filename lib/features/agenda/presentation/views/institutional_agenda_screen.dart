@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
+import 'package:promt/features/agenda/presentation/views/wait_list_screen.dart';
 import 'package:promt/features/agenda/presentation/widgets/appointment_student_dialogs.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -480,6 +481,26 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                         onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.noShow), 'Falta registrada.'),
                         icon: const Icon(Icons.person_off, size: 18),
                         label: const Text('Falta'),
+                      ),
+                    if (canManageAgenda &&
+                        appt.status != AppointmentStatus.inProgress &&
+                        appt.status != AppointmentStatus.completed)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFD97706)),
+                        onPressed: () {
+                          Navigator.pop(sheetCtx);
+                          showAddWaitListEntryDialog(
+                            context,
+                            ref,
+                            initialClinicId: appt.clinicId,
+                            initialPatientId: appt.patientId,
+                            initialPatientName: appt.patientName,
+                            providerClinicScope:
+                                ref.read(appointmentViewModelProvider).selectedClinic?.id ?? '',
+                          );
+                        },
+                        icon: const Icon(Icons.hourglass_top_rounded, size: 18),
+                        label: const Text('Adicionar à Lista de Espera'),
                       ),
                     if (canManageAgenda && appt.status != AppointmentStatus.cancelled && appt.status != AppointmentStatus.completed)
                       OutlinedButton.icon(
