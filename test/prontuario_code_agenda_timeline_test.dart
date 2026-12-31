@@ -451,7 +451,7 @@ void main() {
           clinicId: 'cli-1',
           clinicName: 'Clinica I',
           priority: 'Normal',
-          specialty: 'Dentística',
+          specialty: 'RestorativeDentistry',
           createdAt: DateTime(2026, 1, 10, 8, 0),
           queueNumber: 1,
         ),
@@ -462,7 +462,7 @@ void main() {
           clinicId: 'cli-1',
           clinicName: 'Clinica I',
           priority: 'Normal',
-          specialty: 'Endodontia',
+          specialty: 'IntegratedClinic',
           createdAt: DateTime(2026, 1, 10, 9, 0),
           queueNumber: 2,
         ),
@@ -508,6 +508,10 @@ void main() {
       expect(find.text('Senha #002'), findsOneWidget);
       expect(find.text('Posição 1º • Próximo a ser chamado'), findsOneWidget);
       expect(find.text('Posição 2º • 1 paciente na frente'), findsOneWidget);
+      expect(find.text('Especialidade: Dentística'), findsOneWidget);
+      expect(find.text('Especialidade: Clínica Integrada'), findsOneWidget);
+      expect(find.textContaining('IntegratedClinic'), findsNothing);
+      expect(find.textContaining('RestorativeDentistry'), findsNothing);
       expect(find.text('Cadastro #1'), findsNothing);
       expect(find.text('Cadastro #2'), findsNothing);
 

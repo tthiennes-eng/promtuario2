@@ -29,6 +29,43 @@ class WaitListEntry {
     this.patientsAhead,
   });
 
+  /// Lista oficial de especialidades em português exibida nos seletores da fila de espera.
+  static const List<String> specialtyOptionsPtBr = [
+    'Clínica Integrada',
+    'Dentística',
+    'Endodontia',
+    'Periodontia',
+    'Prótese',
+    'Cirurgia',
+    'Ortodontia',
+    'Odontopediatria',
+    'Implantodontia',
+  ];
+
+  /// Converte nomes de enum em inglês ou códigos numéricos do backend para português.
+  static String formatSpecialtyPtBr(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return 'Clínica Integrada';
+
+    final normalized = trimmed.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+    return switch (normalized) {
+      '1' || 'endodontics' || 'endodontia' => 'Endodontia',
+      '2' || 'periodontics' || 'periodontia' => 'Periodontia',
+      '3' || 'prosthodontics' || 'protese' || 'prótese' => 'Prótese',
+      '4' || 'surgery' || 'cirurgia' => 'Cirurgia',
+      '5' || 'orthodontics' || 'ortodontia' => 'Ortodontia',
+      '6' || 'pediatricdentistry' || 'odontopediatria' => 'Odontopediatria',
+      '7' || 'implantology' || 'implantodontia' => 'Implantodontia',
+      '8' || 'integratedclinic' || 'clinicaintegrada' || 'clínicaintegrada' => 'Clínica Integrada',
+      '9' || 'restorativedentistry' || 'dentistica' || 'dentística' => 'Dentística',
+      'clinicageral' || 'clínicageral' => 'Clínica Geral',
+      _ => trimmed,
+    };
+  }
+
+  /// Especialidade sempre formatada em português para exibição na interface.
+  String get displaySpecialty => formatSpecialtyPtBr(specialty);
+
   /// Formata a senha sequencial de cadastro na lista de espera (ex.: `Senha #001`).
   String? get formattedTicket {
     final n = queueNumber;
@@ -149,6 +186,8 @@ class WaitListSuggestion {
   final int waitDays;
   final int compatibilityScore;
   final String compatibilityReason;
+
+  String get displaySpecialty => WaitListEntry.formatSpecialtyPtBr(specialty);
 
   const WaitListSuggestion({
     required this.id,

@@ -144,7 +144,7 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   String? _selectedClinicId;
   Patient? _selectedPatient;
   String _selectedPriority = 'Normal';
-  String _specialty = 'Clínica Geral';
+  String _specialty = 'Clínica Integrada';
   bool _isSubmitting = false;
   bool _isSearchingRemote = false;
   List<Patient> _remoteMatches = const [];
@@ -461,9 +461,16 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
                 onChanged: (val) => setState(() => _selectedPriority = val ?? 'Normal'),
               ),
               const SizedBox(height: 14),
-              TextFormField(
+              DropdownButtonFormField<String>(
+                initialValue: WaitListEntry.specialtyOptionsPtBr.contains(_specialty)
+                    ? _specialty
+                    : 'Clínica Integrada',
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Especialidade Necessária'),
-                onChanged: (val) => _specialty = val,
+                items: WaitListEntry.specialtyOptionsPtBr
+                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                    .toList(),
+                onChanged: (val) => setState(() => _specialty = val ?? 'Clínica Integrada'),
               ),
               const SizedBox(height: 14),
               TextField(
@@ -762,7 +769,7 @@ class WaitListEntryCard extends ConsumerWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Especialidade: ${entry.specialty.trim().isNotEmpty ? entry.specialty : 'Clínica Geral'}',
+                    'Especialidade: ${entry.displaySpecialty}',
                     style: TextStyle(fontSize: 12.5, color: cs.onSurface),
                   ),
                   if (entry.observation != null && entry.observation!.trim().isNotEmpty)
