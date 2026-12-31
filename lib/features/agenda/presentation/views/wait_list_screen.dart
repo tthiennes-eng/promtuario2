@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
+import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -137,12 +139,15 @@ class _AddWaitListDialog extends ConsumerStatefulWidget {
 
 class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   final _obsController = TextEditingController();
+  final _patientSearchController = TextEditingController();
+  Timer? _searchDebounce;
   String? _selectedClinicId;
-  String? _selectedPatientId;
-  String? _selectedPatientName;
+  Patient? _selectedPatient;
   String _selectedPriority = 'Normal';
   String _specialty = 'Clínica Geral';
   bool _isSubmitting = false;
+  bool _isSearchingRemote = false;
+  List<Patient> _remoteMatches = const [];
 
   @override
   void initState() {
@@ -156,12 +161,88 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _patientSearchController.dispose();
     _obsController.dispose();
     super.dispose();
   }
 
+  static String _normalizeSearch(String value) {
+    return value
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[áàâãä]'), 'a')
+        .replaceAll(RegExp(r'[éèêë]'), 'e')
+        .replaceAll(RegExp(r'[íìîï]'), 'i')
+        .replaceAll(RegExp(r'[óòôõö]'), 'o')
+        .replaceAll(RegExp(r'[úùûü]'), 'u')
+        .replaceAll('ç', 'c');
+  }
+
+  static bool _matchesPatient(Patient p, String rawQuery) {
+    final raw = rawQuery.trim();
+    if (raw.isEmpty) return true;
+
+    final normalizedQuery = _normalizeSearch(raw);
+    final hasLetters = RegExp(r'[a-zA-ZÀ-ÿ]').hasMatch(raw);
+    final queryDigits = hasLetters ? '' : raw.replaceAll(RegExp(r'\D'), '');
+    final queryAlnum = normalizedQuery.replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+    final nameMatch = _normalizeSearch(p.fullName).contains(normalizedQuery);
+    final socialMatch = p.socialName != null &&
+        p.socialName!.isNotEmpty &&
+        _normalizeSearch(p.socialName!).contains(normalizedQuery);
+
+    final cpfDigits = p.cpf.replaceAll(RegExp(r'\D'), '');
+    final cpfMatch = p.cpf.toLowerCase().contains(raw.toLowerCase()) ||
+        (queryDigits.isNotEmpty && cpfDigits.contains(queryDigits));
+
+    final codeNorm = _normalizeSearch(p.displayProntuarioCode);
+    final codeAlnum = codeNorm.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final rawCodeNorm = p.prontuarioCode != null ? _normalizeSearch(p.prontuarioCode!) : '';
+    final prontuarioMatch = codeNorm.contains(normalizedQuery) ||
+        (rawCodeNorm.isNotEmpty && rawCodeNorm.contains(normalizedQuery)) ||
+        (queryAlnum.isNotEmpty && codeAlnum.contains(queryAlnum));
+
+    return nameMatch || socialMatch || cpfMatch || prontuarioMatch;
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    final query = value.trim();
+    setState(() {
+      if (_selectedPatient != null &&
+          _normalizeSearch(_selectedPatient!.fullName) != _normalizeSearch(value)) {
+        _selectedPatient = null;
+      }
+      if (query.length < 2) {
+        _remoteMatches = const [];
+        _isSearchingRemote = false;
+      }
+    });
+
+    if (query.length < 2) return;
+
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () async {
+      if (!mounted) return;
+      setState(() => _isSearchingRemote = true);
+      try {
+        final results = await ref.read(patientRepositoryProvider).getPatients(query: query);
+        if (!mounted || _patientSearchController.text.trim() != query) return;
+        setState(() {
+          _remoteMatches = results;
+          _isSearchingRemote = false;
+        });
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _isSearchingRemote = false);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final livePatientsAsync = ref.watch(patientViewModelProvider);
     final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[])
         .where((c) => c.isActive)
@@ -177,95 +258,220 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
         .firstOrNull
         ?.name;
 
+    final loadedPatients = livePatientsAsync.valueOrNull ?? const <Patient>[];
+    final combinedById = <String, Patient>{
+      for (final p in loadedPatients) p.id: p,
+      for (final p in _remoteMatches) p.id: p,
+    };
+    final query = _patientSearchController.text.trim();
+    final filteredPatients = combinedById.values
+        .where((p) => _matchesPatient(p, query))
+        .toList()
+      ..sort((a, b) => a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()));
+
     return AlertDialog(
       title: const Text('Adicionar à Lista de Espera'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (needsClinicPicker) ...[
-              DropdownButtonFormField<String>(
-                key: ValueKey('waitlist_clinic_${effectiveClinicId ?? 'none'}'),
-                initialValue: effectiveClinicId,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Clínica / Disciplina'),
-                items: clinics
-                    .map(
-                      (c) => DropdownMenuItem(
-                        value: c.id,
-                        child: Text(c.name, overflow: TextOverflow.ellipsis),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (val) => setState(() => _selectedClinicId = val),
-              ),
-              const SizedBox(height: 16),
-            ],
-            livePatientsAsync.when(
-              data: (patients) {
-                final safeSelectedId = patients.any((p) => p.id == _selectedPatientId)
-                    ? _selectedPatientId
-                    : null;
-                return DropdownButtonFormField<String>(
-                  key: ValueKey('waitlist_patient_$safeSelectedId'),
-                  initialValue: safeSelectedId,
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (needsClinicPicker) ...[
+                DropdownButtonFormField<String>(
+                  key: ValueKey('waitlist_clinic_${effectiveClinicId ?? 'none'}'),
+                  initialValue: effectiveClinicId,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Paciente'),
-                  items: patients
+                  decoration: const InputDecoration(labelText: 'Clínica / Disciplina'),
+                  items: clinics
                       .map(
-                        (p) => DropdownMenuItem(
-                          value: p.id,
-                          child: Text(p.fullName, overflow: TextOverflow.ellipsis),
+                        (c) => DropdownMenuItem(
+                          value: c.id,
+                          child: Text(c.name, overflow: TextOverflow.ellipsis),
                         ),
                       )
                       .toList(),
-                  onChanged: (val) {
-                    if (val == null) return;
-                    final match = patients.where((p) => p.id == val).firstOrNull;
-                    setState(() {
-                      _selectedPatientId = val;
-                      _selectedPatientName = match?.fullName ?? 'Paciente';
-                    });
-                  },
-                );
-              },
-              loading: () => const LinearProgressIndicator(),
-              error: (err, _) => Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Erro ao carregar pacientes: $err',
-                      style: const TextStyle(color: Colors.red),
+                  onChanged: (val) => setState(() => _selectedClinicId = val),
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (livePatientsAsync.hasError && loadedPatients.isEmpty)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Erro ao carregar pacientes: ${livePatientsAsync.error}',
+                        style: const TextStyle(color: Colors.red),
+                      ),
                     ),
+                    TextButton(
+                      onPressed: () => ref.read(patientViewModelProvider.notifier).refresh(),
+                      child: const Text('Tentar novamente'),
+                    ),
+                  ],
+                )
+              else if (_selectedPatient != null) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
                   ),
-                  TextButton(
-                    onPressed: () => ref.read(patientViewModelProvider.notifier).refresh(),
-                    child: const Text('Tentar novamente'),
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle, color: cs.primary, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _selectedPatient!.fullName,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                                color: cs.onSurface,
+                              ),
+                            ),
+                            Text(
+                              [
+                                'Prontuário: ${_selectedPatient!.displayProntuarioCode}',
+                                if (_selectedPatient!.cpf.trim().isNotEmpty)
+                                  'CPF: ${_selectedPatient!.cpf}',
+                              ].join(' • '),
+                              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Trocar paciente',
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: _isSubmitting
+                            ? null
+                            : () => setState(() {
+                                  _selectedPatient = null;
+                                  _patientSearchController.clear();
+                                  _remoteMatches = const [];
+                                }),
+                      ),
+                    ],
                   ),
-                ],
+                ),
+              ] else ...[
+                TextField(
+                  controller: _patientSearchController,
+                  onChanged: _onSearchChanged,
+                  decoration: InputDecoration(
+                    labelText: 'Pesquisar Paciente (Nome, CPF ou Prontuário)',
+                    hintText: 'Digite nome, CPF ou nº do prontuário...',
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.person_search),
+                    suffixIcon: _isSearchingRemote || (livePatientsAsync.isLoading && loadedPatients.isEmpty)
+                        ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : query.isNotEmpty
+                            ? IconButton(
+                                tooltip: 'Limpar busca',
+                                icon: const Icon(Icons.clear, size: 18),
+                                onPressed: () {
+                                  _patientSearchController.clear();
+                                  _onSearchChanged('');
+                                },
+                              )
+                            : IconButton(
+                                tooltip: 'Recarregar pacientes',
+                                icon: const Icon(Icons.refresh, size: 18),
+                                onPressed: () => ref.read(patientViewModelProvider.notifier).refresh(),
+                              ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  constraints: const BoxConstraints(maxHeight: 190),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: cs.outlineVariant),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: filteredPatients.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Text(
+                            livePatientsAsync.isLoading || _isSearchingRemote
+                                ? 'Buscando pacientes...'
+                                : query.isEmpty
+                                    ? 'Nenhum paciente cadastrado.'
+                                    : 'Nenhum paciente encontrado para "$query".',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                          ),
+                        )
+                      : ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: filteredPatients.length > 30 ? 30 : filteredPatients.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1),
+                          itemBuilder: (_, idx) {
+                            final p = filteredPatients[idx];
+                            final subtitleParts = <String>[
+                              'Prontuário: ${p.displayProntuarioCode}',
+                              if (p.socialName != null && p.socialName!.trim().isNotEmpty)
+                                'Nome social: ${p.socialName!.trim()}',
+                              if (p.cpf.trim().isNotEmpty) 'CPF: ${p.cpf}',
+                            ];
+                            return ListTile(
+                              dense: true,
+                              leading: Icon(Icons.person_outline, size: 20, color: cs.primary),
+                              title: Text(
+                                p.fullName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                              subtitle: Text(
+                                subtitleParts.join(' • '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                              onTap: () => setState(() {
+                                _selectedPatient = p;
+                                _patientSearchController.text = p.fullName;
+                              }),
+                            );
+                          },
+                        ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: _selectedPriority,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Prioridade'),
+                items: ['Normal', 'Prioritário', 'Urgente']
+                    .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                    .toList(),
+                onChanged: (val) => setState(() => _selectedPriority = val ?? 'Normal'),
               ),
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: _selectedPriority,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Prioridade'),
-              items: ['Normal', 'Prioritário', 'Urgente']
-                  .map((p) => DropdownMenuItem(value: p, child: Text(p)))
-                  .toList(),
-              onChanged: (val) => setState(() => _selectedPriority = val ?? 'Normal'),
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              decoration: const InputDecoration(labelText: 'Especialidade Necessária'),
-              onChanged: (val) => _specialty = val,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _obsController,
-              decoration: const InputDecoration(labelText: 'Observações'),
-            ),
-          ],
+              const SizedBox(height: 14),
+              TextFormField(
+                decoration: const InputDecoration(labelText: 'Especialidade Necessária'),
+                onChanged: (val) => _specialty = val,
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _obsController,
+                decoration: const InputDecoration(labelText: 'Observações'),
+              ),
+            ],
+          ),
         ),
       ),
       actions: [
@@ -274,14 +480,16 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
           child: const Text('Cancelar'),
         ),
         FilledButton(
-          onPressed: _isSubmitting || _selectedPatientId == null || effectiveClinicId == null
+          onPressed: _isSubmitting || _selectedPatient == null || effectiveClinicId == null
               ? null
               : () async {
                   setState(() => _isSubmitting = true);
                   final entry = WaitListEntry(
                     id: const Uuid().v4(),
-                    patientId: _selectedPatientId!,
-                    patientName: _selectedPatientName ?? 'Paciente',
+                    patientId: _selectedPatient!.id,
+                    patientName: _selectedPatient!.fullName.trim().isNotEmpty
+                        ? _selectedPatient!.fullName.trim()
+                        : 'Paciente',
                     clinicId: effectiveClinicId,
                     clinicName: effectiveClinicName,
                     specialty: _specialty.trim().isEmpty ? 'Clínica Geral' : _specialty.trim(),
@@ -389,7 +597,7 @@ class WaitListEntryCard extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '${effectivePosition}º',
+                    '$effectivePositionº',
                     style: TextStyle(
                       color: priorityColor,
                       fontWeight: FontWeight.w900,
@@ -512,7 +720,7 @@ class WaitListEntryCard extends ConsumerWidget {
                             const SizedBox(width: 4),
                             Flexible(
                               child: Text(
-                                'Posição ${effectivePosition}º • $aheadLabel',
+                                'Posição $effectivePositionº • $aheadLabel',
                                 softWrap: true,
                                 style: TextStyle(
                                   fontSize: 11,

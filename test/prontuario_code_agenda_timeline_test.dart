@@ -21,6 +21,7 @@ import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/data/repositories/patient_repository.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
+import 'package:promt/features/patients/domain/repositories/i_patient_repository.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
@@ -35,6 +36,19 @@ class _FakeAuthViewModel extends AuthViewModel {
   _FakeAuthViewModel(super.ref, User user) {
     state = AuthState(user: user, isInitialized: true);
   }
+}
+
+class _FakePatientRepository implements IPatientRepository {
+  final List<Patient> patients;
+  _FakePatientRepository(this.patients);
+
+  @override
+  Future<List<Patient>> getPatients({int page = 1, String? query, bool throwOnRemoteError = false}) async {
+    return patients;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 class _LiveWaitListRepository implements IWaitListRepository {
@@ -507,6 +521,112 @@ void main() {
       expect(find.text('Daniela Segunda'), findsOneWidget);
       expect(find.text('Senha #002'), findsOneWidget);
       expect(find.text('Posição 1º • Próximo a ser chamado'), findsOneWidget);
+    });
+
+    testWidgets('Adicionar à Lista de Espera permite pesquisar paciente por prontuário, CPF ou nome', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final clinic = Clinic(
+        id: 'cli-1',
+        name: 'Clinica I',
+        description: '',
+        location: 'Sala 1',
+        capacity: 10,
+      );
+      final patients = [
+        Patient(
+          id: 'pat-1',
+          fullName: 'João da Silva',
+          cpf: '123.456.789-00',
+          prontuarioCode: 'PR-A2K4M6',
+          birthDate: DateTime(1990, 1, 1),
+          createdAt: DateTime(2026, 1, 10, 8, 0),
+        ),
+        Patient(
+          id: 'pat-2',
+          fullName: 'Maria Oliveira',
+          cpf: '987.654.321-11',
+          prontuarioCode: 'PR-B3N5P7',
+          birthDate: DateTime(1992, 5, 1),
+          createdAt: DateTime(2026, 1, 10, 9, 0),
+        ),
+      ];
+
+      final fakeApptRepo = _LiveQueueAppointmentRepository(
+        patients: patients,
+        appointments: const [],
+        clinics: [clinic],
+      );
+      final fakeWaitListRepo = _LiveWaitListRepository(const []);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authViewModelProvider.overrideWith(
+              (ref) => _FakeAuthViewModel(
+                ref,
+                const User(
+                  id: 'rec-1',
+                  name: 'Recepção',
+                  email: 'rec@ufma.br',
+                  role: UserRole.recepcionista,
+                ),
+              ),
+            ),
+            patientRepositoryProvider.overrideWithValue(_FakePatientRepository(patients)),
+            proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
+            appointmentRepositoryProvider.overrideWithValue(fakeApptRepo),
+            waitListRepositoryProvider.overrideWithValue(fakeWaitListRepo),
+            allAppointmentsProvider.overrideWith((ref) async => const <Appointment>[]),
+          ],
+          child: const MaterialApp(home: AgendaScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Lista de Espera'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('ADICIONAR À FILA'));
+      await tester.pumpAndSettle();
+
+      final searchField = find.widgetWithText(
+        TextField,
+        'Pesquisar Paciente (Nome, CPF ou Prontuário)',
+      );
+      expect(searchField, findsOneWidget);
+
+      // 1. Pesquisa por código de prontuário (sem hífen)
+      await tester.enterText(searchField, 'B3N5P7');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.text('Maria Oliveira'), findsOneWidget);
+      expect(find.text('João da Silva'), findsNothing);
+
+      // 2. Pesquisa por CPF (somente dígitos)
+      await tester.enterText(searchField, '12345678900');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.text('João da Silva'), findsOneWidget);
+      expect(find.text('Maria Oliveira'), findsNothing);
+
+      // 3. Pesquisa por nome (sem acento)
+      await tester.enterText(searchField, 'joao');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.text('João da Silva'), findsOneWidget);
+      expect(find.text('Maria Oliveira'), findsNothing);
+
+      // Seleciona João da Silva e confirma inclusão na fila
+      await tester.tap(find.text('João da Silva'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+
+      expect(fakeWaitListRepo.entries, hasLength(1));
+      expect(fakeWaitListRepo.entries.first.patientId, 'pat-1');
+      expect(fakeWaitListRepo.entries.first.patientName, 'João da Silva');
     });
   });
 
