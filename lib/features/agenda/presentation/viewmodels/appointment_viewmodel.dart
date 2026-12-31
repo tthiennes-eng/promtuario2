@@ -239,15 +239,38 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   int _refreshSeq = 0;
   int _institutionalSeq = 0;
 
-  void _invalidateConsumers() {
+  String? _findAppointmentClinicId(String appointmentId) {
+    for (final a in state.appointments.valueOrNull ?? const <Appointment>[]) {
+      if (a.id == appointmentId && a.clinicId.isNotEmpty) return a.clinicId;
+    }
+    for (final a in state.institutionalAppointments.valueOrNull ?? const <Appointment>[]) {
+      if (a.id == appointmentId && a.clinicId.isNotEmpty) return a.clinicId;
+    }
+    return null;
+  }
+
+  void _invalidateConsumers({String? appointmentId, String? extraClinicId}) {
     if (!mounted) return;
     ref.invalidate(allAppointmentsProvider);
     ref.invalidate(dashboardSummaryProvider);
     ref.invalidate(agendaRegistrationQueueProvider);
     ref.invalidate(waitListViewModelProvider(''));
-    final clinicId = state.selectedClinic?.id;
-    if (clinicId != null && clinicId.isNotEmpty) {
-      ref.invalidate(waitListViewModelProvider(clinicId));
+    final clinicsToInvalidate = <String>{};
+    final selectedClinicId = state.selectedClinic?.id;
+    if (selectedClinicId != null && selectedClinicId.isNotEmpty) {
+      clinicsToInvalidate.add(selectedClinicId);
+    }
+    if (extraClinicId != null && extraClinicId.isNotEmpty) {
+      clinicsToInvalidate.add(extraClinicId);
+    }
+    if (appointmentId != null && appointmentId.isNotEmpty) {
+      final apptClinicId = _findAppointmentClinicId(appointmentId);
+      if (apptClinicId != null && apptClinicId.isNotEmpty) {
+        clinicsToInvalidate.add(apptClinicId);
+      }
+    }
+    for (final cid in clinicsToInvalidate) {
+      ref.invalidate(waitListViewModelProvider(cid));
     }
   }
 
@@ -521,7 +544,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     try {
       await ref.read(appointmentRepositoryProvider).updateAppointmentStatus(id, status);
       if (!mounted) return;
-      _invalidateConsumers();
+      _invalidateConsumers(appointmentId: id);
       await refresh();
       if (!mounted) return;
       await fetchInstitutionalData();
@@ -536,7 +559,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   Future<void> registerArrival(String id) async {
     await ref.read(appointmentRepositoryProvider).registerArrival(id);
     if (!mounted) return;
-    _invalidateConsumers();
+    _invalidateConsumers(appointmentId: id);
     await refresh();
     if (!mounted) return;
     await fetchInstitutionalData();
@@ -545,7 +568,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   Future<void> registerStart(String id) async {
     await ref.read(appointmentRepositoryProvider).registerStart(id);
     if (!mounted) return;
-    _invalidateConsumers();
+    _invalidateConsumers(appointmentId: id);
     await refresh();
     if (!mounted) return;
     await fetchInstitutionalData();
@@ -554,7 +577,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   Future<void> registerFinish(String id) async {
     await ref.read(appointmentRepositoryProvider).registerFinish(id);
     if (!mounted) return;
-    _invalidateConsumers();
+    _invalidateConsumers(appointmentId: id);
     await refresh();
     if (!mounted) return;
     await fetchInstitutionalData();
@@ -563,7 +586,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   Future<void> reschedule(String id, DateTime newStart, DateTime newEnd) async {
     await ref.read(appointmentRepositoryProvider).rescheduleAppointment(id, newStart, newEnd);
     if (!mounted) return;
-    _invalidateConsumers();
+    _invalidateConsumers(appointmentId: id);
     await refresh();
     if (!mounted) return;
     await fetchInstitutionalData();
@@ -585,7 +608,7 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
     // Incrementa apenas clinicalAccessEpochProvider para revalidar fichas/prontuário
     // sem destruir AppointmentViewModel (mantendo filtros/data e evitando tela em branco no Quadro Geral).
     ref.read(clinicalAccessEpochProvider.notifier).state++;
-    _invalidateConsumers();
+    _invalidateConsumers(appointmentId: id);
     await refresh();
     if (!mounted) return;
     await fetchInstitutionalData();

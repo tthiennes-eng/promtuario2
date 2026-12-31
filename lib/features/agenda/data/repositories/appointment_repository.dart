@@ -1020,10 +1020,19 @@ class AppointmentRepository implements IAppointmentRepository {
             ..where((t) => t.id.equals(appointmentId)))
           .getSingleOrNull();
       if (row != null) {
+        final clinicIds = <String>{row.clinicId};
+        final localClinics = await _localDb.select(_localDb.clinicsLocal).get();
+        for (final c in localClinics) {
+          final detId = Clinic.deterministicId(c.name);
+          if (c.id == row.clinicId || detId == row.clinicId) {
+            clinicIds.add(c.id);
+            clinicIds.add(detId);
+          }
+        }
         await (_localDb.delete(_localDb.waitListLocal)
               ..where((t) =>
                   t.patientId.equals(row.patientId) &
-                  t.clinicId.equals(row.clinicId)))
+                  t.clinicId.isIn(clinicIds)))
             .go();
       }
     } catch (_) {}
