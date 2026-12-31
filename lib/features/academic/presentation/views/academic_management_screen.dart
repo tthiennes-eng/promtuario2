@@ -1498,11 +1498,36 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
     final semesterId = editingPair?.semesterId ?? state.selectedSemester?.id;
     if (semesterId == null) return;
 
-    final activeClinics = clinics.where((c) => c.isActive).toList();
-    String? clinicId = editingPair?.clinicId ??
-        ((initialClinicId != null && activeClinics.any((c) => c.id == initialClinicId))
+    final clinicOptions = clinics.where((c) => c.isActive).toList();
+    if (editingPair != null &&
+        editingPair.clinicId.isNotEmpty &&
+        !clinicOptions.any((c) => c.id == editingPair.clinicId)) {
+      final inactiveMatch = clinics.where((c) => c.id == editingPair.clinicId).firstOrNull;
+      clinicOptions.add(
+        inactiveMatch != null
+            ? Clinic(
+                id: inactiveMatch.id,
+                name: '${inactiveMatch.name} (inativa)',
+                description: inactiveMatch.description,
+                isActive: inactiveMatch.isActive,
+              )
+            : Clinic(
+                id: editingPair.clinicId,
+                name: editingPair.clinicName.trim().isNotEmpty
+                    ? '${editingPair.clinicName.trim()} (inativa)'
+                    : 'Clínica (inativa)',
+                description: '',
+                isActive: false,
+              ),
+      );
+    }
+
+    String? clinicId = (editingPair != null &&
+            clinicOptions.any((c) => c.id == editingPair.clinicId))
+        ? editingPair.clinicId
+        : ((initialClinicId != null && clinicOptions.any((c) => c.id == initialClinicId))
             ? initialClinicId
-            : (activeClinics.isNotEmpty ? activeClinics.first.id : null));
+            : (clinicOptions.isNotEmpty ? clinicOptions.first.id : null));
 
     // Combina lista de alunos ativos com alunos já presentes em pairs (para não perder opções ao editar)
     final studentMap = <String, String>{
@@ -1516,15 +1541,35 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
         studentMap.putIfAbsent(p.studentBId!, () => p.studentBName!);
       }
     }
+    if (editingPair != null) {
+      if (editingPair.studentAId.isNotEmpty) {
+        studentMap.putIfAbsent(
+          editingPair.studentAId,
+          () => editingPair.studentAName.trim().isNotEmpty ? editingPair.studentAName.trim() : 'Aluno A',
+        );
+      }
+      if (editingPair.studentBId != null && editingPair.studentBId!.isNotEmpty) {
+        studentMap.putIfAbsent(
+          editingPair.studentBId!,
+          () => (editingPair.studentBName?.trim().isNotEmpty == true)
+              ? editingPair.studentBName!.trim()
+              : 'Aluno B',
+        );
+      }
+    }
 
     final sortedStudents = studentMap.entries.toList()
       ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
 
-    String? studentAId = editingPair?.studentAId ??
-        (initialStudentAId != null && studentMap.containsKey(initialStudentAId)
+    String? studentAId = (editingPair != null && studentMap.containsKey(editingPair.studentAId))
+        ? editingPair.studentAId
+        : (initialStudentAId != null && studentMap.containsKey(initialStudentAId)
             ? initialStudentAId
             : (sortedStudents.isNotEmpty ? sortedStudents.first.key : null));
-    String? studentBId = editingPair?.studentBId;
+    String? studentBId = (editingPair?.studentBId != null &&
+            studentMap.containsKey(editingPair!.studentBId))
+        ? editingPair.studentBId
+        : null;
     if (studentBId == studentAId) studentBId = null;
 
     final classCtrl = TextEditingController(
@@ -1551,9 +1596,19 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                 return a.value.toLowerCase().compareTo(b.value.toLowerCase());
               });
 
-            final canSubmit = clinicId != null &&
-                studentAId != null &&
-                (!requireSecondStudent || (studentBId != null && studentBId!.isNotEmpty));
+            final safeClinicId = (clinicId != null && clinicOptions.any((c) => c.id == clinicId))
+                ? clinicId
+                : null;
+            final safeStudentAId = (studentAId != null && studentMap.containsKey(studentAId))
+                ? studentAId
+                : null;
+            final safeStudentBId = (studentBId != null && studentBOptions.any((e) => e.key == studentBId))
+                ? studentBId
+                : null;
+
+            final canSubmit = safeClinicId != null &&
+                safeStudentAId != null &&
+                (!requireSecondStudent || (safeStudentBId != null && safeStudentBId.isNotEmpty));
 
             return AlertDialog(
               title: Text(isEditing ? 'Editar Dupla / Turma' : 'Formar Dupla de Alunos'),
@@ -1563,11 +1618,11 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     DropdownButtonFormField<String>(
-                      key: ValueKey('pair_cli_${clinicId ?? 'none'}'),
-                      initialValue: clinicId,
+                      key: ValueKey('pair_cli_${safeClinicId ?? 'none'}'),
+                      initialValue: safeClinicId,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Disciplina / Clínica'),
-                      items: activeClinics
+                      items: clinicOptions
                           .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
                           .toList(),
                       onChanged: isEditing ? null : (v) => setDialogState(() => clinicId = v),
@@ -1579,8 +1634,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
-                      key: ValueKey('pair_stuA_${studentAId ?? 'none'}'),
-                      initialValue: studentAId,
+                      key: ValueKey('pair_stuA_${safeStudentAId ?? 'none'}'),
+                      initialValue: safeStudentAId,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Aluno A (obrigatório)'),
                       items: sortedStudents
@@ -1593,8 +1648,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String?>(
-                      key: ValueKey('pair_stuB_${studentBId ?? 'none'}_${studentAId ?? 'none'}'),
-                      initialValue: studentBId,
+                      key: ValueKey('pair_stuB_${safeStudentBId ?? 'none'}_${safeStudentAId ?? 'none'}'),
+                      initialValue: safeStudentBId,
                       isExpanded: true,
                       decoration: InputDecoration(
                         labelText: requireSecondStudent
