@@ -153,6 +153,7 @@ public sealed class PostgreSqlIntegrationFixture : IAsyncLifetime
                 public.usuarios
             RESTART IDENTITY CASCADE;
             SELECT setval('public.pacientes_ordem_cadastro_seq', 1, false);
+            SELECT setval('public.lista_espera_senha_seq', 1, false);
         ";
         await cmd.ExecuteNonQueryAsync();
     }

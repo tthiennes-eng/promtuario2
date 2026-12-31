@@ -1120,7 +1120,6 @@ class ProntuarioPdfService {
             'Prontuário Odontológico Completo',
             patient.fullName,
             subtitle: 'Código do Prontuário: ${patient.displayProntuarioCode}'
-                '${patient.registrationOrder != null && patient.registrationOrder! > 0 ? "  •  Cadastro #${patient.registrationOrder}" : ""}'
                 '  •  Documento compilado conforme LGPD',
           ),
           pw.SizedBox(height: 8),

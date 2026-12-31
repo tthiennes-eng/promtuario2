@@ -18,6 +18,7 @@ public sealed class WaitListEntry : Entity
     public string Priority { get; private set; } = string.Empty; // 'Normal', 'Urgente', 'Prioritário'
     public string? Observation { get; private set; }
     public bool IsResolved { get; private set; }
+    public int QueueNumber { get; private set; }
 
     private WaitListEntry() { }
 
@@ -30,8 +31,17 @@ public sealed class WaitListEntry : Entity
             Specialty = specialty,
             Priority = priority,
             Observation = observation,
-            IsResolved = false
+            IsResolved = false,
+            QueueNumber = 0
         };
+    }
+
+    public void SetQueueNumber(int queueNumber)
+    {
+        if (queueNumber > 0)
+        {
+            QueueNumber = queueNumber;
+        }
     }
 
     public void Resolve()

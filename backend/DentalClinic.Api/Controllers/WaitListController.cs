@@ -84,24 +84,69 @@ public class WaitListController : ControllerBase
         return null;
     }
 
-    [HttpGet("clinic/{clinicId}")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
-    public async Task<IActionResult> GetByClinic(Guid clinicId)
+    private static List<WaitListEntry> OrderEntriesForQueue(IEnumerable<WaitListEntry> entries)
     {
-        var resolvedClinic = await ResolveClinicAsync(clinicId);
-        var effectiveClinicId = resolvedClinic?.Id ?? clinicId;
-        var entries = await _repository.GetActiveByClinicAsync(effectiveClinicId);
-        return Ok(entries.Select(e => new
+        return entries
+            .OrderByDescending(e => PriorityRank(e.Priority))
+            .ThenBy(e => e.CreatedAt)
+            .ThenBy(e => e.QueueNumber > 0 ? e.QueueNumber : int.MaxValue)
+            .ThenBy(e => e.Id)
+            .ToList();
+    }
+
+    private static object MapWaitListEntryDto(
+        WaitListEntry e,
+        int position,
+        string? fallbackClinicName = null)
+    {
+        return new
         {
             id = e.Id,
             patientId = e.PatientId,
             patientName = e.Patient?.FullName ?? "Paciente",
             clinicId = e.ClinicId,
+            clinicName = e.Clinic?.Name ?? fallbackClinicName,
             specialty = e.Specialty.ToString(),
             priority = e.Priority,
             observation = e.Observation,
-            createdAt = e.CreatedAt
-        }));
+            createdAt = e.CreatedAt,
+            queueNumber = e.QueueNumber,
+            queuePosition = position,
+            patientsAhead = Math.Max(0, position - 1)
+        };
+    }
+
+    [HttpGet("active")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary,Student")]
+    public async Task<IActionResult> GetAllActive()
+    {
+        var entries = await _repository.GetAllActiveAsync();
+        var clinics = (await _clinicRepository.GetAllAsync(includeInactive: true))
+            .ToDictionary(c => c.Id, c => c);
+
+        var grouped = entries
+            .Where(e => !clinics.TryGetValue(e.ClinicId, out var c) || c.IsActive)
+            .GroupBy(e => e.ClinicId)
+            .OrderBy(g => clinics.TryGetValue(g.Key, out var c) ? c.Name : string.Empty, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(group =>
+            {
+                var clinicName = clinics.TryGetValue(group.Key, out var c) ? c.Name : null;
+                var ordered = OrderEntriesForQueue(group);
+                return ordered.Select((entry, idx) => MapWaitListEntryDto(entry, idx + 1, clinicName));
+            })
+            .ToList();
+
+        return Ok(grouped);
+    }
+
+    [HttpGet("clinic/{clinicId}")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary,Student")]
+    public async Task<IActionResult> GetByClinic(Guid clinicId)
+    {
+        var resolvedClinic = await ResolveClinicAsync(clinicId);
+        var effectiveClinicId = resolvedClinic?.Id ?? clinicId;
+        var entries = OrderEntriesForQueue(await _repository.GetActiveByClinicAsync(effectiveClinicId));
+        return Ok(entries.Select((e, idx) => MapWaitListEntryDto(e, idx + 1, resolvedClinic?.Name)));
     }
 
     /// <summary>
@@ -273,16 +318,24 @@ public class WaitListController : ControllerBase
             }
         }
 
+        var orderedClinicEntries = OrderEntriesForQueue(await _repository.GetActiveByClinicAsync(entry.ClinicId));
+        var positionIdx = orderedClinicEntries.FindIndex(e => e.Id == entry.Id);
+        var queuePosition = positionIdx >= 0 ? positionIdx + 1 : orderedClinicEntries.Count;
+
         return CreatedAtAction(nameof(GetByClinic), new { clinicId = entry.ClinicId }, new
         {
             id = entry.Id,
             patientId = entry.PatientId,
             patientName = patient.FullName,
             clinicId = entry.ClinicId,
+            clinicName = clinic.Name,
             specialty = entry.Specialty.ToString(),
             priority = entry.Priority,
             observation = entry.Observation,
-            createdAt = entry.CreatedAt
+            createdAt = entry.CreatedAt,
+            queueNumber = entry.QueueNumber,
+            queuePosition,
+            patientsAhead = Math.Max(0, queuePosition - 1)
         });
     }
 

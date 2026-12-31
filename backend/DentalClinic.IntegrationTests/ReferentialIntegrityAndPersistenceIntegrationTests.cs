@@ -297,4 +297,106 @@ public sealed class ReferentialIntegrityAndPersistenceIntegrationTests : IAsyncL
             Assert.Equal(0, await verify.PatientChangeLogs.CountAsync(l => l.PatientId == patientId));
         }
     }
+
+    [Fact]
+    public async Task WaitList_SequentialTicketsAndPerClinicPositions_RealPostgreSql()
+    {
+        Guid clinicAId, clinicBId;
+        var patientIds = new Guid[4];
+
+        await using (var seed = _fixture.CreateDbContext())
+        {
+            var clinicA = Clinic.CreateBasic("Clínica A Fila", "Sala 1", 2, 8, 18);
+            var clinicB = Clinic.CreateBasic("Clínica B Fila", "Sala 2", 2, 8, 18);
+            seed.Clinics.AddRange(clinicA, clinicB);
+
+            for (var i = 0; i < 4; i++)
+            {
+                var p = IntegrationTestHelpers.CreateSyntheticPatient($"Fila{i + 1}", 84000 + i);
+                seed.Patients.Add(p);
+                patientIds[i] = p.Id;
+            }
+            await seed.SaveChangesAsync();
+            clinicAId = clinicA.Id;
+            clinicBId = clinicB.Id;
+        }
+
+        // Insere 4 entradas (3 na Clínica A com prioridades distintas + 1 na Clínica B)
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var waitRepo = new WaitListRepository(db);
+            var patRepo = new PatientRepository(db);
+            var cliRepo = new ClinicRepository(db);
+            var controller = new DentalClinic.Api.Controllers.WaitListController(
+                waitRepo,
+                patRepo,
+                cliRepo,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.WaitListController>.Instance);
+
+            var r1 = await controller.Create(new DentalClinic.Api.Controllers.CreateWaitListRequest(patientIds[0], clinicAId, "Dentística", "Normal", "Obs 1"));
+            var r2 = await controller.Create(new DentalClinic.Api.Controllers.CreateWaitListRequest(patientIds[1], clinicAId, "Endodontia", "Urgente", "Dor aguda"));
+            var r3 = await controller.Create(new DentalClinic.Api.Controllers.CreateWaitListRequest(patientIds[2], clinicAId, "Dentística", "Normal", "Obs 3"));
+            var r4 = await controller.Create(new DentalClinic.Api.Controllers.CreateWaitListRequest(patientIds[3], clinicBId, "Cirurgia", "Normal", "Obs 4"));
+
+            Assert.IsType<Microsoft.AspNetCore.Mvc.CreatedAtActionResult>(r1);
+            Assert.IsType<Microsoft.AspNetCore.Mvc.CreatedAtActionResult>(r2);
+            Assert.IsType<Microsoft.AspNetCore.Mvc.CreatedAtActionResult>(r3);
+            Assert.IsType<Microsoft.AspNetCore.Mvc.CreatedAtActionResult>(r4);
+        }
+
+        Guid firstInClinicAId;
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var allPersisted = await db.WaitListEntries.AsNoTracking().OrderBy(w => w.QueueNumber).ToListAsync();
+            Assert.Equal(new[] { 1, 2, 3, 4 }, allPersisted.Select(w => w.QueueNumber).ToArray());
+
+            var controller = new DentalClinic.Api.Controllers.WaitListController(
+                new WaitListRepository(db),
+                new PatientRepository(db),
+                new ClinicRepository(db),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.WaitListController>.Instance);
+
+            var activeResult = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await controller.GetAllActive());
+            var json = System.Text.Json.JsonSerializer.Serialize(activeResult.Value);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var items = doc.RootElement.EnumerateArray().ToList();
+            Assert.Equal(4, items.Count);
+
+            var clinicAItems = items.Where(e => e.GetProperty("clinicId").GetGuid() == clinicAId).ToList();
+            Assert.Equal(3, clinicAItems.Count);
+            // Urgente (senha #2) assume 1º lugar (0 na frente); depois senha #1 (2º, 1 na frente) e senha #3 (3º, 2 na frente)
+            Assert.Equal(2, clinicAItems[0].GetProperty("queueNumber").GetInt32());
+            Assert.Equal(1, clinicAItems[0].GetProperty("queuePosition").GetInt32());
+            Assert.Equal(0, clinicAItems[0].GetProperty("patientsAhead").GetInt32());
+            firstInClinicAId = clinicAItems[0].GetProperty("id").GetGuid();
+
+            Assert.Equal(1, clinicAItems[1].GetProperty("queueNumber").GetInt32());
+            Assert.Equal(2, clinicAItems[1].GetProperty("queuePosition").GetInt32());
+            Assert.Equal(1, clinicAItems[1].GetProperty("patientsAhead").GetInt32());
+
+            Assert.Equal(3, clinicAItems[2].GetProperty("queueNumber").GetInt32());
+            Assert.Equal(3, clinicAItems[2].GetProperty("queuePosition").GetInt32());
+            Assert.Equal(2, clinicAItems[2].GetProperty("patientsAhead").GetInt32());
+
+            // Clínica B tem sua própria posição independente (1º, 0 na frente, mas preserva sua senha #4)
+            var clinicBItems = items.Where(e => e.GetProperty("clinicId").GetGuid() == clinicBId).ToList();
+            Assert.Single(clinicBItems);
+            Assert.Equal(4, clinicBItems[0].GetProperty("queueNumber").GetInt32());
+            Assert.Equal(1, clinicBItems[0].GetProperty("queuePosition").GetInt32());
+            Assert.Equal(0, clinicBItems[0].GetProperty("patientsAhead").GetInt32());
+
+            // Resolve o 1º da Clínica A -> o próximo sobe para 1º (0 na frente) mantendo sua senha #1
+            Assert.IsType<Microsoft.AspNetCore.Mvc.NoContentResult>(await controller.Resolve(firstInClinicAId));
+            var afterResolve = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await controller.GetByClinic(clinicAId));
+            using var afterDoc = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(afterResolve.Value));
+            var remainingA = afterDoc.RootElement.EnumerateArray().ToList();
+            Assert.Equal(2, remainingA.Count);
+            Assert.Equal(1, remainingA[0].GetProperty("queueNumber").GetInt32());
+            Assert.Equal(1, remainingA[0].GetProperty("queuePosition").GetInt32());
+            Assert.Equal(0, remainingA[0].GetProperty("patientsAhead").GetInt32());
+            Assert.Equal(3, remainingA[1].GetProperty("queueNumber").GetInt32());
+            Assert.Equal(2, remainingA[1].GetProperty("queuePosition").GetInt32());
+            Assert.Equal(1, remainingA[1].GetProperty("patientsAhead").GetInt32());
+        }
+    }
 }

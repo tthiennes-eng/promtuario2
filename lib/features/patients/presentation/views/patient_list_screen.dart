@@ -7,7 +7,6 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
-import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/core/utils/date_utils.dart';
@@ -96,13 +95,6 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                 if (patients.isEmpty) {
                   return _buildEmptyState(context, canManagePatients);
                 }
-                final fullOrderMap =
-                    ref.read(patientViewModelProvider.notifier).fullRegistrationOrderMap;
-                final fallbackOrderMap = computePatientRegistrationOrderMap(patients);
-                final registrationOrderMap = <String, int>{
-                  ...fallbackOrderMap,
-                  ...fullOrderMap,
-                };
                 final showingCount = patients.length < _visibleCount ? patients.length : _visibleCount;
                 final hasMore = patients.length > showingCount;
                 final now = DateTime.now();
@@ -162,8 +154,6 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                       clinics: clinics,
                       canDelete: canDeletePatients,
                       absence: absenceMap[patient.id],
-                      registrationOrder:
-                          patient.registrationOrder ?? registrationOrderMap[patient.id],
                     );
                   },
                 );
@@ -279,7 +269,6 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
     required List<Clinic> clinics,
     required bool canDelete,
     PatientAbsenceSummary? absence,
-    int? registrationOrder,
   }) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
@@ -300,12 +289,12 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
         color: cs.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: cs.outlineVariant),
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () =>
@@ -361,22 +350,6 @@ class _PatientListScreenState extends ConsumerState<PatientListScreen> {
                                   ),
                                 ),
                               ),
-                              if (registrationOrder != null && registrationOrder > 0)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: cs.surfaceContainerHighest,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    'Cadastro #$registrationOrder',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: cs.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
                               if (absence != null && absence.hasAbsences)
                                 AbsenceBadge(summary: absence),
                             ],

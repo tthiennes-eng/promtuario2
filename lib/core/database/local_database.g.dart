@@ -3548,6 +3548,14 @@ class $WaitListLocalTable extends WaitListLocal
   late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
       'created_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _queueNumberMeta =
+      const VerificationMeta('queueNumber');
+  @override
+  late final GeneratedColumn<int> queueNumber = GeneratedColumn<int>(
+      'queue_number', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
   static const VerificationMeta _isSyncedMeta =
       const VerificationMeta('isSynced');
   @override
@@ -3568,6 +3576,7 @@ class $WaitListLocalTable extends WaitListLocal
         specialty,
         observation,
         createdAt,
+        queueNumber,
         isSynced
       ];
   @override
@@ -3629,6 +3638,12 @@ class $WaitListLocalTable extends WaitListLocal
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
+    if (data.containsKey('queue_number')) {
+      context.handle(
+          _queueNumberMeta,
+          queueNumber.isAcceptableOrUnknown(
+              data['queue_number']!, _queueNumberMeta));
+    }
     if (data.containsKey('is_synced')) {
       context.handle(_isSyncedMeta,
           isSynced.isAcceptableOrUnknown(data['is_synced']!, _isSyncedMeta));
@@ -3658,6 +3673,8 @@ class $WaitListLocalTable extends WaitListLocal
           .read(DriftSqlType.string, data['${effectivePrefix}observation']),
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+      queueNumber: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}queue_number'])!,
       isSynced: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}is_synced'])!,
     );
@@ -3679,6 +3696,7 @@ class WaitListLocalData extends DataClass
   final String specialty;
   final String? observation;
   final DateTime createdAt;
+  final int queueNumber;
   final bool isSynced;
   const WaitListLocalData(
       {required this.id,
@@ -3689,6 +3707,7 @@ class WaitListLocalData extends DataClass
       required this.specialty,
       this.observation,
       required this.createdAt,
+      required this.queueNumber,
       required this.isSynced});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3703,6 +3722,7 @@ class WaitListLocalData extends DataClass
       map['observation'] = Variable<String>(observation);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
+    map['queue_number'] = Variable<int>(queueNumber);
     map['is_synced'] = Variable<bool>(isSynced);
     return map;
   }
@@ -3719,6 +3739,7 @@ class WaitListLocalData extends DataClass
           ? const Value.absent()
           : Value(observation),
       createdAt: Value(createdAt),
+      queueNumber: Value(queueNumber),
       isSynced: Value(isSynced),
     );
   }
@@ -3735,6 +3756,7 @@ class WaitListLocalData extends DataClass
       specialty: serializer.fromJson<String>(json['specialty']),
       observation: serializer.fromJson<String?>(json['observation']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      queueNumber: serializer.fromJson<int>(json['queueNumber']),
       isSynced: serializer.fromJson<bool>(json['isSynced']),
     );
   }
@@ -3750,6 +3772,7 @@ class WaitListLocalData extends DataClass
       'specialty': serializer.toJson<String>(specialty),
       'observation': serializer.toJson<String?>(observation),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'queueNumber': serializer.toJson<int>(queueNumber),
       'isSynced': serializer.toJson<bool>(isSynced),
     };
   }
@@ -3763,6 +3786,7 @@ class WaitListLocalData extends DataClass
           String? specialty,
           Value<String?> observation = const Value.absent(),
           DateTime? createdAt,
+          int? queueNumber,
           bool? isSynced}) =>
       WaitListLocalData(
         id: id ?? this.id,
@@ -3773,6 +3797,7 @@ class WaitListLocalData extends DataClass
         specialty: specialty ?? this.specialty,
         observation: observation.present ? observation.value : this.observation,
         createdAt: createdAt ?? this.createdAt,
+        queueNumber: queueNumber ?? this.queueNumber,
         isSynced: isSynced ?? this.isSynced,
       );
   WaitListLocalData copyWithCompanion(WaitListLocalCompanion data) {
@@ -3787,6 +3812,8 @@ class WaitListLocalData extends DataClass
       observation:
           data.observation.present ? data.observation.value : this.observation,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      queueNumber:
+          data.queueNumber.present ? data.queueNumber.value : this.queueNumber,
       isSynced: data.isSynced.present ? data.isSynced.value : this.isSynced,
     );
   }
@@ -3802,6 +3829,7 @@ class WaitListLocalData extends DataClass
           ..write('specialty: $specialty, ')
           ..write('observation: $observation, ')
           ..write('createdAt: $createdAt, ')
+          ..write('queueNumber: $queueNumber, ')
           ..write('isSynced: $isSynced')
           ..write(')'))
         .toString();
@@ -3809,7 +3837,7 @@ class WaitListLocalData extends DataClass
 
   @override
   int get hashCode => Object.hash(id, patientId, patientName, clinicId,
-      priority, specialty, observation, createdAt, isSynced);
+      priority, specialty, observation, createdAt, queueNumber, isSynced);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -3822,6 +3850,7 @@ class WaitListLocalData extends DataClass
           other.specialty == this.specialty &&
           other.observation == this.observation &&
           other.createdAt == this.createdAt &&
+          other.queueNumber == this.queueNumber &&
           other.isSynced == this.isSynced);
 }
 
@@ -3834,6 +3863,7 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
   final Value<String> specialty;
   final Value<String?> observation;
   final Value<DateTime> createdAt;
+  final Value<int> queueNumber;
   final Value<bool> isSynced;
   final Value<int> rowid;
   const WaitListLocalCompanion({
@@ -3845,6 +3875,7 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
     this.specialty = const Value.absent(),
     this.observation = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.queueNumber = const Value.absent(),
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -3857,6 +3888,7 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
     required String specialty,
     this.observation = const Value.absent(),
     required DateTime createdAt,
+    this.queueNumber = const Value.absent(),
     this.isSynced = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : id = Value(id),
@@ -3875,6 +3907,7 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
     Expression<String>? specialty,
     Expression<String>? observation,
     Expression<DateTime>? createdAt,
+    Expression<int>? queueNumber,
     Expression<bool>? isSynced,
     Expression<int>? rowid,
   }) {
@@ -3887,6 +3920,7 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
       if (specialty != null) 'specialty': specialty,
       if (observation != null) 'observation': observation,
       if (createdAt != null) 'created_at': createdAt,
+      if (queueNumber != null) 'queue_number': queueNumber,
       if (isSynced != null) 'is_synced': isSynced,
       if (rowid != null) 'rowid': rowid,
     });
@@ -3901,6 +3935,7 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
       Value<String>? specialty,
       Value<String?>? observation,
       Value<DateTime>? createdAt,
+      Value<int>? queueNumber,
       Value<bool>? isSynced,
       Value<int>? rowid}) {
     return WaitListLocalCompanion(
@@ -3912,6 +3947,7 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
       specialty: specialty ?? this.specialty,
       observation: observation ?? this.observation,
       createdAt: createdAt ?? this.createdAt,
+      queueNumber: queueNumber ?? this.queueNumber,
       isSynced: isSynced ?? this.isSynced,
       rowid: rowid ?? this.rowid,
     );
@@ -3944,6 +3980,9 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (queueNumber.present) {
+      map['queue_number'] = Variable<int>(queueNumber.value);
+    }
     if (isSynced.present) {
       map['is_synced'] = Variable<bool>(isSynced.value);
     }
@@ -3964,6 +4003,7 @@ class WaitListLocalCompanion extends UpdateCompanion<WaitListLocalData> {
           ..write('specialty: $specialty, ')
           ..write('observation: $observation, ')
           ..write('createdAt: $createdAt, ')
+          ..write('queueNumber: $queueNumber, ')
           ..write('isSynced: $isSynced, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -7358,6 +7398,7 @@ typedef $$WaitListLocalTableCreateCompanionBuilder = WaitListLocalCompanion
   required String specialty,
   Value<String?> observation,
   required DateTime createdAt,
+  Value<int> queueNumber,
   Value<bool> isSynced,
   Value<int> rowid,
 });
@@ -7371,6 +7412,7 @@ typedef $$WaitListLocalTableUpdateCompanionBuilder = WaitListLocalCompanion
   Value<String> specialty,
   Value<String?> observation,
   Value<DateTime> createdAt,
+  Value<int> queueNumber,
   Value<bool> isSynced,
   Value<int> rowid,
 });
@@ -7407,6 +7449,9 @@ class $$WaitListLocalTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get queueNumber => $composableBuilder(
+      column: $table.queueNumber, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<bool> get isSynced => $composableBuilder(
       column: $table.isSynced, builder: (column) => ColumnFilters(column));
@@ -7445,6 +7490,9 @@ class $$WaitListLocalTableOrderingComposer
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<int> get queueNumber => $composableBuilder(
+      column: $table.queueNumber, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<bool> get isSynced => $composableBuilder(
       column: $table.isSynced, builder: (column) => ColumnOrderings(column));
 }
@@ -7481,6 +7529,9 @@ class $$WaitListLocalTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get queueNumber => $composableBuilder(
+      column: $table.queueNumber, builder: (column) => column);
 
   GeneratedColumn<bool> get isSynced =>
       $composableBuilder(column: $table.isSynced, builder: (column) => column);
@@ -7520,6 +7571,7 @@ class $$WaitListLocalTableTableManager extends RootTableManager<
             Value<String> specialty = const Value.absent(),
             Value<String?> observation = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
+            Value<int> queueNumber = const Value.absent(),
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
@@ -7532,6 +7584,7 @@ class $$WaitListLocalTableTableManager extends RootTableManager<
             specialty: specialty,
             observation: observation,
             createdAt: createdAt,
+            queueNumber: queueNumber,
             isSynced: isSynced,
             rowid: rowid,
           ),
@@ -7544,6 +7597,7 @@ class $$WaitListLocalTableTableManager extends RootTableManager<
             required String specialty,
             Value<String?> observation = const Value.absent(),
             required DateTime createdAt,
+            Value<int> queueNumber = const Value.absent(),
             Value<bool> isSynced = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
@@ -7556,6 +7610,7 @@ class $$WaitListLocalTableTableManager extends RootTableManager<
             specialty: specialty,
             observation: observation,
             createdAt: createdAt,
+            queueNumber: queueNumber,
             isSynced: isSynced,
             rowid: rowid,
           ),

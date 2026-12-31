@@ -122,6 +122,7 @@ class WaitListLocal extends Table {
   TextColumn get specialty => text()();
   TextColumn get observation => text().nullable()();
   DateTimeColumn get createdAt => dateTime()();
+  IntColumn get queueNumber => integer().withDefault(const Constant(0))();
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
 
   @override
@@ -207,7 +208,7 @@ class DatabaseIntegrityReport {
   TreatmentItemsLocal,
 ])
 class AppDatabase extends _$AppDatabase {
-  static const int currentSchemaVersion = 11;
+  static const int currentSchemaVersion = 12;
 
   final File? _databaseFile;
 

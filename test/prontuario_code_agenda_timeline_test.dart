@@ -12,7 +12,9 @@ import 'package:promt/core/security/storage_service.dart';
 import 'package:promt/core/utils/prontuario_code_generator.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/entities/registration_queue_item.dart';
+import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
+import 'package:promt/features/agenda/domain/repositories/i_wait_list_repository.dart';
 import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
@@ -33,6 +35,46 @@ class _FakeAuthViewModel extends AuthViewModel {
   _FakeAuthViewModel(super.ref, User user) {
     state = AuthState(user: user, isInitialized: true);
   }
+}
+
+class _LiveWaitListRepository implements IWaitListRepository {
+  final List<WaitListEntry> entries;
+  _LiveWaitListRepository(List<WaitListEntry> initial) : entries = List<WaitListEntry>.from(initial);
+
+  List<WaitListEntry> _ranked(Iterable<WaitListEntry> source) {
+    final list = source.toList();
+    return [
+      for (var i = 0; i < list.length; i++)
+        list[i].copyWith(queuePosition: i + 1, patientsAhead: i),
+    ];
+  }
+
+  @override
+  Future<List<WaitListEntry>> getWaitListByClinic(String clinicId) async =>
+      _ranked(entries.where((e) => e.clinicId == clinicId));
+
+  @override
+  Future<List<WaitListEntry>> getAllActiveWaitList() async => _ranked(entries);
+
+  @override
+  Future<void> addToWaitList(WaitListEntry entry) async => entries.add(entry);
+
+  @override
+  Future<void> resolveEntry(String entryId) async {
+    entries.removeWhere((e) => e.id == entryId);
+  }
+
+  @override
+  Future<void> syncWaitList() async {}
+
+  @override
+  Future<List<WaitListSuggestion>> getSuggestions(
+    String clinicId, {
+    String? procedureName,
+    String? excludePatientId,
+    int limit = 5,
+  }) async =>
+      const [];
 }
 
 class _FakeProceduresRepository implements IProceduresRepository {
@@ -331,7 +373,7 @@ void main() {
       expect(doneAfter.first.lastCompletedProcedure, 'Restauração');
     });
 
-    testWidgets('AgendaScreen exibe aba Ordem de Cadastro e atualiza fila imediatamente ao finalizar atendimento', (tester) async {
+    testWidgets('AgendaScreen exibe aba Lista de Espera com senha, posição e pacientes na frente (sem Cadastro #N)', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -387,6 +429,30 @@ void main() {
         appointments: appointments,
         clinics: [clinic],
       );
+      final fakeWaitListRepo = _LiveWaitListRepository([
+        WaitListEntry(
+          id: 'wl-1',
+          patientId: 'pat-1',
+          patientName: 'Carlos Primeiro',
+          clinicId: 'cli-1',
+          clinicName: 'Clinica I',
+          priority: 'Normal',
+          specialty: 'Dentística',
+          createdAt: DateTime(2026, 1, 10, 8, 0),
+          queueNumber: 1,
+        ),
+        WaitListEntry(
+          id: 'wl-2',
+          patientId: 'pat-2',
+          patientName: 'Daniela Segunda',
+          clinicId: 'cli-1',
+          clinicName: 'Clinica I',
+          priority: 'Normal',
+          specialty: 'Endodontia',
+          createdAt: DateTime(2026, 1, 10, 9, 0),
+          queueNumber: 2,
+        ),
+      ]);
 
       await tester.pumpWidget(
         ProviderScope(
@@ -404,6 +470,7 @@ void main() {
             ),
             proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository([clinic])),
             appointmentRepositoryProvider.overrideWithValue(fakeApptRepo),
+            waitListRepositoryProvider.overrideWithValue(fakeWaitListRepo),
             allAppointmentsProvider.overrideWith((ref) async => List<Appointment>.from(appointments)),
           ],
           child: const MaterialApp(home: AgendaScreen()),
@@ -411,33 +478,35 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Alterna para visualização "Ordem de Cadastro"
-      await tester.tap(find.text('Ordem de Cadastro'));
+      // Ordem de Cadastro foi removida e substituída por Lista de Espera
+      expect(find.text('Ordem de Cadastro'), findsNothing);
+      expect(find.text('Lista de Espera'), findsOneWidget);
+      expect(find.text('Cadastro #1'), findsNothing);
+      expect(find.text('Cadastro #2'), findsNothing);
+
+      // Alterna para visualização "Lista de Espera"
+      await tester.tap(find.text('Lista de Espera'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Na Fila / Pendentes (2)'), findsOneWidget);
-      expect(find.text('Procedimento Realizado (0)'), findsOneWidget);
-      expect(find.text('CARLOS PRIMEIRO'), findsOneWidget);
-      expect(find.text('DANIELA SEGUNDA'), findsOneWidget);
-      expect(find.text('Cadastro #1'), findsOneWidget);
-      expect(find.text('Cadastro #2'), findsOneWidget);
-      expect(find.text('PR-A2K4M6'), findsOneWidget);
-      expect(find.text('PR-B3N5P7'), findsOneWidget);
+      expect(find.text('Carlos Primeiro'), findsOneWidget);
+      expect(find.text('Daniela Segunda'), findsOneWidget);
+      expect(find.text('Senha #001'), findsOneWidget);
+      expect(find.text('Senha #002'), findsOneWidget);
+      expect(find.text('Posição 1º • Próximo a ser chamado'), findsOneWidget);
+      expect(find.text('Posição 2º • 1 paciente na frente'), findsOneWidget);
+      expect(find.text('Cadastro #1'), findsNothing);
+      expect(find.text('Cadastro #2'), findsNothing);
 
-      // Finaliza atendimento de Carlos Primeiro -> lista deve atualizar automaticamente!
-      await tester.tap(find.text('Finalizar Atendimento'));
+      // Remove o primeiro paciente da fila -> o segundo mantém sua Senha #002 mas sobe para 1º!
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Marcar como Resolvido'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Na Fila / Pendentes (1)'), findsOneWidget);
-      expect(find.text('Procedimento Realizado (1)'), findsOneWidget);
-      expect(find.text('CARLOS PRIMEIRO'), findsNothing);
-      expect(find.text('DANIELA SEGUNDA'), findsOneWidget);
-
-      // Confere na aba "Procedimento Realizado (1)"
-      await tester.tap(find.text('Procedimento Realizado (1)'));
-      await tester.pumpAndSettle();
-      expect(find.text('CARLOS PRIMEIRO'), findsOneWidget);
-      expect(find.textContaining('Procedimento realizado'), findsOneWidget);
+      expect(find.text('Carlos Primeiro'), findsNothing);
+      expect(find.text('Daniela Segunda'), findsOneWidget);
+      expect(find.text('Senha #002'), findsOneWidget);
+      expect(find.text('Posição 1º • Próximo a ser chamado'), findsOneWidget);
     });
   });
 

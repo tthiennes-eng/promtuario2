@@ -8,8 +8,9 @@ import 'package:promt/core/network/realtime_service.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
-import 'package:promt/features/agenda/domain/entities/registration_queue_item.dart';
+import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/agenda/domain/repositories/i_appointment_repository.dart';
+import 'package:promt/features/agenda/domain/repositories/i_wait_list_repository.dart';
 import 'package:promt/features/agenda/presentation/views/agenda_screen.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -19,6 +20,36 @@ import 'package:promt/features/patients/presentation/views/patient_list_screen.d
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/domain/entities/procedure.dart';
 import 'package:promt/features/procedures/domain/repositories/i_procedures_repository.dart';
+
+class _FakeWaitListRepository implements IWaitListRepository {
+  final List<WaitListEntry> entries;
+  _FakeWaitListRepository(this.entries);
+
+  @override
+  Future<List<WaitListEntry>> getWaitListByClinic(String clinicId) async =>
+      entries.where((e) => e.clinicId == clinicId).toList();
+
+  @override
+  Future<List<WaitListEntry>> getAllActiveWaitList() async => entries;
+
+  @override
+  Future<void> addToWaitList(WaitListEntry entry) async {}
+
+  @override
+  Future<void> resolveEntry(String entryId) async {}
+
+  @override
+  Future<void> syncWaitList() async {}
+
+  @override
+  Future<List<WaitListSuggestion>> getSuggestions(
+    String clinicId, {
+    String? procedureName,
+    String? excludePatientId,
+    int limit = 5,
+  }) async =>
+      const [];
+}
 
 class _StaticAuthNotifier extends AuthViewModel {
   _StaticAuthNotifier(super.ref, User user) {
@@ -69,9 +100,8 @@ class _FakeRealtimeService implements RealtimeService {
 
 class _FakeAppointmentRepository implements IAppointmentRepository {
   final List<Appointment> store;
-  final List<RegistrationQueueItem> queue;
 
-  _FakeAppointmentRepository(this.store, {this.queue = const []});
+  _FakeAppointmentRepository(this.store);
 
   @override
   Future<List<Appointment>> getAppointments({
@@ -84,11 +114,6 @@ class _FakeAppointmentRepository implements IAppointmentRepository {
       if (clinicId != null && a.clinicId != clinicId) return false;
       return !a.startTime.isBefore(start) && !a.startTime.isAfter(end);
     }).toList();
-  }
-
-  @override
-  Future<List<RegistrationQueueItem>> getRegistrationQueue({String? clinicId}) async {
-    return queue;
   }
 
   @override
@@ -227,27 +252,30 @@ void main() {
         );
       });
 
-      final queueItems = List.generate(12, (i) {
-        return RegistrationQueueItem(
+      final waitListEntries = List.generate(12, (i) {
+        return WaitListEntry(
+          id: 'wl-$i',
           patientId: 'pat-$i',
           patientName: 'Paciente Fila $i',
-          prontuarioCode: 'PR-TEST0$i',
-          registrationOrder: i + 1,
-          registeredAt: DateTime(2026, 1, 1).add(Duration(hours: i)),
-          isProcedureCompleted: false,
-          hasActiveAppointment: false,
-          completedProceduresCount: 0,
-          totalProceduresCount: 1,
+          clinicId: 'clinic-1',
+          clinicName: 'Clínica I',
+          priority: i == 0 ? 'Urgente' : 'Normal',
+          specialty: 'Clínica Geral',
+          createdAt: DateTime(2026, 1, 1).add(Duration(hours: i)),
+          queueNumber: i + 1,
+          queuePosition: i + 1,
+          patientsAhead: i,
         );
       });
 
-      final repo = _FakeAppointmentRepository(appointments, queue: queueItems);
+      final repo = _FakeAppointmentRepository(appointments);
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
             appointmentRepositoryProvider.overrideWithValue(repo),
+            waitListRepositoryProvider.overrideWithValue(_FakeWaitListRepository(waitListEntries)),
             proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository()),
             realtimeServiceProvider.overrideWithValue(_FakeRealtimeService()),
             allAppointmentsProvider.overrideWith((ref) async => repo.store),
@@ -288,17 +316,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(scrollable.controller!.offset, greaterThan(100));
 
-      // Volta ao topo e verifica modo Ordem de Cadastro
+      // Volta ao topo e verifica modo Lista de Espera (visível em modo leitura para Aluno)
       scrollable.controller!.jumpTo(0);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Ordem de Cadastro'));
+      await tester.tap(find.text('Lista de Espera'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
       await tester.drag(bannerFinder, const Offset(0, -300));
       await tester.pumpAndSettle();
       expect(scrollable.controller!.offset, greaterThan(100));
+      expect(find.text('Senha #001'), findsOneWidget);
+      expect(find.text('Posição 1º • Próximo a ser chamado'), findsOneWidget);
     });
   });
 }

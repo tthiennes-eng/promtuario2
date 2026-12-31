@@ -9,7 +9,6 @@ import 'package:promt/core/security/offline_policy.dart';
 import 'package:promt/core/utils/date_utils.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
-import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/widgets/absence_badge.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
@@ -205,9 +204,6 @@ class ProntuarioScreen extends ConsumerWidget {
     final planTotal = (summary['treatmentPlanTotalItems'] as num?)?.toInt() ?? 0;
     final planDone = (summary['treatmentPlanCompletedItems'] as num?)?.toInt() ?? 0;
 
-    final registrationOrder = activePatient.registrationOrder ??
-        computePatientRegistrationOrderMap(patientsList)[activePatient.id];
-
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -281,7 +277,6 @@ class ProntuarioScreen extends ConsumerWidget {
                   canManagePatients: canManagePatients,
                   canExportProntuario: canExportProntuario,
                   isAdministrativeOnlyRole: isAdministrativeOnlyRole,
-                  registrationOrder: registrationOrder,
                 ),
                 const SizedBox(height: 16),
                 if (!isAdministrativeOnlyRole && summaryAsync.hasError) ...[
@@ -617,7 +612,6 @@ class ProntuarioScreen extends ConsumerWidget {
     bool canManagePatients = true,
     bool canExportProntuario = false,
     bool isAdministrativeOnlyRole = false,
-    int? registrationOrder,
   }) {
     final cs = Theme.of(context).colorScheme;
     final successColor = AppTheme.successColor(context);
@@ -751,22 +745,6 @@ class ProntuarioScreen extends ConsumerWidget {
                                 ),
                               ),
                             ),
-                            if (registrationOrder != null && registrationOrder > 0)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: cs.surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  'Cadastro #$registrationOrder',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
                             Builder(
                               builder: (context) {
                                 final absence = computePatientAbsenceMap(allAppointments)[activePatient.id];

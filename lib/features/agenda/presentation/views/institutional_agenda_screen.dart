@@ -229,15 +229,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                                           ),
                                         ),
                                         ...appts.map((a) => ListTile(
-                                              leading: a.patientRegistrationOrder != null
-                                                  ? CircleAvatar(
-                                                      radius: 16,
-                                                      child: Text(
-                                                        '#${a.patientRegistrationOrder}',
-                                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                                                      ),
-                                                    )
-                                                  : const Icon(Icons.event),
+                                              leading: const Icon(Icons.event),
                                               title: Text(a.patientName),
                                               subtitle: Text(
                                                 '${DateFormat('HH:mm').format(a.startTime.toLocal())}'
@@ -289,7 +281,6 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
       AppointmentStatus.cancelled => Colors.grey,
       AppointmentStatus.noShow || AppointmentStatus.missed => Colors.red,
     };
-    final orderPrefix = appt.patientRegistrationOrder != null ? '#${appt.patientRegistrationOrder} ' : '';
     return Container(
       width: 160,
       padding: const EdgeInsets.all(8),
@@ -303,7 +294,7 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
               '+${appts.length - 1} no horário',
               style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: color),
             ),
-          Text('$orderPrefix${appt.patientName}', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: color), overflow: TextOverflow.ellipsis),
+          Text(appt.patientName, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: color), overflow: TextOverflow.ellipsis),
           const SizedBox(height: 2),
           Text('${appt.procedureName ?? 'Avaliação'} • ${appt.status.displayName}',
               style: TextStyle(fontSize: 8.5, color: color.withValues(alpha: 0.85)), overflow: TextOverflow.ellipsis),
@@ -388,14 +379,11 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
                   ],
                 ),
                 const SizedBox(height: 18),
-                if (appt.patientRegistrationOrder != null || appt.patientProntuarioCode != null)
+                if (appt.patientProntuarioCode != null && appt.patientProntuarioCode!.isNotEmpty)
                   _infoRow(
                     Icons.badge_outlined,
-                    'Prontuário / Ordem de Cadastro',
-                    [
-                      if (appt.patientProntuarioCode != null) appt.patientProntuarioCode!,
-                      if (appt.patientRegistrationOrder != null) 'Cadastro #${appt.patientRegistrationOrder}',
-                    ].join(' • '),
+                    'Prontuário',
+                    appt.patientProntuarioCode!,
                   ),
                 _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime.toLocal())} às ${DateFormat('HH:mm').format(appt.endTime.toLocal())}'),
                 _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),

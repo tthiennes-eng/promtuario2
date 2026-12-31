@@ -50,11 +50,17 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
     super.dispose();
   }
 
+  Future<List<WaitListEntry>> _fetchEntries() {
+    final repo = ref.read(waitListRepositoryProvider);
+    if (clinicId.trim().isEmpty) {
+      return repo.getAllActiveWaitList();
+    }
+    return repo.getWaitListByClinic(clinicId);
+  }
+
   Future<void> _init() async {
     if (!mounted) return;
-    final result = await AsyncValue.guard(() =>
-      ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId)
-    );
+    final result = await AsyncValue.guard(_fetchEntries);
     if (!mounted) return;
     state = result;
   }
@@ -66,21 +72,31 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
     try {
       await ref.read(waitListRepositoryProvider).addToWaitList(entry);
       if (!mounted) return;
-      final updated = await ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId);
+      final updated = await _fetchEntries();
       if (mounted) state = AsyncValue.data(updated);
+      if (clinicId.trim().isEmpty && entry.clinicId.isNotEmpty) {
+        ref.invalidate(waitListViewModelProvider(entry.clinicId));
+      } else if (clinicId.trim().isNotEmpty) {
+        ref.invalidate(waitListViewModelProvider(''));
+      }
     } catch (_) {
       if (mounted) state = previous;
       rethrow;
     }
   }
 
-  Future<void> resolve(String id) async {
+  Future<void> resolve(String id, {String? entryClinicId}) async {
     final previous = state;
     try {
       await ref.read(waitListRepositoryProvider).resolveEntry(id);
       if (!mounted) return;
-      final updated = await ref.read(waitListRepositoryProvider).getWaitListByClinic(clinicId);
+      final updated = await _fetchEntries();
       if (mounted) state = AsyncValue.data(updated);
+      if (clinicId.trim().isEmpty && entryClinicId != null && entryClinicId.isNotEmpty) {
+        ref.invalidate(waitListViewModelProvider(entryClinicId));
+      } else if (clinicId.trim().isNotEmpty) {
+        ref.invalidate(waitListViewModelProvider(''));
+      }
     } catch (_) {
       if (mounted) state = previous;
       rethrow;

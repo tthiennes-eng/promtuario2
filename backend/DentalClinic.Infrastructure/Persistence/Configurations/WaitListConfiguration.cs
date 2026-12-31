@@ -23,6 +23,7 @@ public class WaitListConfiguration : IEntityTypeConfiguration<WaitListEntry>
         builder.Property(w => w.Priority).HasColumnName("prioridade").HasMaxLength(50);
         builder.Property(w => w.Observation).HasColumnName("observacao");
         builder.Property(w => w.IsResolved).HasColumnName("resolvido").HasDefaultValue(false).ValueGeneratedNever();
+        builder.Property(w => w.QueueNumber).HasColumnName("senha_numero").HasDefaultValue(0);
         builder.Property(w => w.CreatedAt).HasColumnName("criado_em");
 
         builder.HasOne(w => w.Patient)
@@ -37,6 +38,9 @@ public class WaitListConfiguration : IEntityTypeConfiguration<WaitListEntry>
 
         builder.HasIndex(w => w.IsResolved);
         builder.HasIndex(w => new { w.ClinicId, w.IsResolved });
+        builder.HasIndex(w => w.QueueNumber)
+            .HasFilter("senha_numero > 0")
+            .HasDatabaseName("IX_lista_espera_senha_numero");
         builder.HasIndex(w => new { w.PatientId, w.ClinicId })
             .IsUnique()
             .HasFilter("resolvido = false")

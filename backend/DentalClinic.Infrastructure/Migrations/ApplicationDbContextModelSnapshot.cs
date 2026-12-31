@@ -1296,6 +1296,12 @@ namespace DentalClinic.Infrastructure.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("prioridade");
 
+                    b.Property<int>("QueueNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("senha_numero");
+
                     b.Property<int?>("Specialty")
                         .HasColumnType("integer")
                         .HasColumnName("especialidade");
@@ -1306,6 +1312,10 @@ namespace DentalClinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("IsResolved");
+
+                    b.HasIndex("QueueNumber")
+                        .HasDatabaseName("IX_lista_espera_senha_numero")
+                        .HasFilter("senha_numero > 0");
 
                     b.HasIndex("ClinicId", "IsResolved");
 

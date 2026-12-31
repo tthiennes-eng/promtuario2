@@ -12,7 +12,7 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/dashboard/presentation/viewmodels/dashboard_viewmodel.dart';
 
 enum AgendaDayPeriod { all, morning, afternoon, night }
-enum AgendaViewMode { day, week, registrationOrder }
+enum AgendaViewMode { day, week, waitList }
 
 class TimeSlot {
   final DateTime startTime;
@@ -365,8 +365,9 @@ class AppointmentViewModel extends StateNotifier<AppointmentState> {
   Future<void> setViewMode(AgendaViewMode mode) async {
     if (!mounted || state.viewMode == mode) return;
     state = state.copyWith(viewMode: mode);
-    if (mode == AgendaViewMode.registrationOrder) {
-      ref.invalidate(agendaRegistrationQueueProvider);
+    if (mode == AgendaViewMode.waitList) {
+      ref.invalidate(waitListViewModelProvider(state.selectedClinic?.id ?? ''));
+      return;
     }
     await refresh();
   }

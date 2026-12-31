@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
-import 'package:promt/features/agenda/domain/services/registration_order_helper.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
@@ -12,6 +11,25 @@ import 'package:promt/features/patients/presentation/viewmodels/patient_viewmode
 import 'package:promt/features/procedures/domain/entities/clinic.dart';
 import 'package:promt/features/procedures/presentation/viewmodels/clinics_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
+
+/// Abre o diálogo de inclusão de paciente na Lista de Espera.
+/// Quando [initialClinicId] for nulo ou vazio, permite escolher a clínica ativa no formulário.
+Future<void> showAddWaitListEntryDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  String? initialClinicId,
+  String providerClinicScope = '',
+}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  return showDialog<void>(
+    context: context,
+    builder: (_) => _AddWaitListDialog(
+      initialClinicId: initialClinicId?.trim().isNotEmpty == true ? initialClinicId!.trim() : null,
+      providerClinicScope: providerClinicScope.trim(),
+      messenger: messenger,
+    ),
+  );
+}
 
 class WaitListScreen extends ConsumerWidget {
   final String clinicId;
@@ -26,56 +44,38 @@ class WaitListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final normalizedClinicId = clinicId.trim();
-    if (normalizedClinicId.isEmpty) {
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Fila de Espera'),
-        ),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.local_hospital_outlined, size: 56, color: Colors.grey),
-                const SizedBox(height: 12),
-                const Text(
-                  'Selecione uma clínica na Agenda para visualizar a Fila de Espera.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 15),
-                ),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: () => context.go('/dashboard/agenda'),
-                  icon: const Icon(Icons.calendar_today_outlined),
-                  label: const Text('Ir para a Agenda'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
+    final isAllClinics = normalizedClinicId.isEmpty;
     final waitListAsync = ref.watch(waitListViewModelProvider(normalizedClinicId));
     final canManageAgenda =
         ref.watch(authViewModelProvider).user?.role.canManageAgenda ?? false;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Fila de Espera: $clinicName'),
+        title: Text(
+          isAllClinics ? 'Lista de Espera' : 'Lista de Espera: $clinicName',
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Atualizar lista de espera',
+            onPressed: () => ref.invalidate(waitListViewModelProvider(normalizedClinicId)),
+          ),
+        ],
       ),
       body: waitListAsync.when(
         data: (entries) => entries.isEmpty
-            ? _buildEmptyState()
+            ? _buildEmptyState(isAllClinics: isAllClinics)
             : ListView.builder(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                 itemCount: entries.length,
                 itemBuilder: (context, index) {
                   final entry = entries[index];
-                  return _WaitListCard(
+                  final position = entry.queuePosition ?? (index + 1);
+                  return WaitListEntryCard(
                     entry: entry,
-                    clinicId: normalizedClinicId,
+                    position: position,
+                    providerClinicScope: normalizedClinicId,
+                    showClinicName: isAllClinics,
                     canManageAgenda: canManageAgenda,
                   );
                 },
@@ -88,7 +88,12 @@ class WaitListScreen extends ConsumerWidget {
       ),
       floatingActionButton: canManageAgenda
           ? FloatingActionButton.extended(
-              onPressed: () => _showAddEntryDialog(context, ref, normalizedClinicId),
+              onPressed: () => showAddWaitListEntryDialog(
+                context,
+                ref,
+                initialClinicId: isAllClinics ? null : normalizedClinicId,
+                providerClinicScope: normalizedClinicId,
+              ),
               label: const Text('Adicionar à Fila'),
               icon: const Icon(Icons.person_add_alt_1),
             )
@@ -96,37 +101,33 @@ class WaitListScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildEmptyState() {
-    return const Center(
+  Widget _buildEmptyState({required bool isAllClinics}) {
+    return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.hourglass_empty, size: 64, color: Colors.grey),
-          SizedBox(height: 16),
-          Text('Nenhum paciente aguardando nesta clínica.', style: TextStyle(color: Colors.grey)),
+          const Icon(Icons.hourglass_empty, size: 64, color: Colors.grey),
+          const SizedBox(height: 16),
+          Text(
+            isAllClinics
+                ? 'Nenhum paciente aguardando na lista de espera.'
+                : 'Nenhum paciente aguardando nesta clínica.',
+            style: const TextStyle(color: Colors.grey),
+          ),
         ],
-      ),
-    );
-  }
-
-  void _showAddEntryDialog(BuildContext context, WidgetRef ref, String effectiveClinicId) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    showDialog<void>(
-      context: context,
-      builder: (_) => _AddWaitListDialog(
-        clinicId: effectiveClinicId,
-        messenger: messenger,
       ),
     );
   }
 }
 
 class _AddWaitListDialog extends ConsumerStatefulWidget {
-  final String clinicId;
+  final String? initialClinicId;
+  final String providerClinicScope;
   final ScaffoldMessengerState? messenger;
 
   const _AddWaitListDialog({
-    required this.clinicId,
+    required this.initialClinicId,
+    required this.providerClinicScope,
     required this.messenger,
   });
 
@@ -136,6 +137,7 @@ class _AddWaitListDialog extends ConsumerStatefulWidget {
 
 class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   final _obsController = TextEditingController();
+  String? _selectedClinicId;
   String? _selectedPatientId;
   String? _selectedPatientName;
   String _selectedPriority = 'Normal';
@@ -145,6 +147,7 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   @override
   void initState() {
     super.initState();
+    _selectedClinicId = widget.initialClinicId;
     Future.microtask(() {
       if (!mounted) return;
       ref.read(patientViewModelProvider.notifier).refresh();
@@ -160,12 +163,44 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   @override
   Widget build(BuildContext context) {
     final livePatientsAsync = ref.watch(patientViewModelProvider);
+    final clinics = (ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[])
+        .where((c) => c.isActive)
+        .toList();
+    final needsClinicPicker = widget.initialClinicId == null;
+    final effectiveClinicId = needsClinicPicker
+        ? (clinics.any((c) => c.id == _selectedClinicId)
+            ? _selectedClinicId
+            : (clinics.isNotEmpty ? clinics.first.id : null))
+        : widget.initialClinicId;
+    final effectiveClinicName = clinics
+        .where((c) => c.id == effectiveClinicId)
+        .firstOrNull
+        ?.name;
+
     return AlertDialog(
       title: const Text('Adicionar à Lista de Espera'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (needsClinicPicker) ...[
+              DropdownButtonFormField<String>(
+                key: ValueKey('waitlist_clinic_${effectiveClinicId ?? 'none'}'),
+                initialValue: effectiveClinicId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Clínica / Disciplina'),
+                items: clinics
+                    .map(
+                      (c) => DropdownMenuItem(
+                        value: c.id,
+                        child: Text(c.name, overflow: TextOverflow.ellipsis),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) => setState(() => _selectedClinicId = val),
+              ),
+              const SizedBox(height: 16),
+            ],
             livePatientsAsync.when(
               data: (patients) {
                 final safeSelectedId = patients.any((p) => p.id == _selectedPatientId)
@@ -239,7 +274,7 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
           child: const Text('Cancelar'),
         ),
         FilledButton(
-          onPressed: _isSubmitting || _selectedPatientId == null
+          onPressed: _isSubmitting || _selectedPatientId == null || effectiveClinicId == null
               ? null
               : () async {
                   setState(() => _isSubmitting = true);
@@ -247,7 +282,8 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
                     id: const Uuid().v4(),
                     patientId: _selectedPatientId!,
                     patientName: _selectedPatientName ?? 'Paciente',
-                    clinicId: widget.clinicId,
+                    clinicId: effectiveClinicId,
+                    clinicName: effectiveClinicName,
                     specialty: _specialty.trim().isEmpty ? 'Clínica Geral' : _specialty.trim(),
                     priority: _selectedPriority,
                     observation: _obsController.text.trim(),
@@ -255,12 +291,12 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
                   );
                   try {
                     await ref
-                        .read(waitListViewModelProvider(widget.clinicId).notifier)
+                        .read(waitListViewModelProvider(widget.providerClinicScope).notifier)
                         .addEntry(entry);
                     if (context.mounted) Navigator.pop(context);
                     widget.messenger?.showSnackBar(
                       const SnackBar(
-                        content: Text('Paciente adicionado à fila de espera!'),
+                        content: Text('Paciente adicionado à lista de espera!'),
                         backgroundColor: Colors.green,
                       ),
                     );
@@ -289,90 +325,261 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
   }
 }
 
-class _WaitListCard extends ConsumerWidget {
+/// Card padronizado da Lista de Espera exibindo posição na fila, quantos pacientes
+/// estão na frente e a senha sequencial de cadastro do paciente na fila.
+class WaitListEntryCard extends ConsumerWidget {
   final WaitListEntry entry;
-  final String clinicId;
+  final int position;
+  final String providerClinicScope;
+  final bool showClinicName;
   final bool canManageAgenda;
 
-  const _WaitListCard({
+  const WaitListEntryCard({
+    super.key,
     required this.entry,
-    required this.clinicId,
+    required this.position,
+    required this.providerClinicScope,
+    this.showClinicName = false,
     this.canManageAgenda = true,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final cs = Theme.of(context).colorScheme;
     final patients = ref.watch(patientViewModelProvider).valueOrNull ?? const <Patient>[];
-    final fullOrderMap = ref.read(patientViewModelProvider.notifier).fullRegistrationOrderMap;
-    final orderMap = <String, int>{
-      ...computePatientRegistrationOrderMap(patients),
-      ...fullOrderMap,
-    };
+    final clinics = ref.watch(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
     final matchedPatient = patients.where((p) => p.id == entry.patientId).firstOrNull;
-    final regOrder = matchedPatient?.registrationOrder ?? orderMap[entry.patientId];
     final code = matchedPatient?.displayProntuarioCode;
+    final priorityColor = _getPriorityColor(entry.priority);
+    final resolvedClinicName = Clinic.resolveDisplayName(
+      clinicId: entry.clinicId,
+      clinicName: entry.clinicName,
+      clinics: clinics,
+    );
+    final effectivePosition = entry.queuePosition ?? position;
+    final ahead = entry.patientsAhead ?? (effectivePosition > 0 ? effectivePosition - 1 : 0);
+    final aheadLabel = ahead == 0
+        ? 'Próximo a ser chamado'
+        : ahead == 1
+            ? '1 paciente na frente'
+            : '$ahead pacientes na frente';
+    final ticketLabel = entry.formattedTicket;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: _getPriorityColor(entry.priority).withValues(alpha: 0.1),
-          child: Text(
-            regOrder != null
-                ? '#$regOrder'
-                : (entry.patientName.trim().isNotEmpty
-                    ? entry.patientName.trim().substring(0, 1).toUpperCase()
-                    : '?'),
-            style: TextStyle(
-              color: _getPriorityColor(entry.priority),
-              fontWeight: FontWeight.bold,
-              fontSize: regOrder != null ? 12 : 14,
-            ),
-          ),
-        ),
-        title: Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              entry.patientName.trim().isNotEmpty ? entry.patientName : 'Paciente',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            if (code != null)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  code,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w700,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        subtitle: Column(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: cs.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Especialidade: ${entry.specialty}${regOrder != null ? " • Cadastro #$regOrder" : ""}'),
-            Text('Aguardando desde: ${DateFormat('dd/MM/yyyy HH:mm').format(entry.createdAt.toLocal())}',
-                style: const TextStyle(fontSize: 11, color: Colors.grey)),
-          ],
-        ),
-        trailing: canManageAgenda
-            ? PopupMenuButton<String>(
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: priorityColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: priorityColor.withValues(alpha: 0.4)),
+              ),
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${effectivePosition}º',
+                    style: TextStyle(
+                      color: priorityColor,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 16,
+                      height: 1.05,
+                    ),
+                  ),
+                  Text(
+                    'FILA',
+                    style: TextStyle(
+                      color: priorityColor.withValues(alpha: 0.85),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 8.5,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        entry.patientName.trim().isNotEmpty ? entry.patientName : 'Paciente',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                      if (code != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: cs.primary.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            code,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              color: cs.primary,
+                            ),
+                          ),
+                        ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: priorityColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          entry.priority.trim().isNotEmpty ? entry.priority : 'Normal',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: priorityColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (ticketLabel != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: cs.secondaryContainer.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.confirmation_number_outlined,
+                                size: 13,
+                                color: cs.onSecondaryContainer,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                ticketLabel,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: cs.onSecondaryContainer,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: ahead == 0
+                              ? Colors.green.withValues(alpha: 0.14)
+                              : cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              ahead == 0 ? Icons.notifications_active_outlined : Icons.people_outline,
+                              size: 13,
+                              color: ahead == 0 ? Colors.green.shade700 : cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Posição ${effectivePosition}º • $aheadLabel',
+                                softWrap: true,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: ahead == 0 ? Colors.green.shade700 : cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (showClinicName)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: cs.primary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.local_hospital_outlined, size: 12, color: cs.primary),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  resolvedClinicName,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Especialidade: ${entry.specialty.trim().isNotEmpty ? entry.specialty : 'Clínica Geral'}',
+                    style: TextStyle(fontSize: 12.5, color: cs.onSurface),
+                  ),
+                  if (entry.observation != null && entry.observation!.trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        'Obs.: ${entry.observation!.trim()}',
+                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      'Aguardando desde: ${DateFormat('dd/MM/yyyy HH:mm').format(entry.createdAt.toLocal())}',
+                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (canManageAgenda)
+              PopupMenuButton<String>(
                 onSelected: (val) async {
                   if (val == 'schedule') {
-                    final clinics =
-                        ref.read(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
-                    final matchedClinic = clinics.where((c) => c.id == clinicId).firstOrNull;
+                    final matchedClinic = clinics.where((c) => c.id == entry.clinicId).firstOrNull;
                     context.push(
                       '/dashboard/agenda/add',
                       extra: {
@@ -383,11 +590,16 @@ class _WaitListCard extends ConsumerWidget {
                     );
                   } else if (val == 'resolve' || val == 'remove') {
                     try {
-                      await ref.read(waitListViewModelProvider(clinicId).notifier).resolve(entry.id);
+                      await ref
+                          .read(waitListViewModelProvider(providerClinicScope).notifier)
+                          .resolve(entry.id, entryClinicId: entry.clinicId);
                     } catch (e) {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Erro ao atualizar fila: $e'), backgroundColor: Colors.red),
+                          SnackBar(
+                            content: Text('Erro ao atualizar fila: $e'),
+                            backgroundColor: Colors.red,
+                          ),
                         );
                       }
                     }
@@ -396,19 +608,24 @@ class _WaitListCard extends ConsumerWidget {
                 itemBuilder: (context) => [
                   const PopupMenuItem(value: 'schedule', child: Text('Agendar Agora')),
                   const PopupMenuItem(value: 'resolve', child: Text('Marcar como Resolvido')),
-                  const PopupMenuItem(value: 'remove', child: Text('Remover da Fila', style: TextStyle(color: Colors.red))),
+                  const PopupMenuItem(
+                    value: 'remove',
+                    child: Text('Remover da Fila', style: TextStyle(color: Colors.red)),
+                  ),
                 ],
-              )
-            : null,
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Color _getPriorityColor(String priority) {
+  static Color _getPriorityColor(String priority) {
     final norm = priority.trim().toLowerCase();
     return switch (norm) {
-      'urgente' => Colors.red,
-      'prioritário' || 'prioritario' || 'alta' => Colors.orange,
+      'urgente' || 'emergência' || 'emergencia' || 'crítica' || 'critica' => Colors.red,
+      'prioritário' || 'prioritario' || 'prioritária' || 'prioritaria' || 'alta' || 'preferencial' =>
+        Colors.orange,
       _ => Colors.blue,
     };
   }
