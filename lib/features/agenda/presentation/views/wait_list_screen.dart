@@ -7,8 +7,11 @@ import 'package:uuid/uuid.dart';
 import 'package:promt/core/providers/providers.dart';
 import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/features/agenda/domain/services/agenda_helpers.dart';
+import 'package:promt/features/agenda/presentation/viewmodels/appointment_viewmodel.dart';
 import 'package:promt/features/agenda/presentation/viewmodels/wait_list_viewmodel.dart';
+import 'package:promt/features/agenda/presentation/widgets/appointment_student_dialogs.dart';
 import 'package:promt/features/agenda/domain/entities/wait_list_entry.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/domain/entities/patient.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
@@ -115,7 +118,7 @@ Future<void> showAddWaitListEntryDialog(
   );
 }
 
-class WaitListScreen extends ConsumerWidget {
+class WaitListScreen extends ConsumerStatefulWidget {
   final String clinicId;
   final String clinicName;
 
@@ -126,8 +129,443 @@ class WaitListScreen extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final normalizedClinicId = clinicId.trim();
+  ConsumerState<WaitListScreen> createState() => _WaitListScreenState();
+}
+
+class _WaitListScreenState extends ConsumerState<WaitListScreen> {
+  Timer? _waitClockTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _waitClockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _waitClockTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _openPatientProntuarioById(String patientId, {Patient? cachedPatient}) async {
+    Patient? patient = cachedPatient;
+    if (patient == null) {
+      final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+      patient = patients.where((p) => p.id == patientId).firstOrNull;
+    }
+    if (patient == null) {
+      try {
+        patient = await ref.read(patientRepositoryProvider).getPatientById(patientId);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (patient == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Não foi possível carregar os dados cadastrais completos do paciente.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    context.push('/dashboard/patients/prontuario', extra: patient);
+  }
+
+  Future<void> _runAction(
+    BuildContext sheetCtx,
+    Future<void> Function() action,
+    String successMsg,
+  ) async {
+    Navigator.pop(sheetCtx);
+    try {
+      await action();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(successMsg), backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _openAppointmentForEntry(WaitListEntry entry, String providerClinicScope) async {
+    final clinics = ref.read(clinicsViewModelProvider).valueOrNull ?? const <Clinic>[];
+    final apptState = ref.read(appointmentViewModelProvider);
+    final byId = <String, Appointment>{};
+    for (final a in apptState.appointments.valueOrNull ?? const <Appointment>[]) {
+      byId[a.id] = a;
+    }
+    for (final a in apptState.institutionalAppointments.valueOrNull ?? const <Appointment>[]) {
+      byId[a.id] = a;
+    }
+    final List<Appointment> allAppts;
+    final cachedAll = ref.read(allAppointmentsProvider).valueOrNull;
+    if (cachedAll != null) {
+      allAppts = cachedAll;
+    } else {
+      List<Appointment> loaded;
+      try {
+        loaded = await ref.read(allAppointmentsProvider.future);
+      } catch (_) {
+        loaded = const <Appointment>[];
+      }
+      allAppts = loaded;
+    }
+    if (!mounted) return;
+    for (final a in allAppts) {
+      byId.putIfAbsent(a.id, () => a);
+    }
+
+    final matched = findBestAppointmentForWaitListEntry(entry, byId.values, clinics);
+    if (matched != null) {
+      _showAppointmentModal(matched, clinics);
+      return;
+    }
+    _showFallbackModal(entry, clinics, providerClinicScope);
+  }
+
+  Widget _infoRow(IconData icon, String label, String value) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: cs.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                Text(value, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAppointmentModal(Appointment appt, List<Clinic> clinics) {
+    final cs = Theme.of(context).colorScheme;
+    final notifier = ref.read(appointmentViewModelProvider.notifier);
+    final currentUser = ref.read(authViewModelProvider).user;
+    final role = currentUser?.role;
+    final canManageAgenda = role?.canManageAgenda ?? false;
+    final canStartFinish = role?.canStartFinishAppointment ?? false;
+    final isStudent = role == UserRole.aluno;
+    final isUnassigned = appt.studentId == null || appt.studentId!.isEmpty;
+    final isAssignedToMe = !isUnassigned && currentUser != null && appt.studentId == currentUser.id;
+    final isTerminal = appt.status == AppointmentStatus.completed ||
+        appt.status == AppointmentStatus.cancelled ||
+        appt.status == AppointmentStatus.noShow ||
+        appt.status == AppointmentStatus.missed;
+    final canStudentClaim = isStudent && isUnassigned && appt.status == AppointmentStatus.arrived;
+    final canActOnStartFinish = canManageAgenda || (canStartFinish && isAssignedToMe);
+    final clinicLabel = Clinic.resolveDisplayName(
+      clinicId: appt.clinicId,
+      clinicName: appt.clinicName,
+      clinics: clinics,
+    );
+    final timing = computePatientTimingMetrics(appt);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    appt.patientName.trim().isNotEmpty
+                        ? appt.patientName.toUpperCase()
+                        : 'PACIENTE NÃO INFORMADO',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: cs.primary),
+                  ),
+                ),
+                Chip(
+                  label: Text(
+                    appt.status.displayName,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            if (timing.isWaiting || timing.isPatientLate) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (timing.isWaiting)
+                    Chip(
+                      avatar: const Icon(Icons.hourglass_top_rounded, size: 14, color: Color(0xFF4F46E5)),
+                      label: Text(
+                        timing.waitingLabel!,
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF4F46E5)),
+                      ),
+                    ),
+                  if (timing.isPatientLate)
+                    Chip(
+                      avatar: Icon(Icons.schedule_outlined, size: 14, color: Colors.red.shade700),
+                      label: Text(
+                        timing.delayLabel!,
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.red.shade700),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 14),
+            if (appt.patientProntuarioCode != null && appt.patientProntuarioCode!.isNotEmpty)
+              _infoRow(Icons.badge_outlined, 'Prontuário', appt.patientProntuarioCode!),
+            _infoRow(Icons.local_hospital_outlined, 'Local (Clínica)', clinicLabel),
+            _infoRow(
+              Icons.access_time,
+              'Horário',
+              '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime.toLocal())} às ${DateFormat('HH:mm').format(appt.endTime.toLocal())}',
+            ),
+            _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
+            _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Aguardando aluno'),
+            _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),
+            if (appt.notes != null && appt.notes!.isNotEmpty) _infoRow(Icons.notes, 'Observações', appt.notes!),
+            const SizedBox(height: 18),
+            Text('Ações do Agendamento', style: TextStyle(fontWeight: FontWeight.bold, color: cs.onSurfaceVariant)),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    _openPatientProntuarioById(appt.patientId);
+                  },
+                  icon: const Icon(Icons.folder_shared_outlined, size: 18),
+                  label: const Text('Abrir Prontuário'),
+                ),
+                if (canStudentClaim)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.teal.shade700),
+                    onPressed: () async {
+                      Navigator.pop(sheetCtx);
+                      final claimed = await showClaimAppointmentDialog(
+                        context: context,
+                        ref: ref,
+                        appointment: appt,
+                      );
+                      if (claimed && mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Atendimento de ${appt.patientName} assumido! Prontuário liberado.'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.assignment_ind_outlined, size: 18),
+                    label: const Text('Assumir Atendimento'),
+                  ),
+                if (canManageAgenda && !isTerminal)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(sheetCtx);
+                      final assigned = await showAssignStudentDialog(
+                        context: context,
+                        ref: ref,
+                        appointment: appt,
+                      );
+                      if (assigned && mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Aluno atribuído ao agendamento com sucesso.'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.school_outlined, size: 18),
+                    label: Text(isUnassigned ? 'Atribuir Aluno' : 'Trocar Aluno'),
+                  ),
+                if (canManageAgenda && appt.arrivalTime == null && !isTerminal)
+                  OutlinedButton.icon(
+                    onPressed: () => _runAction(sheetCtx, () => notifier.registerArrival(appt.id), 'Chegada registrada com sucesso.'),
+                    icon: const Icon(Icons.hail, size: 18),
+                    label: const Text('Registrar Chegada'),
+                  ),
+                if (canActOnStartFinish &&
+                    (appt.status == AppointmentStatus.scheduled ||
+                        appt.status == AppointmentStatus.confirmed ||
+                        appt.status == AppointmentStatus.arrived))
+                  OutlinedButton.icon(
+                    onPressed: () => _runAction(sheetCtx, () => notifier.registerStart(appt.id), 'Atendimento iniciado.'),
+                    icon: const Icon(Icons.play_arrow, size: 18),
+                    label: const Text('Iniciar Atendimento'),
+                  ),
+                if (canActOnStartFinish && appt.status == AppointmentStatus.inProgress)
+                  OutlinedButton.icon(
+                    onPressed: () => _runAction(sheetCtx, () => notifier.registerFinish(appt.id), 'Atendimento finalizado.'),
+                    icon: const Icon(Icons.done_all, size: 18),
+                    label: const Text('Finalizar Atendimento'),
+                  ),
+                if (canManageAgenda && appt.status == AppointmentStatus.scheduled)
+                  OutlinedButton.icon(
+                    onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.confirmed), 'Agendamento confirmado.'),
+                    icon: const Icon(Icons.check_circle, size: 18),
+                    label: const Text('Confirmar'),
+                  ),
+                if (canManageAgenda &&
+                    appt.status != AppointmentStatus.noShow &&
+                    appt.status != AppointmentStatus.missed &&
+                    appt.status != AppointmentStatus.completed)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                    onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.noShow), 'Falta registrada com sucesso.'),
+                    icon: const Icon(Icons.person_off, size: 18),
+                    label: const Text('Falta'),
+                  ),
+                if (canManageAgenda &&
+                    appt.status != AppointmentStatus.cancelled &&
+                    appt.status != AppointmentStatus.completed)
+                  OutlinedButton.icon(
+                    onPressed: () => _runAction(sheetCtx, () => notifier.updateStatus(appt.id, AppointmentStatus.cancelled), 'Agendamento cancelado.'),
+                    icon: const Icon(Icons.cancel, size: 18),
+                    label: const Text('Cancelar'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showFallbackModal(WaitListEntry entry, List<Clinic> clinics, String providerClinicScope) {
+    final cs = Theme.of(context).colorScheme;
+    final canManageAgenda = ref.read(authViewModelProvider).user?.role.canManageAgenda ?? false;
+    final patients = ref.read(patientViewModelProvider).valueOrNull ?? const <Patient>[];
+    final matchedPatient = patients.where((p) => p.id == entry.patientId).firstOrNull;
+    final clinicLabel = Clinic.resolveDisplayName(
+      clinicId: entry.clinicId,
+      clinicName: entry.clinicName,
+      clinics: clinics,
+    );
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    entry.patientName.trim().isNotEmpty
+                        ? entry.patientName.toUpperCase()
+                        : 'PACIENTE NÃO INFORMADO',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: cs.primary),
+                  ),
+                ),
+                Chip(
+                  label: Text(
+                    entry.formattedTicket ?? 'Lista de Espera',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (matchedPatient != null)
+              _infoRow(Icons.badge_outlined, 'Prontuário', matchedPatient.displayProntuarioCode),
+            _infoRow(Icons.local_hospital_outlined, 'Local (Clínica)', clinicLabel),
+            _infoRow(Icons.medical_services_outlined, 'Especialidade', entry.displaySpecialty),
+            _infoRow(Icons.flag_outlined, 'Prioridade', entry.priority),
+            if (entry.observation != null && entry.observation!.trim().isNotEmpty)
+              _infoRow(Icons.notes, 'Observações', entry.observation!.trim()),
+            const SizedBox(height: 12),
+            Text(
+              'Este paciente ainda não possui agendamento vinculado na agenda.',
+              style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    _openPatientProntuarioById(entry.patientId, cachedPatient: matchedPatient);
+                  },
+                  icon: const Icon(Icons.folder_shared_outlined, size: 18),
+                  label: const Text('Abrir Prontuário'),
+                ),
+                if (canManageAgenda)
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheetCtx);
+                      final matchedClinic = clinics.where((c) => c.id == entry.clinicId).firstOrNull;
+                      context.push(
+                        '/dashboard/agenda/add',
+                        extra: {
+                          if (matchedClinic != null) 'clinic': matchedClinic,
+                          'patientId': entry.patientId,
+                          'patientName': entry.patientName,
+                        },
+                      );
+                    },
+                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    label: const Text('Agendar Agora'),
+                  ),
+                if (canManageAgenda)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                    onPressed: () => _runAction(
+                      sheetCtx,
+                      () => ref
+                          .read(waitListViewModelProvider(providerClinicScope).notifier)
+                          .resolve(entry.id, entryClinicId: entry.clinicId),
+                      'Paciente removido da fila de espera.',
+                    ),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('Remover da Fila'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final normalizedClinicId = widget.clinicId.trim();
     final isAllClinics = normalizedClinicId.isEmpty;
     final waitListAsync = ref.watch(waitListViewModelProvider(normalizedClinicId));
     final canManageAgenda =
@@ -136,7 +574,7 @@ class WaitListScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isAllClinics ? 'Lista de Espera' : 'Lista de Espera: $clinicName',
+          isAllClinics ? 'Lista de Espera' : 'Lista de Espera: ${widget.clinicName}',
         ),
         actions: [
           IconButton(
@@ -161,6 +599,7 @@ class WaitListScreen extends ConsumerWidget {
                     providerClinicScope: normalizedClinicId,
                     showClinicName: isAllClinics,
                     canManageAgenda: canManageAgenda,
+                    onTap: () => _openAppointmentForEntry(entry, normalizedClinicId),
                   );
                 },
               ),
@@ -640,7 +1079,7 @@ class _AddWaitListDialogState extends ConsumerState<_AddWaitListDialog> {
                     patientName: targetPatientName,
                     clinicId: effectiveClinicId,
                     clinicName: effectiveClinicName,
-                    specialty: _specialty.trim().isEmpty ? 'Clínica Geral' : _specialty.trim(),
+                    specialty: _specialty.trim().isEmpty ? 'Clínica Integrada' : _specialty.trim(),
                     priority: _selectedPriority,
                     observation: _obsController.text.trim(),
                     createdAt: DateTime.now(),

@@ -1261,11 +1261,11 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    DateFormat('HH:mm').format(appt.startTime),
+                    DateFormat('HH:mm').format(appt.startTime.toLocal()),
                     style: TextStyle(fontWeight: FontWeight.bold, color: leadColor, fontSize: 14),
                   ),
                   Text(
-                    DateFormat('HH:mm').format(appt.endTime),
+                    DateFormat('HH:mm').format(appt.endTime.toLocal()),
                     style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant),
                   ),
                 ],
@@ -1369,7 +1369,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
               ),
               if (appt.arrivalTime != null)
                 Text(
-                  'Chegada: ${DateFormat('HH:mm').format(appt.arrivalTime!)}',
+                  'Chegada: ${DateFormat('HH:mm').format(appt.arrivalTime!.toLocal())}',
                   style: TextStyle(fontSize: 10.5, color: successColor, fontWeight: FontWeight.bold),
                 ),
             ],
@@ -1619,7 +1619,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 resolvedCode,
               ),
             _infoRow(Icons.local_hospital_outlined, 'Local (Clínica)', clinicLabel),
-            _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime)} às ${DateFormat('HH:mm').format(appt.endTime)}'),
+            _infoRow(Icons.access_time, 'Horário', '${DateFormat('dd/MM/yyyy HH:mm').format(appt.startTime.toLocal())} às ${DateFormat('HH:mm').format(appt.endTime.toLocal())}'),
             _infoRow(Icons.medical_services_outlined, 'Procedimento', appt.procedureName ?? 'Avaliação Geral'),
             _infoRow(Icons.school_outlined, 'Responsável (Dupla / Aluno)', appt.studentName ?? 'Aguardando aluno'),
             _infoRow(Icons.person_outline, 'Supervisor (Professor)', appt.professorName ?? 'Não atribuído'),

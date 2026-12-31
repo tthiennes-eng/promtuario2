@@ -144,12 +144,14 @@ class AcademicViewModel extends StateNotifier<AcademicState> {
 
   Future<void> activateSemester(String id) async {
     await ref.read(academicRepositoryProvider).activateSemester(id);
+    if (!mounted) return;
     state = state.copyWith(selectedSemesterId: id);
     await loadAll();
   }
 
   Future<void> deleteSemester(String id) async {
     await ref.read(academicRepositoryProvider).deleteSemester(id);
+    if (!mounted) return;
     if (state.selectedSemesterId == id) {
       state = state.copyWith(clearSelectedSemester: true);
     }

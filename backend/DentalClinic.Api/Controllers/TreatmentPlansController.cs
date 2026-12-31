@@ -27,6 +27,7 @@ public class TreatmentPlansController : ControllerBase
     private readonly IProntuarioRepository? _prontuarioRepository;
     private readonly IPatientRepository? _patientRepository;
     private readonly IAcademicRepository? _academicRepository;
+    private readonly DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider _bookingLockProvider;
 
     public TreatmentPlansController(
         ITreatmentPlanRepository repository,
@@ -37,7 +38,8 @@ public class TreatmentPlansController : ControllerBase
         IUserRepository? userRepository = null,
         IProntuarioRepository? prontuarioRepository = null,
         IPatientRepository? patientRepository = null,
-        IAcademicRepository? academicRepository = null)
+        IAcademicRepository? academicRepository = null,
+        DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider? bookingLockProvider = null)
     {
         _repository = repository;
         _logger = logger;
@@ -48,6 +50,7 @@ public class TreatmentPlansController : ControllerBase
         _prontuarioRepository = prontuarioRepository;
         _patientRepository = patientRepository;
         _academicRepository = academicRepository;
+        _bookingLockProvider = bookingLockProvider ?? DentalClinic.Api.Infrastructure.AppointmentBookingLocks.DefaultProvider;
     }
 
     private async Task<IActionResult?> ValidatePatientWritableAsync(Guid patientId)
@@ -163,8 +166,10 @@ public class TreatmentPlansController : ControllerBase
 
                 if (matchingAppt != null)
                 {
-                    using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(matchingAppt.PatientId))
-                    using (await AppointmentsController.AcquireBookingLockAsync(matchingAppt.StartTime, matchingAppt.EndTime))
+                    using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(
+                        matchingAppt.PatientId,
+                        matchingAppt.StartTime,
+                        matchingAppt.EndTime))
                     {
                         var patientStillActive = _patientRepository == null ||
                             ((await _patientRepository.GetByIdNoTrackingAsync(matchingAppt.PatientId))?.IsActive == true);

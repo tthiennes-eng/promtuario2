@@ -235,7 +235,7 @@ class _AssignStudentDialogState extends ConsumerState<_AssignStudentDialog> {
             appt.studentName!.trim().isNotEmpty)
         ? appt.studentName!.trim()
         : (_selectedStudentId != null
-            ? students.firstWhere((s) => s.id == _selectedStudentId).name
+            ? (students.where((s) => s.id == _selectedStudentId).firstOrNull?.name ?? '')
             : '');
     _pairController = TextEditingController(text: initialName);
   }
@@ -300,7 +300,8 @@ class _AssignStudentDialogState extends ConsumerState<_AssignStudentDialog> {
                       ? null
                       : (val) {
                           if (val == null) return;
-                          final picked = students.firstWhere((s) => s.id == val);
+                          final picked = students.where((s) => s.id == val).firstOrNull;
+                          if (picked == null) return;
                           setState(() {
                             _selectedStudentId = val;
                             _pairController.text = picked.name;

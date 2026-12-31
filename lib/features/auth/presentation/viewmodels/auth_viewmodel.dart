@@ -73,6 +73,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
   Future<void> checkAuth() async {
     final repository = ref.read(authRepositoryProvider);
     final user = await repository.getCurrentUser();
+    if (!mounted) return;
 
     if (user != null) {
       state = state.copyWith(user: user, isInitialized: true, clearError: true);

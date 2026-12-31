@@ -34,6 +34,7 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
     if (rt == null) return;
     rt.off('WaitListUpdated', _onRealtimeEvent);
     rt.off('AppointmentUpdated', _onRealtimeEvent);
+    rt.off('PatientDeleted', _onRealtimeEvent);
     _attachedRealtime = null;
   }
 
@@ -42,6 +43,7 @@ class WaitListViewModel extends StateNotifier<AsyncValue<List<WaitListEntry>>> {
     _attachedRealtime = realtime;
     realtime.on('WaitListUpdated', _onRealtimeEvent);
     realtime.on('AppointmentUpdated', _onRealtimeEvent);
+    realtime.on('PatientDeleted', _onRealtimeEvent);
   }
 
   @override

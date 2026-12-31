@@ -109,14 +109,19 @@ public class UsersController : ControllerBase
         // Impede oráculo de enumeração de e-mails para perfis não administrativos (HIGH-08)
         var users = await _userRepository.GetAllAsync(userRole, search, includeEmailSearch: canViewSensitiveInfo);
 
-        var userDtos = users.Select(u => new UserDto(
-            u.Id,
-            u.Name,
-            canViewSensitiveInfo ? u.EmailAddress.Value : string.Empty,
-            (u.Roles.FirstOrDefault() != default ? u.Roles.First() : u.Role).ToString(),
-            u.IsActive,
-            canViewSensitiveInfo && u.MustChangePassword
-        ));
+        var userDtos = users.Select(u =>
+        {
+            var primaryRole = u.Roles?.FirstOrDefault() ?? default;
+            var roleName = (primaryRole != default ? primaryRole : u.Role).ToString();
+            return new UserDto(
+                u.Id,
+                u.Name,
+                canViewSensitiveInfo ? u.EmailAddress.Value : string.Empty,
+                roleName,
+                u.IsActive,
+                canViewSensitiveInfo && u.MustChangePassword
+            );
+        });
 
         return Ok(userDtos);
     }
@@ -135,11 +140,14 @@ public class UsersController : ControllerBase
             User?.IsInRole("Coordinator") == true ||
             CurrentUserId == user.Id;
 
+        var primaryRole = user.Roles?.FirstOrDefault() ?? default;
+        var roleName = (primaryRole != default ? primaryRole : user.Role).ToString();
+
         return Ok(new UserDto(
             user.Id,
             user.Name,
             canViewSensitiveInfo ? user.EmailAddress.Value : string.Empty,
-            (user.Roles.FirstOrDefault() != default ? user.Roles.First() : user.Role).ToString(),
+            roleName,
             user.IsActive,
             canViewSensitiveInfo && user.MustChangePassword));
     }

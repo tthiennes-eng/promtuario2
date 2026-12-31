@@ -23,6 +23,7 @@ public class PatientsController : ControllerBase
     private readonly IProntuarioRepository? _prontuarioRepository;
     private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
     private readonly IAcademicRepository? _academicRepository;
+    private readonly IAppointmentBookingLockProvider _bookingLockProvider;
 
     public PatientsController(
         IPatientRepository patientRepository,
@@ -32,7 +33,8 @@ public class PatientsController : ControllerBase
         IAppointmentRepository? appointmentRepository = null,
         IProntuarioRepository? prontuarioRepository = null,
         ITreatmentPlanRepository? treatmentPlanRepository = null,
-        IAcademicRepository? academicRepository = null)
+        IAcademicRepository? academicRepository = null,
+        IAppointmentBookingLockProvider? bookingLockProvider = null)
     {
         _patientRepository = patientRepository;
         _patientChangeLogRepository = patientChangeLogRepository;
@@ -42,6 +44,7 @@ public class PatientsController : ControllerBase
         _prontuarioRepository = prontuarioRepository;
         _treatmentPlanRepository = treatmentPlanRepository;
         _academicRepository = academicRepository;
+        _bookingLockProvider = bookingLockProvider ?? AppointmentBookingLocks.DefaultProvider;
     }
 
     private bool IsStudentOnly() =>
@@ -430,7 +433,7 @@ public class PatientsController : ControllerBase
         Guid updatedPatientId;
         var deactivated = false;
 
-        using (await AppointmentBookingLocks.AcquirePatientLockAsync(id))
+        using (await _bookingLockProvider.AcquirePatientLockAsync(id))
         {
             var existing = await _patientRepository.ReloadByIdAsync(id);
             if (existing == null) return NotFound();
@@ -626,12 +629,10 @@ public class PatientsController : ControllerBase
     {
         try
         {
-            using (await AppointmentBookingLocks.AcquirePatientLockAsync(id))
+            var anonymized = false;
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                var existing = await _patientRepository.GetByIdNoTrackingAsync(id);
-                if (existing == null) return NotFound();
-
-                var activeRanges = _appointmentRepository != null
+                var probeRanges = _appointmentRepository != null
                     ? (await _appointmentRepository.GetByPatientIdAsync(id))
                         .Where(a => a.Status == AppointmentStatus.Scheduled ||
                                     a.Status == AppointmentStatus.Confirmed ||
@@ -641,23 +642,45 @@ public class PatientsController : ControllerBase
                         .ToList()
                     : new List<(DateTime, DateTime)>();
 
-                if (activeRanges.Count > 0)
+                var lockedDates = AppointmentBookingLocks.ExpandSortedLockDates(probeRanges);
+
+                using (await _bookingLockProvider.AcquirePatientAndDateLocksAsync(id, probeRanges))
                 {
-                    using (await AppointmentsController.AcquireBookingLockAsync(activeRanges))
+                    var existing = await _patientRepository.GetByIdNoTrackingAsync(id);
+                    if (existing == null) return NotFound();
+
+                    if (_appointmentRepository != null)
                     {
-                        await _patientRepository.AnonymizeAsync(id);
+                        var freshRanges = (await _appointmentRepository.GetByPatientIdAsync(id))
+                            .Where(a => a.Status == AppointmentStatus.Scheduled ||
+                                        a.Status == AppointmentStatus.Confirmed ||
+                                        a.Status == AppointmentStatus.Arrived ||
+                                        a.Status == AppointmentStatus.InProgress)
+                            .Select(a => (a.StartTime, a.EndTime))
+                            .ToList();
+                        var freshDates = AppointmentBookingLocks.ExpandSortedLockDates(freshRanges);
+                        if (!freshDates.All(d => lockedDates.Contains(d)))
+                        {
+                            if (attempt == 2)
+                                return Conflict(new { message = "Os agendamentos do paciente foram alterados simultaneamente. Tente novamente." });
+                            continue;
+                        }
                     }
-                }
-                else
-                {
+
                     await _patientRepository.AnonymizeAsync(id);
+                    anonymized = true;
+                    break;
                 }
             }
+
+            if (!anonymized)
+                return Conflict(new { message = "Não foi possível concluir a anonimização devido a alteração simultânea. Tente novamente." });
 
             try
             {
                 await ClinicHub.RevokePatientGroupAllAsync(_hubContext, id);
                 await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "PatientDeleted", id);
+                await ClinicHub.SendToGroupAsync(_hubContext, ClinicHub.ScheduleGroup, "WaitListUpdated", new { patientId = id });
             }
             catch (Exception hubEx)
             {

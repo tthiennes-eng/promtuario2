@@ -54,19 +54,22 @@ public class WaitListController : ControllerBase
     private readonly IClinicRepository _clinicRepository;
     private readonly ILogger<WaitListController> _logger;
     private readonly Microsoft.AspNetCore.SignalR.IHubContext<DentalClinic.Api.Hubs.ClinicHub>? _hubContext;
+    private readonly DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider _bookingLockProvider;
 
     public WaitListController(
         IWaitListRepository repository,
         IPatientRepository patientRepository,
         IClinicRepository clinicRepository,
         ILogger<WaitListController> logger,
-        Microsoft.AspNetCore.SignalR.IHubContext<DentalClinic.Api.Hubs.ClinicHub>? hubContext = null)
+        Microsoft.AspNetCore.SignalR.IHubContext<DentalClinic.Api.Hubs.ClinicHub>? hubContext = null,
+        DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider? bookingLockProvider = null)
     {
         _repository = repository;
         _patientRepository = patientRepository;
         _clinicRepository = clinicRepository;
         _logger = logger;
         _hubContext = hubContext;
+        _bookingLockProvider = bookingLockProvider ?? DentalClinic.Api.Infrastructure.AppointmentBookingLocks.DefaultProvider;
     }
 
     private async Task<Clinic?> ResolveClinicAsync(Guid clinicId)
@@ -264,7 +267,7 @@ public class WaitListController : ControllerBase
         var lockKey = HashCode.Combine(request.PatientId, clinic.Id);
         var waitListLock = WaitListLocks[(int)((uint)lockKey % (uint)WaitListLocks.Length)];
         WaitListEntry entry;
-        using (await DentalClinic.Api.Infrastructure.AppointmentBookingLocks.AcquirePatientLockAsync(request.PatientId))
+        using (await _bookingLockProvider.AcquirePatientLockAsync(request.PatientId))
         {
             await waitListLock.WaitAsync();
             try
