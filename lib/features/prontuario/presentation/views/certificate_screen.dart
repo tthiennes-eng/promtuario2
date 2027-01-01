@@ -7,7 +7,6 @@ import '../../domain/entities/prescription.dart';
 import '../../data/services/prontuario_pdf_service.dart';
 import '../viewmodels/documents_viewmodel.dart';
 import '../viewmodels/prontuario_summary_provider.dart';
-import '../../../auth/domain/entities/user.dart';
 import '../../../auth/presentation/viewmodels/auth_viewmodel.dart';
 
 class CertificateScreen extends ConsumerStatefulWidget {
@@ -130,9 +129,7 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
   Widget build(BuildContext context) {
     final docsAsync = ref.watch(documentsViewModelProvider(widget.patientId));
     final currentRole = ref.watch(authViewModelProvider).user?.role;
-    final canEmit = currentRole == UserRole.admin ||
-        currentRole == UserRole.coordenador ||
-        currentRole == UserRole.professor;
+    final canEmit = currentRole?.canIssueClinicalDocuments ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -166,7 +163,7 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'Apenas Professores, Coordenadores ou Administradores podem emitir atestados. Você pode consultar e exportar o histórico abaixo.',
+                          'Apenas perfis clínicos autorizados podem emitir atestados. Você pode consultar e exportar o histórico abaixo.',
                           style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 13),
                         ),
                       ),

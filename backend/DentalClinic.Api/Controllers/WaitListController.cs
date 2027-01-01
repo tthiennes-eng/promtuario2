@@ -55,6 +55,10 @@ public class WaitListController : ControllerBase
     private readonly ILogger<WaitListController> _logger;
     private readonly Microsoft.AspNetCore.SignalR.IHubContext<DentalClinic.Api.Hubs.ClinicHub>? _hubContext;
     private readonly DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider _bookingLockProvider;
+    private readonly IAppointmentRepository? _appointmentRepository;
+    private readonly IProntuarioRepository? _prontuarioRepository;
+    private readonly ITreatmentPlanRepository? _treatmentPlanRepository;
+    private readonly IAcademicRepository? _academicRepository;
 
     public WaitListController(
         IWaitListRepository repository,
@@ -62,7 +66,11 @@ public class WaitListController : ControllerBase
         IClinicRepository clinicRepository,
         ILogger<WaitListController> logger,
         Microsoft.AspNetCore.SignalR.IHubContext<DentalClinic.Api.Hubs.ClinicHub>? hubContext = null,
-        DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider? bookingLockProvider = null)
+        DentalClinic.Api.Infrastructure.IAppointmentBookingLockProvider? bookingLockProvider = null,
+        IAppointmentRepository? appointmentRepository = null,
+        IProntuarioRepository? prontuarioRepository = null,
+        ITreatmentPlanRepository? treatmentPlanRepository = null,
+        IAcademicRepository? academicRepository = null)
     {
         _repository = repository;
         _patientRepository = patientRepository;
@@ -70,6 +78,10 @@ public class WaitListController : ControllerBase
         _logger = logger;
         _hubContext = hubContext;
         _bookingLockProvider = bookingLockProvider ?? DentalClinic.Api.Infrastructure.AppointmentBookingLocks.DefaultProvider;
+        _appointmentRepository = appointmentRepository;
+        _prontuarioRepository = prontuarioRepository;
+        _treatmentPlanRepository = treatmentPlanRepository;
+        _academicRepository = academicRepository;
     }
 
     private async Task<Clinic?> ResolveClinicAsync(Guid clinicId)
@@ -250,11 +262,28 @@ public class WaitListController : ControllerBase
     }
 
     [HttpPost]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     public async Task<IActionResult> Create([FromBody] CreateWaitListRequest request)
     {
         if (request.PatientId == Guid.Empty || request.ClinicId == Guid.Empty)
             return BadRequest(new { message = "Paciente e clínica devem possuir IDs válidos." });
+
+        var isSupervisorOrAdminOrStaff =
+            DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
+            || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
+        if (!isSupervisorOrAdminOrStaff)
+        {
+            var canAccessPatient = await DentalClinic.Api.Infrastructure.PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User,
+                request.PatientId,
+                _appointmentRepository,
+                _prontuarioRepository,
+                _treatmentPlanRepository,
+                _patientRepository,
+                _academicRepository);
+            if (!canAccessPatient)
+                return Forbid();
+        }
 
         var patient = await _patientRepository.GetByIdAsync(request.PatientId);
         if (patient == null || !patient.IsActive)

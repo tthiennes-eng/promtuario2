@@ -2770,6 +2770,167 @@ public class SecurityAndRegressionTests
         }
     }
 
+    [Fact]
+    public async Task Student_LinkedCanEditFullProntuarioDocuments_UnlinkedStudentRemainsBlocked()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"sigodonto_student_full_pront_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            using var db = TestHelpers.CreateInMemoryDb();
+            var cfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:LocalPath"] = tempRoot })
+                .Build();
+            var storage = new LocalStorageService(cfg);
+
+            var clinic = Clinic.CreateBasic("Clínica Integrada I", "Clínica Geral", 8, 8, 18, "Bloco A");
+            var destClinic = Clinic.CreateBasic("Clínica de Endodontia", "Endodontia", 6, 8, 18, "Bloco B");
+            var patient = NewPatient("Paciente Prontuário Aluno", "52998224725");
+            var linkedStudent = NewUser("Aluno Vinculado", "aluno.vinculado@ufma.br", UserRole.Student);
+            var unlinkedStudent = NewUser("Aluno Nao Vinculado", "aluno.outro@ufma.br", UserRole.Student);
+            var prof = NewUser("Professor Supervisor", "prof.supervisor@ufma.br", UserRole.Professor);
+
+            db.Clinics.AddRange(clinic, destClinic);
+            db.Patients.Add(patient);
+            db.Users.AddRange(linkedStudent, unlinkedStudent, prof);
+            db.Appointments.Add(Appointment.Create(
+                patient.Id, prof.Id, DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2), clinic.Id,
+                studentId: linkedStudent.Id, professorId: prof.Id));
+            await db.SaveChangesAsync();
+
+            var prontRepo = new ProntuarioRepository(db);
+            var clinicRepo = new ClinicRepository(db);
+            var apptRepo = new AppointmentRepository(db);
+            var userRepo = new UserRepository(db);
+            var patientRepo = new PatientRepository(db);
+            var planRepo = new TreatmentPlanRepository(db);
+            var anexoRepo = new AnexoRepository(db);
+            var waitRepo = new WaitListRepository(db);
+
+            // 1) Verifica atributos [Authorize] nos endpoints de documentos/anexos/encaminhamento
+            void AssertAuthorizeRoles(Type controllerType, string methodName, string[] expectedRoles, string[] excludedRoles)
+            {
+                var method = controllerType.GetMethod(methodName);
+                Assert.NotNull(method);
+                var attr = Assert.Single(method!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), false)
+                    .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
+                var roles = (attr.Roles ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                foreach (var role in expectedRoles) Assert.Contains(role, roles);
+                foreach (var role in excludedRoles) Assert.DoesNotContain(role, roles);
+            }
+
+            AssertAuthorizeRoles(typeof(DocumentosController), nameof(DocumentosController.CreatePrescription),
+                new[] { "Admin", "Coordinator", "Professor", "Student" }, new[] { "Receptionist", "Secretary" });
+            AssertAuthorizeRoles(typeof(DocumentosController), nameof(DocumentosController.CreateCertificate),
+                new[] { "Admin", "Coordinator", "Professor", "Student" }, new[] { "Receptionist", "Secretary" });
+            AssertAuthorizeRoles(typeof(AnexosController), nameof(AnexosController.Upload),
+                new[] { "Admin", "Coordinator", "Professor", "Student", "Receptionist", "Secretary" }, Array.Empty<string>());
+            AssertAuthorizeRoles(typeof(AnexosController), nameof(AnexosController.Delete),
+                new[] { "Admin", "Coordinator", "Professor", "Student" }, new[] { "Receptionist", "Secretary" });
+            AssertAuthorizeRoles(typeof(WaitListController), nameof(WaitListController.Create),
+                new[] { "Admin", "Coordinator", "Professor", "Student", "Receptionist", "Secretary" }, Array.Empty<string>());
+
+            // 2) DocumentosController (Receitas e Atestados)
+            var docsCtrl = new DocumentosController(
+                prontRepo, clinicRepo, NullLogger<DocumentosController>.Instance,
+                apptRepo, userRepo, patientRepo, planRepo);
+
+            var rxReq = new CreatePrescriptionRequest(
+                patient.Id, clinic.Id, "Uso conforme orientação.",
+                new List<PrescriptionItemDto> { new("Dipirona 500mg", "1 comp 6/6h", "Se dor") });
+            var certReq = new CreateCertificateRequest(
+                patient.Id, clinic.Id, "Atesto atendimento odontológico.", 1, "K04.0");
+
+            docsCtrl.WithUser("Student", unlinkedStudent.Id);
+            Assert.IsType<ForbidResult>(await docsCtrl.CreatePrescription(rxReq));
+            Assert.IsType<ForbidResult>(await docsCtrl.CreateCertificate(certReq));
+
+            docsCtrl.WithUser("Student", linkedStudent.Id);
+            Assert.IsType<CreatedAtActionResult>(await docsCtrl.CreatePrescription(rxReq));
+            Assert.IsType<CreatedAtActionResult>(await docsCtrl.CreateCertificate(certReq));
+
+            // 3) AnexosController (Upload clínico + DICOM + exclusão)
+            var anexosCtrl = new AnexosController(
+                storage, anexoRepo, cfg, NullLogger<AnexosController>.Instance,
+                apptRepo, userRepo, prontRepo, planRepo, patientRepository: patientRepo);
+
+            var dcmBytes = new byte[140];
+            dcmBytes[128] = (byte)'D'; dcmBytes[129] = (byte)'I'; dcmBytes[130] = (byte)'C'; dcmBytes[131] = (byte)'M';
+            await using var dcmStream1 = new MemoryStream(dcmBytes);
+            var dcmFileUnlinked = new FormFile(dcmStream1, 0, dcmStream1.Length, "file", "rx_unlinked.dcm")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/dicom"
+            };
+            anexosCtrl.WithUser("Student", unlinkedStudent.Id);
+            Assert.IsType<ForbidResult>(await anexosCtrl.Upload(patient.Id, dcmFileUnlinked, "Radiografia"));
+
+            await using var dcmStream2 = new MemoryStream(dcmBytes);
+            var dcmFileLinked = new FormFile(dcmStream2, 0, dcmStream2.Length, "file", "rx_linked.dcm")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/dicom"
+            };
+            anexosCtrl.WithUser("Student", linkedStudent.Id);
+            var dcmCreated = Assert.IsType<CreatedAtActionResult>(await anexosCtrl.Upload(patient.Id, dcmFileLinked, "Radiografia"));
+            var uploadedDcm = Assert.IsType<Anexo>(dcmCreated.Value);
+
+            await using var jpgStream = new MemoryStream(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 });
+            var jpgFile = new FormFile(jpgStream, 0, jpgStream.Length, "file", "foto_clinica.jpg")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "image/jpeg"
+            };
+            var jpgCreated = Assert.IsType<CreatedAtActionResult>(await anexosCtrl.Upload(patient.Id, jpgFile, "Foto"));
+            Assert.IsType<Anexo>(jpgCreated.Value);
+
+            // Aluno não vinculado não pode excluir anexo do paciente; aluno vinculado pode
+            anexosCtrl.WithUser("Student", unlinkedStudent.Id);
+            Assert.IsType<ForbidResult>(await anexosCtrl.Delete(uploadedDcm.Id));
+
+            anexosCtrl.WithUser("Student", linkedStudent.Id);
+            Assert.IsType<NoContentResult>(await anexosCtrl.Delete(uploadedDcm.Id));
+
+            // 4) ProntuarioController (TCLE e Encaminhamentos)
+            var prontCtrl = new ProntuarioController(
+                prontRepo, planRepo, anexoRepo, apptRepo, null!,
+                userRepository: userRepo,
+                logger: NullLogger<ProntuarioController>.Instance,
+                patientRepository: patientRepo);
+
+            var tcleJson = JsonDocument.Parse("{\"accepted\":true,\"termText\":\"Termo assinado\"}").RootElement.Clone();
+            var refJson = JsonDocument.Parse("{\"registros\":[{\"destino\":\"Clínica de Endodontia\"}]}").RootElement.Clone();
+
+            prontCtrl.WithUser("Student", unlinkedStudent.Id);
+            Assert.IsType<ForbidResult>(await prontCtrl.SaveClinicalSheet(patient.Id, "tcle", tcleJson));
+            Assert.IsType<ForbidResult>(await prontCtrl.SaveClinicalSheet(patient.Id, "encaminhamentos", refJson));
+
+            prontCtrl.WithUser("Student", linkedStudent.Id);
+            Assert.IsType<OkObjectResult>(await prontCtrl.SaveClinicalSheet(patient.Id, "tcle", tcleJson));
+            Assert.IsType<OkObjectResult>(await prontCtrl.SaveClinicalSheet(patient.Id, "encaminhamentos", refJson));
+
+            // 5) WaitListController (Encaminhamento para fila de espera da clínica destino)
+            var waitCtrl = new WaitListController(
+                waitRepo, patientRepo, clinicRepo, NullLogger<WaitListController>.Instance,
+                appointmentRepository: apptRepo,
+                prontuarioRepository: prontRepo,
+                treatmentPlanRepository: planRepo);
+
+            var waitReq = new CreateWaitListRequest(
+                patient.Id, destClinic.Id, "Endodontics", "Normal", "Encaminhamento de Clínica Integrada I");
+
+            waitCtrl.WithUser("Student", unlinkedStudent.Id);
+            Assert.IsType<ForbidResult>(await waitCtrl.Create(waitReq));
+
+            waitCtrl.WithUser("Student", linkedStudent.Id);
+            Assert.IsType<CreatedAtActionResult>(await waitCtrl.Create(waitReq));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private sealed class StubHubCallerContext : Microsoft.AspNetCore.SignalR.HubCallerContext
     {
         private readonly CancellationTokenSource _cts = new();

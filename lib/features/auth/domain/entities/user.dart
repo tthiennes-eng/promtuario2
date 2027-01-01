@@ -103,7 +103,7 @@ enum UserRole {
     };
   }
 
-  /// Indica se o usuário pertence ao perfil Aluno (somente preenchimento de fichas clínicas).
+  /// Indica se o usuário pertence ao perfil Aluno.
   bool get isStudent => this == UserRole.aluno;
 
   /// Cadastro/edição de pacientes na lista e no prontuário.
@@ -116,7 +116,7 @@ enum UserRole {
   bool get canStartFinishAppointment => true;
 
   /// Edição de TCLE, upload de exames/fotos e encaminhamentos internos.
-  bool get canManageProntuarioDocuments => this != UserRole.aluno;
+  bool get canManageProntuarioDocuments => true;
 
   /// Perfis exclusivamente administrativos (Recepcionista e Secretaria),
   /// restritos a documentos administrativos (TCLE, Encaminhamento, Documento Administrativo).
@@ -130,11 +130,12 @@ enum UserRole {
       this == UserRole.professor ||
       this == UserRole.aluno;
 
-  /// Emissão de documentos clínicos privativos (receituários e atestados odontológicos).
+  /// Emissão de documentos clínicos (receituários e atestados odontológicos).
   bool get canIssueClinicalDocuments =>
       this == UserRole.admin ||
       this == UserRole.coordenador ||
-      this == UserRole.professor;
+      this == UserRole.professor ||
+      this == UserRole.aluno;
 
   /// Exportação em PDF do prontuário completo e fichas clínicas (restrita à Coordenação e Administração).
   bool get canExportProntuario =>

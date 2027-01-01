@@ -182,7 +182,7 @@ public class AnexosController : ControllerBase
     }
 
     [HttpPost("upload/{pacienteId}")]
-    [Authorize(Roles = "Admin,Coordinator,Professor,Receptionist,Secretary")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student,Receptionist,Secretary")]
     [RequestSizeLimit(MaxMultipartRequestBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxMultipartRequestBytes)]
     public async Task<IActionResult> Upload(Guid pacienteId, IFormFile file, [FromQuery] string? tipo)
@@ -215,10 +215,22 @@ public class AnexosController : ControllerBase
         if (resolvedTipo.Length > 50)
             resolvedTipo = resolvedTipo[..50];
 
-        if (!PatientAccessGuard.IsSupervisorOrAdmin(User) &&
-            (!AdministrativeAttachmentTypes.Contains(resolvedTipo) || IsDicomExtension(normalizedExt)))
+        if (!PatientAccessGuard.IsSupervisorOrAdmin(User))
         {
-            return Forbid();
+            var isClinicalStudentAllowed = User.IsInRole("Student") &&
+                await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                    User, pacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository, _academicRepository);
+
+            if (!isClinicalStudentAllowed)
+            {
+                var isAdminUploadAllowed = PatientAccessGuard.IsAdministrativeRole(User)
+                    && AdministrativeAttachmentTypes.Contains(resolvedTipo)
+                    && !IsDicomExtension(normalizedExt);
+                if (!isAdminUploadAllowed)
+                {
+                    return Forbid();
+                }
+            }
         }
 
         if (_patientRepository != null)
@@ -412,11 +424,19 @@ public class AnexosController : ControllerBase
     }
 
     [HttpDelete("{id}")]
-    [Authorize(Roles = "Admin,Coordinator,Professor")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> Delete(Guid id)
     {
         var anexo = await _anexoRepository.GetByIdAsync(id);
         if (anexo == null) return NotFound();
+
+        if (!PatientAccessGuard.IsSupervisorOrAdmin(User))
+        {
+            var canAccess = await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                User, anexo.PacienteId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository, _academicRepository);
+            if (!canAccess)
+                return Forbid();
+        }
 
         if (_patientRepository != null)
         {

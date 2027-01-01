@@ -477,9 +477,10 @@ public class ProntuarioController : ControllerBase
 
         if (IsAdministrativeSheetType(trimmedSheetType))
         {
-            // TCLE e encaminhamentos: Admin, Coordinator, Professor, Receptionist e Secretary (bloqueado para Student)
+            // TCLE e encaminhamentos: Admin, Coordinator, Professor, Receptionist, Secretary ou Student vinculado ao paciente
             var canManageAdminSheets = DentalClinic.Api.Infrastructure.PatientAccessGuard.IsSupervisorOrAdmin(User)
-                                       || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User);
+                                       || DentalClinic.Api.Infrastructure.PatientAccessGuard.IsAdministrativeRole(User)
+                                       || await CanAccessPatientClinicallyAsync(patientId);
             if (!canManageAdminSheets)
                 return Forbid();
         }

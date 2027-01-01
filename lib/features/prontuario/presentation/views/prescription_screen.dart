@@ -8,7 +8,6 @@ import '../../data/services/prontuario_pdf_service.dart';
 import '../viewmodels/documents_viewmodel.dart';
 import '../viewmodels/endodontia_viewmodel.dart';
 import '../viewmodels/prontuario_summary_provider.dart';
-import '../../../auth/domain/entities/user.dart';
 import '../../../auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../../../procedures/domain/entities/clinic.dart';
 import '../../../procedures/presentation/viewmodels/clinics_viewmodel.dart';
@@ -288,9 +287,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
     final clinics = allClinics.where((c) => c.isActive).toList();
     final docsAsync = ref.watch(documentsViewModelProvider(widget.patientId));
     final currentRole = ref.watch(authViewModelProvider).user?.role;
-    final canEmit = currentRole == UserRole.admin ||
-        currentRole == UserRole.coordenador ||
-        currentRole == UserRole.professor;
+    final canEmit = currentRole?.canIssueClinicalDocuments ?? false;
 
     final cs = Theme.of(context).colorScheme;
     final warningBannerColor = Colors.amber.shade700;
@@ -330,7 +327,7 @@ class _PrescriptionScreenState extends ConsumerState<PrescriptionScreen> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'Apenas Professores, Coordenadores ou Administradores podem emitir receitas. Você pode consultar e exportar o histórico abaixo.',
+                          'Apenas perfis clínicos autorizados podem emitir receitas. Você pode consultar e exportar o histórico abaixo.',
                           style: TextStyle(color: cs.onSurface, fontSize: 13),
                         ),
                       ),

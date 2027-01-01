@@ -331,7 +331,8 @@ public sealed class ReferentialIntegrityAndPersistenceIntegrationTests : IAsyncL
                 waitRepo,
                 patRepo,
                 cliRepo,
-                Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.WaitListController>.Instance);
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.WaitListController>.Instance)
+                .WithUser("Receptionist", Guid.NewGuid());
 
             var r1 = await controller.Create(new DentalClinic.Api.Controllers.CreateWaitListRequest(patientIds[0], clinicAId, "Dentística", "Normal", "Obs 1"));
             var r2 = await controller.Create(new DentalClinic.Api.Controllers.CreateWaitListRequest(patientIds[1], clinicAId, "Endodontia", "Urgente", "Dor aguda"));

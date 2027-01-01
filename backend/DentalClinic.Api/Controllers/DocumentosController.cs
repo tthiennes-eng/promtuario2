@@ -79,7 +79,7 @@ public class DocumentosController : ControllerBase
     }
 
     [HttpPost("receitas")]
-    [Authorize(Roles = "Admin,Coordinator,Professor")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> CreatePrescription([FromBody] CreatePrescriptionRequest request)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -88,6 +88,16 @@ public class DocumentosController : ControllerBase
 
         if (request.PatientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
+
+        if (!PatientAccessGuard.IsSupervisorOrAdmin(User))
+        {
+            if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                    User, request.PatientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository, _academicRepository))
+            {
+                return Forbid();
+            }
+        }
+
         if (_patientRepository != null)
         {
             var patient = await _patientRepository.GetByIdAsync(request.PatientId);
@@ -154,7 +164,7 @@ public class DocumentosController : ControllerBase
     }
 
     [HttpPost("atestados")]
-    [Authorize(Roles = "Admin,Coordinator,Professor")]
+    [Authorize(Roles = "Admin,Coordinator,Professor,Student")]
     public async Task<IActionResult> CreateCertificate([FromBody] CreateCertificateRequest request)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -163,6 +173,16 @@ public class DocumentosController : ControllerBase
 
         if (request.PatientId == Guid.Empty)
             return BadRequest(new { message = "Paciente inválido." });
+
+        if (!PatientAccessGuard.IsSupervisorOrAdmin(User))
+        {
+            if (!await PatientAccessGuard.CanAccessPatientClinicallyAsync(
+                    User, request.PatientId, _appointmentRepository, _prontuarioRepository, _treatmentPlanRepository, _patientRepository, _academicRepository))
+            {
+                return Forbid();
+            }
+        }
+
         if (_patientRepository != null)
         {
             var patient = await _patientRepository.GetByIdAsync(request.PatientId);

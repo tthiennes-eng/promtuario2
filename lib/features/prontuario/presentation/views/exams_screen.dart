@@ -13,7 +13,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:promt/core/network/api_client.dart';
 import 'package:promt/core/security/offline_policy.dart';
-import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import '../viewmodels/attachment_viewmodel.dart';
 import '../viewmodels/prontuario_summary_provider.dart';
@@ -394,7 +393,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Modo somente leitura (Aluno): você pode visualizar e abrir os exames e fotos abaixo.',
+                      'Modo somente leitura: faça login com perfil autorizado para anexar exames e fotos.',
                       style: TextStyle(
                         fontSize: 12.5,
                         color: Theme.of(context).colorScheme.onSurface,
@@ -1024,9 +1023,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                   tooltip: 'Abrir arquivo externamente',
                   onPressed: () => _openExternally(attachment),
                 ),
-              if (ref.read(authViewModelProvider).user?.role == UserRole.admin ||
-                  ref.read(authViewModelProvider).user?.role == UserRole.coordenador ||
-                  ref.read(authViewModelProvider).user?.role == UserRole.professor)
+              if (ref.read(authViewModelProvider).user?.role.canEditClinicalSheets ?? false)
                 IconButton(
                   icon: const Icon(Icons.delete_outline, color: Colors.red),
                   onPressed: () async {

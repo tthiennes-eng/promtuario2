@@ -1129,7 +1129,7 @@ void main() {
       expect(find.text('Paciente Alfa'), findsNothing);
     });
 
-    testWidgets('ProntuarioScreen hides Histórico Cadastral from Student while showing Receitas/Atestados read-only cards', (tester) async {
+    testWidgets('ProntuarioScreen hides Histórico Cadastral from Student while showing editable Emitir Receita/Atestado cards', (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -1174,8 +1174,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Histórico Cadastral'), findsNothing);
-      expect(find.text('Receitas'), findsOneWidget);
-      expect(find.text('Atestados'), findsOneWidget);
+      expect(find.text('Emitir Receita'), findsOneWidget);
+      expect(find.text('Emitir Atestado'), findsOneWidget);
       expect(find.text('Plano e Evolução'), findsOneWidget);
     });
 

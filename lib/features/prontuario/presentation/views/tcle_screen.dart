@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:promt/core/providers/providers.dart';
-import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/patients/presentation/viewmodels/patient_viewmodel.dart';
 import 'package:promt/features/prontuario/data/services/prontuario_pdf_service.dart';
@@ -173,9 +172,8 @@ class _TcleScreenState extends ConsumerState<TcleScreen> {
     asyncData.whenData(_hydrateFromData);
     final currentRole = ref.watch(authViewModelProvider).user?.role;
     final canEdit = currentRole?.canManageProntuarioDocuments ?? false;
-    final readOnlyBannerText = currentRole == UserRole.aluno
-        ? 'Modo somente leitura (Aluno): você pode consultar o Termo de Consentimento e exportar o PDF.'
-        : 'Modo somente leitura: faça login com perfil autorizado para registrar o TCLE.';
+    const readOnlyBannerText =
+        'Modo somente leitura: faça login com perfil autorizado para registrar o TCLE.';
 
     return Scaffold(
       appBar: AppBar(

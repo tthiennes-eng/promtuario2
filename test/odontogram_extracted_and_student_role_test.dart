@@ -22,12 +22,16 @@ import 'package:promt/features/procedures/domain/repositories/i_procedures_repos
 import 'package:promt/features/prontuario/domain/entities/attachment.dart';
 import 'package:promt/features/prontuario/domain/entities/odontogram.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/attachment_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/viewmodels/documents_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_viewmodel.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_viewmodel.dart';
+import 'package:promt/features/prontuario/presentation/views/certificate_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/exams_screen.dart';
+import 'package:promt/features/prontuario/presentation/views/prescription_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/prontuario_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/tcle_screen.dart';
+import 'package:promt/features/prontuario/presentation/widgets/clinic_referral_dialog.dart';
 import 'package:promt/features/prontuario/presentation/widgets/odontogram_widget.dart';
 
 class _StaticAuthNotifier extends AuthViewModel {
@@ -91,6 +95,17 @@ class _FakeAttachmentNotifier extends AttachmentViewModel {
   @override
   Future<void> refresh() async {
     state = const AsyncValue.data(<Attachment>[]);
+  }
+}
+
+class _FakeDocumentsNotifier extends DocumentsViewModel {
+  _FakeDocumentsNotifier(super.ref, super.patientId) {
+    state = const AsyncValue.data(<dynamic>[]);
+  }
+
+  @override
+  Future<void> refresh() async {
+    state = const AsyncValue.data(<dynamic>[]);
   }
 }
 
@@ -237,12 +252,15 @@ void main() {
   });
 
   group('Perfil Aluno — permissões e login Demo Offline', () {
-    test('UserRole helpers restrict only UserRole.aluno to read-only outside clinical sheets', () {
+    test('UserRole helpers allow Student full prontuario editing while keeping patient/agenda management restricted', () {
       expect(UserRole.aluno.isStudent, isTrue);
       expect(UserRole.aluno.canManagePatients, isFalse);
       expect(UserRole.aluno.canManageAgenda, isFalse);
       expect(UserRole.aluno.canStartFinishAppointment, isTrue);
-      expect(UserRole.aluno.canManageProntuarioDocuments, isFalse);
+      expect(UserRole.aluno.canEditClinicalSheets, isTrue);
+      expect(UserRole.aluno.canManageProntuarioDocuments, isTrue);
+      expect(UserRole.aluno.canIssueClinicalDocuments, isTrue);
+      expect(UserRole.aluno.canExportProntuario, isFalse);
 
       for (final role in [
         UserRole.admin,
@@ -256,6 +274,11 @@ void main() {
         expect(role.canManageAgenda, isTrue);
         expect(role.canManageProntuarioDocuments, isTrue);
       }
+
+      expect(UserRole.recepcionista.canIssueClinicalDocuments, isFalse);
+      expect(UserRole.secretaria.canIssueClinicalDocuments, isFalse);
+      expect(UserRole.recepcionista.canEditClinicalSheets, isFalse);
+      expect(UserRole.secretaria.canEditClinicalSheets, isFalse);
     });
 
     test('OfflineDemoSeeder seeds sample patient for Student role and cleans up completely', () async {
@@ -291,7 +314,7 @@ void main() {
       expect(find.text('Entrar como Aluno (Demo Offline)'), findsOneWidget);
     });
 
-    testWidgets('ProntuarioScreen hides patient edit actions and marks documents section as read-only for Student', (tester) async {
+    testWidgets('ProntuarioScreen hides patient edit actions and enables full document/clinical editing for Student', (tester) async {
       tester.view.physicalSize = const Size(1400, 1000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -318,18 +341,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Edição de dados cadastrais oculta para Aluno
+      // Edição de dados cadastrais continua oculta para Aluno
       expect(find.byTooltip('Editar Dados Cadastrais'), findsNothing);
       expect(find.text('Editar'), findsNothing);
 
-      // Seção de documentos marcada como somente leitura
-      expect(find.text('DOCUMENTOS, EXAMES E CONSENTIMENTO (SOMENTE LEITURA)'), findsOneWidget);
-      expect(find.text('Encaminhamentos'), findsOneWidget);
-      expect(find.text('Somente leitura'), findsOneWidget);
-      expect(find.text('Encaminhar Clínica'), findsNothing);
+      // Seção de documentos, exames, receitas, atestados, TCLE e encaminhamentos liberada para Aluno
+      expect(find.text('DOCUMENTOS, EXAMES E CONSENTIMENTO'), findsOneWidget);
+      expect(find.text('DOCUMENTOS, EXAMES E CONSENTIMENTO (SOMENTE LEITURA)'), findsNothing);
+      expect(find.text('Emitir Receita'), findsOneWidget);
+      expect(find.text('Emitir Atestado'), findsOneWidget);
+      expect(find.text('Encaminhar Clínica'), findsOneWidget);
+      expect(find.text('Somente leitura'), findsNothing);
     });
 
-    testWidgets('TcleScreen is strictly read-only for Student', (tester) async {
+    testWidgets('TcleScreen is editable for Student', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -352,18 +377,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Modo somente leitura (Aluno)'), findsOneWidget);
-      expect(find.text('Registrar Consentimento (TCLE)'), findsNothing);
-      expect(find.text('Limpar'), findsNothing);
+      expect(find.textContaining('Modo somente leitura'), findsNothing);
+      expect(find.text('Registrar Consentimento (TCLE)'), findsOneWidget);
+      expect(find.text('Limpar'), findsOneWidget);
 
       final textField = tester.widget<TextField>(find.byType(TextField).first);
-      expect(textField.readOnly, isTrue);
+      expect(textField.readOnly, isFalse);
 
       final checkbox = tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
-      expect(checkbox.onChanged, isNull);
+      expect(checkbox.onChanged, isNotNull);
     });
 
-    testWidgets('ExamsScreen hides upload FAB and shows read-only banner for Student', (tester) async {
+    testWidgets('ExamsScreen shows upload FAB without read-only banner for Student', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -382,8 +407,99 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Modo somente leitura (Aluno)'), findsOneWidget);
-      expect(find.text('Anexar Exame / Arquivo'), findsNothing);
+      expect(find.textContaining('Modo somente leitura'), findsNothing);
+      expect(find.text('Anexar Exame / Arquivo'), findsOneWidget);
+    });
+
+    testWidgets('PrescriptionScreen and CertificateScreen allow Student to emit documents', (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
+            documentsViewModelProvider(samplePatient.id).overrideWith(
+              (ref) => _FakeDocumentsNotifier(ref, samplePatient.id),
+            ),
+            endodontiaViewModelProvider('anamnese_${samplePatient.id}').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'anamnese_${samplePatient.id}', null),
+            ),
+            endodontiaViewModelProvider('odontopediatria_${samplePatient.id}').overrideWith(
+              (ref) => _FakeSheetNotifier(ref, 'odontopediatria_${samplePatient.id}', null),
+            ),
+            proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository()),
+          ],
+          child: MaterialApp(
+            home: PrescriptionScreen(
+              patientId: samplePatient.id,
+              patientName: samplePatient.fullName,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('podem emitir receitas'), findsNothing);
+      expect(find.text('Adicionar Item'), findsOneWidget);
+      expect(find.text('Protocolos Rápidos'), findsOneWidget);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
+            documentsViewModelProvider(samplePatient.id).overrideWith(
+              (ref) => _FakeDocumentsNotifier(ref, samplePatient.id),
+            ),
+          ],
+          child: MaterialApp(
+            home: CertificateScreen(
+              patientId: samplePatient.id,
+              patientName: samplePatient.fullName,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('podem emitir atestados'), findsNothing);
+      expect(find.text('Texto do Atestado'), findsOneWidget);
+    });
+
+    testWidgets('ClinicReferralDialog opens editable referral form for Student', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authViewModelProvider.overrideWith((ref) => _StaticAuthNotifier(ref, studentUser)),
+            proceduresRepositoryProvider.overrideWithValue(_FakeProceduresRepository()),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Consumer(
+                  builder: (context, ref, _) => ElevatedButton(
+                    onPressed: () => showClinicReferralDialog(
+                      context: context,
+                      ref: ref,
+                      patient: samplePatient,
+                    ),
+                    child: const Text('Abrir Encaminhamento'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Abrir Encaminhamento'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Encaminhar entre Clínicas'), findsOneWidget);
+      expect(find.text('Clínica de Origem (opcional)'), findsOneWidget);
     });
 
     testWidgets('PatientListScreen hides ADMITIR PACIENTE FAB for Student', (tester) async {
