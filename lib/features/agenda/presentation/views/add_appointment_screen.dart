@@ -997,12 +997,13 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
       );
 
       try {
+        final messenger = ScaffoldMessenger.maybeOf(context);
         await ref
             .read(appointmentViewModelProvider.notifier)
             .schedule(appointment);
         if (!mounted) return;
         context.pop();
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger?.showSnackBar(
           const SnackBar(
             content: Text('Agendamento salvo com sucesso!'),
             behavior: SnackBarBehavior.floating,
