@@ -1399,13 +1399,18 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     subtitle: Text(_dateFormat.format(start)),
                     trailing: const Icon(Icons.calendar_today),
                     onTap: () async {
+                      final firstDate = DateTime(2020);
+                      final lastDate = DateTime(2035);
+                      final clampedStart = start.isBefore(firstDate)
+                          ? firstDate
+                          : (start.isAfter(lastDate) ? lastDate : start);
                       final picked = await showDatePicker(
                         context: ctx,
-                        initialDate: start,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2035),
+                        initialDate: clampedStart,
+                        firstDate: firstDate,
+                        lastDate: lastDate,
                       );
-                      if (picked != null) {
+                      if (picked != null && ctx.mounted) {
                         setDialogState(() {
                           start = picked;
                           validationError = null;
@@ -1419,13 +1424,18 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
                     subtitle: Text(_dateFormat.format(end)),
                     trailing: const Icon(Icons.calendar_today),
                     onTap: () async {
+                      final firstDate = DateTime(2020);
+                      final lastDate = DateTime(2035);
+                      final clampedEnd = end.isBefore(firstDate)
+                          ? firstDate
+                          : (end.isAfter(lastDate) ? lastDate : end);
                       final picked = await showDatePicker(
                         context: ctx,
-                        initialDate: end,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2035),
+                        initialDate: clampedEnd,
+                        firstDate: firstDate,
+                        lastDate: lastDate,
                       );
-                      if (picked != null) {
+                      if (picked != null && ctx.mounted) {
                         setDialogState(() {
                           end = picked;
                           validationError = null;

@@ -146,10 +146,13 @@ class _BloodPressureHistoryScreenState
     );
     if (picked == null || !mounted) return;
 
+    final currentIndex = _entries.indexWhere((e) => e.id == entry.id);
+    final ctrls = _controllers[entry.id];
+    if (currentIndex == -1 || ctrls == null) return;
+
     final formatted = DateFormat(_dateFmt).format(picked);
-    final ctrls = _controllers[entry.id]!;
     setState(() {
-      _entries[index] = _entries[index].copyWith(date: formatted);
+      _entries[currentIndex] = _entries[currentIndex].copyWith(date: formatted);
       ctrls.date.text = formatted;
     });
   }
@@ -176,11 +179,14 @@ class _BloodPressureHistoryScreenState
     );
     if (picked == null || !mounted) return;
 
+    final currentIndex = _entries.indexWhere((e) => e.id == entry.id);
+    final ctrls = _controllers[entry.id];
+    if (currentIndex == -1 || ctrls == null) return;
+
     final formatted =
         '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-    final ctrls = _controllers[entry.id]!;
     setState(() {
-      _entries[index] = _entries[index].copyWith(time: formatted);
+      _entries[currentIndex] = _entries[currentIndex].copyWith(time: formatted);
       ctrls.time.text = formatted;
     });
   }
