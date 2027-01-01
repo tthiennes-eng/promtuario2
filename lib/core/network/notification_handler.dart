@@ -97,7 +97,7 @@ class NotificationHandler {
           label: isPasswordReset ? 'Usuários' : 'Ver',
           textColor: Colors.white,
           onPressed: () {
-            router.push(isPasswordReset ? '/dashboard/users' : '/dashboard/notifications');
+            router.go(isPasswordReset ? '/dashboard/users' : '/dashboard/notifications');
           },
         ),
       ),

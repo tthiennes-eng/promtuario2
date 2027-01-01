@@ -568,5 +568,18 @@ public sealed class ReferentialIntegrityAndPersistenceIntegrationTests : IAsyncL
         Assert.Equal("Solicitação de Redefinição de Senha", persistedAdminNotifs[0].Title);
         Assert.Empty(await notifRepo.GetByUserIdAsync(coordUser.Id));
         Assert.Empty(await notifRepo.GetByUserIdAsync(studentUser.Id));
+
+        // Valida que UsersController.Create aceita DateOfBirth com DateTimeKind.Unspecified no PostgreSQL real
+        var createRes = await controller.Create(new DentalClinic.Api.Controllers.CreateUserRequest(
+            "Aluno Data Nascimento",
+            "dob.unspecified@test.local",
+            "SenhaSegura123!",
+            "aluno",
+            DateOfBirth: new DateTime(1995, 5, 20, 0, 0, 0, DateTimeKind.Unspecified)));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.CreatedAtActionResult>(createRes);
+        var createdDobUser = await userRepo.GetByEmailAsync("dob.unspecified@test.local");
+        Assert.NotNull(createdDobUser);
+        Assert.NotNull(createdDobUser!.DateOfBirth);
+        Assert.Equal(DateTimeKind.Utc, createdDobUser.DateOfBirth!.Value.Kind);
     }
 }

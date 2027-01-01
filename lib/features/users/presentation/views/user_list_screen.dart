@@ -393,8 +393,8 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
                                               .read(userManagementViewModelProvider.notifier)
                                               .toggleStatus(user.id, val);
                                         } catch (e) {
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(this.context).showSnackBar(
                                               SnackBar(
                                                 content: Text('Erro ao alterar status: $e'),
                                                 backgroundColor: Colors.red,

@@ -553,7 +553,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                   Text(
-                    DateFormat('dd/MM/yyyy').format(attachment.date),
+                    DateFormat('dd/MM/yyyy').format(attachment.date.toLocal()),
                     style: const TextStyle(fontSize: 10, color: Colors.grey),
                   ),
                 ],
@@ -676,7 +676,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
       }
 
       final file = File(path);
-      if (!await _validateFileSize(file)) return;
+      if (!await _validateFileSize(file) || !mounted) return;
 
       final selectedApiType = await _selectAdministrativeApiType();
       if (selectedApiType != null && mounted) {
@@ -847,7 +847,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
       if (path == null || path.isEmpty) return;
 
       final file = File(path);
-      if (!await _validateFileSize(file)) return;
+      if (!await _validateFileSize(file) || !mounted) return;
 
       final defaultType = imagesOnly ? AttachmentType.image : AttachmentType.document;
       final type = imagesOnly ? await _selectAttachmentType(initial: defaultType) : AttachmentType.document;
@@ -885,7 +885,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> {
     if (photo == null) return;
     final file = File(photo.path);
     try {
-      if (!await _validateFileSize(file)) return;
+      if (!await _validateFileSize(file) || !mounted) return;
       final type = await _selectAttachmentType(initial: AttachmentType.image);
       if (type != null && mounted) {
         await _uploadFile(file, type, description: p.basename(photo.path));

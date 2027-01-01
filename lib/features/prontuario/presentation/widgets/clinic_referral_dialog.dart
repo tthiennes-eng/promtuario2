@@ -186,8 +186,9 @@ class _ClinicReferralDialogState extends ConsumerState<_ClinicReferralDialog> {
       }
 
       if (mounted) {
+        final messenger = ScaffoldMessenger.maybeOf(context);
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger?.showSnackBar(
           SnackBar(
             content: Text(
               pdfPath != null

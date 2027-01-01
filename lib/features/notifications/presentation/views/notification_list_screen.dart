@@ -17,39 +17,74 @@ class NotificationListScreen extends ConsumerWidget {
     final notificationsAsync = ref.watch(notificationViewModelProvider);
     final isAdmin = ref.watch(authViewModelProvider).user?.role == UserRole.admin;
 
+    final isCompact = MediaQuery.sizeOf(context).width < 460;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Notificações'),
         actions: [
-          TextButton(
-            onPressed: () async {
-              try {
-                await ref.read(notificationViewModelProvider.notifier).markAllAsRead();
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Erro ao marcar notificações: $e'), backgroundColor: Colors.red),
-                  );
+          if (isCompact) ...[
+            IconButton(
+              icon: const Icon(Icons.done_all_rounded),
+              tooltip: 'Marcar todas como lidas',
+              onPressed: () async {
+                try {
+                  await ref.read(notificationViewModelProvider.notifier).markAllAsRead();
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Erro ao marcar notificações: $e'), backgroundColor: Colors.red),
+                    );
+                  }
                 }
-              }
-            },
-            child: const Text('Marcar lidas'),
-          ),
-          TextButton(
-            onPressed: () async {
-              try {
-                await ref.read(notificationViewModelProvider.notifier).clearAll();
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Erro ao limpar notificações: $e'), backgroundColor: Colors.red),
-                  );
+              },
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_sweep_outlined),
+              tooltip: 'Limpar tudo',
+              onPressed: () async {
+                try {
+                  await ref.read(notificationViewModelProvider.notifier).clearAll();
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Erro ao limpar notificações: $e'), backgroundColor: Colors.red),
+                    );
+                  }
                 }
-              }
-            },
-            child: const Text('Limpar tudo'),
-          ),
-          const SizedBox(width: 8),
+              },
+            ),
+          ] else ...[
+            TextButton(
+              onPressed: () async {
+                try {
+                  await ref.read(notificationViewModelProvider.notifier).markAllAsRead();
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Erro ao marcar notificações: $e'), backgroundColor: Colors.red),
+                    );
+                  }
+                }
+              },
+              child: const Text('Marcar lidas'),
+            ),
+            TextButton(
+              onPressed: () async {
+                try {
+                  await ref.read(notificationViewModelProvider.notifier).clearAll();
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Erro ao limpar notificações: $e'), backgroundColor: Colors.red),
+                    );
+                  }
+                }
+              },
+              child: const Text('Limpar tudo'),
+            ),
+            const SizedBox(width: 8),
+          ],
         ],
       ),
       body: notificationsAsync.when(
@@ -127,14 +162,16 @@ class _NotificationCard extends ConsumerWidget {
           children: [
             Text(item.message),
             const SizedBox(height: 4),
-            Row(
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   DateFormat('dd/MM HH:mm').format(item.timestamp.toLocal()),
                   style: const TextStyle(fontSize: 10, color: Colors.grey),
                 ),
-                if (isAdmin && isPasswordReset) ...[
-                  const SizedBox(width: 12),
+                if (isAdmin && isPasswordReset)
                   TextButton.icon(
                     style: TextButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -154,7 +191,6 @@ class _NotificationCard extends ConsumerWidget {
                     icon: const Icon(Icons.manage_accounts_outlined, size: 15),
                     label: const Text('Gerenciar Usuários', style: TextStyle(fontSize: 12)),
                   ),
-                ],
               ],
             ),
           ],

@@ -60,6 +60,17 @@ public class User : Entity
         IsActive = true;
     }
 
+    private static DateTime? NormalizeUtc(DateTime? value)
+    {
+        if (!value.HasValue) return null;
+        return value.Value.Kind switch
+        {
+            DateTimeKind.Utc => value.Value,
+            DateTimeKind.Local => value.Value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value.Value, DateTimeKind.Utc),
+        };
+    }
+
     public static User Create(string name, string email, string cpf, DateTime? dateOfBirth, string? phone, Address? address, UserRole role)
     {
         return new User
@@ -68,7 +79,7 @@ public class User : Entity
             Name = name,
             EmailAddress = Email.Create(email),
             CPF = !string.IsNullOrWhiteSpace(cpf) ? CPF.Create(cpf.Trim()) : null,
-            DateOfBirth = dateOfBirth,
+            DateOfBirth = NormalizeUtc(dateOfBirth),
             Phone = phone,
             Role = role,
             Roles = new List<UserRole> { role },

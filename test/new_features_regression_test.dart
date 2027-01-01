@@ -523,6 +523,12 @@ void main() {
     });
 
     testWidgets('NotificationListScreen shows password reset alerts only for Admin and hides them for Coordinator', (tester) async {
+      // Testa em largura estreita de celular (320px) para garantir ausência de RenderFlex overflow
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       const adminUser = User(id: 'u-adm', name: 'Admin', email: 'admin@ufma.br', role: UserRole.admin);
       const coordUser = User(id: 'u-crd', name: 'Coord', email: 'coord@ufma.br', role: UserRole.coordenador);
 
