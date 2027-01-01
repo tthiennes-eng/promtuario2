@@ -2262,4 +2262,48 @@ public class NewFeaturesTests
         Assert.Empty(await academicRepo.GetPairsAsync(semester.Id, null, includeInactive: true));
         Assert.Empty(await academicRepo.GetGoalsAsync(semester.Id, null));
     }
+
+    [Fact]
+    public async Task AcademicController_SplitPair_SplitsIntoTwoIndividualPairsAtomically()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var userRepo = new UserRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        var prof = User.Create("Prof Split", "prof.split@odonto.edu.br", "", null, null, null, UserRole.Professor);
+        var studentA = User.Create("Aluno Split A", "aluno.a.split@odonto.edu.br", "", null, null, null, UserRole.Student);
+        var studentB = User.Create("Aluno Split B", "aluno.b.split@odonto.edu.br", "", null, null, null, UserRole.Student);
+        db.Users.AddRange(prof, studentA, studentB);
+
+        var clinic = Clinic.CreateBasic("Clínica Split", "Dentística", 5, 8, 18);
+        db.Clinics.Add(clinic);
+
+        var semester = AcademicSemester.Create("2026.2-Split", new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc), true);
+        db.AcademicSemesters.Add(semester);
+        await db.SaveChangesAsync();
+
+        var pair = StudentPair.Create(semester.Id, clinic.Id, "Turma Split", studentA.Id, studentB.Id, "Aluno Split A / Aluno Split B");
+        await academicRepo.AddPairAsync(pair);
+
+        var ctrl = new AcademicController(
+            academicRepo, clinicRepo, userRepo, planRepo, prontuarioRepo, apptRepo,
+            NullLogger<AcademicController>.Instance).WithUser("Professor", prof.Id, prof.Name);
+
+        var ok = Assert.IsType<OkObjectResult>(await ctrl.SplitPair(pair.Id));
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value)))
+        {
+            var pairs = doc.RootElement.GetProperty("pairs").EnumerateArray().ToList();
+            Assert.Equal(2, pairs.Count);
+        }
+
+        var storedPairs = (await academicRepo.GetPairsAsync(semester.Id, clinic.Id)).ToList();
+        Assert.Equal(2, storedPairs.Count);
+        Assert.All(storedPairs, p => Assert.Null(p.StudentBId));
+        Assert.Contains(storedPairs, p => p.StudentAId == studentA.Id);
+        Assert.Contains(storedPairs, p => p.StudentAId == studentB.Id);
+    }
 }

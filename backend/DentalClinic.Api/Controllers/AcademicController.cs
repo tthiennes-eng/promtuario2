@@ -440,26 +440,30 @@ public class AcademicController : ControllerBase
 
         var existingPairs = (await _academicRepository.GetPairsAsync(pair.SemesterId, pair.ClinicId, includeInactive: false)).ToList();
 
-        pair.Update(pair.ClassGroup, pair.StudentAId, null, nameA, pair.IsActive);
-        await _academicRepository.UpdatePairAsync(pair);
-        var hydratedA = await _academicRepository.GetPairByIdAsync(pair.Id) ?? pair;
-
-        var resultPairs = new List<StudentPair> { hydratedA };
         var hasIndividualB = existingPairs.Any(p =>
             p.Id != pair.Id &&
             (!p.StudentBId.HasValue || p.StudentBId.Value == Guid.Empty) &&
             p.StudentAId == studentBId);
 
+        StudentPair? individualB = null;
         if (!hasIndividualB)
         {
-            var individualB = StudentPair.Create(
+            individualB = StudentPair.Create(
                 pair.SemesterId,
                 pair.ClinicId,
                 pair.ClassGroup,
                 studentBId,
                 null,
                 nameB);
-            await _academicRepository.AddPairAsync(individualB);
+        }
+
+        pair.Update(pair.ClassGroup, pair.StudentAId, null, nameA, pair.IsActive);
+        await _academicRepository.SplitPairAsync(pair, individualB);
+
+        var hydratedA = await _academicRepository.GetPairByIdAsync(pair.Id) ?? pair;
+        var resultPairs = new List<StudentPair> { hydratedA };
+        if (individualB != null)
+        {
             var hydratedB = await _academicRepository.GetPairByIdAsync(individualB.Id) ?? individualB;
             resultPairs.Add(hydratedB);
         }

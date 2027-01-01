@@ -286,6 +286,41 @@ public class AcademicRepository : IAcademicRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task SplitPairAsync(StudentPair updatedPairA, StudentPair? individualB)
+    {
+        var ownsTransaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null;
+        await using var transaction = ownsTransaction
+            ? await _context.Database.BeginTransactionAsync()
+            : null;
+
+        try
+        {
+            var entry = _context.Entry(updatedPairA);
+            if (entry.State == EntityState.Detached)
+                entry.State = EntityState.Modified;
+
+            if (individualB != null)
+            {
+                await _context.StudentPairs.AddAsync(individualB);
+            }
+
+            await _context.SaveChangesAsync();
+
+            if (transaction != null)
+            {
+                await transaction.CommitAsync();
+            }
+        }
+        catch
+        {
+            if (transaction != null)
+            {
+                await transaction.RollbackAsync();
+            }
+            throw;
+        }
+    }
+
     public async Task DeletePairAsync(StudentPair pair)
     {
         var entity = pair;

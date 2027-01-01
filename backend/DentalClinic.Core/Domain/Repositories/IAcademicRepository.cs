@@ -21,6 +21,7 @@ public interface IAcademicRepository
     Task<HashSet<Guid>> GetActivePartnerStudentIdsAsync(Guid studentId);
     Task AddPairAsync(StudentPair pair);
     Task UpdatePairAsync(StudentPair pair);
+    Task SplitPairAsync(StudentPair updatedPairA, StudentPair? individualB);
     Task DeletePairAsync(StudentPair pair);
 
     Task<IEnumerable<AcademicGoal>> GetGoalsAsync(Guid? semesterId = null, Guid? clinicId = null, Guid? studentId = null);
