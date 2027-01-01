@@ -2225,4 +2225,41 @@ public class NewFeaturesTests
         Assert.Empty(await academicRepo.GetGoalsAsync(semester.Id, null));
         Assert.IsType<NoContentResult>(await ctrl.DeleteSemester(semester.Id));
     }
+
+    [Fact]
+    public async Task AcademicController_DeleteSemester_RemovesSemesterWithPairsAndGoalsAtomically()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var userRepo = new UserRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        var prof = User.Create("Prof Atomico", "prof.atomico@odonto.edu.br", "", null, null, null, UserRole.Professor);
+        var studentA = User.Create("Aluno Atomico A", "aluno.a.atomico@odonto.edu.br", "", null, null, null, UserRole.Student);
+        var studentB = User.Create("Aluno Atomico B", "aluno.b.atomico@odonto.edu.br", "", null, null, null, UserRole.Student);
+        db.Users.AddRange(prof, studentA, studentB);
+
+        var clinic = Clinic.CreateBasic("Clínica Atômica", "Dentística", 5, 8, 18);
+        db.Clinics.Add(clinic);
+
+        var semester = AcademicSemester.Create("2026.2-Atomico", new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc), true);
+        db.AcademicSemesters.Add(semester);
+        await db.SaveChangesAsync();
+
+        await academicRepo.AddPairAsync(StudentPair.Create(semester.Id, clinic.Id, "Turma A", studentA.Id, studentB.Id, "Dupla Atômica"));
+        await academicRepo.AddGoalAsync(AcademicGoal.Create(semester.Id, clinic.Id, "Restauração", 3, "Meta Atômica", studentA.Id));
+
+        var ctrl = new AcademicController(
+            academicRepo, clinicRepo, userRepo, planRepo, prontuarioRepo, apptRepo,
+            NullLogger<AcademicController>.Instance).WithUser("Professor", prof.Id, prof.Name);
+
+        var result = await ctrl.DeleteSemester(semester.Id);
+        Assert.IsType<NoContentResult>(result);
+        Assert.Null(await academicRepo.GetSemesterByIdAsync(semester.Id));
+        Assert.Empty(await academicRepo.GetPairsAsync(semester.Id, null, includeInactive: true));
+        Assert.Empty(await academicRepo.GetGoalsAsync(semester.Id, null));
+    }
 }

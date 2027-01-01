@@ -90,6 +90,110 @@ public class AcademicRepository : IAcademicRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task DeleteSemesterWithDependenciesAsync(AcademicSemester semester)
+    {
+        var ownsTransaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null;
+        await using var transaction = ownsTransaction
+            ? await _context.Database.BeginTransactionAsync()
+            : null;
+
+        try
+        {
+            var pairs = await _context.StudentPairs
+                .Where(p => p.SemesterId == semester.Id)
+                .ToListAsync();
+            if (pairs.Count > 0)
+            {
+                _context.StudentPairs.RemoveRange(pairs);
+            }
+
+            var goals = await _context.AcademicGoals
+                .Where(g => g.SemesterId == semester.Id)
+                .ToListAsync();
+            if (goals.Count > 0)
+            {
+                _context.AcademicGoals.RemoveRange(goals);
+            }
+
+            var trackedSemester = semester;
+            if (_context.Entry(semester).State == EntityState.Detached)
+            {
+                trackedSemester = await _context.AcademicSemesters.FindAsync(semester.Id) ?? semester;
+            }
+            _context.AcademicSemesters.Remove(trackedSemester);
+
+            await _context.SaveChangesAsync();
+
+            if (transaction != null)
+            {
+                await transaction.CommitAsync();
+            }
+        }
+        catch
+        {
+            if (transaction != null)
+            {
+                await transaction.RollbackAsync();
+            }
+            throw;
+        }
+    }
+
+    public async Task<(int RemovedPairsCount, int RemovedGoalsCount)> ClearPairsAndGoalsAsync(
+        Guid semesterId,
+        Guid? clinicId = null)
+    {
+        var ownsTransaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null;
+        await using var transaction = ownsTransaction
+            ? await _context.Database.BeginTransactionAsync()
+            : null;
+
+        try
+        {
+            var pairsQuery = _context.StudentPairs.Where(p => p.SemesterId == semesterId);
+            if (clinicId.HasValue && clinicId.Value != Guid.Empty)
+            {
+                pairsQuery = pairsQuery.Where(p => p.ClinicId == clinicId.Value);
+            }
+            var targetPairs = await pairsQuery.ToListAsync();
+            if (targetPairs.Count > 0)
+            {
+                _context.StudentPairs.RemoveRange(targetPairs);
+            }
+
+            var goalsQuery = _context.AcademicGoals.Where(g => g.SemesterId == semesterId);
+            if (clinicId.HasValue && clinicId.Value != Guid.Empty)
+            {
+                goalsQuery = goalsQuery.Where(g => g.ClinicId == clinicId.Value);
+            }
+            var targetGoals = await goalsQuery.ToListAsync();
+            if (targetGoals.Count > 0)
+            {
+                _context.AcademicGoals.RemoveRange(targetGoals);
+            }
+
+            if (targetPairs.Count > 0 || targetGoals.Count > 0)
+            {
+                await _context.SaveChangesAsync();
+            }
+
+            if (transaction != null)
+            {
+                await transaction.CommitAsync();
+            }
+
+            return (targetPairs.Count, targetGoals.Count);
+        }
+        catch
+        {
+            if (transaction != null)
+            {
+                await transaction.RollbackAsync();
+            }
+            throw;
+        }
+    }
+
     public async Task<IEnumerable<StudentPair>> GetPairsAsync(Guid? semesterId = null, Guid? clinicId = null, bool includeInactive = false)
     {
         var query = _context.StudentPairs

@@ -136,19 +136,7 @@ public class AcademicController : ControllerBase
 
         try
         {
-            var semesterPairs = (await _academicRepository.GetPairsAsync(id, null, includeInactive: true)).ToList();
-            foreach (var pair in semesterPairs)
-            {
-                await _academicRepository.DeletePairAsync(pair);
-            }
-
-            var semesterGoals = (await _academicRepository.GetGoalsAsync(id, null)).ToList();
-            foreach (var goal in semesterGoals)
-            {
-                await _academicRepository.DeleteGoalAsync(goal);
-            }
-
-            await _academicRepository.DeleteSemesterAsync(semester);
+            await _academicRepository.DeleteSemesterWithDependenciesAsync(semester);
             return NoContent();
         }
         catch (DbUpdateException)
@@ -510,24 +498,14 @@ public class AcademicController : ControllerBase
         if (semester == null)
             return NotFound(new { message = "Semestre letivo não encontrado." });
 
-        var targetPairs = (await _academicRepository.GetPairsAsync(semesterId, clinicId, includeInactive: true)).ToList();
-        foreach (var p in targetPairs)
-        {
-            await _academicRepository.DeletePairAsync(p);
-        }
-
-        var targetGoals = (await _academicRepository.GetGoalsAsync(semesterId, clinicId)).ToList();
-        foreach (var g in targetGoals)
-        {
-            await _academicRepository.DeleteGoalAsync(g);
-        }
+        var (removedPairsCount, removedGoalsCount) = await _academicRepository.ClearPairsAndGoalsAsync(semesterId, clinicId);
 
         return Ok(new
         {
-            removedPairsCount = targetPairs.Count,
-            removedGoalsCount = targetGoals.Count,
-            message = targetPairs.Count > 0 || targetGoals.Count > 0
-                ? $"Todos os vínculos removidos com sucesso ({targetPairs.Count} vínculo(s))."
+            removedPairsCount,
+            removedGoalsCount,
+            message = removedPairsCount > 0 || removedGoalsCount > 0
+                ? $"Todos os vínculos removidos com sucesso ({removedPairsCount} vínculo(s))."
                 : "Nenhum vínculo encontrado para o filtro selecionado."
         });
     }

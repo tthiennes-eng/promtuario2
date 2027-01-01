@@ -2028,11 +2028,17 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
     final duration = appt.endTime.difference(appt.startTime);
     final safeDuration = duration.inMinutes > 0 ? duration : const Duration(hours: 1);
 
+    final firstDate = DateTime(2000);
+    final lastDate = DateTime(2100);
+    final clampedStart = localStart.isBefore(firstDate)
+        ? firstDate
+        : (localStart.isAfter(lastDate) ? lastDate : localStart);
+
     final pickedDate = await showDatePicker(
       context: context,
-      initialDate: localStart,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+      initialDate: clampedStart,
+      firstDate: firstDate,
+      lastDate: lastDate,
       locale: const Locale('pt', 'BR'),
     );
     if (pickedDate == null || !mounted) return;
@@ -2454,14 +2460,19 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   }
 
   Future<void> _selectDate(BuildContext context, DateTime selectedDate, AppointmentViewModel notifier) async {
+    final firstDate = DateTime(2000);
+    final lastDate = DateTime(2100);
+    final clampedInitial = selectedDate.isBefore(firstDate)
+        ? firstDate
+        : (selectedDate.isAfter(lastDate) ? lastDate : selectedDate);
     final picked = await showDatePicker(
       context: context,
-      initialDate: selectedDate,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+      initialDate: clampedInitial,
+      firstDate: firstDate,
+      lastDate: lastDate,
       locale: const Locale('pt', 'BR'),
     );
-    if (picked != null) notifier.selectDate(picked);
+    if (picked != null && mounted) notifier.selectDate(picked);
   }
 }
 

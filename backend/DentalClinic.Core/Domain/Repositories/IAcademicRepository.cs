@@ -12,6 +12,8 @@ public interface IAcademicRepository
     Task SetActiveSemesterAsync(Guid semesterId);
     Task<(int PairsCount, int GoalsCount)> CountSemesterDependenciesAsync(Guid semesterId);
     Task DeleteSemesterAsync(AcademicSemester semester);
+    Task DeleteSemesterWithDependenciesAsync(AcademicSemester semester);
+    Task<(int RemovedPairsCount, int RemovedGoalsCount)> ClearPairsAndGoalsAsync(Guid semesterId, Guid? clinicId = null);
 
     Task<IEnumerable<StudentPair>> GetPairsAsync(Guid? semesterId = null, Guid? clinicId = null, bool includeInactive = false);
     Task<StudentPair?> GetPairByIdAsync(Guid id);

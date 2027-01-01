@@ -688,11 +688,16 @@ class _AddAppointmentScreenState extends ConsumerState<AddAppointmentScreen> {
                   Expanded(
                     child: InkWell(
                       onTap: () async {
+                        final firstDate = DateTime(2000);
+                        final lastDate = DateTime(2100);
+                        final clampedInitial = _selectedDate.isBefore(firstDate)
+                            ? firstDate
+                            : (_selectedDate.isAfter(lastDate) ? lastDate : _selectedDate);
                         final picked = await showDatePicker(
                           context: context,
-                          initialDate: _selectedDate,
-                          firstDate: DateTime(2000),
-                          lastDate: DateTime(2100),
+                          initialDate: clampedInitial,
+                          firstDate: firstDate,
+                          lastDate: lastDate,
                         );
                         if (picked != null && mounted) {
                           setState(() => _selectedDate = picked);

@@ -112,6 +112,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
       OfflineDemoSession.isActive = true;
       final db = ref.read(databaseProvider);
       await OfflineDemoSeeder.seed(db, forRole: role);
+      if (!mounted) return;
       ref.read(sessionEpochProvider.notifier).state++;
       state = AuthState(
         user: role == UserRole.aluno
@@ -122,6 +123,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
       );
     } catch (e) {
       OfflineDemoSession.isActive = false;
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: 'Não foi possível iniciar o Modo Demo Offline: $e',
@@ -271,6 +273,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
               .stop()
               .timeout(const Duration(seconds: 2));
         } catch (_) {}
+        if (!mounted) return;
         state = AuthState(isInitialized: true);
         _resetSessionUiState();
         return;
@@ -326,11 +329,12 @@ class AuthViewModel extends StateNotifier<AuthState> {
         }
       } catch (_) {}
 
+      if (!mounted) return;
       state = AuthState(isInitialized: true);
       _resetSessionUiState();
     } finally {
       _isLoggingOut = false;
-      if (state.isLoggingOut) {
+      if (mounted && state.isLoggingOut) {
         state = AuthState(isInitialized: true);
       }
     }
@@ -359,6 +363,7 @@ class AuthViewModel extends StateNotifier<AuthState> {
       currentPassword: currentPassword,
       newPassword: newPassword,
     );
+    if (!mounted) return;
     state = state.copyWith(user: updatedUser, clearError: true);
     if (!updatedUser.mustChangePassword) {
       try {

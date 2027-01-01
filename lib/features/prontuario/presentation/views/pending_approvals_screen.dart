@@ -460,26 +460,26 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
               'Todas',
               ...data.evolutions.map((e) => e.clinicName).where((c) => c.trim().isNotEmpty),
             }.toList();
-            if (!clinicOptions.contains(_selectedClinic)) {
-              _selectedClinic = 'Todas';
-            }
+            final effectiveClinic = clinicOptions.contains(_selectedClinic)
+                ? _selectedClinic
+                : 'Todas';
 
             final filteredEvos = data.evolutions.where((e) {
-              if (_selectedClinic != 'Todas' && e.clinicName != _selectedClinic) return false;
+              if (effectiveClinic != 'Todas' && e.clinicName != effectiveClinic) return false;
               return _matchesQuery('${e.patientName} ${e.studentName} ${e.clinicName} ${e.description}');
             }).toList();
 
-            final patientIdsInSelectedClinic = _selectedClinic == 'Todas'
+            final patientIdsInSelectedClinic = effectiveClinic == 'Todas'
                 ? const <String>{}
                 : data.evolutions
-                    .where((e) => e.clinicName == _selectedClinic)
+                    .where((e) => e.clinicName == effectiveClinic)
                     .map((e) => e.patientId)
                     .toSet();
 
             final filteredPlans = data.plans.where((p) {
-              if (_selectedClinic != 'Todas') {
+              if (effectiveClinic != 'Todas') {
                 final matchesClinic = patientIdsInSelectedClinic.contains(p.patientId) ||
-                    p.description.toLowerCase().contains(_selectedClinic.toLowerCase());
+                    p.description.toLowerCase().contains(effectiveClinic.toLowerCase());
                 if (!matchesClinic) return false;
               }
               return _matchesQuery(
@@ -513,8 +513,8 @@ class _PendingApprovalsScreenState extends ConsumerState<PendingApprovalsScreen>
                       Expanded(
                         flex: 1,
                         child: DropdownButtonFormField<String>(
-                          key: ValueKey('pending_clinic_$_selectedClinic'),
-                          initialValue: _selectedClinic,
+                          key: ValueKey('pending_clinic_$effectiveClinic'),
+                          initialValue: effectiveClinic,
                           isExpanded: true,
                           decoration: const InputDecoration(
                             labelText: 'Clínica',

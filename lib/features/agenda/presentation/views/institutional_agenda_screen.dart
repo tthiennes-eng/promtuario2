@@ -110,11 +110,16 @@ class _InstitutionalAgendaScreenState extends ConsumerState<InstitutionalAgendaS
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: () async {
+                final firstDate = DateTime(2000);
+                final lastDate = DateTime(2100);
+                final clampedInitial = selectedDate.isBefore(firstDate)
+                    ? firstDate
+                    : (selectedDate.isAfter(lastDate) ? lastDate : selectedDate);
                 final picked = await showDatePicker(
                   context: context,
-                  initialDate: selectedDate,
-                  firstDate: DateTime(2020),
-                  lastDate: DateTime(2100),
+                  initialDate: clampedInitial,
+                  firstDate: firstDate,
+                  lastDate: lastDate,
                 );
                 if (picked != null && mounted) {
                   notifier.selectDate(picked);
