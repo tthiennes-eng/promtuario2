@@ -983,8 +983,19 @@ public class NewFeaturesTests
     {
         var userRepo = new InMemoryUserRepo();
         var admin = User.Create("Admin Alerta", "admin.alerta@ufma.br", "", null, null, null, UserRole.Admin);
+        var inactiveAdmin = User.Create("Admin Inativo", "admin.inativo@ufma.br", "", null, null, null, UserRole.Admin);
+        inactiveAdmin.Deactivate();
+        var coordinator = User.Create("Coordenador Teste", "coord.alerta@ufma.br", "", null, null, null, UserRole.Coordinator);
+        var professor = User.Create("Professor Teste", "prof.alerta@ufma.br", "", null, null, null, UserRole.Professor);
+        var receptionist = User.Create("Recepcionista Teste", "recep.alerta@ufma.br", "", null, null, null, UserRole.Receptionist);
+        var secretary = User.Create("Secretaria Teste", "sec.alerta@ufma.br", "", null, null, null, UserRole.Secretary);
         var student = User.Create("Aluno Esquecido", "esquecido@ufma.br", "", null, null, null, UserRole.Student);
         await userRepo.AddAsync(admin);
+        await userRepo.AddAsync(inactiveAdmin);
+        await userRepo.AddAsync(coordinator);
+        await userRepo.AddAsync(professor);
+        await userRepo.AddAsync(receptionist);
+        await userRepo.AddAsync(secretary);
         await userRepo.AddAsync(student);
 
         using var db = TestHelpers.CreateInMemoryDb();
@@ -1013,9 +1024,50 @@ public class NewFeaturesTests
 
             var res = await ctrl.ForgotPassword(new ForgotPasswordRequest(student.EmailAddress.Value));
             Assert.IsType<OkObjectResult>(res);
+
+            // Somente o Administrador ativo deve receber a notificação (banco + tempo real)
+            Assert.Single(bus.Events, e => e.Method == "ReceiveNotification");
             Assert.Contains(bus.Events, e =>
                 e.Group == DentalClinic.Api.Hubs.ClinicHub.UserGroup(admin.Id) &&
                 e.Method == "ReceiveNotification");
+            Assert.DoesNotContain(bus.Events, e => e.Group == DentalClinic.Api.Hubs.ClinicHub.UserGroup(inactiveAdmin.Id));
+            Assert.DoesNotContain(bus.Events, e => e.Group == DentalClinic.Api.Hubs.ClinicHub.UserGroup(coordinator.Id));
+            Assert.DoesNotContain(bus.Events, e => e.Group == DentalClinic.Api.Hubs.ClinicHub.UserGroup(professor.Id));
+            Assert.DoesNotContain(bus.Events, e => e.Group == DentalClinic.Api.Hubs.ClinicHub.UserGroup(receptionist.Id));
+            Assert.DoesNotContain(bus.Events, e => e.Group == DentalClinic.Api.Hubs.ClinicHub.UserGroup(secretary.Id));
+            Assert.DoesNotContain(bus.Events, e => e.Group == DentalClinic.Api.Hubs.ClinicHub.UserGroup(student.Id));
+
+            var adminNotifications = (await notifRepo.GetByUserIdAsync(admin.Id)).ToList();
+            Assert.Single(adminNotifications);
+            Assert.Equal("Solicitação de Redefinição de Senha", adminNotifications[0].Title);
+            Assert.Empty(await notifRepo.GetByUserIdAsync(coordinator.Id));
+            Assert.Empty(await notifRepo.GetByUserIdAsync(inactiveAdmin.Id));
+
+            // Defesa em profundidade no NotificationsController.Get:
+            // mesmo que exista uma notificação legada de troca de senha atribuída a um Coordenador, ela é ocultada.
+            await notifRepo.AddAsync(Notification.Create(
+                coordinator.Id,
+                "Solicitação de Redefinição de Senha",
+                "Legado para coordenador",
+                NotificationType.SystemAlert));
+            await notifRepo.AddAsync(Notification.Create(
+                coordinator.Id,
+                "Aviso Geral",
+                "Notificação comum visível",
+                NotificationType.AppointmentReminder));
+
+            var notifCtrl = new NotificationsController(notifRepo, NullLogger<NotificationsController>.Instance)
+                .WithUser("Coordinator", coordinator.Id);
+            var coordRes = Assert.IsType<OkObjectResult>(await notifCtrl.Get());
+            var coordList = Assert.IsAssignableFrom<IEnumerable<Notification>>(coordRes.Value).ToList();
+            Assert.Single(coordList);
+            Assert.Equal("Aviso Geral", coordList[0].Title);
+
+            notifCtrl.WithUser("Admin", admin.Id);
+            var adminRes = Assert.IsType<OkObjectResult>(await notifCtrl.Get());
+            var adminList = Assert.IsAssignableFrom<IEnumerable<Notification>>(adminRes.Value).ToList();
+            Assert.Single(adminList);
+            Assert.Equal("Solicitação de Redefinição de Senha", adminList[0].Title);
         }
         finally
         {

@@ -6,6 +6,7 @@ import 'package:promt/core/providers/sync_status_provider.dart';
 import 'package:promt/core/theme/theme_viewmodel.dart';
 import 'package:promt/features/auth/domain/entities/user.dart';
 import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:promt/features/notifications/presentation/viewmodels/notification_viewmodel.dart';
 import 'package:promt/features/settings/presentation/views/settings_screen.dart';
 
 class _NavItem {
@@ -226,6 +227,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     });
     final authState = ref.watch(authViewModelProvider);
     final user = authState.user;
+    final unreadNotifications = ref.watch(unreadNotificationsCountProvider);
     final items = _itemsForRole(user?.role);
     final isDesktop = MediaQuery.of(context).size.width > 900;
 
@@ -234,7 +236,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         color: Theme.of(context).scaffoldBackgroundColor,
         child: Row(
           children: [
-            _buildDesktopSidebar(context, user, items),
+            _buildDesktopSidebar(context, user, items, unreadNotifications),
             Expanded(child: widget.child),
           ],
         ),
@@ -270,7 +272,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             if (index < primaryMobileItems.length) {
               context.go(primaryMobileItems[index].route);
             } else {
-              _showMobileMoreSheet(context, user, overflowItems);
+              _showMobileMoreSheet(context, user, overflowItems, unreadNotifications);
             }
           },
           destinations: [
@@ -282,9 +284,17 @@ class _AppShellState extends ConsumerState<AppShell> {
               ),
             ),
             if (overflowItems.isNotEmpty)
-              const NavigationDestination(
-                icon: Icon(Icons.apps_rounded),
-                selectedIcon: Icon(Icons.apps_rounded),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: unreadNotifications > 0,
+                  label: Text('$unreadNotifications'),
+                  child: const Icon(Icons.apps_rounded),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: unreadNotifications > 0,
+                  label: Text('$unreadNotifications'),
+                  child: const Icon(Icons.apps_rounded),
+                ),
                 label: 'Mais',
               ),
           ],
@@ -297,6 +307,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     BuildContext context,
     User? user,
     List<_NavItem> items,
+    int unreadNotifications,
   ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
@@ -475,6 +486,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                       }
                       lastSection = item.section;
                       final active = _isSelected(item.route);
+                      final badgeCount = item.route == '/dashboard/notifications'
+                          ? unreadNotifications
+                          : 0;
                       children.add(
                         Padding(
                           padding: const EdgeInsets.only(bottom: 3),
@@ -482,6 +496,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                             item: item,
                             active: active,
                             collapsed: isCompact,
+                            badgeCount: badgeCount,
                             onTap: () => context.go(item.route),
                           ),
                         ),
@@ -679,6 +694,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     BuildContext context,
     User? user,
     List<_NavItem> overflowItems,
+    int unreadNotifications,
   ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
@@ -711,6 +727,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ),
                 ...overflowItems.map((item) {
                   final active = _isSelected(item.route);
+                  final itemBadge = item.route == '/dashboard/notifications'
+                      ? unreadNotifications
+                      : 0;
                   return ListTile(
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
@@ -718,9 +737,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                     tileColor: active
                         ? cs.primary.withValues(alpha: 0.14)
                         : null,
-                    leading: Icon(
-                      active ? item.selectedIcon : item.icon,
-                      color: active ? cs.primary : cs.onSurfaceVariant,
+                    leading: Badge(
+                      isLabelVisible: itemBadge > 0,
+                      label: Text('$itemBadge'),
+                      child: Icon(
+                        active ? item.selectedIcon : item.icon,
+                        color: active ? cs.primary : cs.onSurfaceVariant,
+                      ),
                     ),
                     title: Text(
                       item.label,
@@ -789,12 +812,14 @@ class _SidebarTile extends StatelessWidget {
   final _NavItem item;
   final bool active;
   final bool collapsed;
+  final int badgeCount;
   final VoidCallback onTap;
 
   const _SidebarTile({
     required this.item,
     required this.active,
     required this.collapsed,
+    this.badgeCount = 0,
     required this.onTap,
   });
 
@@ -805,6 +830,12 @@ class _SidebarTile extends StatelessWidget {
         ? cs.primary.withValues(alpha: 0.15)
         : Colors.transparent;
     final fgColor = active ? cs.primary : cs.onSurfaceVariant;
+
+    final iconWidget = Icon(
+      active ? item.selectedIcon : item.icon,
+      size: 19,
+      color: fgColor,
+    );
 
     final tile = Material(
       color: bgColor,
@@ -820,11 +851,14 @@ class _SidebarTile extends StatelessWidget {
             mainAxisAlignment:
                 collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              Icon(
-                active ? item.selectedIcon : item.icon,
-                size: 19,
-                color: fgColor,
-              ),
+              if (collapsed)
+                Badge(
+                  isLabelVisible: badgeCount > 0,
+                  label: Text('$badgeCount'),
+                  child: iconWidget,
+                )
+              else
+                iconWidget,
               if (!collapsed) ...[
                 const SizedBox(width: 11),
                 Expanded(
@@ -839,6 +873,22 @@ class _SidebarTile extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (badgeCount > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: cs.error,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badgeCount > 99 ? '99+' : '$badgeCount',
+                      style: TextStyle(
+                        color: cs.onError,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
               ],
             ],
           ),

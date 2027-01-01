@@ -25,6 +25,23 @@ class NotificationItem {
     this.data,
   });
 
+  static bool isPasswordResetTitle(String? title) {
+    final normalized = (title ?? '').trim().toLowerCase();
+    return normalized.contains('redefinição de senha') ||
+        normalized.contains('redefinicao de senha') ||
+        normalized.contains('troca de senha');
+  }
+
+  /// Indica se esta notificação é uma solicitação de troca/redefinição de senha
+  /// (visível exclusivamente para o perfil Administrador).
+  bool get isPasswordResetRequest => isPasswordResetTitle(title);
+
+  String? get relatedEntityId {
+    final raw = data?['relatedEntityId'] ?? data?['RelatedEntityId'];
+    final trimmed = raw?.toString().trim() ?? '';
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
   static DateTime _safeParse(dynamic v) {
     if (v == null || v.toString().trim().isEmpty || v.toString() == 'null') {
       return DateTime.now();

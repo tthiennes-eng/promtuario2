@@ -42,12 +42,6 @@ public class UserRepository : IUserRepository
     {
         var query = _context.Users.AsNoTracking().AsQueryable();
 
-        if (role.HasValue)
-        {
-            // Busca dentro da lista JSONB configurada no UserConfiguration
-            query = query.Where(u => u.Roles.Contains(role.Value));
-        }
-
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToLowerInvariant();
@@ -63,9 +57,21 @@ public class UserRepository : IUserRepository
             }
         }
 
-        return await query
+        var users = await query
             .OrderBy(u => u.Name)
             .ToListAsync();
+
+        if (role.HasValue)
+        {
+            // Filtra após materialização para evitar erro Npgsql 42846 ("cannot cast type integer[] to jsonb")
+            // na coluna JSONB perfis_json ao traduzir List<UserRole>.Contains(...) para SQL.
+            var targetRole = role.Value;
+            users = users
+                .Where(u => (u.Roles != null && u.Roles.Contains(targetRole)) || u.Role == targetRole)
+                .ToList();
+        }
+
+        return users;
     }
 
     public async Task<IEnumerable<User>> GetByIdsAsync(IEnumerable<Guid> ids)

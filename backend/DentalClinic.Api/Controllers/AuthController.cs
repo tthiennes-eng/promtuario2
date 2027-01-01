@@ -336,7 +336,7 @@ public class AuthController : ControllerBase
 
     /// <summary>
     /// Registra uma solicitação de recuperação de senha sem expor se o e-mail existe na base
-    /// e notifica Administradores e Coordenadores ativos no sistema (com controle de taxa).
+    /// e notifica exclusivamente Administradores ativos no sistema (com controle de taxa).
     /// </summary>
     [HttpPost("forgot-password")]
     [AllowAnonymous]
@@ -372,14 +372,13 @@ public class AuthController : ControllerBase
             {
                 try
                 {
-                    // Consulta destinatários em ambos os casos para reduzir discrepância de latência (timing oracle)
+                    // Consulta administradores em ambos os casos para reduzir discrepância de latência (timing oracle).
+                    // Somente usuários com perfil Administrador devem receber notificações de troca/redefinição de senha.
                     var admins = await _userRepository.GetAllAsync(UserRole.Admin);
-                    var coordinators = await _userRepository.GetAllAsync(UserRole.Coordinator);
                     if (user != null)
                     {
                         var recipients = admins
-                            .Concat(coordinators)
-                            .Where(u => u.IsActive && u.Id != user.Id)
+                            .Where(u => u.IsActive && u.Id != user.Id && (u.Roles.Contains(UserRole.Admin) || u.Role == UserRole.Admin))
                             .GroupBy(u => u.Id)
                             .Select(g => g.First());
 
@@ -417,7 +416,7 @@ public class AuthController : ControllerBase
 
         return Ok(new
         {
-            message = "Se o e-mail estiver cadastrado, a solicitação de redefinição de senha foi registrada e enviada à coordenação/administrador."
+            message = "Se o e-mail estiver cadastrado, a solicitação de redefinição de senha foi registrada e enviada ao administrador."
         });
     }
 }

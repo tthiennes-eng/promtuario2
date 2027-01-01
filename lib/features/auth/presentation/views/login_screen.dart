@@ -582,7 +582,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Informe seu e-mail institucional para registrar a solicitação de redefinição junto à coordenação.',
+            'Informe seu e-mail institucional para registrar a solicitação de redefinição junto ao administrador.',
             style: TextStyle(fontSize: 13),
           ),
           const SizedBox(height: 12),

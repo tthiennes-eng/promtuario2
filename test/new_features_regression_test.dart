@@ -29,6 +29,10 @@ import 'package:promt/features/prontuario/presentation/viewmodels/endodontia_vie
 import 'package:promt/features/prontuario/presentation/viewmodels/prontuario_summary_provider.dart';
 import 'package:promt/features/prontuario/presentation/views/pending_approvals_screen.dart';
 import 'package:promt/features/prontuario/presentation/views/prontuario_screen.dart';
+import 'package:promt/features/notifications/domain/entities/notification_item.dart';
+import 'package:promt/features/notifications/domain/repositories/i_notification_repository.dart';
+import 'package:promt/features/notifications/presentation/viewmodels/notification_viewmodel.dart';
+import 'package:promt/features/notifications/presentation/views/notification_list_screen.dart';
 import 'package:promt/features/users/domain/repositories/i_user_management_repository.dart';
 import 'package:promt/features/users/presentation/viewmodels/user_management_viewmodel.dart';
 import 'package:promt/features/users/presentation/views/user_list_screen.dart';
@@ -206,7 +210,18 @@ class _TestUserRepo implements IUserManagementRepository {
   _TestUserRepo([List<User>? initialUsers]) : users = List<User>.from(initialUsers ?? const []);
 
   @override
-  Future<List<User>> getUsers({UserRole? role, String? query}) async => List<User>.from(users);
+  Future<List<User>> getUsers({UserRole? role, String? query}) async {
+    final trimmed = query?.trim().toLowerCase() ?? '';
+    return users.where((u) {
+      if (role != null && u.role != role) return false;
+      if (trimmed.isNotEmpty &&
+          !u.name.toLowerCase().contains(trimmed) &&
+          !u.email.toLowerCase().contains(trimmed)) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
 
   @override
   Future<String> resetPassword(String userId) async => 'Temp!Pass9876';
@@ -219,6 +234,31 @@ class _TestUserRepo implements IUserManagementRepository {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _TestNotificationRepo implements INotificationRepository {
+  final List<NotificationItem> items;
+
+  _TestNotificationRepo(List<NotificationItem> initial) : items = List<NotificationItem>.from(initial);
+
+  @override
+  Future<List<NotificationItem>> getNotifications() async => List<NotificationItem>.from(items);
+
+  @override
+  Future<void> markAsRead(String notificationId) async {}
+
+  @override
+  Future<void> markAllAsRead() async {}
+
+  @override
+  Future<void> deleteNotification(String notificationId) async {
+    items.removeWhere((e) => e.id == notificationId);
+  }
+
+  @override
+  Future<void> deleteAllNotifications() async {
+    items.clear();
+  }
 }
 
 class _PresetAuthViewModel extends AuthViewModel {
@@ -417,6 +457,145 @@ void main() {
 
       expect(userRepo.deletedUserIds, ['u-stu']);
       expect(find.text('Aluno Removível'), findsNothing);
+    });
+
+    testWidgets('displays filter chips for every UserRole and filters users by each role', (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const allUsers = [
+        User(id: 'u-1', name: 'Carlos Admin', email: 'admin@ufma.br', role: UserRole.admin),
+        User(id: 'u-2', name: 'Beatriz Coord', email: 'coord@ufma.br', role: UserRole.coordenador),
+        User(id: 'u-3', name: 'Ricardo Prof', email: 'prof@ufma.br', role: UserRole.professor),
+        User(id: 'u-4', name: 'Lucas Aluno', email: 'aluno@ufma.br', role: UserRole.aluno),
+        User(id: 'u-5', name: 'Paula Recep', email: 'recep@ufma.br', role: UserRole.recepcionista),
+        User(id: 'u-6', name: 'Marta Sec', email: 'sec@ufma.br', role: UserRole.secretaria),
+      ];
+      final userRepo = _TestUserRepo(allUsers);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            userManagementRepositoryProvider.overrideWithValue(userRepo),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, allUsers.first)),
+          ],
+          child: const MaterialApp(home: UserListScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Todos os chips de tipo de usuário visíveis diretamente na tela
+      expect(find.widgetWithText(ChoiceChip, 'Todos'), findsOneWidget);
+      for (final role in UserRole.values) {
+        expect(find.widgetWithText(ChoiceChip, role.displayName), findsOneWidget);
+      }
+
+      // Testa cada filtro de perfil individualmente
+      final expectedByRole = <UserRole, String>{
+        UserRole.admin: 'Carlos Admin',
+        UserRole.coordenador: 'Beatriz Coord',
+        UserRole.professor: 'Ricardo Prof',
+        UserRole.aluno: 'Lucas Aluno',
+        UserRole.recepcionista: 'Paula Recep',
+        UserRole.secretaria: 'Marta Sec',
+      };
+
+      for (final entry in expectedByRole.entries) {
+        await tester.tap(find.widgetWithText(ChoiceChip, entry.key.displayName));
+        await tester.pumpAndSettle();
+
+        expect(find.text(entry.value), findsOneWidget);
+        for (final other in expectedByRole.entries) {
+          if (other.key != entry.key) {
+            expect(find.text(other.value), findsNothing);
+          }
+        }
+      }
+
+      // Volta para Todos
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Todos'));
+      await tester.pumpAndSettle();
+      for (final name in expectedByRole.values) {
+        expect(find.text(name), findsOneWidget);
+      }
+    });
+
+    testWidgets('NotificationListScreen shows password reset alerts only for Admin and hides them for Coordinator', (tester) async {
+      const adminUser = User(id: 'u-adm', name: 'Admin', email: 'admin@ufma.br', role: UserRole.admin);
+      const coordUser = User(id: 'u-crd', name: 'Coord', email: 'coord@ufma.br', role: UserRole.coordenador);
+
+      final notifications = [
+        NotificationItem(
+          id: 'n-reset',
+          title: 'Solicitação de Redefinição de Senha',
+          message: 'O usuário Lucas Aluno (aluno@ufma.br) solicitou redefinição de senha.',
+          type: NotificationType.systemAlert,
+          timestamp: DateTime(2026, 12, 31, 10, 0),
+          isRead: false,
+        ),
+        NotificationItem(
+          id: 'n-info',
+          title: 'Aviso da Clínica',
+          message: 'Reunião pedagógica às 14h.',
+          type: NotificationType.info,
+          timestamp: DateTime(2026, 12, 31, 9, 0),
+          isRead: false,
+        ),
+      ];
+
+      // 1) Administrador vê a notificação de troca de senha e o atalho Gerenciar Usuários
+      late int adminUnreadCount;
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            notificationRepositoryProvider.overrideWithValue(_TestNotificationRepo(notifications)),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, adminUser)),
+          ],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                adminUnreadCount = ref.watch(unreadNotificationsCountProvider);
+                return const NotificationListScreen();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Solicitação de Redefinição de Senha'), findsOneWidget);
+      expect(find.text('Gerenciar Usuários'), findsOneWidget);
+      expect(find.text('Aviso da Clínica'), findsOneWidget);
+      expect(adminUnreadCount, 2);
+
+      // 2) Coordenador NÃO vê notificação de troca de senha e ela não entra no contador de não lidas
+      late int coordUnreadCount;
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            notificationRepositoryProvider.overrideWithValue(_TestNotificationRepo(notifications)),
+            authViewModelProvider.overrideWith((ref) => _PresetAuthViewModel(ref, coordUser)),
+          ],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) {
+                coordUnreadCount = ref.watch(unreadNotificationsCountProvider);
+                return const NotificationListScreen();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Solicitação de Redefinição de Senha'), findsNothing);
+      expect(find.text('Gerenciar Usuários'), findsNothing);
+      expect(find.text('Aviso da Clínica'), findsOneWidget);
+      expect(coordUnreadCount, 1);
     });
   });
 

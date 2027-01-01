@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'realtime_service.dart';
 import '../router/app_router.dart';
 import '../security/storage_service.dart';
+import '../../features/auth/domain/entities/user.dart';
+import '../../features/auth/presentation/viewmodels/auth_viewmodel.dart';
+import '../../features/notifications/domain/entities/notification_item.dart';
 
 /// Serviço global para gerenciar notificações recebidas via SignalR.
 /// Permite exibir alertas visuais em qualquer tela do aplicativo.
@@ -25,20 +28,34 @@ class NotificationHandler {
 
   Future<void> _handleNotification(List<Object?>? args) async {
     if (!_initialized || args == null || args.isEmpty) return;
-    final pushEnabled = await _ref.read(storageServiceProvider).getPushNotificationsEnabled();
-    if (!_initialized || !pushEnabled) return;
 
     final first = args[0];
+    String title = '';
     String message;
     if (first is String) {
       message = first;
     } else if (first is Map) {
-      message = (first['message'] ?? first['Message'] ?? first['title'] ?? first['Title'] ?? first.toString()).toString();
+      title = (first['title'] ?? first['Title'] ?? '').toString();
+      message = (first['message'] ?? first['Message'] ?? title).toString();
     } else {
       message = first?.toString() ?? '';
     }
+
+    final isPasswordReset = NotificationItem.isPasswordResetTitle(title) ||
+        NotificationItem.isPasswordResetTitle(message);
+    final currentRole = _ref.read(authViewModelProvider).user?.role;
+    if (isPasswordReset && currentRole != UserRole.admin) {
+      return;
+    }
+
+    final pushEnabled = await _ref.read(storageServiceProvider).getPushNotificationsEnabled();
+    if (!_initialized || !pushEnabled) return;
+
     if (message.trim().isNotEmpty) {
-      _showTopSnackBar(message.trim());
+      _showTopSnackBar(
+        message.trim(),
+        isPasswordReset: isPasswordReset,
+      );
     }
   }
 
@@ -49,7 +66,7 @@ class NotificationHandler {
     }
   }
 
-  void _showTopSnackBar(String message) {
+  void _showTopSnackBar(String message, {bool isPasswordReset = false}) {
     if (!_initialized) return;
     final router = _ref.read(routerProvider);
     final context = router.configuration.navigatorKey.currentContext;
@@ -57,14 +74,30 @@ class NotificationHandler {
 
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: Row(
+          children: [
+            Icon(
+              isPasswordReset ? Icons.lock_reset_rounded : Icons.notifications_active_outlined,
+              color: Colors.white,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+              ),
+            ),
+          ],
+        ),
         behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF006494),
+        duration: Duration(seconds: isPasswordReset ? 8 : 5),
+        backgroundColor: isPasswordReset ? const Color(0xFFB45309) : const Color(0xFF006494),
         action: SnackBarAction(
-          label: 'Ver',
+          label: isPasswordReset ? 'Usuários' : 'Ver',
           textColor: Colors.white,
           onPressed: () {
-            router.push('/dashboard/notifications');
+            router.push(isPasswordReset ? '/dashboard/users' : '/dashboard/notifications');
           },
         ),
       ),

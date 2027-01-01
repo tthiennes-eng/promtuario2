@@ -249,7 +249,7 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16.0),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
             child: SearchBar(
               controller: _searchController,
               hintText: 'Buscar por nome ou e-mail...',
@@ -270,41 +270,81 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
               onChanged: _onSearchChanged,
             ),
           ),
-          if (activeRole != null || (activeQuery != null && activeQuery.isNotEmpty))
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    avatar: Icon(
+                      Icons.groups_outlined,
+                      size: 16,
+                      color: activeRole == null
+                          ? Theme.of(context).colorScheme.onSecondaryContainer
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    label: const Text('Todos'),
+                    selected: activeRole == null,
+                    onSelected: (_) {
+                      notifier.filterByRole(null);
+                      setState(() {});
+                    },
+                  ),
+                ),
+                ...UserRole.values.map((role) {
+                  final selected = activeRole == role;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      avatar: Icon(
+                        _iconForRole(role),
+                        size: 16,
+                        color: selected
+                            ? Theme.of(context).colorScheme.onSecondaryContainer
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      label: Text(role.displayName),
+                      selected: selected,
+                      onSelected: (isSelected) {
+                        notifier.filterByRole(isSelected ? role : null);
+                        setState(() {});
+                      },
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+          if (activeQuery != null && activeQuery.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    if (activeRole != null)
-                      InputChip(
-                        label: Text('Perfil: ${activeRole.displayName}'),
-                        onDeleted: () {
-                          notifier.filterByRole(null);
-                          setState(() {});
-                        },
-                      ),
-                    if (activeQuery != null && activeQuery.isNotEmpty)
-                      InputChip(
-                        label: Text('Busca: "$activeQuery"'),
-                        onDeleted: () {
-                          _searchDebounce?.cancel();
-                          _searchController.clear();
-                          notifier.search('');
-                          setState(() {});
-                        },
-                      ),
-                  ],
+                child: InputChip(
+                  label: Text('Busca: "$activeQuery"'),
+                  onDeleted: () {
+                    _searchDebounce?.cancel();
+                    _searchController.clear();
+                    notifier.search('');
+                    setState(() {});
+                  },
                 ),
               ),
             ),
+          const SizedBox(height: 6),
           Expanded(
             child: usersAsync.when(
               data: (users) => users.isEmpty
-                  ? const Center(child: Text('Nenhum usuário encontrado.'))
+                  ? Center(
+                      child: Text(
+                        activeRole != null
+                            ? 'Nenhum usuário encontrado para o perfil ${activeRole.displayName}.'
+                            : 'Nenhum usuário encontrado.',
+                      ),
+                    )
                   : ListView.separated(
                       itemCount: users.length,
                       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -436,6 +476,17 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
     );
   }
 
+  IconData _iconForRole(UserRole role) {
+    return switch (role) {
+      UserRole.admin => Icons.admin_panel_settings_outlined,
+      UserRole.coordenador => Icons.supervisor_account_outlined,
+      UserRole.professor => Icons.school_outlined,
+      UserRole.aluno => Icons.person_outline,
+      UserRole.recepcionista => Icons.support_agent_outlined,
+      UserRole.secretaria => Icons.assignment_ind_outlined,
+    };
+  }
+
   void _showFilterDialog(BuildContext context) {
     final currentRole = ref.read(userManagementViewModelProvider.notifier).activeRole;
     showDialog(
@@ -446,19 +497,23 @@ class _UserListScreenState extends ConsumerState<UserListScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              leading: const Icon(Icons.groups_outlined),
               title: const Text('Todos'),
               trailing: currentRole == null ? const Icon(Icons.check, color: Colors.green) : null,
               onTap: () {
                 ref.read(userManagementViewModelProvider.notifier).filterByRole(null);
+                setState(() {});
                 Navigator.pop(dialogCtx);
               },
             ),
             ...UserRole.values.map((role) {
               return ListTile(
+                leading: Icon(_iconForRole(role)),
                 title: Text(role.displayName),
                 trailing: currentRole == role ? const Icon(Icons.check, color: Colors.green) : null,
                 onTap: () {
                   ref.read(userManagementViewModelProvider.notifier).filterByRole(role);
+                  setState(() {});
                   Navigator.pop(dialogCtx);
                 },
               );

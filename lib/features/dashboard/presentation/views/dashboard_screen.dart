@@ -14,6 +14,7 @@ import 'package:promt/features/agenda/domain/entities/appointment.dart';
 import 'package:promt/core/widgets/sync_now_button.dart';
 import 'package:promt/features/dashboard/presentation/viewmodels/statistical_studies_viewmodel.dart';
 import 'package:promt/features/dashboard/presentation/widgets/statistical_panel_widget.dart';
+import 'package:promt/features/notifications/presentation/viewmodels/notification_viewmodel.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
@@ -116,7 +117,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 .toggleLightDark(theme.brightness),
           ),
           IconButton(
-            icon: const Icon(Icons.notifications_none_rounded),
+            icon: Badge(
+              isLabelVisible: ref.watch(unreadNotificationsCountProvider) > 0,
+              label: Text('${ref.watch(unreadNotificationsCountProvider)}'),
+              child: const Icon(Icons.notifications_none_rounded),
+            ),
             tooltip: 'Notificações',
             onPressed: () => context.push('/dashboard/notifications'),
           ),

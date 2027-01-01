@@ -491,4 +491,82 @@ public sealed class ReferentialIntegrityAndPersistenceIntegrationTests : IAsyncL
             Assert.Empty(activeRemaining);
         }
     }
+
+    [Fact]
+    public async Task UsersController_FilterByEachUserRole_RealPostgreSql()
+    {
+        await using (var seed = _fixture.CreateDbContext())
+        {
+            var uAdmin = IntegrationTestHelpers.CreateSyntheticUser("Admin Filtro", "admin.filtro", UserRole.Admin);
+            var uCoord = IntegrationTestHelpers.CreateSyntheticUser("Coord Filtro", "coord.filtro", UserRole.Coordinator);
+            var uProf = IntegrationTestHelpers.CreateSyntheticUser("Prof Filtro", "prof.filtro", UserRole.Professor);
+            var uStud = IntegrationTestHelpers.CreateSyntheticUser("Aluno Filtro", "aluno.filtro", UserRole.Student);
+            var uRecep = IntegrationTestHelpers.CreateSyntheticUser("Recep Filtro", "recep.filtro", UserRole.Receptionist);
+            var uSec = IntegrationTestHelpers.CreateSyntheticUser("Sec Filtro", "sec.filtro", UserRole.Secretary);
+            seed.Users.AddRange(uAdmin, uCoord, uProf, uStud, uRecep, uSec);
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = _fixture.CreateDbContext();
+        var controller = new DentalClinic.Api.Controllers.UsersController(
+            new UserRepository(db),
+            new DentalClinic.Infrastructure.Security.PasswordHasher(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.UsersController>.Instance)
+            .WithUser("Admin", Guid.NewGuid());
+
+        // Sem filtro: retorna todos os 6 perfis
+        var allRes = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await controller.Get(role: null, search: null));
+        var allDtos = Assert.IsAssignableFrom<IEnumerable<DentalClinic.Core.Application.DTOs.UserDto>>(allRes.Value).ToList();
+        Assert.Equal(6, allDtos.Count);
+
+        // Filtro por cada tipo de usuário (usando exatamente os nomes enviados pelo Flutter)
+        var cases = new[]
+        {
+            ("admin", "Admin Filtro"),
+            ("coordenador", "Coord Filtro"),
+            ("professor", "Prof Filtro"),
+            ("aluno", "Aluno Filtro"),
+            ("recepcionista", "Recep Filtro"),
+            ("secretaria", "Sec Filtro"),
+        };
+
+        foreach (var (roleParam, expectedName) in cases)
+        {
+            var filteredRes = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await controller.Get(role: roleParam, search: null));
+            var filteredDtos = Assert.IsAssignableFrom<IEnumerable<DentalClinic.Core.Application.DTOs.UserDto>>(filteredRes.Value).ToList();
+            Assert.Single(filteredDtos);
+            Assert.Equal(expectedName, filteredDtos[0].Name);
+        }
+
+        // Também valida no PostgreSQL real que ForgotPassword notifica SOMENTE o Administrador ativo
+        var userRepo = new UserRepository(db);
+        var notifRepo = new NotificationRepository(db);
+        var adminUser = (await userRepo.GetAllAsync(UserRole.Admin)).Single();
+        var coordUser = (await userRepo.GetAllAsync(UserRole.Coordinator)).Single();
+        var studentUser = (await userRepo.GetAllAsync(UserRole.Student)).Single();
+
+        var authController = new DentalClinic.Api.Controllers.AuthController(
+            null!,
+            userRepo,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DentalClinic.Api.Controllers.AuthController>.Instance,
+            notificationRepository: notifRepo,
+            hubContext: null,
+            rateLimitStore: new DentalClinic.Api.Infrastructure.InMemoryRateLimitStore())
+        {
+            ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+            {
+                HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext()
+            }
+        };
+
+        var forgotRes = await authController.ForgotPassword(
+            new DentalClinic.Api.Controllers.ForgotPasswordRequest(studentUser.EmailAddress.Value));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(forgotRes);
+
+        var persistedAdminNotifs = (await notifRepo.GetByUserIdAsync(adminUser.Id)).ToList();
+        Assert.Single(persistedAdminNotifs);
+        Assert.Equal("Solicitação de Redefinição de Senha", persistedAdminNotifs[0].Title);
+        Assert.Empty(await notifRepo.GetByUserIdAsync(coordUser.Id));
+        Assert.Empty(await notifRepo.GetByUserIdAsync(studentUser.Id));
+    }
 }

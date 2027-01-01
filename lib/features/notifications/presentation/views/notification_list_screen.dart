@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:promt/features/auth/domain/entities/user.dart';
+import 'package:promt/features/auth/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:promt/features/notifications/presentation/viewmodels/notification_viewmodel.dart';
 import 'package:promt/features/notifications/domain/entities/notification_item.dart';
 import 'package:promt/features/prontuario/presentation/widgets/clinical_sheet_error_view.dart';
@@ -12,6 +15,7 @@ class NotificationListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notificationsAsync = ref.watch(notificationViewModelProvider);
+    final isAdmin = ref.watch(authViewModelProvider).user?.role == UserRole.admin;
 
     return Scaffold(
       appBar: AppBar(
@@ -49,17 +53,23 @@ class NotificationListScreen extends ConsumerWidget {
         ],
       ),
       body: notificationsAsync.when(
-        data: (notifications) => notifications.isEmpty
-            ? _buildEmptyState()
-            : ListView.separated(
-                itemCount: notifications.length,
-                padding: const EdgeInsets.all(16),
-                separatorBuilder: (_, __) => const SizedBox(height: 12),
-                itemBuilder: (context, index) {
-                  final item = notifications[index];
-                  return _NotificationCard(item: item);
-                },
-              ),
+        data: (notifications) {
+          final visible = isAdmin
+              ? notifications
+              : notifications.where((n) => !n.isPasswordResetRequest).toList();
+          if (visible.isEmpty) {
+            return _buildEmptyState();
+          }
+          return ListView.separated(
+            itemCount: visible.length,
+            padding: const EdgeInsets.all(16),
+            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final item = visible[index];
+              return _NotificationCard(item: item, isAdmin: isAdmin);
+            },
+          );
+        },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => ClinicalSheetErrorView(
           error: err,
@@ -85,21 +95,28 @@ class NotificationListScreen extends ConsumerWidget {
 
 class _NotificationCard extends ConsumerWidget {
   final NotificationItem item;
-  const _NotificationCard({required this.item});
+  final bool isAdmin;
+  const _NotificationCard({required this.item, required this.isAdmin});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final isPasswordReset = item.isPasswordResetRequest;
+    final iconColor = isPasswordReset ? Colors.amber.shade800 : _getTypeColor(item.type);
+    final iconData = isPasswordReset ? Icons.lock_reset_rounded : _getTypeIcon(item.type);
+
     return Card(
       elevation: item.isRead ? 0 : 2,
       color: item.isRead ? Colors.transparent : null,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: item.isRead ? BorderSide(color: Colors.grey.shade300) : BorderSide.none,
+        side: item.isRead
+            ? BorderSide(color: Colors.grey.shade300)
+            : (isPasswordReset ? BorderSide(color: Colors.amber.shade700, width: 1.2) : BorderSide.none),
       ),
       child: ListTile(
         leading: CircleAvatar(
-          backgroundColor: _getTypeColor(item.type).withValues(alpha: 0.1),
-          child: Icon(_getTypeIcon(item.type), color: _getTypeColor(item.type), size: 20),
+          backgroundColor: iconColor.withValues(alpha: 0.14),
+          child: Icon(iconData, color: iconColor, size: 20),
         ),
         title: Text(
           item.title,
@@ -110,9 +127,35 @@ class _NotificationCard extends ConsumerWidget {
           children: [
             Text(item.message),
             const SizedBox(height: 4),
-            Text(
-              DateFormat('dd/MM HH:mm').format(item.timestamp.toLocal()),
-              style: const TextStyle(fontSize: 10, color: Colors.grey),
+            Row(
+              children: [
+                Text(
+                  DateFormat('dd/MM HH:mm').format(item.timestamp.toLocal()),
+                  style: const TextStyle(fontSize: 10, color: Colors.grey),
+                ),
+                if (isAdmin && isPasswordReset) ...[
+                  const SizedBox(width: 12),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () async {
+                      if (!item.isRead) {
+                        try {
+                          await ref.read(notificationViewModelProvider.notifier).markAsRead(item.id);
+                        } catch (_) {}
+                      }
+                      if (context.mounted) {
+                        context.go('/dashboard/users');
+                      }
+                    },
+                    icon: const Icon(Icons.manage_accounts_outlined, size: 15),
+                    label: const Text('Gerenciar Usuários', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ],
             ),
           ],
         ),

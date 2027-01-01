@@ -23,8 +23,16 @@ public class NotificationsController : ControllerBase
         _logger = logger;
     }
 
+    private static bool IsPasswordResetRequestNotification(Notification n)
+    {
+        var title = n.Title ?? string.Empty;
+        return title.Contains("Redefinição de Senha", StringComparison.OrdinalIgnoreCase)
+               || title.Contains("Troca de Senha", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Recupera as notificações do usuário autenticado.
+    /// Notificações de solicitação de redefinição/troca de senha são restritas exclusivamente ao perfil Administrador.
     /// </summary>
     [HttpGet]
     public async Task<IActionResult> Get()
@@ -34,6 +42,10 @@ public class NotificationsController : ControllerBase
             return Unauthorized();
 
         var notifications = await _repository.GetByUserIdAsync(parsedUserId);
+        if (!User.IsInRole("Admin"))
+        {
+            notifications = notifications.Where(n => !IsPasswordResetRequestNotification(n)).ToList();
+        }
         return Ok(notifications);
     }
 
