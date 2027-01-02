@@ -147,6 +147,9 @@ public class UserRepository : IUserRepository
         if (await _context.AcademicGoals.AsNoTracking().AnyAsync(g => g.StudentId == userId))
             return true;
 
+        if (await _context.Attachments.AsNoTracking().AnyAsync(a => a.UploadedByUserId == userId))
+            return true;
+
         if (await _context.PatientChangeLogs.AsNoTracking().AnyAsync(l => l.UserId == userId))
             return true;
 

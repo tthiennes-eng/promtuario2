@@ -286,6 +286,57 @@ public class AcademicRepository : IAcademicRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task SavePairAndRemoveRedundantAsync(
+        StudentPair pair,
+        bool isNew,
+        IReadOnlyCollection<Guid> redundantPairIds)
+    {
+        var ownsTransaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null;
+        await using var transaction = ownsTransaction
+            ? await _context.Database.BeginTransactionAsync()
+            : null;
+
+        try
+        {
+            if (isNew)
+            {
+                await _context.StudentPairs.AddAsync(pair);
+            }
+            else
+            {
+                var entry = _context.Entry(pair);
+                if (entry.State == EntityState.Detached)
+                    entry.State = EntityState.Modified;
+            }
+
+            if (redundantPairIds.Count > 0)
+            {
+                var redundant = await _context.StudentPairs
+                    .Where(p => redundantPairIds.Contains(p.Id))
+                    .ToListAsync();
+                if (redundant.Count > 0)
+                {
+                    _context.StudentPairs.RemoveRange(redundant);
+                }
+            }
+
+            await _context.SaveChangesAsync();
+
+            if (transaction != null)
+            {
+                await transaction.CommitAsync();
+            }
+        }
+        catch
+        {
+            if (transaction != null)
+            {
+                await transaction.RollbackAsync();
+            }
+            throw;
+        }
+    }
+
     public async Task SplitPairAsync(StudentPair updatedPairA, StudentPair? individualB)
     {
         var ownsTransaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null;

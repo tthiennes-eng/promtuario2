@@ -247,22 +247,18 @@ public class AcademicController : ControllerBase
                 studentB?.Id,
                 displayName);
 
-            await _academicRepository.AddPairAsync(pair);
-
             // Ao formar uma dupla formal (Aluno A + Aluno B), mescla/remove eventuais vínculos
-            // individuais anteriores desses dois alunos na mesma clínica e semestre para evitar duplicidade.
-            if (studentB != null)
-            {
-                var redundantIndividuals = existingPairs
+            // individuais anteriores desses dois alunos na mesma clínica e semestre atomicamente.
+            var redundantIndividualIds = studentB != null
+                ? existingPairs
                     .Where(p => p.Id != pair.Id &&
                                 (!p.StudentBId.HasValue || p.StudentBId.Value == Guid.Empty) &&
                                 (p.StudentAId == request.StudentAId || p.StudentAId == studentB.Id))
-                    .ToList();
-                foreach (var oldInd in redundantIndividuals)
-                {
-                    await _academicRepository.DeletePairAsync(oldInd);
-                }
-            }
+                    .Select(p => p.Id)
+                    .ToList()
+                : new List<Guid>();
+
+            await _academicRepository.SavePairAndRemoveRedundantAsync(pair, isNew: true, redundantIndividualIds);
 
             var hydrated = await _academicRepository.GetPairByIdAsync(pair.Id) ?? pair;
             return StatusCode(201, MapPair(hydrated));
@@ -394,20 +390,16 @@ public class AcademicController : ControllerBase
                 displayName,
                 request.IsActive);
 
-            await _academicRepository.UpdatePairAsync(pair);
-
-            if (request.IsActive && studentB != null && existingPairs != null)
-            {
-                var redundantIndividuals = existingPairs
+            var redundantIndividualIds = request.IsActive && studentB != null && existingPairs != null
+                ? existingPairs
                     .Where(p => p.Id != pair.Id &&
                                 (!p.StudentBId.HasValue || p.StudentBId.Value == Guid.Empty) &&
                                 (p.StudentAId == request.StudentAId || p.StudentAId == studentB.Id))
-                    .ToList();
-                foreach (var oldInd in redundantIndividuals)
-                {
-                    await _academicRepository.DeletePairAsync(oldInd);
-                }
-            }
+                    .Select(p => p.Id)
+                    .ToList()
+                : new List<Guid>();
+
+            await _academicRepository.SavePairAndRemoveRedundantAsync(pair, isNew: false, redundantIndividualIds);
 
             var hydrated = await _academicRepository.GetPairByIdAsync(pair.Id) ?? pair;
             return Ok(MapPair(hydrated));

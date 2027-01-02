@@ -2306,4 +2306,85 @@ public class NewFeaturesTests
         Assert.Contains(storedPairs, p => p.StudentAId == studentA.Id);
         Assert.Contains(storedPairs, p => p.StudentAId == studentB.Id);
     }
+
+    [Fact]
+    public async Task AcademicController_CreatePair_MergesRedundantIndividualsAtomically()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var academicRepo = new AcademicRepository(db);
+        var clinicRepo = new ClinicRepository(db);
+        var userRepo = new UserRepository(db);
+        var planRepo = new TreatmentPlanRepository(db);
+        var prontuarioRepo = new ProntuarioRepository(db);
+        var apptRepo = new AppointmentRepository(db);
+
+        var prof = User.Create("Prof Merge", "prof.merge@odonto.edu.br", "", null, null, null, UserRole.Professor);
+        var studentA = User.Create("Aluno Merge A", "aluno.a.merge@odonto.edu.br", "", null, null, null, UserRole.Student);
+        var studentB = User.Create("Aluno Merge B", "aluno.b.merge@odonto.edu.br", "", null, null, null, UserRole.Student);
+        db.Users.AddRange(prof, studentA, studentB);
+
+        var clinic = Clinic.CreateBasic("Clínica Merge", "Dentística", 5, 8, 18);
+        db.Clinics.Add(clinic);
+
+        var semester = AcademicSemester.Create("2026.2-Merge", new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc), true);
+        db.AcademicSemesters.Add(semester);
+        await db.SaveChangesAsync();
+
+        await academicRepo.AddPairAsync(StudentPair.Create(semester.Id, clinic.Id, "Turma M", studentA.Id, null, studentA.Name));
+        await academicRepo.AddPairAsync(StudentPair.Create(semester.Id, clinic.Id, "Turma M", studentB.Id, null, studentB.Name));
+
+        var ctrl = new AcademicController(
+            academicRepo, clinicRepo, userRepo, planRepo, prontuarioRepo, apptRepo,
+            NullLogger<AcademicController>.Instance).WithUser("Professor", prof.Id, prof.Name);
+
+        var created = await ctrl.CreatePair(new SaveStudentPairRequest(
+            semester.Id,
+            clinic.Id,
+            "Turma M",
+            studentA.Id,
+            studentB.Id,
+            null,
+            true));
+        var obj = Assert.IsType<ObjectResult>(created);
+        Assert.Equal(201, obj.StatusCode);
+
+        var storedPairs = (await academicRepo.GetPairsAsync(semester.Id, clinic.Id)).ToList();
+        var singlePair = Assert.Single(storedPairs);
+        Assert.Equal(studentA.Id, singlePair.StudentAId);
+        Assert.Equal(studentB.Id, singlePair.StudentBId);
+    }
+
+    [Fact]
+    public async Task UserRepository_HasClinicalOrAcademicReferencesAsync_DetectsAttachmentUploader()
+    {
+        using var db = TestHelpers.CreateInMemoryDb();
+        var userRepo = new UserRepository(db);
+
+        var uploader = User.Create("Uploader Ref", "uploader.ref@odonto.edu.br", "", null, null, null, UserRole.Student);
+        var unused = User.Create("Unused Ref", "unused.ref@odonto.edu.br", "", null, null, null, UserRole.Student);
+        db.Users.AddRange(uploader, unused);
+
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Paciente Ref",
+            CPF = "52998224725",
+            BirthDate = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            IsActive = true
+        };
+        db.Patients.Add(patient);
+        db.Attachments.Add(new Attachment
+        {
+            Id = Guid.NewGuid(),
+            PatientId = patient.Id,
+            FileName = "rx.png",
+            FileType = "Image",
+            Url = "/uploads/rx.png",
+            UploadedByUserId = uploader.Id
+        });
+        await db.SaveChangesAsync();
+
+        Assert.True(await userRepo.HasClinicalOrAcademicReferencesAsync(uploader.Id));
+        Assert.False(await userRepo.HasClinicalOrAcademicReferencesAsync(unused.Id));
+    }
 }

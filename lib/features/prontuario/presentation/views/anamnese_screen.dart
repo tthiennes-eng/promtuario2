@@ -501,8 +501,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                         onChanged: (v) => tratMed['desdeQuando'] = v,
                       ),
                     ),
-                    SizedBox(
-                      width: 340,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 340),
                       child: _buildTextField(
                         ctrlKey: 'tratamentoMedico.porQue',
                         label: 'Por quê?',
@@ -540,8 +540,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   spacing: 12,
                   runSpacing: 10,
                   children: [
-                    SizedBox(
-                      width: 340,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 340),
                       child: _buildTextField(
                         ctrlKey: 'medicamentosAtuais',
                         label: 'Quais medicamentos? (uso contínuo / atual)',
@@ -584,8 +584,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              SizedBox(
-                width: 340,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
                 child: _buildFieldBlock(
                   fieldId: 'substanciasControladas',
                   title: 'Utiliza substâncias controladas?',
@@ -699,8 +699,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.cardiacos',
                   title: 'Problemas Cardíacos / Doenças Cardiovasculares',
@@ -738,8 +738,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.digestivos',
                   title: 'Problemas Digestivos / Estomacais / Gastroesofágicos',
@@ -753,8 +753,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.figado',
                   title: 'Problemas Hepáticos / Fígado',
@@ -768,8 +768,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.renais',
                   title: 'Problemas Renais / Doença Renal Crônica',
@@ -783,8 +783,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.respiratorios',
                   title: 'Distúrbios Respiratórios',
@@ -810,8 +810,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.neurologicos',
                   title: 'Problemas Neurológicos / Epilepsia / Ataques Nervosos',
@@ -825,8 +825,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 320,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.coagulacao',
                   title: 'Alterações Sanguíneas / Coagulação (anemia, leucemia, hemofilia)',
@@ -840,8 +840,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 320,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.hemorragia',
                   title: 'História de Hemorragia / Sangramento Excessivo',
@@ -856,8 +856,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.alergia',
                   title: 'Alergia a Medicamentos / Anestésicos / Substâncias',
@@ -884,8 +884,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 320,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.cirurgias',
                   title: 'Já fez cirurgias / enfermidade ou cirurgia grave?',
@@ -912,8 +912,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 340,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.inflamatorias',
                   title: 'Enfermidades Inflamatórias (Reumatismo / Artrite Reumatoide)',
@@ -1242,8 +1242,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              SizedBox(
-                width: 360,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.hepatite',
                   title: 'Hepatite (Teve ou já fez teste?)',
@@ -1279,8 +1279,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 360,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: _buildFieldBlock(
                   fieldId: 'sistemico.hiv',
                   title: 'HIV / AIDS (Diagnóstico ou já fez teste?)',
@@ -1578,8 +1578,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              SizedBox(
-                width: 360,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: _buildFieldBlock(
                   fieldId: 'alcool',
                   title: 'Consome bebidas alcoólicas?',
@@ -1594,8 +1594,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 340,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
                 child: _buildFieldBlock(
                   fieldId: 'drogas',
                   title: 'Faz uso de alguma droga?',
@@ -1706,8 +1706,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 340,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
                 child: _buildFieldBlock(
                   fieldId: 'frequenciaDentista',
                   title: 'Frequência ao dentista',
@@ -1727,8 +1727,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 300,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 300),
                 child: _buildFieldBlock(
                   fieldId: 'sintomasBocaSecaArdor',
                   title: 'Apresenta secura na boca, coceira, ardor ou dor?',
@@ -1776,8 +1776,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              SizedBox(
-                width: 330,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 330),
                 child: _buildFieldBlock(
                   fieldId: 'dentalGengival.doencaGengival',
                   title: 'É portador de doença gengival?',
@@ -1792,8 +1792,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 360,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: _buildFieldBlock(
                   fieldId: 'dentalGengival.tratamentoGengival',
                   title: 'Já se submeteu a tratamento gengival?',
@@ -1833,8 +1833,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 330,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 330),
                 child: _buildFieldBlock(
                   fieldId: 'dentalGengival.mobilidade',
                   title: 'Mobilidade Dental (Ausente / Presente)',
@@ -1849,8 +1849,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 330,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 330),
                 child: _buildFieldBlock(
                   fieldId: 'dentalGengival.dentesDoem',
                   title: 'Seus dentes doem?',
@@ -1877,8 +1877,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 330,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 330),
                 child: _buildFieldBlock(
                   fieldId: 'dentalGengival.alimentosPrendem',
                   title: 'Os alimentos se prendem entre os dentes?',
@@ -2058,8 +2058,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              SizedBox(
-                width: 340,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
                 child: _buildFieldBlock(
                   fieldId: 'higiene.condicaoClinica4',
                   title: 'Condições de Higiene Bucal e Periodontal',
@@ -2078,8 +2078,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 320,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
                 child: _buildFieldBlock(
                   fieldId: 'higiene.consideraAdequada',
                   title: 'Considera sua higiene bucal adequada?',
@@ -2136,8 +2136,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'higiene.fioDental',
                   title: 'Faz uso de fio / fita dental?',
@@ -2152,8 +2152,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'higiene.bochechos',
                   title: 'Faz uso de bochechos?',
@@ -2168,8 +2168,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 310,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
                 child: _buildFieldBlock(
                   fieldId: 'higiene.outrosMeios',
                   title: 'Outros meios auxiliares de higiene bucal?',
@@ -2303,8 +2303,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              SizedBox(
-                width: 340,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
                 child: _buildFieldBlock(
                   fieldId: 'dor.localizacao',
                   child: (editable) => _buildTextField(
@@ -2316,8 +2316,8 @@ class _AnamneseScreenState extends ConsumerState<AnamneseScreen> {
                   ),
                 ),
               ),
-              SizedBox(
-                width: 360,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: _buildFieldBlock(
                   fieldId: 'dor.modificadores',
                   child: (editable) => _buildTextField(

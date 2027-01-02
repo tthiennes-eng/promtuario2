@@ -501,8 +501,8 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            SizedBox(
-              width: 480,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
               child: Text(
                 isPairMode
                     ? 'Duplas vinculadas às clínicas — somatório dos atendimentos da dupla e contagem individual por integrante.'
@@ -1049,9 +1049,9 @@ class _AcademicManagementScreenState extends ConsumerState<AcademicManagementScr
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const SizedBox(
-              width: 420,
-              child: Text(
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: const Text(
                 'Vincule alunos às clínicas individualmente ou forme duplas (2 alunos). A produção é contabilizada individualmente por responsável.',
                 style: TextStyle(fontSize: 13),
               ),

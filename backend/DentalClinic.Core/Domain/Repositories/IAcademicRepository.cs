@@ -21,6 +21,7 @@ public interface IAcademicRepository
     Task<HashSet<Guid>> GetActivePartnerStudentIdsAsync(Guid studentId);
     Task AddPairAsync(StudentPair pair);
     Task UpdatePairAsync(StudentPair pair);
+    Task SavePairAndRemoveRedundantAsync(StudentPair pair, bool isNew, IReadOnlyCollection<Guid> redundantPairIds);
     Task SplitPairAsync(StudentPair updatedPairA, StudentPair? individualB);
     Task DeletePairAsync(StudentPair pair);
 

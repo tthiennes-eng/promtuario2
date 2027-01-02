@@ -470,8 +470,8 @@ class _DtmScreenState extends ConsumerState<DtmScreen> {
             ),
           ],
         ),
-        SizedBox(
-          width: 300,
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 300),
           child: Column(
             children: [
               TextField(

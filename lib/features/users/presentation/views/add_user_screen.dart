@@ -147,7 +147,11 @@ class _AddUserScreenState extends ConsumerState<AddUserScreen> {
                   prefixIcon: Icon(Icons.lock_outline),
                   helperText: 'Mínimo de 8 caracteres',
                 ),
-                validator: (v) => (v == null || v.length < 8) ? 'Mínimo 8 caracteres' : null,
+                validator: (v) {
+                  if (v == null || v.length < 8) return 'Mínimo 8 caracteres';
+                  if (v.length > 256) return 'Máximo 256 caracteres';
+                  return null;
+                },
               ),
               const SizedBox(height: 32),
               FilledButton(
